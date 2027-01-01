@@ -49,6 +49,7 @@ public struct Look
     public uint* ball;                           // a picture of a ball, so many dots each way
     public Shapes* shapes; public uint2* faces;  // for lines along edges: which triangle of which thing a pixel sees. NONE: none of a mesh
     public float wires; public uint wires_wide;  // how much these lines cover, and how many pixels wide they are
+    public uint2* deep;                          // for `WORLD`: how much lies higher and lower around a pixel, and how far it is
 };
 
 public uint tint(Look* v, uint id) { return id < v.tints_many ? v.tints[id] : 0x009f9e9e; }
@@ -78,14 +79,17 @@ float3 of_ball(Look* v, float3 up, float3 way)
     return lerp(lerp(dot_of(v, at), dot_of(v, at + int2(1, 0)), beside.x), lerp(dot_of(v, at + int2(0, 1)), dot_of(v, at + int2(1, 1)), beside.x), beside.y);
 }
 
+// How much of a light gets to a side that faces it so far. It ends beyond the side and without a kink, which would look like one of the surface.
+float soft(float straight) { float x = saturate((straight + 0.4) / 1.4); return x * x; }
+
 // By the studio: one light from the upper left, a soft one from the right, and sky from above.
 float4 lit(Look* v, float3 own, uint flags, float3 up, float3 way)
 {
     if (v.shine == FLAT) return float4(sqrt(saturate(own)), mark(flags));
     if (v.shine == BALL) return float4(saturate(of_ball(v, up, way) * sqrt(own / GRAY)), mark(flags));
     float3 n = float3(dot(up, v.lamps_right), dot(up, v.lamps_up), dot(up, v.lamps_back));
-    float light = 0.30 + 0.52 * saturate(dot(n, normalize(float3(-0.4, 0.75, 0.55)))) + 0.16 * saturate(dot(n, normalize(float3(0.8, 0.1, 0.5))))
-                + 0.10 * saturate(up.z);
+    float light = 0.30 + 0.52 * soft(dot(n, normalize(float3(-0.4, 0.75, 0.55)))) + 0.16 * soft(dot(n, normalize(float3(0.8, 0.1, 0.5))))
+                + 0.10 * soft(up.z);
     return float4(sqrt(saturate(own * light)), mark(flags));
 }
 

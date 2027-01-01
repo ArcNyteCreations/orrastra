@@ -192,6 +192,7 @@ struct LookOnCard {
     faces: u64,
     wires: f32,
     wires_wide: u32,
+    deep: u64,
 }
 
 /// A subject where a pane can see it.
@@ -215,6 +216,8 @@ pub struct Pane {
     ball: Option<(&'static MatCap, Buffer)>,
     /// For [`Looks::wires`], which triangle each pixel sees.
     faces: Option<Buffer>,
+    /// For [`Cavity::reach`], how much lies higher and lower around each pixel.
+    deep: Option<Buffer>,
     begins: Buffer,
     color: Image,
     /// The light of all pictures of a view at rest together, each taken a part of a pixel beside the others.
@@ -242,6 +245,7 @@ impl Pane {
             tints: None,
             ball: None,
             faces: None,
+            deep: None,
             begins: Buffer::new(card, many(w.div_ceil(SIDE), h.div_ceil(SIDE), 4), Memory::Card)?,
             color: Image::new(card, size, Format::Color)?,
             mean: None,
@@ -263,7 +267,13 @@ impl Pane {
         let behind = self.behind.as_ref().map_or(0, Buffer::bytes);
         let mean = self.mean.as_ref().map_or(0, Image::bytes);
         let tints = self.tints.as_ref().map_or(0, |t| t.1.bytes());
-        let ball = self.ball.as_ref().map_or(0, |b| b.1.bytes()) + self.faces.as_ref().map_or(0, Buffer::bytes);
+        let ball = self.ball.as_ref().map_or(0, |b| b.1.bytes());
+        let ball = ball
+            + [&self.faces, &self.deep]
+                .into_iter()
+                .flatten()
+                .map(Buffer::bytes)
+                .sum::<u64>();
         self.seen.bytes() + behind + self.begins.bytes() + self.color.bytes() + mean + tints + ball
     }
 
@@ -358,6 +368,7 @@ pub(crate) fn later(own_walk: bool) -> Vec<(Code, &'static str)> {
     all.extend(rays(own_walk, pieces)); // the first stroke of sculpting
     all.extend(crate::recipes::programs(true));
     all.push((code(pieces), "through"));
+    all.push((orrastra_gpu::code!("look"), "deepen"));
     all.push((orrastra_gpu::code!("look"), "cavity"));
     all.push((orrastra_gpu::code!("wires"), "wires"));
     all
@@ -371,6 +382,7 @@ pub(crate) struct Solid {
     through: Each<Compute>,
     paint: Compute,
     /// Made when someone wants it for the first time.
+    deepen: OnceLock<Compute>,
     cavity: OnceLock<Compute>,
     wires: OnceLock<Compute>,
     finish: Compute,
@@ -393,6 +405,7 @@ impl Solid {
             follow: Each::new([begin, see, go_on]),
             through: Each::default(),
             paint,
+            deepen: OnceLock::new(),
             cavity: OnceLock::new(),
             wires: OnceLock::new(),
             finish,
@@ -596,8 +609,16 @@ impl Solid {
         if pane.many > 0 && pane.mean.is_none() {
             pane.mean = Some(Image::new(&pane.card, pane.size, Format::Light)?);
         }
-        let mut look = self.look(turns, load, aim, looks, pane)?;
         let cavity = looks.cavity.filter(|_| looks.clear.is_none());
+        let wide = cavity.filter(|c| c.reach.is_some());
+        if wide.is_some() != pane.deep.is_some() {
+            let many = pane.size.map(u64::from).iter().product::<u64>();
+            let deep = wide.map(|_| Buffer::new(&pane.card, many * 8, Memory::Card));
+            pane.deep = deep.transpose()?;
+        }
+        let deepen = wide.map(|_| one_of(&self.deepen, &pane.card, orrastra_gpu::code!("look"), "deepen"));
+        let deepen = deepen.transpose()?;
+        let mut look = self.look(turns, load, aim, looks, pane)?;
         let cavity = cavity.map(|_| one_of(&self.cavity, &pane.card, orrastra_gpu::code!("look"), "cavity"));
         let wires = looks.wires.filter(|_| pane.faces.is_some());
         let wires = wires.map(|_| one_of(&self.wires, &pane.card, orrastra_gpu::code!("wires"), "wires"));
@@ -615,6 +636,9 @@ impl Solid {
         work.part("look");
         if looks.clear.is_none() {
             work.compute(&self.paint, &[told], [w, h, 1]);
+        }
+        if let Some(deepen) = deepen {
+            work.compute(deepen, &[told], [w, h, 1]);
         }
         if let Some(cavity) = cavity {
             work.compute(cavity, &[told], [w, h, 1]);
@@ -777,6 +801,7 @@ impl Solid {
             faces: pane.faces.as_ref().map_or(0, Buffer::address),
             wires: looks.wires.unwrap_or(0.0),
             wires_wide: if pane.size[1] > 1500 { 2 } else { 1 },
+            deep: pane.deep.as_ref().map_or(0, Buffer::address),
         })
     }
 }

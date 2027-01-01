@@ -413,6 +413,17 @@ fn cavity_shows_a_pocket() {
         assert!(middle.abs() < 3 && far.abs() < 3, "{middle} {far}");
         assert!(floor < -25 && rim > 15, "{floor} {rim}");
     }
+    // wide, it is smooth also while the view moves
+    let wide = Cavity {
+        fine: false,
+        reach: Some(0.8),
+        ..usual
+    };
+    let dots = plain(&mut tracer, &card, &subject, above, looks(Some(wide)), false);
+    let row = |y: usize| (208..290).map(move |x| (y * 300 + x) * 4);
+    let steps = (60..140).flat_map(|y| row(y).map(|i| dots[i].abs_diff(dots[i + 4])));
+    let most = steps.max().unwrap();
+    assert!(most < 6, "grain of {most}");
     // the kinks that one sees from the side, by Screen alone
     let (beside, fine) = (look([2.5, -2.5, 2.5], [0.0; 3], 0.3), Cavity { reach: None, ..usual });
     let [was, is] = [None, Some(fine)].map(|c| plain(&mut tracer, &card, &subject, beside, looks(c), false));
