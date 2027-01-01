@@ -23,6 +23,8 @@ pub struct ViewPen {
     views: Vec<Kept>,
     /// Since when the window has asked for nothing new: no view moves, nobody types, nothing plays.
     quiet: Instant,
+    /// When a hand last did something in the window. Work that comes in draws the window anew too, and holds up nothing.
+    hand: Instant,
     /// The view whose edges were made smoother last.
     softer: Option<usize>,
 }
@@ -62,16 +64,16 @@ struct Last {
 
 impl Last {
     /// How long until it gets its finer shapes, in a window that has asked for nothing new since then.
-    fn finer_in(&self, quiet: Instant) -> Duration {
-        let hand = RESTS.saturating_sub(quiet.elapsed());
+    fn finer_in(&self, hand: Instant) -> Duration {
+        let hand = RESTS.saturating_sub(hand.elapsed());
         let still = self.since.elapsed();
         RESTS.saturating_sub(still).max(hand.min(FINER.saturating_sub(still)))
     }
 
     /// How long until it gets all its pixels. Between two values of a dragged number it would jump there and back.
-    fn whole_in(&self, quiet: Instant) -> Duration {
+    fn whole_in(&self, hand: Instant) -> Duration {
         if self.changed {
-            self.finer_in(quiet)
+            self.finer_in(hand)
         } else {
             RESTS.saturating_sub(self.since.elapsed())
         }
@@ -118,14 +120,25 @@ impl ViewPen {
             viewer: Viewer::new(card, desk.jobs(), desk.card_memory().share())?,
             views: vec![],
             quiet: Instant::now(),
+            hand: Instant::now(),
             softer: None,
         })
     }
 
-    /// Draws what is new, and gives the pictures of all. `again`: the window is the same as the last time.
-    pub fn draw(&mut self, work: &mut Work, views: &[(Shown, [u32; 2])], again: bool) -> Result<Vec<&Image>> {
+    /// Draws what is new, and gives the pictures of all. `again`: the window is the same as the last time. `hand`: a hand
+    /// did something for it.
+    pub fn draw(
+        &mut self,
+        work: &mut Work,
+        views: &[(Shown, [u32; 2])],
+        again: bool,
+        hand: bool,
+    ) -> Result<Vec<&Image>> {
         if !again {
             self.quiet = Instant::now();
+            if hand {
+                self.hand = self.quiet;
+            }
         }
         let new = || Kept {
             last: None,
@@ -224,12 +237,12 @@ impl ViewPen {
                     last.fewer = 3;
                 }
             }
-            if last.plain && last.fewer == 1 && last.finer_in(self.quiet).is_zero() {
+            if last.plain && last.fewer == 1 && last.finer_in(self.hand).is_zero() {
                 (last.plain, kept.wrong) = (false, 1.0);
                 self.viewer.forget(i); // it gets its finer shapes
             }
             // a strip of one view at a time
-            if last.fewer > 1 && last.whole_in(self.quiet).is_zero() && self.viewer.is_whole(i) && !part_drawn {
+            if last.fewer > 1 && last.whole_in(self.hand).is_zero() && self.viewer.is_whole(i) && !part_drawn {
                 let (part, parts) = last.parts.unwrap_or((0, strips(kept.whole)));
                 let name = "part of the view";
                 self.viewer.draw_part(work, i, shown, *size, [part, parts], name)?;
@@ -299,6 +312,12 @@ impl ViewPen {
         Ok(())
     }
 
+    /// Whether a view has all its pixels, or draws them in parts by now. How long the parts take is the card's matter.
+    pub fn sharpens(&self, view: usize) -> bool {
+        let last = self.views.get(view).and_then(|kept| kept.last.as_ref());
+        last.is_some_and(|last| last.fewer == 1 || last.parts.is_some())
+    }
+
     /// A view as it was drawn last.
     pub fn picture(&self, view: usize) -> Option<&Image> {
         let engine = self
@@ -337,11 +356,11 @@ impl ViewPen {
         let rough = self.views.iter().filter_map(|k| {
             let last = k.last.as_ref()?;
             if last.fewer > 1 {
-                Some(last.whole_in(self.quiet))
+                Some(last.whole_in(self.hand))
             } else if k.unsure > 0 {
                 Some(RESTS.saturating_sub(last.since.elapsed()))
             } else {
-                last.plain.then(|| last.finer_in(self.quiet))
+                last.plain.then(|| last.finer_in(self.hand))
             }
         });
         rough.min()

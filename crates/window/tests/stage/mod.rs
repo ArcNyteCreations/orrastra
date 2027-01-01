@@ -306,6 +306,11 @@ impl Camera {
         canvas.read(&mut self.turns).unwrap()
     }
 
+    /// Whether the first view has all its pixels or is on the way to them.
+    pub fn view_sharpens(&self) -> bool {
+        self.pen.view_sharpens()
+    }
+
     /// Draws a picture once, and gives how long until it wants to be drawn again.
     pub fn once(&mut self, picture: &Picture, size: [f32; 2]) -> Option<Duration> {
         let canvas = Image::new(&self.card, size.map(|s| s as u32), Format::Color).unwrap();

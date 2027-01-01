@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
-use orrastra_field::{Change, Gauge, Operation, Pulled, Seam, Shape, ShapeKind, Spot, add, scale, sub};
+use orrastra_field::{Change, Ends, Gauge, Operation, Pulled, Seam, Shape, ShapeKind, Spot, add, scale, sub};
 use orrastra_scene::{Map, Name, Value};
 
 use super::cut::{face, place};
@@ -272,7 +272,7 @@ fn changes(all: &[Value]) -> BTreeMap<i64, Own> {
 }
 
 /// A solid that goes farther into the shape, or farther out of it when it is put on. One that isn't an outline stays as it is.
-fn longer(solid: &Arc<Shape>, how: Operation, by: f64) -> Arc<Shape> {
+pub(super) fn longer(solid: &Arc<Shape>, how: Operation, by: f64) -> Arc<Shape> {
     let ShapeKind::Placed(spot, of) = &solid.kind else {
         return solid.clone();
     };
@@ -285,10 +285,20 @@ fn longer(solid: &Arc<Shape>, how: Operation, by: f64) -> Arc<Shape> {
     let (mut at, mut off) = (pulled.at, pulled.off);
     at[2] += far;
     off[2] += far;
+    let mut ends = pulled.ends;
+    if let Ends::Open([low, high]) = &mut ends {
+        let air = if how == Operation::Union { high } else { low };
+        *air = (*air - by.max(0.0)).max(0.0);
+    }
+    // its walls lean from where they did
+    let mut lean = pulled.lean;
+    lean.level -= far;
     let of = Pulled {
         at,
         off,
+        lean,
         tall: pulled.tall + 0.5 * by,
+        ends,
         ..pulled.clone()
     };
     let of = Shape::new(ShapeKind::Pulled(of), &solid.by);
