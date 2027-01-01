@@ -160,9 +160,9 @@ fn drawn(turns: &mut Turns, tracer: &mut Tracer, shown: &Shown) -> [Vec<u8>; 2] 
     let plainly = shown.plainly(&Arc::new(subject));
     let mut pane = Pane::new(tracer.card(), SIZE).unwrap();
     let into = Image::new(tracer.card(), SIZE, Format::Color).unwrap();
-    tracer.plain(&mut pane, &plainly, false, None, &into).unwrap();
+    tracer.plain(&mut pane, &plainly, None, &into).unwrap();
     let moving = into.read(turns).unwrap();
-    (0..16).for_each(|n| tracer.plain(&mut pane, &plainly, true, Some(n), &into).unwrap());
+    (0..16).for_each(|n| tracer.plain(&mut pane, &plainly, Some(n), &into).unwrap());
     [moving, into.read(turns).unwrap()]
 }
 

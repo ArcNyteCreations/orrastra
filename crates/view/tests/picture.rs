@@ -1593,7 +1593,7 @@ fn nodes_say_how_a_material_looks() {
     assert!(wrong[0].starts_with("not yet: "), "{wrong:?}");
 
     // formulas that are made once more are the same for the engine, and others are not
-    let views = [Arc::default()];
+    let views = [(Arc::default(), true)];
     let first = Subjects::default().next(&parts, &scene, &results, &views).unwrap();
     let second = first.next(&parts, &scene, &results, &views).unwrap();
     assert!(Arc::ptr_eq(

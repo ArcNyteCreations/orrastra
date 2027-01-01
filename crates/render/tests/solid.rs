@@ -6,12 +6,15 @@ mod dice;
 mod exact;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use bytemuck::Zeroable;
 use orrastra_field::{Gauge, Shape};
-use orrastra_gpu::Card;
+use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_render::trials::{self, look, upright};
-use orrastra_render::{Given, Limits, Pane, Part, Projection, Seen, Subject, Sun, Tracer, View};
+use orrastra_render::{
+    Given, Limits, Looks, Pane, Part, Plainly, Projection, Renderer, Seen, Subject, Sun, Tracer, View, Wanted,
+};
 
 use exact::Exact;
 
@@ -44,6 +47,19 @@ fn middle(pixel: [u32; 2]) -> [f64; 2] {
     std::array::from_fn(|k| f64::from(pixel[k]) + 0.5)
 }
 
+const DAY: Sun = Sun {
+    to: [0.5, -0.4, 0.8],
+    light: [3.0; 3],
+    wide: 0.5,
+};
+
+/// A block with a hole that is a little wider: four posts are left, with upright edges of nearly no thickness.
+fn knife_edges() -> (Subject, View) {
+    let shape = trials::cut(trials::block([0.5; 3]), vec![trials::hole(0.506, 0.5)]);
+    let subject = trials::subject(&[shape], &[(0, upright([0.0; 3], 1.0))], DAY);
+    (subject, look([2.2, -1.8, 1.4], [0.0; 3], 0.3))
+}
+
 /// Every pixel sees what is there, by both walks, also where one go is not enough for a ray.
 #[test]
 fn every_pixel_sees_what_is_there() {
@@ -59,7 +75,7 @@ fn every_pixel_sees_what_is_there() {
         .unwrap()
     });
     let size = [150, 100];
-    let pane = Pane::new(&card, size).unwrap();
+    let mut panes = [0, 1].map(|_| Pane::new(&card, size).unwrap());
     let flat = |half: f64, (subject, mut view): (Subject, View)| {
         view.kind = Projection::Flat { half, before: 500.0 };
         view.clip[0] = -500.0;
@@ -71,12 +87,16 @@ fn every_pixel_sees_what_is_there() {
         ("slots", trials::slots(500)),
         ("leaves", trials::leaves(500)),
         ("yard", trials::yard()),
+        ("knife edges", knife_edges()),
         ("yard, flat", flat(6.0, trials::yard())),
         ("slots, flat", flat(1.0, trials::slots(500))),
     ] {
+        let subject = Arc::new(subject);
+        let [mut with_hardware, mut by_our_walk] = panes.each_mut().map(Some);
         let seen = tracers.each_mut().map(|tracer| {
-            tracer.see(&pane, &subject, false, &view, None).unwrap();
-            tracer.seen(&pane).unwrap()
+            let pane = with_hardware.take().or_else(|| by_our_walk.take()).unwrap();
+            tracer.see(pane, &subject, &view, None).unwrap();
+            tracer.seen(pane).unwrap()
         });
         let things = seen[0].iter().filter(|s| s.id != NOTHING).count();
         println!("{name}: {things} pixels see a thing");
@@ -111,23 +131,18 @@ fn blocks_of_pixels_pass_nothing() {
     let places: Vec<_> = (0..40)
         .map(|i| (i, upright(at(i), 0.5 + f64::from(i % 5) * 0.4)))
         .collect();
-    let sun = Sun {
-        to: [0.5, -0.4, 0.8],
-        light: [3.0; 3],
-        wide: 0.5,
-    };
-    let subject = trials::subject(&shapes, &places, sun);
+    let subject = Arc::new(trials::subject(&shapes, &places, DAY));
     let whole = [200, 140];
     for eye in [[5.0, -30.0, 25.0], [-14.0, -14.0, 2.0]] {
         let mut view = look(eye, [0.0; 3], 0.5);
-        let pane = Pane::new(&card, whole).unwrap();
-        tracer.see(&pane, &subject, false, &view, None).unwrap();
+        let mut pane = Pane::new(&card, whole).unwrap();
+        tracer.see(&mut pane, &subject, &view, None).unwrap();
         let all = tracer.seen(&pane).unwrap();
         for begin in [[5, 11], [9, 3]] {
             view.part = Some(Part { whole, begin });
             let size = [180, 120];
-            let pane = Pane::new(&card, size).unwrap();
-            tracer.see(&pane, &subject, true, &view, None).unwrap();
+            let mut pane = Pane::new(&card, size).unwrap();
+            tracer.see(&mut pane, &subject, &view, None).unwrap();
             let part = tracer.seen(&pane).unwrap();
             let other = part.iter().enumerate().filter(|(i, seen)| {
                 let [x, y] = [*i as i32 % 180 + begin[0], *i as i32 / 180 + begin[1]];
@@ -139,5 +154,99 @@ fn blocks_of_pixels_pass_nothing() {
             assert!(other < 12, "{other} pixels see something else");
         }
     }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// A cut in a part of 500 that is dragged without a stop: no picture lacks any of the others, and the dragged one is where the hand is.
+#[test]
+fn a_part_keeps_all_its_cuts_while_one_is_dragged() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let (size, half) = ([300, 300], 1.1);
+    let mut view = look([0.0, 0.001, 5.0], [0.0; 3], half);
+    view.axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    (view.kind, view.clip[0]) = (Projection::Flat { half, before: 0.0 }, 0.0);
+    let mut pane = Pane::new(&card, size).unwrap();
+    for step in 0..12 {
+        let moved = f64::from(step) * -0.03;
+        let part = trials::part(500, moved);
+        let subject = trials::subject(&[part], &[(0, upright([0.0; 3], 1.0))], DAY);
+        tracer.see(&mut pane, &Arc::new(subject), &view, None).unwrap();
+        let seen = tracer.seen(&pane).unwrap();
+        let apart = 2.0 / 23.0;
+        let closed = (0..500).filter(|i| {
+            let [x, y] = [i % 23, i / 23].map(|k| (f64::from(k) + 0.5) * apart - 1.0);
+            let x = if *i == 499 { x + moved } else { x };
+            let [x, y] = [x, 0.001 - y].map(|a| ((a / half + 1.0) * 150.0) as usize);
+            seen[y * 300 + x].id != NOTHING
+        });
+        assert_eq!(closed.collect::<Vec<_>>(), [0_i32; 0], "step {step}");
+        assert!(
+            seen.iter().filter(|s| s.id != NOTHING).count() > 30_000,
+            "the plate is there"
+        );
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// The engine's own thread draws what a view wants: the first picture with few pixels, as the card has slept, then all of them, and at rest
+/// the mean of many. What comes while something moves is the newest, and a view that is gone leaves nothing.
+#[test]
+fn the_thread_draws_views() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let renderer = Renderer::start(Limits::default(), |_| {}).unwrap();
+    let lent = renderer.use_card(&card);
+    let (subject, view) = trials::yard();
+    let (subject, size) = (Arc::new(subject), [200, 120]);
+    let wants = |step: u32| {
+        let mut view = view;
+        view.at[0] += f64::from(step) * 0.02;
+        Wanted {
+            plainly: Plainly {
+                subject: subject.clone(),
+                view,
+                looks: Looks::default(),
+            },
+            size,
+            lit: false,
+        }
+    };
+    let long = Duration::from_secs(120);
+    let first = renderer.view(3, Some(wants(0)));
+    renderer.wait(3, first, long);
+    assert_eq!(renderer.drawn(3).unwrap().image.size(), [25, 15]);
+    for step in 1..=20 {
+        let number = renderer.view(3, Some(wants(step)));
+        renderer.wait(3, number, long);
+        let drawn = renderer.drawn(3).unwrap();
+        assert_eq!(
+            (drawn.number, drawn.image.size(), drawn.finished),
+            (number, size, false)
+        );
+    }
+    let began = Instant::now();
+    let drawn = loop {
+        let drawn = renderer.drawn(3).unwrap();
+        if drawn.finished {
+            break drawn;
+        }
+        assert!(began.elapsed() < long, "its edges never get smooth");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    // the same as all pictures one after the other
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let mut pane = Pane::new(&card, size).unwrap();
+    let into = Image::new(&card, size, Format::Color).unwrap();
+    for number in 0..16 {
+        tracer
+            .plain(&mut pane, &wants(20).plainly, Some(number), &into)
+            .unwrap();
+    }
+    let mut turns = Turns::new(&card).unwrap();
+    let [is, was] = [&*drawn.image, &into].map(|i| i.read(&mut turns).unwrap());
+    assert!(is == was, "it is another picture");
+    renderer.view(3, None);
+    assert!(renderer.drawn(3).is_none());
+    drop((drawn, lent));
     assert_eq!(card.mistakes(), 0);
 }

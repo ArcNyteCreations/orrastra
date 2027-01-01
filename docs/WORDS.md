@@ -298,7 +298,8 @@ wrong way costs a reader more than no name at all.
 | path, bounce, sample | Light followed from the eye; its way from one surface to the next; one path of a pixel, to its end |
 | `core::Rendered` | What a render did on the card in a while, for the performance log |
 | `view::Rendering`, `Subjects` | What the engine gets to render a view; those of all views, so that what did not change stays the same one |
-| `window::ViewPen`, `RenderPen` | Draws the 3D views on the thread that draws; has the engine make those that are rendered |
+| `window::ViewPen`, `RenderPen` | Gives the window's pictures of the 3D views, on the thread that draws; has the engine draw them |
+| `render::Plainly`, `Looks`, `Pane`, `Wanted` | A view without light: what it is of; how it looks; what the card holds for it; what a view shows from now on |
 | `view::Surfaces` | The meshes of all shapes that the card can't draw as recipes |
 | `core::Folders` | Where a person's own files are: what they would take along, and what is of this PC |
 | `window::Window` | Everything inside all windows of Orrastra. Opens none itself, so tests use it without a screen |

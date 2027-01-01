@@ -64,7 +64,7 @@ fn render(shown: &Shown, size: [u32; 2]) -> Vec<u8> {
     }
     tracer.show().unwrap();
     let image = Image::new(&card, size, Format::Color).unwrap();
-    tracer.to_screen(&image, &rendering.colors).unwrap();
+    tracer.to_screen(&image, rendering.colors.as_ref().unwrap()).unwrap();
     image.read(&mut Turns::new(&card).unwrap()).unwrap()
 }
 
@@ -203,7 +203,8 @@ fn rendered_views_share_the_engine() {
     does(&mut s, middle, "shade solid");
     s.window.desk().run("move", [("by", [900.0, 0.0, 0.0].into())]);
     s.until(|_| true);
-    camera.take(&mut s);
+    let picture = s.step(vec![]);
+    camera.whole(&picture, s.size);
     does(&mut s, middle, "shade rendered");
     let began = Instant::now();
     loop {

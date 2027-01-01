@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
@@ -124,14 +124,24 @@ struct LookOnCard {
     spare: u32,
 }
 
-/// What is held for one view, from one picture to the next.
+/// A subject where a pane can see it.
+pub(crate) struct Placed {
+    pub of: Arc<Subject>,
+    pub there: SubjectThere,
+}
+
+/// What is held for one view, from one picture of a [`crate::Tracer`] to its next.
 pub struct Pane {
+    card: Arc<Card>,
     size: [u32; 2],
     seen: Buffer,
     /// What of the things in [`Looks::marked`] each pixel would see.
     behind: Option<Buffer>,
-    /// There is something in it.
-    marked: bool,
+    pub(crate) there: Option<Arc<Placed>>,
+    /// See [`Looks::marked`].
+    pub(crate) marked: Option<Placed>,
+    /// See [`Looks::tints`].
+    tints: Option<(Arc<[u32]>, Buffer)>,
     begins: Buffer,
     color: Image,
     /// The light of all pictures of a view at rest together, each taken a part of a pixel beside the others.
@@ -150,10 +160,13 @@ impl Pane {
         );
         let many = |w: u32, h: u32, each: u64| u64::from(w) * u64::from(h) * each;
         Ok(Pane {
+            card: card.clone(),
             size,
             seen: Buffer::new(card, many(w, h, size_of::<Seen>() as u64), Memory::Card)?,
             behind: None,
-            marked: false,
+            there: None,
+            marked: None,
+            tints: None,
             begins: Buffer::new(card, many(w.div_ceil(SIDE), h.div_ceil(SIDE), 4), Memory::Card)?,
             color: Image::new(card, size, Format::Color)?,
             mean: None,
@@ -174,7 +187,8 @@ impl Pane {
     pub fn bytes(&self) -> u64 {
         let behind = self.behind.as_ref().map_or(0, Buffer::bytes);
         let mean = self.mean.as_ref().map_or(0, Image::bytes);
-        self.seen.bytes() + behind + self.begins.bytes() + self.color.bytes() + mean
+        let tints = self.tints.as_ref().map_or(0, |t| t.1.bytes());
+        self.seen.bytes() + behind + self.begins.bytes() + self.color.bytes() + mean + tints
     }
 
     /// What it saw last, row by row. Waits for the card.
@@ -226,8 +240,6 @@ pub(crate) struct Solid {
     left: [Buffer; 2],
     empty: Buffer,
     counts: Buffer,
-    /// See [`Looks::tints`].
-    tints: Option<(Arc<[u32]>, Buffer)>,
 }
 
 impl Solid {
@@ -253,12 +265,11 @@ impl Solid {
             left: [list()?, list()?],
             empty: Buffer::of(card, &[0u32, 1, 1, 0])?,
             counts: Buffer::new(card, HEAD, Memory::Read)?,
-            tints: None,
         })
     }
 
     pub fn bytes(&self) -> u64 {
-        self.left.iter().map(Buffer::bytes).sum::<u64>() + self.tints.as_ref().map_or(0, |t| t.1.bytes())
+        self.left.iter().map(Buffer::bytes).sum::<u64>()
     }
 
     /// Works out what every pixel sees, and waits for the card.
@@ -273,21 +284,13 @@ impl Solid {
         self.follow(turns, load, subject, aim, pane, Way::Seen)
     }
 
-    /// The same with these things alone.
-    pub fn see_behind(
-        &self,
-        turns: &mut Turns,
-        load: &mut Load,
-        marked: Option<&SubjectThere>,
-        aim: &Aim,
-        pane: &mut Pane,
-    ) -> Result<()> {
-        pane.marked = marked.is_some();
-        let Some(marked) = marked else { return Ok(()) };
+    /// The same with what is marked alone.
+    pub fn see_behind(&self, turns: &mut Turns, load: &mut Load, aim: &Aim, pane: &mut Pane) -> Result<()> {
+        let Some(marked) = &pane.marked else { return Ok(()) };
         if pane.behind.is_none() {
-            pane.behind = Some(Buffer::new(marked.card(), pane.seen.bytes(), Memory::Card)?);
+            pane.behind = Some(Buffer::new(&pane.card, pane.seen.bytes(), Memory::Card)?);
         }
-        self.follow(turns, load, marked, aim, pane, Way::Behind)
+        self.follow(turns, load, &marked.there, aim, pane, Way::Behind)
     }
 
     fn follow(
@@ -390,10 +393,9 @@ impl Solid {
     /// those whose mean is shown. What one looks through is asked once more.
     #[allow(clippy::too_many_arguments)]
     pub fn paint(
-        &mut self,
+        &self,
         turns: &mut Turns,
         load: &mut Load,
-        subject: &SubjectThere,
         aim: &Aim,
         looks: &Looks,
         pane: &mut Pane,
@@ -403,11 +405,12 @@ impl Solid {
         pane.many = number.map_or(0, |n| n + 1);
         pane.hovered = if pane.many > 1 { pane.hovered + 1 } else { 1 };
         if pane.many > 0 && pane.mean.is_none() {
-            pane.mean = Some(Image::new(subject.card(), pane.size, Format::Light)?);
+            pane.mean = Some(Image::new(&pane.card, pane.size, Format::Light)?);
         }
         let look = self.look(turns, load, aim, looks, pane)?;
         if looks.clear.is_some() {
-            self.follow(turns, load, subject, aim, pane, Way::Through(look))?;
+            let there = pane.there.as_ref().context("nothing was seen yet")?;
+            self.follow(turns, load, &there.there, aim, pane, Way::Through(look))?;
         }
         let mut work = begun_beside(turns, load)?;
         let told = work.put(&[look])?;
@@ -422,7 +425,7 @@ impl Solid {
 
     /// Only the line around what a click would pick is another one than in the last picture.
     pub fn hover(
-        &mut self,
+        &self,
         turns: &mut Turns,
         load: &mut Load,
         aim: &Aim,
@@ -440,6 +443,33 @@ impl Solid {
         work.send()
     }
 
+    /// Puts this picture where something is seen, with the lines around things.
+    #[allow(clippy::too_many_arguments)]
+    pub fn lit(
+        &self,
+        turns: &mut Turns,
+        load: &mut Load,
+        aim: &Aim,
+        looks: &Looks,
+        pane: &mut Pane,
+        light: &Image,
+        into: &Image,
+    ) -> Result<()> {
+        (pane.many, pane.hovered) = (0, 0);
+        let look = LookOnCard {
+            light: light.number(),
+            light_size: light.size(),
+            ..self.look(turns, load, aim, looks, pane)?
+        };
+        let mut work = begun_beside(turns, load)?;
+        let told = work.put(&[look])?;
+        let [w, h] = pane.size.map(|s| s.div_ceil(8));
+        work.part("look");
+        work.compute(&self.paint, &[told], [w, h, 1]); // `finish` tells by its alpha what is picked
+        self.end(&mut work, look, pane, into)?;
+        work.send()
+    }
+
     fn end(&self, work: &mut Work, look: LookOnCard, pane: &Pane, into: &Image) -> Result<()> {
         ensure!(into.size() == pane.size, "the image has another size than the view");
         let told = work.put(&[LookOnCard {
@@ -452,21 +482,21 @@ impl Solid {
     }
 
     fn look(
-        &mut self,
+        &self,
         turns: &mut Turns,
         load: &mut Load,
         aim: &Aim,
         looks: &Looks,
-        pane: &Pane,
+        pane: &mut Pane,
     ) -> Result<LookOnCard> {
-        if self.tints.as_ref().is_none_or(|(of, _)| !Arc::ptr_eq(of, &looks.tints)) {
+        if pane.tints.as_ref().is_none_or(|(of, _)| !Arc::ptr_eq(of, &looks.tints)) {
             let mut work = begun_beside(turns, load)?;
             let all: &[u32] = if looks.tints.is_empty() { &[0] } else { &looks.tints };
             let fresh = Buffer::of(work.card(), all)?;
             let kept = Buffer::new(work.card(), fresh.bytes(), Memory::Card)?;
             work.copy(&fresh, 0, &kept, 0, fresh.bytes());
             work.send()?;
-            self.tints = Some((looks.tints.clone(), kept));
+            pane.tints = Some((looks.tints.clone(), kept));
         }
         let view = aim.view;
         let [right, up, back] = view.axes.map(|a| a.map(|x| x as f32));
@@ -493,8 +523,12 @@ impl Solid {
             share: 1.0 / pane.many.max(1) as f32,
             hover_share: 1.0 / pane.hovered.max(1) as f32,
             seen: pane.seen.address(),
-            behind: pane.behind.as_ref().filter(|_| pane.marked).map_or(0, Buffer::address),
-            tints: self.tints.as_ref().map_or(0, |t| t.1.address()),
+            behind: pane
+                .behind
+                .as_ref()
+                .filter(|_| pane.marked.is_some())
+                .map_or(0, Buffer::address),
+            tints: pane.tints.as_ref().map_or(0, |t| t.1.address()),
             tints_many: looks.tints.len() as u32,
             hover: looks.hover.unwrap_or(u32::MAX),
             clear: looks.clear.unwrap_or(0.0),

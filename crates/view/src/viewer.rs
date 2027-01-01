@@ -144,8 +144,7 @@ struct View {
     share: f32,
     hover_share: f32,
     mean: u32,
-    rendered: u32,
-    rendered_size: [u32; 2],
+    spare: u32,
 }
 
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
@@ -1162,32 +1161,11 @@ impl Viewer {
             grid: view.grid | u32::from(held.marked) << 3,
             marks: marks.map_or(0, Image::number),
             mean: ALONE,
-            rendered: ALONE,
             most,
             rough,
             clock,
             ..view
         }
-    }
-
-    /// Puts this picture of the picture engine, of whatever size, in place of the colors of the view's last one: the grid shows where
-    /// nothing is, and the lines around things stay.
-    pub fn lay(&self, work: &mut Work, view: usize, shown: &Shown, picture: &Image) -> Result<()> {
-        let Some(held) = self.images.get(view).and_then(|i| i.last()) else {
-            return Ok(());
-        };
-        let told = View {
-            rendered: picture.number(),
-            rendered_size: picture.size(),
-            ..Self::finished(shown, held)
-        };
-        let told = Told {
-            view: work.put(&[told])?,
-            ..Told::default()
-        };
-        let [w, h] = held.color.size();
-        work.compute(&self.finish, &told, [w.div_ceil(8), h.div_ceil(8), 1]);
-        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]

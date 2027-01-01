@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
@@ -22,7 +22,7 @@ use crate::plain::{Plains, Wires};
 use crate::programs::{First, Rest};
 use crate::recipes::Recipes;
 use crate::screen::ToScreen;
-use crate::solid::{Aim, Looks, Pane, Seen, Solid, shift};
+use crate::solid::{Aim, Looks, Pane, Placed, Seen, Solid, shift};
 use crate::subject::Subject;
 
 /// Where the groups of each step lie in [`Counts`], for the card to read.
@@ -76,6 +76,13 @@ pub struct Plainly {
     pub subject: Arc<Subject>,
     pub view: View,
     pub looks: Looks,
+}
+
+impl Plainly {
+    /// Whether a picture of this is one of the other too, but for the line around what a click would pick.
+    pub fn same_but_hover(&self, o: &Plainly) -> bool {
+        Arc::ptr_eq(&self.subject, &o.subject) && self.view == o.view && self.looks.same_but_hover(&o.looks)
+    }
 }
 
 /// How the work is cut up. None of it changes a bit of the picture; the tests see to that.
@@ -384,14 +391,15 @@ pub struct Tracer {
     to_screen: ToScreen,
     first: Arc<First>,
     rest: Option<Arc<Rest>>,
-    pool: Pool,
+    /// Made with the first picture that follows light: plain views do without.
+    pool: Option<Pool>,
     recipes: Recipes,
     plain: Plains,
     subject: Option<SubjectThere>,
     /// For plain views, made when one is asked for first.
     solid: Option<Solid>,
-    /// See [`Looks::marked`].
-    marked: Option<(Arc<Subject>, SubjectThere)>,
+    /// What the panes of plain views see. Those of the same subject share it.
+    plainly: Vec<Weak<Placed>>,
     pixels: Option<PixelsThere>,
     engine: Option<Buffer>,
     /// How many pictures were begun here.
@@ -429,7 +437,7 @@ impl Tracer {
     }
 
     fn with(card: &Arc<Card>, limits: Limits, first: Arc<First>, rest: Option<Arc<Rest>>) -> Result<Tracer> {
-        let mut turns = Turns::new(card)?;
+        let turns = Turns::new(card)?;
         let slot = |_| -> Result<Slot> {
             Ok(Slot {
                 counts: Buffer::new(card, COUNTS, Memory::Read)?,
@@ -446,10 +454,10 @@ impl Tracer {
             first,
             to_screen,
             rest,
-            pool: Pool::new(card, &mut turns, limits.paths)?,
+            pool: None,
             subject: None,
             solid: None,
-            marked: None,
+            plainly: vec![],
             pixels: None,
             engine: None,
             picture: 0,
@@ -518,8 +526,12 @@ impl Tracer {
             if known { pace.rested() } else { pace.again() }
         }
         self.pixels = Some(PixelsThere::of(self.pixels.take(), &self.card, size)?);
-        let (there, pixels) = (self.subject.as_ref(), self.pixels.as_ref());
-        let (there, pixels, pool) = (there.expect("just made"), pixels.expect("just made"), &self.pool);
+        if self.pool.is_none() {
+            self.pool = Some(Pool::new(&self.card, &mut self.turns, self.limits.paths)?);
+        }
+        let (there, pixels, pool) = (self.subject.as_ref(), self.pixels.as_ref(), self.pool.as_ref());
+        let (there, pixels) = (there.expect("just made"), pixels.expect("just made"));
+        let pool = pool.expect("just made");
         self.samples_all = pixels.many() * u64::from(quality.samples);
         let saved = saved.filter(|s| s.size == size);
         let told = view.on_card(there.middle, size);
@@ -594,40 +606,21 @@ impl Tracer {
         if !same || !self.subject.as_ref().is_some_and(fits) {
             known = false;
             self.subject = None; // first, or the card has to hold two
-            let (card, recipes) = (&self.card, &mut self.recipes);
-            let (page, roomy) = (self.limits.page, Wires::roomy(view, size));
-            let there = SubjectThere::new(
-                card,
-                &mut self.turns,
-                recipes,
-                &mut self.plain,
-                subject,
-                view.middle(),
-                page,
-                roomy,
-            )?;
+            let there = self.put(subject, view, size)?;
             self.subject = Some(there);
         }
         Ok((known, wires))
     }
 
-    /// Draws a plain view into an image: by what each pixel sees first and the light of a studio. With `same` the subject is still the one of
-    /// before. `number`: the picture stands for itself, or is the one with this number, from 0 on, of those whose mean is shown.
-    pub fn plain(
-        &mut self,
-        pane: &mut Pane,
-        plainly: &Plainly,
-        same: bool,
-        number: Option<u32>,
-        into: &Image,
-    ) -> Result<()> {
+    /// Draws a plain view into an image: by what each pixel sees first and the light of a studio. `number`: the picture stands for itself, or is
+    /// the one with this number, from 0 on, of those whose mean is shown.
+    pub fn plain(&mut self, pane: &mut Pane, plainly: &Plainly, number: Option<u32>, into: &Image) -> Result<()> {
         let Plainly { subject, view, looks } = plainly;
-        self.see(pane, subject, same, view, number)?;
+        self.see(pane, subject, view, number)?;
         self.see_marked(pane, view, looks, number)?;
         let aim = self.aim(view, pane.size(), number);
-        let (solid, there) = (self.solid.as_mut().expect("made before"), self.subject.as_ref());
-        let there = there.expect("made before");
-        solid.paint(&mut self.turns, &mut self.load, there, &aim, looks, pane, number, into)
+        let solid = self.solid.as_ref().expect("made before");
+        solid.paint(&mut self.turns, &mut self.load, &aim, looks, pane, number, into)
     }
 
     /// The last picture of [`Tracer::plain`] once more, where only what a click would pick is another thing.
@@ -635,50 +628,105 @@ impl Tracer {
         let number = pane.many().checked_sub(1);
         self.see_marked(pane, view, looks, number)?;
         let aim = self.aim(view, pane.size(), number);
-        let solid = self.solid.as_mut().context("nothing was seen yet")?;
+        let solid = self.solid.as_ref().context("nothing was seen yet")?;
         solid.hover(&mut self.turns, &mut self.load, &aim, looks, pane, into)
     }
 
+    /// Puts a picture that followed light, of whatever size, where the pane's view shows something, and around it the lines of a plain view.
+    /// `fresh`: what the pane holds is not yet of this view and of what that picture shows.
+    pub fn lit(
+        &mut self,
+        pane: &mut Pane,
+        view: &View,
+        looks: &Looks,
+        light: &Image,
+        fresh: bool,
+        into: &Image,
+    ) -> Result<()> {
+        let aim = self.aim(view, pane.size(), None);
+        if fresh {
+            self.solid()?;
+            let there = self.subject.as_ref().context("no picture was begun")?;
+            let solid = self.solid.as_ref().expect("just made");
+            solid.see(&mut self.turns, &mut self.load, there, &aim, pane)?;
+        }
+        self.see_marked(pane, view, looks, None)?;
+        let solid = self.solid.as_ref().context("nothing was seen yet")?;
+        solid.lit(&mut self.turns, &mut self.load, &aim, looks, pane, light, into)
+    }
+
     /// Works out what every pixel sees first, and waits for the card.
-    pub fn see(&mut self, pane: &Pane, subject: &Subject, same: bool, view: &View, number: Option<u32>) -> Result<()> {
-        self.placed(subject, same, view, pane.size())?;
+    pub fn see(&mut self, pane: &mut Pane, subject: &Arc<Subject>, view: &View, number: Option<u32>) -> Result<()> {
+        self.solid()?;
+        let (size, wires) = (pane.size(), Wires::of(view, pane.size()));
+        let fits =
+            |p: &Arc<Placed>| Arc::ptr_eq(&p.of, subject) && view.counts_from(p.there.middle) && p.there.holds(&wires);
+        let had = pane.there.take(); // gone before the next one comes, or the card has to hold two
+        self.plainly.retain(|p| p.strong_count() > 0);
+        let known = had
+            .filter(fits)
+            .or_else(|| self.plainly.iter().filter_map(Weak::upgrade).find(fits));
+        let there = match known {
+            Some(there) => there,
+            None => {
+                let there = self.put(subject, view, size)?;
+                let new = Arc::new(Placed {
+                    of: subject.clone(),
+                    there,
+                });
+                self.plainly.push(Arc::downgrade(&new));
+                new
+            }
+        };
+        let aim = self.aim(view, size, number);
+        let solid = self.solid.as_ref().expect("just made");
+        solid.see(&mut self.turns, &mut self.load, &there.there, &aim, pane)?;
+        pane.there = Some(there);
+        Ok(())
+    }
+
+    fn solid(&mut self) -> Result<()> {
         if self.solid.is_none() {
             self.solid = Some(Solid::new(&self.card)?);
         }
-        let aim = self.aim(view, pane.size(), number);
-        let (solid, there) = (self.solid.as_ref(), self.subject.as_ref());
-        let (solid, there) = (solid.expect("just made"), there.expect("just made"));
-        solid.see(&mut self.turns, &mut self.load, there, &aim, pane)
+        Ok(())
+    }
+
+    fn put(&mut self, subject: &Subject, view: &View, size: [u32; 2]) -> Result<SubjectThere> {
+        SubjectThere::new(
+            &self.card,
+            &mut self.turns,
+            &mut self.recipes,
+            &mut self.plain,
+            subject,
+            view.middle(),
+            self.limits.page,
+            Wires::roomy(view, size),
+        )
     }
 
     fn see_marked(&mut self, pane: &mut Pane, view: &View, looks: &Looks, number: Option<u32>) -> Result<()> {
         let aim = self.aim(view, pane.size(), number);
-        let Some(marked) = &looks.marked else {
-            self.marked = None;
-            let solid = self.solid.as_ref().context("nothing was seen yet")?;
-            return solid.see_behind(&mut self.turns, &mut self.load, None, &aim, pane);
+        let fits = |p: &Placed| {
+            let same = looks.marked.as_ref().is_some_and(|m| Arc::ptr_eq(&p.of, m));
+            same && view.counts_from(p.there.middle) && p.there.holds(&aim.wires)
         };
-        let holds = |(of, there): &(Arc<Subject>, SubjectThere)| {
-            Arc::ptr_eq(of, marked) && view.counts_from(there.middle) && there.holds(&aim.wires)
-        };
-        if !self.marked.as_ref().is_some_and(holds) {
-            let there = SubjectThere::new(
-                &self.card,
-                &mut self.turns,
-                &mut self.recipes,
-                &mut self.plain,
-                marked,
-                view.middle(),
-                self.limits.page,
-                Wires::roomy(view, pane.size()),
-            )?;
-            self.marked = Some((marked.clone(), there));
+        pane.marked.take_if(|p| !fits(p));
+        if let (None, Some(marked)) = (&pane.marked, &looks.marked) {
+            let there = self.put(marked, view, pane.size())?;
+            pane.marked = Some(Placed {
+                of: marked.clone(),
+                there,
+            });
         }
-        let (solid, there) = (
-            self.solid.as_ref().context("nothing was seen yet")?,
-            self.marked.as_ref(),
-        );
-        solid.see_behind(&mut self.turns, &mut self.load, there.map(|m| &m.1), &aim, pane)
+        let solid = self.solid.as_ref().context("nothing was seen yet")?;
+        solid.see_behind(&mut self.turns, &mut self.load, &aim, pane)
+    }
+
+    /// Lets go of all that only pictures need that follow light, but not of its programs.
+    pub fn rest(&mut self) {
+        (self.engine, self.pixels, self.pool, self.subject) = (None, None, None, None);
+        (self.saving, self.saved) = (None, None);
     }
 
     fn aim<'a>(&self, view: &'a View, size: [u32; 2], number: Option<u32>) -> Aim<'a> {
@@ -799,7 +847,7 @@ impl Tracer {
             Some(_) => u32::MAX,
             None => self.speed.map_or(SPENT_FIRST, much) as u32,
         };
-        let counts = &self.pool.counts;
+        let counts = &self.pool.as_ref().context("no picture was begun")?.counts;
         work.part("plan");
         work.compute(&rest.plan, &told, [1; 3]);
         work.compute_by(&rest.make, &told, counts, GROUPS);
@@ -874,7 +922,7 @@ impl Tracer {
     /// Bytes of its memory that the paths, the pixels and the subject take.
     pub fn memory(&self) -> [u64; 3] {
         [
-            self.pool.bytes() + self.solid.as_ref().map_or(0, Solid::bytes),
+            self.pool.as_ref().map_or(0, Pool::bytes) + self.solid.as_ref().map_or(0, Solid::bytes),
             self.pixels.as_ref().map_or(0, PixelsThere::bytes),
             self.recipes.bytes() + self.plain.bytes() + self.subject.as_ref().map_or(0, |s| s.bytes),
         ]

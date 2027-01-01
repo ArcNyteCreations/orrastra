@@ -14,7 +14,8 @@ use crate::rendering::RenderPen;
 
 /// Draws the 3D views, on the thread that draws.
 pub struct ViewPen {
-    /// Once a view was to be rendered.
+    /// The picture engine draws what it can: all but geometry that is too much without levels of detail. The rest of this is for that, and
+    /// for the moment before its first picture.
     engine: Option<RenderPen>,
     card: Arc<Card>,
     desk: LooseDesk,
@@ -137,6 +138,7 @@ impl ViewPen {
         };
         self.views.resize_with(views.len(), new);
         self.viewer.keep_views(views.len());
+        self.render(views)?;
         let never = NEVER / views.len() as f32;
         // the times are those of the picture before the last
         let mut rough = vec![0.0; views.len()];
@@ -187,6 +189,12 @@ impl ViewPen {
         let (least, most) = (need(MOVING), need(0.7 * MOVING));
         let mut part_drawn = false;
         for (i, ((kept, moves), (shown, size))) in self.views.iter_mut().zip(moves).zip(views).enumerate() {
+            if self.engine.as_ref().is_some_and(|e| e.picture(i).is_some()) {
+                if kept.last.take().is_some() {
+                    self.viewer.forget(i);
+                }
+                continue;
+            }
             let other = |l: &&Last| !Arc::ptr_eq(&l.shown.parts.all, &shown.parts.all);
             let before = kept.last.as_ref().filter(other).map(|l| l.fewer);
             if moves {
@@ -252,11 +260,7 @@ impl ViewPen {
                 kept.unsure = if moves { 0 } else { kept.unsure };
             }
             // never while anything else goes on: a hand that moves or types waits for no looks
-            let rests = shown.rendering.is_none()
-                && self.quiet.elapsed() >= RESTS
-                && last.fewer == 1
-                && !last.plain
-                && kept.unsure == 0;
+            let rests = self.quiet.elapsed() >= RESTS && last.fewer == 1 && !last.plain && kept.unsure == 0;
             if rests && !part_drawn && self.viewer.has_steps(i, SMOOTH) {
                 let (part, parts) = last.soft.unwrap_or_else(|| {
                     // the last one tells better than a guess from a rough picture
@@ -275,43 +279,37 @@ impl ViewPen {
             }
             kept.last = Some(last);
         }
-        self.render(work, views)?;
-        Ok((0..views.len()).filter_map(|i| self.viewer.picture(i)).collect())
+        Ok((0..views.len()).filter_map(|i| self.picture(i)).collect())
     }
 
-    /// Puts what the picture engine has in place of the views that are to be rendered.
-    fn render(&mut self, work: &mut Work, views: &[(Shown, [u32; 2])]) -> Result<()> {
-        let needed = views.iter().any(|(shown, _)| shown.rendering.is_some());
-        if !needed && self.engine.as_ref().is_some_and(RenderPen::is_over) {
-            self.engine = None;
-        }
-        if needed
+    /// Has the picture engine draw what it can.
+    fn render(&mut self, views: &[(Shown, [u32; 2])]) -> Result<()> {
+        if views.iter().any(|(shown, _)| shown.rendering.is_some())
             && self.engine.is_none()
             && let Some(desk) = self.desk.desk()
         {
             self.engine = Some(RenderPen::new(&self.card, &desk)?);
         }
-        let Some(engine) = &mut self.engine else { return Ok(()) };
-        engine.draw(views);
-        for (i, (shown, _)) in views.iter().enumerate() {
-            if let Some(picture) = engine.picture(i) {
-                self.viewer.lay(work, i, shown, picture)?;
-            }
+        if let Some(engine) = &mut self.engine {
+            engine.draw(views, self.quiet);
         }
         Ok(())
     }
 
     /// A view as it was drawn last.
     pub fn picture(&self, view: usize) -> Option<&Image> {
-        self.viewer.picture(view)
+        let engine = self.engine.as_ref().and_then(|e| e.picture(view));
+        engine.or_else(|| self.viewer.picture(view))
+    }
+
+    /// The views that the engine does not draw.
+    fn others(&self) -> impl Iterator<Item = usize> {
+        (0..self.views.len()).filter(|i| self.views[*i].last.is_some())
     }
 
     /// When a view is only drawn roughly, or with steps along its edges: how long until drawing the same again draws more of it.
     pub fn again(&self) -> Option<Duration> {
-        let plain = |i: &usize| self.views[*i].last.as_ref().is_none_or(|l| l.shown.rendering.is_none());
-        let steps = (0..self.views.len())
-            .filter(plain)
-            .any(|i| self.viewer.has_steps(i, SMOOTH));
+        let steps = self.others().any(|i| self.viewer.has_steps(i, SMOOTH));
         let smooth = steps.then(|| RESTS.saturating_sub(self.quiet.elapsed()));
         let rendered = self.engine.as_ref().and_then(RenderPen::again);
         self.rough().into_iter().chain(smooth).chain(rendered).min()
@@ -320,8 +318,14 @@ impl ViewPen {
     /// The same for one that is only drawn roughly.
     pub fn rough(&self) -> Option<Duration> {
         // shapes are missing; with several views, also in one that was not drawn last
-        if self.viewer.waits() || (0..self.views.len()).any(|i| !self.viewer.is_whole(i)) {
+        let mut others = self.others().peekable();
+        if others.peek().is_some() && (self.viewer.waits() || others.any(|i| !self.viewer.is_whole(i))) {
             return Some(Duration::ZERO);
+        }
+        if let Some(engine) = &self.engine
+            && (0..self.views.len()).any(|i| engine.is_rough(i))
+        {
+            return Some(Duration::from_millis(2));
         }
         // Not sooner, also when it is only unsure: each would take the turn of the next picture of a view that moves.
         let rough = self.views.iter().filter_map(|k| {

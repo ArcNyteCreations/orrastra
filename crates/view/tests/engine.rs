@@ -185,9 +185,9 @@ fn what_stays_the_same_is_the_same_for_the_engine() {
     let mut scene = scene(shape("box_mesh", "{}"), &PLACES);
     scene.set_node("bar", shape("field_box", r#"{"size": [2, 0.4, 0.4]}"#));
     scene.set_object("bar", Object::new("bar", Some("bar")));
-    let everything = Arc::default();
-    let bar = Arc::new([Name::from("bar")].into());
-    let views = [Arc::clone(&everything), Arc::clone(&bar)];
+    let everything = (Arc::default(), true);
+    let bar = (Arc::new([Name::from("bar")].into()), true);
+    let views = [everything.clone(), bar.clone()];
     let (parts, none) = (made(&desk, &scene, &Parts::default()).0, Results::default());
     let first = Subjects::default().next(&parts, &scene, &none, &views).unwrap();
     let all = first.get(&everything).unwrap();

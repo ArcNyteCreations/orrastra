@@ -1304,6 +1304,7 @@ fn the_thread_shows_what_moves() {
             follows: Follows::Moving,
         })
     };
+    moves(); // the programs are made for the first one
     while !matches!(heard.recv_timeout(Duration::from_secs(180)).unwrap(), Heard::Ready(_)) {}
     let one = moves();
     while renderer.newest().is_none_or(|s| s.order != one) {

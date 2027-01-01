@@ -13,7 +13,7 @@ use crate::viewer::Shown;
 const GRAY: [f32; 3] = [0.62, 0.62, 0.63];
 
 impl Shown {
-    /// The same for the engine, with what its subject has of [`Shown::parts`].
+    /// The same for the engine. Its subject was made of [`Shown::parts`].
     pub fn plainly(&self, subject: &Arc<Subject>) -> Plainly {
         Plainly {
             subject: subject.clone(),

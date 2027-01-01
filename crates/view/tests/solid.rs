@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+//! What the picture engine draws of a plain view, beside the same view as `Viewer` draws it.
+
 mod stage;
+
+use std::sync::Arc;
+
 use orrastra_core::{Camera, Desk};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_nodes::Results;
 use orrastra_render::{Limits, Pane, Tracer};
-use orrastra_scene::{Name, Object, Scene};
+use orrastra_scene::{Name, Object, Scene, Wire};
 use orrastra_view::{Parts, Viewer};
-use stage::*;
-use std::sync::Arc;
+use stage::{made, pixels, seen, shape};
 
-fn save(name: &str, size: [u32; 2], p: &[u8]) {
-    if let Some(f) = std::env::var_os("ORRASTRA_PICTURES") {
-        let mut s = format!("P6 {} {} 255\n", size[0], size[1]).into_bytes();
-        s.extend(p.chunks(4).flat_map(|p| [p[0], p[1], p[2]]));
-        std::fs::write(std::path::Path::new(&f).join(format!("{name}.ppm")), s).unwrap();
-    }
-}
-
+/// Shapes, meshes, lines and dots, their colors, what is picked and under the mouse, the grid, X-ray and a view without perspective: only
+/// along edges is a pixel here and there another one.
 #[test]
 fn the_engine_draws_solid_as_before() {
     let card = Arc::new(Card::open(None).unwrap());
@@ -25,35 +23,31 @@ fn the_engine_draws_solid_as_before() {
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     let size = [480, 320];
     let mut scene = Scene::new();
-    for (i, (kind, settings)) in [
+    let kinds = [
         ("field_box", r#"{"size": [1, 0.6, 0.8]}"#),
         ("field_cylinder", "{}"),
         ("field_torus", "{}"),
         ("field_sphere", "{}"),
         ("box_mesh", "{}"),
-        ("curve_circle", "{}"),
-        ("grid", "{}"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+        ("line", r#"{"direction": [0.2, 0.3, 1], "points": 4}"#),
+        ("scatter", r#"{"count": 60}"#),
+    ];
+    for (i, (kind, settings)) in kinds.into_iter().enumerate() {
         let name = format!("t{i}");
         scene.set_node(&name, shape(kind, settings));
-        let mut o = Object::new(&name, Some(&name));
-        o.set(
-            "location",
-            [(i % 3) as f64 * 1.6 - 1.6, (i / 3) as f64 * 1.8 - 1.5, 0.3].into(),
-        );
-        scene.set_object(&name, o);
+        let mut object = Object::new(&name, Some(&name));
+        let at = [(i % 3) as f64 * 1.6 - 1.6, (i / 3) as f64 * 1.8 - 1.5, 0.3];
+        object.set("location", at.into());
+        scene.set_object(&name, object);
     }
-    let parts = made(&desk, &scene, &Parts::default()).0;
-    println!(
-        "{} parts of {:?}",
-        parts.all.len(),
-        parts.all.iter().map(|p| p.shape.bodies.len()).collect::<Vec<_>>()
+    scene.set_node(
+        "ground",
+        shape("grid", r#"{"size": [1, 1, 0], "rows": 3, "columns": 3}"#),
     );
+    scene.add_wire(Wire::new("ground", "geometry", "t6", "geometry"));
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    assert_eq!(parts.all.len(), kinds.len());
     let subject = Arc::new(parts.subject(&Scene::new(), &Results::default()).unwrap().0);
-    let mut worst = 0;
     for (name, flat, xray, picked, hover) in [
         ("plain", false, None, &[][..], None),
         ("flat", true, None, &[], None),
@@ -76,20 +70,11 @@ fn the_engine_draws_solid_as_before() {
         let old = pixels(1, &mut turns, &mut viewer, &shown, size);
         let mut pane = Pane::new(&card, size).unwrap();
         let into = Image::new(&card, size, Format::Color).unwrap();
-        tracer
-            .plain(&mut pane, &shown.plainly(&subject), false, None, &into)
-            .unwrap();
+        tracer.plain(&mut pane, &shown.plainly(&subject), None, &into).unwrap();
         let new = into.read(&mut turns).unwrap();
-        let other = old
-            .chunks(4)
-            .zip(new.chunks(4))
-            .filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 24))
-            .count();
-        println!("{name}: {other} pixels of {}", old.len() / 4);
-        worst = worst.max(other);
-        save(&format!("{name}-old"), size, &old);
-        save(&format!("{name}-new"), size, &new);
+        let differs = |(a, b): &(&[u8], &[u8])| (0..3).any(|k| a[k].abs_diff(b[k]) > 24);
+        let other = old.chunks(4).zip(new.chunks(4)).filter(differs).count();
+        assert!(other < 300, "{name}: {other} pixels are others");
     }
     assert_eq!(card.mistakes(), 0);
-    assert!(worst < 500, "{worst}");
 }
