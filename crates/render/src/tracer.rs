@@ -722,19 +722,47 @@ impl Tracer {
     /// Draws a plain view into an image: by what each pixel sees first and the light of a studio. `number`: the picture stands for itself, or is
     /// the one with this number, from 0 on, of those whose mean is shown.
     pub fn plain(&mut self, pane: &mut Pane, plainly: &Plainly, number: Option<u32>, into: &Image) -> Result<()> {
+        // one that goes into a mean can't be made twice, and comes at rest
+        let hopes = number.unwrap_or(0) == 0 && plainly.looks.clear.is_none() && pane.is_quick();
+        if hopes {
+            self.plain_at_once(pane, plainly, number, true, into)?;
+            let aim = self.aim(&plainly.view, pane.size(), number);
+            let solid = self.solid.as_ref().expect("made before");
+            if solid.came(&mut self.turns, &aim, pane)? {
+                return Ok(());
+            }
+        }
+        pane.asks_again();
+        self.plain_at_once(pane, plainly, number, false, into)
+    }
+
+    /// `hopes`: see [`Aim::hopes`].
+    fn plain_at_once(
+        &mut self,
+        pane: &mut Pane,
+        plainly: &Plainly,
+        number: Option<u32>,
+        hopes: bool,
+        into: &Image,
+    ) -> Result<()> {
         let Plainly { subject, view, looks } = plainly;
         pane.has_wires(looks.wires.is_some())?;
-        self.see(pane, subject, view, number)?;
-        self.see_marked(pane, view, looks, number)?;
+        self.sees(pane, subject, view, number, hopes)?;
+        self.see_marked(pane, view, looks, number, hopes)?;
         let aim = self.aim(view, pane.size(), number);
         let solid = self.solid.as_ref().expect("made before");
         solid.paint(&mut self.turns, &mut self.load, &aim, looks, pane, number, into)
     }
 
+    /// Hands over what was begun when something went wrong in the middle of it, so that it holds nothing back while nobody wants more.
+    pub fn breaks_off(&mut self) -> Result<()> {
+        self.turns.send_kept()
+    }
+
     /// The last picture of [`Tracer::plain`] once more, where only what a click would pick is another thing.
     pub fn hover(&mut self, pane: &mut Pane, view: &View, looks: &Looks, into: &Image) -> Result<()> {
         let number = pane.many().checked_sub(1);
-        self.see_marked(pane, view, looks, number)?;
+        self.see_marked(pane, view, looks, number, false)?;
         let aim = self.aim(view, pane.size(), number);
         let solid = self.solid.as_ref().context("nothing was seen yet")?;
         solid.hover(&mut self.turns, &mut self.load, &aim, looks, pane, into)
@@ -758,13 +786,24 @@ impl Tracer {
             let solid = self.solid.as_ref().expect("just made");
             solid.see(&mut self.turns, &mut self.load, there, &aim, pane)?;
         }
-        self.see_marked(pane, view, looks, None)?;
+        self.see_marked(pane, view, looks, None, false)?;
         let solid = self.solid.as_ref().context("nothing was seen yet")?;
         solid.lit(&mut self.turns, &mut self.load, &aim, looks, pane, light, into)
     }
 
     /// Works out what every pixel sees first, and waits for the card.
     pub fn see(&mut self, pane: &mut Pane, subject: &Arc<Subject>, view: &View, number: Option<u32>) -> Result<()> {
+        self.sees(pane, subject, view, number, false)
+    }
+
+    fn sees(
+        &mut self,
+        pane: &mut Pane,
+        subject: &Arc<Subject>,
+        view: &View,
+        number: Option<u32>,
+        hopes: bool,
+    ) -> Result<()> {
         self.solid()?;
         let (size, wires) = (pane.size(), Wires::of(view, pane.size()));
         let fits =
@@ -786,7 +825,10 @@ impl Tracer {
                 new
             }
         };
-        let aim = self.aim(view, size, number);
+        let aim = Aim {
+            hopes,
+            ..self.aim(view, size, number)
+        };
         let solid = self.solid.as_ref().expect("just made");
         solid.see(&mut self.turns, &mut self.load, &there.there, &aim, pane)?;
         pane.there = Some(there);
@@ -814,8 +856,18 @@ impl Tracer {
         )
     }
 
-    fn see_marked(&mut self, pane: &mut Pane, view: &View, looks: &Looks, number: Option<u32>) -> Result<()> {
-        let aim = self.aim(view, pane.size(), number);
+    fn see_marked(
+        &mut self,
+        pane: &mut Pane,
+        view: &View,
+        looks: &Looks,
+        number: Option<u32>,
+        hopes: bool,
+    ) -> Result<()> {
+        let aim = Aim {
+            hopes,
+            ..self.aim(view, pane.size(), number)
+        };
         let fits = |p: &Placed| {
             let same = looks.marked.as_ref().is_some_and(|m| Arc::ptr_eq(&p.of, m));
             same && view.counts_from(p.there.middle) && p.there.holds(&aim.wires)
@@ -844,6 +896,7 @@ impl Tracer {
             shift: shift(number.unwrap_or(0)),
             wires: Wires::of(view, size),
             work: self.limits.work,
+            hopes: false,
         }
     }
 

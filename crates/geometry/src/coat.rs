@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What paint lies on a surface, in one row of words that formulas read, here and on the card alike.
 
+use std::any::Any;
 use std::sync::Arc;
 
 use half::f16;
@@ -46,6 +47,8 @@ impl Words {
 pub struct Coat {
     head: [u32; Coat::HEAD],
     words: Words,
+    /// What is still to be laid, when this only stands for it.
+    awaits: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 impl Coat {
@@ -61,7 +64,24 @@ impl Coat {
 
     /// Of words as they are described above: whoever makes them keeps to that.
     pub fn new(head: [u32; Coat::HEAD], words: Words) -> Coat {
-        Coat { head, words }
+        Coat {
+            head,
+            words,
+            awaits: None,
+        }
+    }
+
+    /// Stands in formulas for what is laid once it is known on which surface: see [`crate::Formula::laid`]. Until then nothing lies there.
+    pub fn awaiting(what: Arc<dyn Any + Send + Sync>) -> Coat {
+        Coat {
+            head: [0; Coat::HEAD],
+            words: Words::default(),
+            awaits: Some(what),
+        }
+    }
+
+    pub fn awaits(&self) -> Option<&Arc<dyn Any + Send + Sync>> {
+        self.awaits.as_ref()
     }
 
     pub fn many(&self) -> usize {

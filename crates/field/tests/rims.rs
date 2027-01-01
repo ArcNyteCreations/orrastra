@@ -219,6 +219,25 @@ fn a_rim_is_as_wide_everywhere_and_stops_where_lines_would_cross() {
 }
 
 #[test]
+fn rows_of_holes_over_the_border_stop_the_rim_half_way_between_them() {
+    let places = (0..45).map(|i| [0.05 * f64::from(i % 9) - 0.2, 0.05 * f64::from(i / 9) - 0.1, 0.0]);
+    let holes = places.map(|at| of("holes", bar(Contour::Circle, at, [0.01; 2], 0.05)));
+    let made = joined("cut", Operation::Subtract, plate(), holes.collect(), Seam::SHARP);
+    let found = rims(&made, "plate", "+z", TOP);
+    // those on the border are bites out of the outline
+    assert_eq!(found.all.len(), 1 + 7 * 3);
+    let (all, went) = inset(&found, 0.01);
+    assert_eq!(went, 0.01);
+    for p in &all[0].as_ref().unwrap().points {
+        let least = (0..45).map(|i| [0.05 * f64::from(i % 9) - 0.2, 0.05 * f64::from(i / 9) - 0.1]);
+        let least = least.map(|c| (p[0] - c[0]).hypot(p[1] - c[1])).fold(f64::MAX, f64::min);
+        assert!(least > 0.02 - 1e-5, "{p:?}: {least}");
+    }
+    let (_, went) = inset(&found, 1.0);
+    assert!((went - 0.015).abs() < 1e-4, "{went}");
+}
+
+#[test]
 fn a_round_hole_beside_a_sharp_corner_stops_the_rim() {
     // the rim of a corner goes on far past it, and meets the hole with the middle of a side
     for i in 0..60 {

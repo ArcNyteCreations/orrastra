@@ -177,15 +177,16 @@ impl Open {
                 let log = desk.performance();
                 log.draws_on(card.name(), card.driver(), card.number());
             }
-            if let Some(when) = losses.next() {
-                lost::lose(card, when);
-            }
             if let Some(folder) = &programs {
                 card.keep_programs(folder);
             }
             let mut pen = Pen::new(card, letters.clone(), &desk)?;
             let meter = meter.clone();
+            let mut lose = losses.next().map(|when| lost::Loss::new(card, when));
             Ok(move |work: &mut Work, canvas: &Image, picture: &Picture| {
+                if lose.as_mut().is_some_and(lost::Loss::drawing) {
+                    lose = None;
+                }
                 meter.card_took(work.times());
                 pen.draw(work, canvas, picture)
             })

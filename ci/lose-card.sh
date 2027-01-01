@@ -64,6 +64,16 @@ idle() {
     [ $(($(used) - from)) -lt 20 ]
 }
 
+# Where the window is not as it was at rest, for whoever has to find out why.
+differs() {
+    { cmp -l "$work/rest" "$work/seen" || true; } | awk -v from=$(($(stat -c %s "$work/seen") - 900 * 600 * 4)) '
+        { p = int(($1 - 1 - from) / 4); x = p % 900; y = int(p / 900) }
+        p < 0 || y >= 560 { next }
+        !n++ { left = right = x; top = y }
+        { if (x < left) left = x; if (x > right) right = x; bottom = y }
+        END { if (n) print n " bytes differ, from " left "," top " to " right "," bottom; else print "it is the same now" }'
+}
+
 # Waits until it looks like that.
 same() {
     for _ in $(seq 240); do
@@ -71,6 +81,7 @@ same() {
         sleep 0.25
     done
     echo "$2"
+    differs
     exit 1
 }
 
@@ -83,6 +94,7 @@ start "$work/now 2" "$shot"
 comes
 before=
 until [ "$(seen)" = "$before" ] && idle; do before=$(seen); done
+cp "$work/seen" "$work/rest"
 [ ! -s "$work/said" ] || { cat "$work/said"; exit 1; }
 # Only now: a slow machine takes half a minute to draw the resting view as smooth as it gets.
 touch "$work/now"
@@ -104,7 +116,8 @@ export ORRASTRA_HOME=$work/second # the first one was killed, so its work would 
 start "$work/again 3 3" "$shot"
 comes # a card that is lost before leaves nothing to keep
 touch "$work/again"
-for _ in $(seq 100); do kill -0 $app 2>/dev/null || break; sleep 0.2; done
+for _ in $(seq 300); do kill -0 $app 2>/dev/null || break; sleep 0.2; done
+if kill -0 $app 2>/dev/null; then cat "$work/said"; echo "it did not close after the third loss"; exit 1; fi
 if wait $app; then echo "it closed as if nothing was wrong"; exit 1; fi
 cat "$work/said"
 grep -q "three times within a minute" "$work/said"

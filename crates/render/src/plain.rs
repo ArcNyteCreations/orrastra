@@ -311,6 +311,8 @@ pub(crate) struct PlainThere {
     pub tree: Option<Arc<TriangleTree>>,
     /// Small ones that came with it share these.
     _held: Arc<[Buffer; 5]>,
+    /// This one's own, to tell who still has it.
+    used: Arc<()>,
 }
 
 /// All plain forms that are on the card.
@@ -339,7 +341,8 @@ impl Plains {
                 None => {}
             }
         }
-        drop(old); // first, or the card has to hold both
+        // first, or the card has to hold both. What is picked comes alone, and the others of its scene are still shown: they stay known
+        old.retain(|_, (_, there)| Arc::strong_count(&there.used) > 1);
         // What came together goes together: a large one comes alone, or a small one beside it would keep it on the card.
         let (large, small): (Vec<_>, Vec<_>) = new.into_iter().partition(|f| bytes(f) >= TOGETHER);
         let mut loads: Vec<Vec<&Arc<Form>>> = large.into_iter().map(|f| vec![f]).collect();
@@ -357,6 +360,7 @@ impl Plains {
             let load = load.into_iter().zip(there);
             self.known.extend(load.map(|(f, there)| (key(f), (f.clone(), there))));
         }
+        self.known.extend(old);
         let there = |form| self.known.get(&key(form)).map(|(_, there)| there.clone());
         Ok(forms.iter().map(there).collect())
     }
@@ -446,6 +450,7 @@ fn sent_there(card: &Arc<Card>, turns: &mut Turns, forms: &[&Arc<Form>]) -> Resu
         at: first + (i * size_of::<PlainOnCard>()) as u64,
         tree,
         _held: held.clone(),
+        used: Arc::default(),
     };
     Ok(trees.into_iter().enumerate().map(there).collect())
 }
