@@ -181,15 +181,26 @@ pub(super) fn list() -> Vec<Command> {
             |l, _| l.locked_pick = !l.locked_pick,
         ),
     ];
-    let keys = vec![(
-        "toggle_keys",
-        "Pressed Keys",
-        &[][..],
-        "show screencast teaching video mouse buttons",
-        3,
-        "Show the keys and mouse buttons that are pressed in a corner of the view. Never what is typed as text",
-        (|l, _| l.keys = !l.keys) as fn(&mut Look, &Args),
-    )];
+    let keys = vec![
+        (
+            "toggle_cut_body",
+            "Body of a Cut",
+            &[][..],
+            "cutter wireframe walls floor boxcutter preview",
+            3,
+            "While you draw a cut, show its walls and floor as lines. Off, only the outline",
+            (|l, _| l.cut_body = !l.cut_body) as fn(&mut Look, &Args),
+        ),
+        (
+            "toggle_keys",
+            "Pressed Keys",
+            &[],
+            "show screencast teaching video mouse buttons",
+            3,
+            "Show the keys and mouse buttons that are pressed in a corner of the view. Never what is typed as text",
+            |l, _| l.keys = !l.keys,
+        ),
+    ];
     let tools = tools.into_iter().flat_map(|(id, name, icon, keys, help, run)| {
         rows("Tools", vec![(id, name, keys, "active tool", 0, help, run)])
             .map(move |c| Command { icon: Some(icon), ..c })
@@ -269,6 +280,39 @@ fn cuts() -> impl Iterator<Item = Command> {
                 "Draw an outline on a face with the button held down",
             ),
             |l, _| hold(l, "cut_lasso"),
+        ),
+        (
+            (
+                "tool_cut_side",
+                "Cut Off a Side",
+                &[],
+                "line slice bisect knife plane split boxcutter",
+                "Drag a line across a part: all on one side of it goes. A key takes the other side",
+            ),
+            |l, _| hold(l, "cut_side"),
+        ),
+        (
+            (
+                "tool_cut_again",
+                "Cut Like Last Time",
+                &[],
+                "repeat same stamp boxcutter",
+                "One click puts what was cut with last in another place, with its size, depth and edges",
+            ),
+            |l, _| {
+                l.cutter = None;
+                hold(l, "cut_again");
+            },
+        ),
+        (
+            (
+                "cut_shapes",
+                "Shapes to Cut With...",
+                &[],
+                "custom library insert stamp boxcutter kept saved",
+                "The shapes you kept and the last ones you cut with. Choose one, then click where it goes",
+            ),
+            |l, _| l.opens = Some(Opens::CutShapes),
         ),
     ];
     said("Tools", 3, all)

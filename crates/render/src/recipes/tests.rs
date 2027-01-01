@@ -14,7 +14,7 @@ use crate::trials;
 
 #[path = "../../../field/tests/dice/mod.rs"]
 mod dice;
-use dice::Dice;
+use dice::{Dice, shape};
 
 type P3 = [f64; 3];
 
@@ -263,8 +263,14 @@ fn compare(bench: &mut Bench, recipes: &[Arc<Shape>], rays: usize, dice: &mut Di
             }
             let far = (all[first + k].1 + f64::from(hit.far)) * part.unit();
             // what has no end is cut off by its box, and there is no way out of that
-            let ends = part.written.high[0] - part.written.low[0] < 1e3;
-            if hit.out == -3.0 || hit.out == -2.0 && ends {
+            let ends = || {
+                let whole = gauges[*i].whole();
+                let leaves = (all[first + k].1 + f64::from(all[first + k].0.most)) * part.unit();
+                part.written.high[0] - part.written.low[0] < 1e3
+                    && ((0..3).all(|k| whole[1][k] - whole[0][k] < 1e6)
+                        || gauges[*i].probe().value(add(*from, scale(*way, leaves))) > 0.0)
+            };
+            if hit.out == -3.0 || hit.out == -2.0 && ends() {
                 bad.push(format!(
                     "{i} no way out: {hit:?} from {from:?} to {way:?} in {:?}",
                     recipes[*i]
@@ -351,6 +357,32 @@ fn chance_shapes_are_met_where_they_are() {
     // Found among thousands: bent and then made thicker. Cells near the middle of the bend had forgotten a part, for few rays to see
     let found = compare(&mut bench, &[chance_shape(71_001)], 10_000, &mut Dice(3)).1;
     bad.extend(found.into_iter().map(|one| format!("71/{one}")));
+    // A groove along a lattice leaves the whole of the lattice, so this has no end, though its steps say a box of 4 m
+    let lattice = |cell| {
+        let (pattern, thickness) = (Pattern::Gyroid, 0.1);
+        shape(ShapeKind::Lattice {
+            pattern,
+            cell,
+            thickness,
+        })
+    };
+    let around = shape(ShapeKind::Revolved(vec![
+        [0.41, -0.39],
+        [1.5, 0.1],
+        [0.4, 0.2],
+        [0.3, 0.56],
+    ]));
+    let seam = Seam {
+        kind: SeamKind::Groove,
+        size: 0.14,
+        steps: 3,
+    };
+    let (a, b, how) = (lattice(1.36), vec![around, lattice(1.83)], Operation::Intersect);
+    let of = shape(ShapeKind::Joined { a, b, how, seam });
+    let change = Change::Offset(0.35);
+    let endless = shape(ShapeKind::Changed { of, change });
+    let found = compare(&mut bench, &[endless], 100, &mut Dice(3)).1;
+    bad.extend(found.into_iter().map(|one| format!("endless/{one}")));
     // of each shape one, and the shortest first
     bad.sort();
     bad.dedup_by_key(|one| one.split(' ').next().map(str::to_owned));

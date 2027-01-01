@@ -126,6 +126,10 @@ pub struct Look {
     pub tool: Option<&'static str>,
     /// Which of the cutter's tools comes when it is asked for.
     pub cuts: &'static str,
+    /// What it cuts with again, when that is not what was cut with last.
+    pub cutter: Option<Map>,
+    /// While an outline is drawn, the walls and the floor of what it cuts are shown too.
+    pub cut_body: bool,
     /// With Shape only these light up. None: points, edges and faces.
     pub only: Option<HandleKind>,
     pub handling: Handling,
@@ -242,6 +246,8 @@ pub enum Opens {
     Add,
     /// Up to eight commands round the mouse.
     Pie(Pie),
+    /// The shapes to cut with that were kept, and the last ones.
+    CutShapes,
     /// The ring with what can be added, round the mouse.
     AddRing,
     /// The first of the menus at the top, to go on with the arrow keys.
@@ -620,6 +626,8 @@ impl Default for Look {
             navigation: Navigation::of(&Preferences::default()),
             tool: None,
             cuts: "cut_box",
+            cutter: None,
+            cut_body: true,
             only: None,
             handling: Handling::default(),
             aim: None,

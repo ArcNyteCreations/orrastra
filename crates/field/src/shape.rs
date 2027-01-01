@@ -343,7 +343,8 @@ pub enum Contour {
     Box,
     Circle,
     Sides(u32),
-    /// Straight from point to point and back to the first. Its round corners go on outside of it.
+    /// Straight from point to point and back to the first. Its round corners go on outside of it. With a corner below 0 the sides
+    /// lie that far inside of the line.
     Drawn(Vec<[f64; 2]>),
 }
 

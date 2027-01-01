@@ -9,6 +9,7 @@ mod canvas;
 mod clocks;
 mod commands;
 mod complete;
+mod cutters;
 mod desk;
 mod edit;
 mod events;
@@ -60,6 +61,7 @@ pub use commands::{
     with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
+pub use cutters::{cutter_of, cutter_says, way_of};
 pub use desk::{
     Ask, Broken, Copied, Desk, Dragged, History, Last, LooseDesk, Notice, PickParts, Start, State, Who, change,
 };
