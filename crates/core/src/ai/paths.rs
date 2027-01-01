@@ -257,7 +257,7 @@ fn named(scene: &Scene, tops: &BTreeSet<Name>) -> HashSet<Place> {
 fn read_from(kind: &str) -> impl Iterator<Item = &'static str> {
     let all = orrastra_nodes::codes().filter(move |c| *c.of == *kind);
     all.flat_map(|c| c.reads).filter_map(|r| match r {
-        Reads::File(setting) | Reads::Picture(setting) => Some(*setting),
+        Reads::File(setting) | Reads::Model(setting) | Reads::Picture(setting) => Some(*setting),
         _ => None,
     })
 }

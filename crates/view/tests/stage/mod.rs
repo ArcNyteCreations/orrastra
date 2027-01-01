@@ -100,7 +100,9 @@ pub fn next(
 ) -> Subjects {
     let (old, parts, scene) = (old.clone(), parts.clone(), scene.clone());
     let (results, views) = (results.clone(), views.to_vec());
-    in_a_job(desk, move |bench| old.next(&parts, &scene, &results, &views, bench))
+    in_a_job(desk, move |bench| {
+        old.next(&parts, &scene, &results, &views, &Surfaces::default(), bench)
+    })
 }
 
 /// [`Parts::of`] in a job.

@@ -14,7 +14,7 @@ use crate::materials::Asks;
 use crate::moved::{self, Faces, Moved};
 use crate::parts::MM;
 
-const ALONG: &str = "sh_tangent";
+pub(crate) const ALONG: &str = "sh_tangent";
 const SIDE: &str = "sh_tangent_sign";
 const MAP: &str = "uv";
 const RADIUS: &str = "radius";

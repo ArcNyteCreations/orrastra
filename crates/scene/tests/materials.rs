@@ -398,3 +398,30 @@ fn what_nodes_name_comes_along() {
     let other = r#""r": {"type": "attribute_create", "params": {"name": "Paint", "type": "string", "text": "x"}}"#;
     assert_eq!(scene("steel", other, "").unused_materials(), ["m".into()]);
 }
+
+/// What is the id of one material and the name of another means the first, also where the second gets another name.
+#[test]
+fn an_id_wins_over_a_name() {
+    let read = |materials: &str, nodes: &str, objects: &str| {
+        let text = format!(
+            r#"{{"format": {{"name": "orrastra-scene", "version": 3}}, "graph": {{"nodes": {{{nodes}}}, "links": [],
+            "objects": {{{objects}}}, "materials": {{{materials}}}}}}}"#
+        );
+        Scene::read(&text).unwrap()
+    };
+    let says = |text: &str| {
+        format!(
+            r#"{{"type": "attribute_create", "params": {{"name": "material", "type": "string", "text": "{text}"}}}}"#
+        )
+    };
+    let from = read(
+        r#""m": {"label": "Steel"}, "x": {"label": "m"}"#,
+        &format!(r#""r": {}, "s": {}"#, says("m"), says("x")),
+        r#""a": {"node": "r"}, "b": {"node": "s"}"#,
+    );
+    let mut into = read(r#""q": {"label": "m"}"#, "", "");
+    let came = into.take_in(&from.piece(&["a".into(), "b".into()], &[], &[]));
+    let node = came.nodes().get("r").unwrap();
+    let said = into.material_said(node.setting("text").unwrap().text().unwrap());
+    assert_eq!(said.unwrap().1.label().unwrap().as_ref(), "Steel");
+}
