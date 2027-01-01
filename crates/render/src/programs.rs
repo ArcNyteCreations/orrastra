@@ -66,15 +66,15 @@ fn slow(has: Has) -> Code {
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
 pub(crate) struct Each<T> {
     all: [OnceLock<T>; 6],
-    /// Whoever needs one that is being made waits for that.
-    making: Mutex<()>,
+    /// Whoever needs one that is being made waits for that, and for no other.
+    making: [Mutex<()>; 6],
 }
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
         Each {
             all: Default::default(),
-            making: Mutex::new(()),
+            making: Default::default(),
         }
     }
 }
@@ -87,8 +87,12 @@ impl<T> Each<T> {
         all
     }
 
+    fn number(has: Has) -> usize {
+        has.asks as usize + 3 * usize::from(has.pieces)
+    }
+
     fn of(&self, has: Has) -> &OnceLock<T> {
-        &self.all[has.asks as usize + 3 * usize::from(has.pieces)]
+        &self.all[Self::number(has)]
     }
 
     pub fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
@@ -96,7 +100,9 @@ impl<T> Each<T> {
         if let Some(made) = place.get() {
             return Ok(made);
         }
-        let _making = self.making.lock().unwrap_or_else(PoisonError::into_inner);
+        let _making = self.making[Self::number(has)]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(made) = place.get() {
             return Ok(made);
         }

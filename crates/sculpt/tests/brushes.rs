@@ -811,6 +811,34 @@ fn a_large_stroke_lifts_what_is_small_without_tearing_it() {
     lower(most, 0.0001);
 }
 
+/// It was refused once, as it wanted the cells of the small ones wherever it could bring them. And it left steps of some centimeters.
+#[test]
+fn a_large_brush_that_swells_goes_over_what_is_small() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    let round = |i: u32| {
+        let (sin, cos) = (f64::from(i) * std::f64::consts::TAU / 150.0).sin_cos();
+        [[0.05 * cos, 0.05 * sin, 1.0], [0.0, 0.0, 1.0]]
+    };
+    let small = stroke("Clay", 0.01, &[], (0..=150).map(round));
+    let clay = laid(&below, vec![small]);
+    let before = with(&below, &clay);
+    for name in ["Inflate", "Blob"] {
+        let on = |i: u32| {
+            let x = 0.02 * f64::from(i) - 0.15;
+            [[x, 0.05, high(&before, x, 0.05)], [0.0, 0.0, 1.0]]
+        };
+        let large = stroke(name, 0.27, &[], (0..16).map(on));
+        let (seen, clay) = (Arc::new(Below::new(&below, &STILL)), clay.clone());
+        let after = with(&below, &work(move |job| play(job, &seen, &clay, &large).unwrap()));
+        let all: Vec<f64> = (0..400)
+            .map(|i| high(&after, 0.00125 * f64::from(i) - 0.25, 0.048))
+            .collect();
+        lower(1.03, all[200]);
+        let bends = all.windows(3).map(|h| (h[2] - 2.0 * h[1] + h[0]).abs());
+        lower(bends.fold(0.0, f64::max), 0.0002);
+    }
+}
+
 /// Away from its surface a bevel says only about how far off one is. What a stroke moved there was splinters.
 #[test]
 fn a_stroke_over_a_bevel_stays_smooth() {

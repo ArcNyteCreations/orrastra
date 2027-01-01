@@ -472,7 +472,6 @@ impl Sculpting {
                 let way = press.there([0.0, 0.0, -up * high]);
                 [way.map(|x| x.min(0.0)), way.map(|x| x.max(0.0))]
             }
-            Does::Inflate | Does::Blob => [[-high * press.longest(); 3], [high * press.longest(); 3]],
             _ => [[0.0; 3]; 2],
         }
     }
