@@ -17,6 +17,7 @@ use crate::coats::Coats;
 use crate::columns::{self, Known};
 use crate::materials::{Asks, Materials};
 use crate::meet::copy_place;
+use crate::moved::shapes::Became;
 use crate::moved::{self, Moved};
 use crate::parts::{self, Bodies, MM, Parts, Source};
 use crate::surfaces::Surface;
@@ -338,8 +339,8 @@ struct Gathered {
 /// Forms of a shape, each with where it stands in the shape's space.
 type Recipes = Vec<(Arc<Form>, Vec<Rows>)>;
 
-/// A shape, and what it is once moved. None: there is nothing of it then, or it has no end.
-type MovedShape = (Arc<Shape>, Option<Arc<Recipes>>);
+/// A shape, and what it is once moved. Else it stays as it was, and whether that is because it is too thin.
+type MovedShape = (Arc<Shape>, Result<Arc<Recipes>, bool>);
 
 type Held = (Arc<Levels>, Option<Arc<Geometry>>, Arc<Drawable>);
 /// What faces say they are made of, each once.
@@ -478,13 +479,23 @@ impl Gathered {
             Some(held) => held.clone(),
             None => {
                 let ways = key.1.iter().map(|way| way.as_ref().map(|known| known.1.clone()));
-                let moved = moved::shapes::moved(shape, &gauge, ways.collect(), bench)?;
-                (shape.clone(), moved.map(|moved| Arc::new(Form::all_of(&moved))))
+                let moved = match moved::shapes::moved(shape, &gauge, ways.collect(), bench)? {
+                    Became::Moved(moved) => Ok(Arc::new(Form::all_of(&moved))),
+                    Became::Same => Err(false),
+                    Became::TooThin => Err(true),
+                };
+                (shape.clone(), moved)
             }
         };
         let recipes = held.1.clone();
+        if let Err(true) = recipes {
+            let name = of.object.and_then(|o| o.label()).map_or("A shape", |name| name);
+            of.materials.wrong.insert(format!(
+                "{name} is too thin for its size to be moved for real by its material, so it only looks bumpy. Make it thicker, or smaller"
+            ));
+        }
         self.geometries.shapes.insert(key, held);
-        Ok(recipes)
+        Ok(recipes.ok())
     }
 
     /// What the faces of it say they are made of, each once.

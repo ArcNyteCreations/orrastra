@@ -19,6 +19,13 @@ type I3 = [i64; 3];
 const TILES: f64 = 8_000.0;
 /// So many tiles at most lie along the longest side. Each is one cell of the coarse tiles that fill all the room.
 const ALONG: f64 = 96.0;
+/// A thin shape gets smaller cells, or it could lie between two of them. So many tiles to have its thickness right, so many to have it at all,
+/// and so many blocks of large cells around it.
+const SOME_TILES: f64 = 12_000.0;
+const MANY_TILES: f64 = 40_000.0;
+const MANY_BLOCKS: f64 = 8_000.0;
+/// So much of a surface may be thinner than its cells: the tips and edges that are there on any shape.
+const TIPS: f64 = 0.02;
 const SIDE: i64 = Tiles::SIDE as i64;
 const CELLS: i64 = Tiles::CELLS as i64;
 
@@ -63,37 +70,66 @@ struct Moving {
     cell: f64,
 }
 
-/// The shape as its materials move it. None: it has no end, or there is nothing of it.
-pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &Bench) -> Result<Option<Arc<Shape>>> {
+/// What became of a shape that a material moves.
+pub(crate) enum Became {
+    Moved(Arc<Shape>),
+    /// It has no end, or there is nothing of it.
+    Same,
+    /// It is too thin for its size to be worked out.
+    TooThin,
+}
+
+/// The shape as its materials move it.
+pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &Bench) -> Result<Became> {
     let [low, high] = gauge.whole();
     if gauge.is_endless() || (0..3).any(|k| high[k] <= low[k]) {
-        return Ok(None);
+        return Ok(Became::Same);
     }
     let longest = (0..3).map(|k| high[k] - low[k]).fold(0.0, f64::max);
     let rough = longest / 24.0;
     let seen = near(gauge, [low, high], rough, bench)?.len() as f64;
     // four times as many of half the size
-    let size = (rough * (seen / TILES).sqrt()).max(longest / ALONG);
-    let moving = Arc::new(Moving {
-        gauge: gauge.clone(),
-        ways,
-        cell: size / CELLS as f64,
-    });
-
-    // where the surface goes, and how far at most
-    let some: Arc<[I3]> = near(gauge, [low, high], size, bench)?.into();
-    let (way, all) = (moving.clone(), some.clone());
-    let there = bench.job.share(some.len().div_ceil(256), move |i| {
-        let places = all[i * 256..].iter().take(256);
-        let places = places.map(|tile| tile.map(|x| (x as f64 + 0.5) * size)).collect();
-        let mut probe = way.gauge.probe();
-        let there = way.goes(places, &mut probe);
-        probe.check()?;
-        Ok(there)
-    })?;
+    let mut size = (rough * (seen / TILES).sqrt()).max(longest / ALONG);
+    let (moving, there) = loop {
+        let moving = Arc::new(Moving {
+            gauge: gauge.clone(),
+            ways: ways.clone(),
+            cell: size / CELLS as f64,
+        });
+        // where the surface goes, and how far at most
+        let some: Arc<[I3]> = near(gauge, [low, high], size, bench)?.into();
+        let (way, all) = (moving.clone(), some.clone());
+        let there = bench.job.share(some.len().div_ceil(256), move |i| {
+            let places = all[i * 256..].iter().take(256);
+            let places = places.map(|tile| tile.map(|x| (x as f64 + 0.5) * size)).collect();
+            let mut probe = way.gauge.probe();
+            let there = way.goes(places, &mut probe);
+            probe.check()?;
+            Ok(there)
+        })?;
+        let mut thin: Vec<f64> = there.iter().flatten().filter_map(|(.., cell)| *cell).collect();
+        thin.sort_by(f64::total_cmp);
+        let Some(cell) = thin.get((TIPS * some.len() as f64) as usize) else {
+            break (moving, there);
+        };
+        // cells half as large as it is thick tell how thick it is, and those a little smaller than it still meet it everywhere
+        let (well, just) = (cell * CELLS as f64, 2.0 * cell * CELLS as f64);
+        let at_most = |tiles: f64| size * (some.len() as f64 / tiles).sqrt();
+        let finer = well.max(at_most(SOME_TILES)).min(just);
+        if size <= just && finer > 0.95 * size {
+            break (moving, there);
+        }
+        let blocks: f64 = (0..3)
+            .map(|k| ((high[k] - low[k] + 4.0 * finer) / (finer * CELLS as f64)).ceil() + 1.0)
+            .product();
+        if finer < at_most(MANY_TILES) || blocks > MANY_BLOCKS {
+            return Ok(Became::TooThin);
+        }
+        size = finer;
+    };
     let mut farthest = 0.0f64;
     let (mut asked, mut wave) = (HashSet::new(), vec![]);
-    for (at, by) in there.into_iter().flatten() {
+    for (at, by, _) in there.into_iter().flatten() {
         farthest = farthest.max(long(by));
         let tile = plus(at, by, 1.0).map(|x| (x / size).floor() as i64);
         if asked.insert(tile) {
@@ -156,7 +192,7 @@ pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &
         }
     }
     let Some(first) = fine.keys().next() else {
-        return Ok(None);
+        return Ok(Became::Same);
     };
     let around = fine.keys().fold([*first, *first], |[low, high], tile| {
         [0, 1].map(|end| [0, 1, 2].map(|k| [low[k].min(tile[k]), high[k].max(tile[k])][end]))
@@ -168,7 +204,7 @@ pub(crate) fn moved(shape: &Arc<Shape>, gauge: &Arc<Gauge>, ways: Ways, bench: &
     }
     let all = [coarse, tiles].map(|tiles| (Within::Instead, Arc::new(tiles))).into();
     let (of, change) = (shape.clone(), Change::Tiles { all, room });
-    Ok(Some(Shape::new(ShapeKind::Changed { of, change }, &shape.by)))
+    Ok(Became::Moved(Shape::new(ShapeKind::Changed { of, change }, &shape.by)))
 }
 
 /// The tiles of this size that the surface may go through.
@@ -205,10 +241,29 @@ fn place(tile: I3, at: I3, cell: f64) -> P3 {
 }
 
 impl Moving {
-    /// The nearest place on the surface, as far as the slope at each of these tells, and how far that goes.
-    fn goes(&self, places: Vec<P3>, probe: &mut Probe) -> Vec<(P3, P3)> {
+    /// The nearest place on the surface, as far as the slope at each of these tells, and how far that goes. Where the shape is so thin that
+    /// it could lie between the corners of a cell, also how large cells can be.
+    fn goes(&self, places: Vec<P3>, probe: &mut Probe) -> Vec<(P3, P3, Option<f64>)> {
         let seen: Vec<_> = places.iter().map(|p| self.seen(*p, probe)).collect();
-        self.ways(&places, &seen)
+        let on = self.ways(&places, &seen);
+        // a thin shape looks to its other side from there
+        let deep = 3.0 * self.cell;
+        let places: Vec<P3> = on
+            .iter()
+            .zip(&seen)
+            .map(|((at, _), (_, up, _))| plus(*at, *up, -deep))
+            .collect();
+        let below: Vec<_> = places.iter().map(|p| self.seen(*p, probe)).collect();
+        let other = self.ways(&places, &below);
+        let all = on.into_iter().zip(other).zip(seen.iter().zip(&below));
+        all.map(|(((at, by), (_, other)), ((_, up, _), (far, down, _)))| {
+            let thick = deep - far + dot(by, *up) + dot(other, *down);
+            // twice that and it could lie between corners
+            let cell = thick / (2.1 * up.iter().map(|x| x.abs()).sum::<f64>());
+            let is_thin = dot(*up, *down) < -0.5 && thick > 0.0 && cell < self.cell;
+            (at, by, is_thin.then_some(cell))
+        })
+        .collect()
     }
 
     fn seen(&self, p: P3, probe: &mut Probe) -> Seen {
@@ -363,7 +418,9 @@ fn shapes_are_moved() {
         let moves = Moves { by, and_bumps: false };
         let how = Arc::new(Moved::new(moves, &Object::default()));
         let gauge = Arc::new(Gauge::new(&ball));
-        let made = moved(&ball, &gauge, [Some(how)].into(), &bench).unwrap().unwrap();
+        let Became::Moved(made) = moved(&ball, &gauge, [Some(how)].into(), &bench).unwrap() else {
+            panic!("it stays as it was")
+        };
         let gauge = Gauge::new(&made);
         let mut probe = gauge.probe();
         let (mut worst, mut wrong) = (0f64, 0);
@@ -378,4 +435,56 @@ fn shapes_are_moved() {
         assert!(wrong == 0 && worst < 2e-3, "{wrong} on the wrong side, {worst} off");
         assert!(orrastra_field::Written::all(&gauge).1.is_empty());
     }
+}
+
+/// A wide and thin sheet is there wherever it stands, as thick as it was. One that is thinner yet says so.
+#[test]
+fn a_thin_sheet_stays() {
+    use super::Moves;
+    use orrastra_field::{Bend, Contour, Ends, Pulled};
+    use orrastra_geometry::{Formula, ValueKind};
+    use orrastra_render::Object;
+    let (bench, _all) = super::bench();
+    let sheet = |thick: f64, up: f64| {
+        let none = Bend::default();
+        let pulled = Pulled {
+            at: [0.0, 0.0, up],
+            degrees: [0.0; 3],
+            off: [0.0; 3],
+            outline: Contour::Box,
+            half: [5.0; 2],
+            tall: 0.5 * thick,
+            corner: none,
+            low: none,
+            high: none,
+            turn: 0.0,
+            ends: Ends::Edged,
+            wall: 0.0,
+            names: vec![],
+            points: vec![],
+        };
+        let shape = Shape::new(ShapeKind::Pulled(pulled), &"a".into());
+        let by = Formula::attribute("N", ValueKind::Vector, [0.0; 3]) * (0.05 * thick);
+        let how = Arc::new(Moved::new(Moves { by, and_bumps: false }, &Object::default()));
+        moved(&shape, &Arc::new(Gauge::new(&shape)), [Some(how)].into(), &bench).unwrap()
+    };
+    for up in [0.0, 0.004, 0.008, 0.012] {
+        let Became::Moved(made) = sheet(0.01, 1.0 + up) else {
+            panic!("it stays as it was")
+        };
+        let gauge = Gauge::new(&made);
+        let mut probe = gauge.probe();
+        for i in 0..100 {
+            let at = [0.95 * f64::from(i % 10) - 4.3, 0.95 * f64::from(i / 10) - 4.3];
+            let mut hit = |from: f64| {
+                probe
+                    .hit([at[0], at[1], 1.0 + from], [0.0, 0.0, -from], 2.0)
+                    .unwrap()
+                    .at[2]
+            };
+            let thick = hit(1.0) - hit(-1.0);
+            assert!((thick - 0.011).abs() < 4e-3, "{thick} at {at:?}, {up} up");
+        }
+    }
+    assert!(matches!(sheet(0.001, 0.0), Became::TooThin));
 }
