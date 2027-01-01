@@ -75,7 +75,7 @@ wrong way costs a reader more than no name at all.
 | texture, `nodes::Texture` | What paint has at each place, for each channel | The texture nodes of values, which give a color or a number |
 | ground, `paint/ground.rs` | The surface in the object's own axes, with real lengths: what paint lies on | |
 | laid stroke, `paint::Laid` | A stroke with all its dabs worked out, ready to be put on a surface | `strokes::Stroke`, which is what is saved |
-| coat, `geometry::Coat` | What the strokes of one layer left on one shape, as formulas and the card read it. `paint::Gathered` is the same as it is worked on | A coat of lacquer: the channel `coat` |
+| coat, `geometry::Coat` | What the strokes of one layer left on one shape, as formulas and the card read it. `paint::Gathered` is the same as it is worked on. One that *awaits* something stands for strokes that no surface has yet | A coat of lacquer: the channel `coat` |
 | `paint::Ground` | Where a surface is, asked by whoever lays paint | The ground of `paint/ground.rs`, which is for formulas |
 | grain, spots, drips, `geometry::RowMath` | The three kinds of chance that only paint uses | `Noise` and `Voronoi`, which are Blender's |
 | sample, `strokes::Sample` | Where the hand was at one moment, with pressure and tilt | One path of light for each pixel, in `render` |

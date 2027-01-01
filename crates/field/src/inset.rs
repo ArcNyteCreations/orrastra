@@ -31,18 +31,18 @@ impl Rims {
 
     /// Something about these lines and the shape they are of, worked out only the first time: while one is dragged out of the face, it is
     /// asked for each picture.
-    pub fn once(&self, what: [u64; 3], work: impl FnOnce() -> Option<f64>) -> Option<f64> {
+    pub fn once(&self, what: [u64; 4], work: impl FnOnce() -> Option<Vec<f64>>) -> Option<Arc<[f64]>> {
         const KEPT: usize = 10_000;
         let known = || self.told.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(told) = known().get(&what) {
-            return *told;
+            return told.clone();
         }
-        let told = work();
+        let told = work().map(Arc::<[f64]>::from);
         let mut all = known();
         if all.len() >= KEPT {
             all.clear();
         }
-        all.insert(what, told);
+        all.insert(what, told.clone());
         told
     }
 
@@ -127,7 +127,7 @@ impl Rims {
                     .all(|(_, rim)| match rim.circle {
                         Some((d, s)) if rim.is_hole => far(c, d) >= r + s + need,
                         Some((d, s)) => s - far(c, d) >= r + need || far(c, d) >= r + s,
-                        None => rim.lines().all(|(a, b)| from_line(c, a, b) >= r + need),
+                        None => rim.lines().all(|(a, b)| is_past_line(c, a, b, r + need)),
                     });
         }
         // one that grows somewhere else may leave the face there
@@ -137,7 +137,12 @@ impl Rims {
         (0..n).all(|i| {
             let (a, b) = (made.points[i], made.points[(i + 1) % n]);
             // a round hole can stand in the middle of a side
-            let meets = |(c, r): &(P2, f64)| far(*c, a) >= *r && from_line(*c, a, b) < r + need;
+            let meets = |(c, r): &(P2, f64)| {
+                let near = (0..2).all(|k| {
+                    c[k] + SURELY * (r + need) > a[k].min(b[k]) && c[k] - SURELY * (r + need) < a[k].max(b[k])
+                });
+                near && far(*c, a) >= *r && from_line(*c, a, b) < r + need
+            };
             if near.circles.iter().any(meets) {
                 return false;
             }
@@ -154,6 +159,9 @@ impl Rims {
         })
     }
 }
+
+/// More than any rounding, for what is only looked at to be quick.
+const SURELY: f64 = 1.0 + 1e-9;
 
 /// All lines around a face, each found from the places near it: a round line has hundreds of bits.
 struct Near {
@@ -213,7 +221,11 @@ impl Near {
 
     /// Whether a place is in the face, and in none of its holes.
     fn is_in(&self, p: P2) -> bool {
-        let round = self.circles.iter().filter(|(c, r)| far(*c, p) < *r).count();
+        let round = self
+            .circles
+            .iter()
+            .filter(|(c, r)| !is_past(*c, p, *r) && far(*c, p) < *r)
+            .count();
         let crossed = self
             .cells_between(1, p[1], p[1])
             .flat_map(|row| &self.rows[row])
@@ -227,13 +239,14 @@ impl Near {
     /// Whether a place is this far from all lines that count.
     fn is_off(&self, q: P2, need: f64, counts: impl Fn(usize, usize) -> bool) -> bool {
         let [x, y] = [0, 1].map(|k| self.cells_between(k, q[k] - need, q[k] + need));
-        self.circles.iter().all(|(c, r)| (far(*c, q) - r).abs() >= need)
+        let off = |(c, r): &(P2, f64)| is_past(*c, q, SURELY * (r + need)) || (far(*c, q) - r).abs() >= need;
+        self.circles.iter().all(off)
             && y.flat_map(|row| {
                 x.clone()
                     .flat_map(move |column| &self.cells[row * self.many[0] + column])
             })
             .map(|i| self.lines[*i as usize])
-            .all(|(rim, k, a, b)| !counts(rim, k) || from_line(q, a, b) >= need)
+            .all(|(rim, k, a, b)| !counts(rim, k) || is_past_line(q, a, b, need))
     }
 }
 
@@ -261,7 +274,8 @@ impl Rim {
             return (r > 1e-9 * radius).then(|| Rim {
                 points: self.points.iter().map(to).collect(),
                 circle: Some((center, r)),
-                ..self.clone()
+                sides: self.sides.clone(),
+                ..*self
             });
         }
         let same = by.iter().all(|b| *b == by[0]);
@@ -410,6 +424,24 @@ fn way(a: P2, b: P2) -> P2 {
 
 fn far(a: P2, b: P2) -> f64 {
     libm::hypot(a[0] - b[0], a[1] - b[1])
+}
+
+/// Whether two places are farther apart than this along X or Y alone. Quick, for the many that are.
+fn is_past(a: P2, b: P2, by: f64) -> bool {
+    (a[0] - b[0]).abs() > by || (a[1] - b[1]).abs() > by
+}
+
+/// Whether a place is this far from a line, without a root: it is asked for thousands of lines around each of thousands of places.
+fn is_past_line(p: P2, a: P2, b: P2, by: f64) -> bool {
+    let (to, from) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+    let long = to[0] * to[0] + to[1] * to[1];
+    let on = from[0] * to[0] + from[1] * to[1];
+    let square = match on {
+        _ if on <= 0.0 => from[0] * from[0] + from[1] * from[1],
+        _ if on >= long => (p[0] - b[0]).powi(2) + (p[1] - b[1]).powi(2),
+        _ => (from[0] * to[1] - from[1] * to[0]).powi(2) / long,
+    };
+    square >= by * by
 }
 
 fn from_line(p: P2, a: P2, b: P2) -> f64 {

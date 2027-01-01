@@ -1,13 +1,13 @@
-# Builds and tests every pull request, and main once an hour when something was merged. The Windows build can be downloaded from the run.
+# Builds and tests every pull request, and main after each merge. The Windows build can be downloaded from the run.
 name: build
 
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
-  # Main not after each merge: what is merged was tested, a whole run takes three and a half minutes of all the machines we get, and
-  # several merges an hour are usual. GitHub may begin it some minutes late. To test main at once: "Run workflow".
-  schedule:
-    - cron: '7 * * * *'
+  # Main has one run at a time, and a newer merge takes the place of the one that waits (`concurrency`). Not by the clock (`schedule`):
+  # GitHub did not begin one of the hourly runs, and main went untested.
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -31,8 +31,8 @@ env:
 # without that every run built it anew, up to three minutes. A pull request takes the nearest there is, and saves only when it brings
 # outside code of its own, also when a test fails: GitHub keeps 10 GB in all and then throws out what was used longest ago.
 jobs:
-  # A pull request that changes nothing but docs builds nothing. Main runs everything, as a run there stands for several merges, unless
-  # the same commit was green before.
+  # A pull request that changes nothing but docs builds nothing. Main always runs everything: a run there can stand for
+  # several merges.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -46,16 +46,8 @@ jobs:
         with:
           fetch-depth: 2  # a pull request is checked out joined with main, and the first parent is main
       - id: look
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           code=true
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            green=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?branch=main&head_sha=$GITHUB_SHA&status=success" \
-              --jq .total_count) || green=0
-            echo "green runs of this commit: $green"
-            if [ "$green" -gt 0 ]; then code=false; fi
-          fi
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             code=false
             while read -r file; do
@@ -337,8 +329,11 @@ jobs:
             crates: -p orrastra-render --test pictures
             later: '-- no_material_stops the_same_picture_whatever'
             pack: render
-          - part: render parts  # everything but the pictures; a new file of tests has to fit one of these names
-            crates: -p orrastra-render --lib --bins --test '[!p]*' --test 'pictures_*'
+          - part: render parts  # what is tested beside the code
+            crates: -p orrastra-render --lib --bins
+            pack: render
+          - part: solid and calm  # every file but the pictures; a new one has to fit one of these names
+            crates: -p orrastra-render --test '[!p]*' --test 'pictures_*'
             pack: render
           - part: render checks
             crates: -p orrastra-render --test pictures

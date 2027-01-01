@@ -313,6 +313,41 @@ fn strokes_go_with_their_face() {
     );
 }
 
+/// A mask is painted with the same strokes: a layer shows where they say, in a folder too, and the rest is as the mask starts.
+#[test]
+fn a_mask_is_painted_by_hand() {
+    let desk = Desk::open(|| {});
+    let mut scene = Scene::new();
+    scene.set_node("solid", stage::shape("field_box", "{}"));
+    let along = |y: f64| (-10..=10).map(|i| [0.02 * f64::from(i), y, 0.5]).collect::<Vec<V3>>();
+    for (id, start, shows) in [("adds", 0.0, 1.0), ("hides", 1.0, 0.0)] {
+        // one number in place of a color
+        let text = laid("mask", [0.0; 3], 0.1, along(0.0));
+        let mut stroke = Stroke::read(Value::read(text.text().unwrap()).unwrap().map().unwrap()).unwrap();
+        let paint = [(Name::from("mask"), Value::from(shows))].into_iter().collect::<Map>();
+        stroke.brush.set("paint", Value::Map(paint)).unwrap();
+        let text = Value::Map(stroke.write()).write_short();
+        let mut mask = strokes(&[("one".into(), text.as_str().into())]);
+        mask.kind = "mask_painted".into();
+        mask.set("start", start.into());
+        let (mask_id, fill, folder) = (format!("{id} mask"), format!("{id} fill"), format!("{id} folder"));
+        scene.set_node(&mask_id, mask);
+        scene.set_node(&fill, stage::shape("paint_fill", r#"{"albedo": [0.8, 0.1, 0.05]}"#));
+        scene.set_node(&folder, stage::shape("paint_folder", "{}"));
+        scene.add_wire(Wire::new(&mask_id, "mask", &fill, "mask"));
+        scene.add_wire(Wire::new(&fill, "layers", &folder, "inside"));
+        let mut object = Object::new(id, Some("solid"));
+        object.set("paint", folder.as_str().into());
+        scene.set_object(id, object);
+    }
+    let parts = stage::made(&desk, &scene, &Parts::default()).0;
+    let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let places = [[0.0, 0.0, 0.5], [0.0, 0.3, 0.5]];
+    assert_eq!(red_at(&desk, &parts, &subject, "adds", places), [true, false]);
+    assert_eq!(red_at(&desk, &parts, &subject, "hides", places), [false, true]);
+}
+
 /// Rules go by the edges, the corners, what is around and how thick it is, and the engine draws strokes: each mask glows by itself.
 #[test]
 fn rules_find_edges_and_cracks_and_strokes_are_drawn() {
@@ -328,20 +363,70 @@ fn rules_find_edges_and_cracks_and_strokes_are_drawn() {
         ),
         ("step", "field_boolean", "{}"),
         ("plate", "field_box", r#"{"size": [0.2, 0.2, 0.004]}"#),
+        // rounded by 3 cm, which is no edge over 1 cm and one over 6
+        (
+            "round",
+            "field_box",
+            r#"{"size": [0.2, 0.2, 0.2], "corner_radius": 0.03}"#,
+        ),
+        ("worn", "mask_edge_wear", r#"{"breakup": 0}"#),
+        ("worn wide", "mask_edge_wear", r#"{"breakup": 0, "width": 0.06}"#),
         ("bends", "mask_curvature", r#"{"side": "signed"}"#),
-        ("cracks", "mask_cavity", "{}"),
+        ("cracks", "mask_cavity", r#"{"width": 0.04}"#),
+        // down is -X here, so they run from the side at X 0.1
+        (
+            "runs",
+            "mask_drips",
+            r#"{"from": "edges", "direction": [-1, 0, 0], "amount": 1, "seed": 1, "length": 0.1, "width": 0.1, "wander": 0}"#,
+        ),
         ("open", "mask_ao", "{}"),
         ("thick", "mask_thickness", "{}"),
+        // all below X 0
+        (
+            "half",
+            "mask_region",
+            r#"{"shape": "box", "center": [-5, 0, 0], "half": [5, 5, 5], "falloff": 0}"#,
+        ),
+        (
+            "slope",
+            "mask_region",
+            r#"{"shape": "box", "center": [-5, 0, 0], "half": [5, 5, 5], "falloff": 0.04}"#,
+        ),
+        ("soft", "mask_filter", r#"{"filter": "blur", "size": 0.02}"#),
+        ("sharp", "mask_filter", r#"{"filter": "sharpen", "size": 0.02}"#),
+        (
+            "blurs",
+            "paint_filter",
+            r#"{"filter": "blur", "size": 0.02, "on_emission": true}"#,
+        ),
     ] {
         scene.set_node(id, stage::shape(kind, settings));
     }
     scene.add_wire(Wire::new("slab", "field", "step", "a"));
     scene.add_wire(Wire::new("block", "field", "step", "b"));
-    for mask in ["bends", "cracks", "open", "thick"] {
+    for mask in [
+        "bends",
+        "cracks",
+        "open",
+        "thick",
+        "soft",
+        "sharp",
+        "half",
+        "worn",
+        "worn wide",
+        "runs",
+    ] {
         let glow = format!("{mask} glows");
         let settings = r#"{"set_emission": true, "emission": [1, 1, 1], "set_albedo": false}"#;
         scene.set_node(&glow, stage::shape("paint_fill", settings));
         scene.add_wire(Wire::new(mask, "mask", &glow, "mask"));
+    }
+    for (from, out, to, into) in [
+        ("half", "mask", "soft", "mask"),
+        ("slope", "mask", "sharp", "mask"),
+        ("half glows", "layers", "blurs", "layers"),
+    ] {
+        scene.add_wire(Wire::new(from, out, to, into));
     }
     let shown = [
         ("step", "bends glows"),
@@ -349,6 +434,12 @@ fn rules_find_edges_and_cracks_and_strokes_are_drawn() {
         ("step", "open glows"),
         ("plate", "thick glows"),
         ("step", "red"),
+        ("plate", "soft glows"),
+        ("plate", "sharp glows"),
+        ("plate", "blurs"),
+        ("round", "worn glows"),
+        ("round", "worn wide glows"),
+        ("round", "runs glows"),
     ];
     scene.set_node("red", strokes(&[("one".into(), glowing(-0.05))]));
     for (i, (shape, paint)) in shown.iter().enumerate() {
@@ -404,15 +495,32 @@ fn rules_find_edges_and_cracks_and_strokes_are_drawn() {
         0.02,
     );
     near(
-        glows(&first, 1, [-0.05, -0.001, 0.005, 0.05]),
+        glows(&first, 1, [-0.05, -0.001, 0.005, 0.05]), // it fades out within 2 cm
         [0.0, bent, 0.0, 0.0],
         0.05,
     );
     near(glows(&first, 2, places), [0.0, 0.47, 0.0, 0.0], 0.05); // the wall hides near half of what is above
     // a ray gets through 4 mm within 1 cm where it goes straight enough
     near(glows(&first, 3, places), [0.16; 4], 0.1);
+    let round = [-0.05, 0.0, 0.05, 0.091];
+    near(glows(&first, 8, round), [0.0; 4], 0.02);
+    let wide = glows(&first, 9, round);
+    assert!(wide[..3].iter().all(|x| *x < 0.02) && wide[3] > 0.3, "{wide:.3?}");
+    let [far, _, near_it, at_it] = glows(&first, 10, [-0.05, 0.0, 0.05, 0.065]);
+    assert!(
+        far < 0.02 && at_it > near_it && at_it > 0.1,
+        "{far:.3} {near_it:.3} {at_it:.3}"
+    );
     let places = [-0.05, -0.02, 0.01, 0.05];
     near(glows(&first, 4, places), [1.0, 0.0, 0.0, 0.0], 0.02);
+    // a hard edge becomes a bell curve 2 cm wide, as a mask and as a layer, and sharpening brings a slope of 4 cm nearer to an edge
+    let places = [-0.05, -0.02, 0.02, 0.05];
+    for i in [5, 7] {
+        near(glows(&first, i, places), [0.994, 0.841, 0.159, 0.006], 0.08);
+    }
+    let places = [-0.02, -0.01, 0.01, 0.02];
+    near(glows(&first, 6, places), [1.0, 0.834, 0.166, 0.0], 0.08);
+    let places = [-0.05, -0.02, 0.01, 0.05];
     // one more goes into what the card has
     let two = [("one".into(), glowing(-0.05)), ("two".into(), glowing(0.05))];
     scene.set_node("red", strokes(&two));

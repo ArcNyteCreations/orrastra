@@ -207,10 +207,22 @@ fn kept_steps_go_together() {
     turns.finish().unwrap();
     assert_eq!(all.read::<u32>(), (0..100).collect::<Vec<_>>());
     assert_eq!(sent() - before, 2, "so many only hold on to so much");
+    // large ones don't all wait, and leave no room behind that nobody needs
+    drop(all);
+    for _ in 0..40 {
+        let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+        work.put(&[0u8; 900_000]).unwrap();
+        work.keep().unwrap();
+    }
+    for _ in 0..4 {
+        turns.begin(Duration::MAX).unwrap().unwrap().send().unwrap();
+    }
+    turns.finish().unwrap();
+    assert!(card.memory_used() <= 2 << 20, "{} bytes", card.memory_used());
     // one that is never handed over holds nothing back
     let mut left = Turns::new(&card).unwrap();
     left.begin(Duration::MAX).unwrap().unwrap().keep().unwrap();
-    drop((left, turns, there, all));
+    drop((left, turns, there));
     assert_eq!(card.memory_used(), 0);
     assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
 }

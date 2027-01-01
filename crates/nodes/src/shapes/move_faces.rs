@@ -269,7 +269,7 @@ impl Tilted<'_> {
     /// Of the faces that go, the one beside this side.
     fn beside(&self, side: &RimSide) -> Option<&Moved> {
         let mut others = self.all.iter().filter(|other| !std::ptr::eq(*other, self.face));
-        others.find(|other| other.face == side.beside)
+        others.find(|other| other.face == *side.beside)
     }
 
     /// How far a side has to go out for a plane that is so high over the face, or so far under it.
@@ -342,7 +342,7 @@ impl Tilted<'_> {
         for rim in rims.all.iter().filter(|r| !r.is_hole) {
             let n = rim.points.len();
             for (i, side) in rim.sides.iter().enumerate() {
-                let goes = self.all.iter().any(|m| m.face == side.beside);
+                let goes = self.all.iter().any(|m| m.face == *side.beside);
                 if (goes && (past == 0.0 || other)) || (side.leans.abs() < 1e-9 && !other) || known.contains(&side) {
                     continue;
                 }
