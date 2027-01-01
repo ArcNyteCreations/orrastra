@@ -139,7 +139,7 @@ impl Inside {
     /// Whether the hand changes something just now, by a button or by a key. What only tells about it waits until it rests, or the
     /// picture would have to wait for that.
     pub(crate) fn hand_works(&self, ui: &mut Ui) -> bool {
-        if ui.held(Button::Left) || self.is_sculpting(ui) {
+        if ui.held(Button::Left) {
             return true;
         }
         let moved = self.sooner.moved.filter(|_| self.drag.is_some());

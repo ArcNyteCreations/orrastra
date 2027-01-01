@@ -322,7 +322,6 @@ impl Drawn {
             Some(now) => now,
             None => laid.insert(self.begin(job)?),
         };
-
         let surface = now.surface.clone();
         let mut seen = Seen {
             probe: surface.probe(),
