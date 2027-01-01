@@ -4,7 +4,7 @@
 mod bundles;
 mod choices;
 mod code;
-mod colors;
+pub(crate) mod colors;
 mod curves;
 mod functions;
 mod lists;
@@ -23,11 +23,12 @@ mod writing;
 
 use anyhow::Result;
 use orrastra_geometry::{Compare, Formula, ValueKind};
+pub use surfaces::tangents;
 
 use crate::{Call, Data, NodeCode, Reads, Sort};
 
 pub(crate) use colors::blend;
-pub(crate) use pictures::{file as reads_file, read as read_picture, typed as typed_file};
+pub(crate) use pictures::{Space as PictureSpace, file as reads_file, read as read_picture, typed as typed_file};
 pub(crate) use rotations::{identity, taken_apart};
 
 pub(crate) const CODES: &[&[NodeCode]] = &[

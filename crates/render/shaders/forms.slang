@@ -92,6 +92,7 @@ public struct Touched
     public float3 up;            // which way the surface faces there, toward where the ray came from or not
     public float3 own;           // the place in the form's own space
     public float off;            // how far from it another ray has to start, not to meet the same place again
+    public float3 part;          // how much each corner counts there, for what has corners
 };
 
 public Touched touched(Shapes* s, Asked a, Met m)
@@ -99,7 +100,8 @@ public Touched touched(Shapes* s, Asked a, Met m)
     Thing t = thing_at(s, m.thing, a.time);
     Form* f = s.forms + t.form;
     Touched o;
-    if (is_plain(f.kind)) { touch_plain(s, a, m, o.at, o.own, o.up, o.off); return o; }
+    if (is_plain(f.kind)) { touch_plain(s, a, m, o.at, o.own, o.up, o.off, o.part); return o; }
+    o.part = 0.0;
     Inner i = inner(t, f, a);
     o.own = i.from + i.way * (m.far * i.scale - i.enter);
     float3 up = form_facing(f, o.own, i.way);

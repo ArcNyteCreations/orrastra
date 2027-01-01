@@ -9,7 +9,7 @@ use orrastra_geometry::{Compare, Formula, MathTwo, RowMath, SpotPart, ValueKind,
 
 use super::marks::Marks;
 use super::{Noise, ground, levels, masks, seed, to_power};
-use crate::values::{blend, clamped, color, each, mixed, quick, read_picture, reads_file, typed_file};
+use crate::values::{PictureSpace, blend, clamped, color, each, mixed, quick, read_picture, reads_file, typed_file};
 use crate::{Call, Data, NodeCode, Reads};
 
 /// The same thing for whatever a layer paints with it: marks of a tool are a height, but also which way the surface faces.
@@ -210,11 +210,11 @@ pub(super) const IMAGE: NodeCode = reads_file("tex_image", &[Reads::File("image"
     let Some(path) = typed_file(call, "image")? else {
         return one(0.5.into());
     };
-    let picture = read_picture(call.bench, &path, true)?;
+    let picture = read_picture(call.bench, &path, PictureSpace::Screen)?;
     // a normal or a roughness is no color
     let plain = picture
         .plain()
-        .map_or_else(|| read_picture(call.bench, &path, false), Ok)?;
+        .map_or_else(|| read_picture(call.bench, &path, PictureSpace::Data), Ok)?;
     let way = to_power(&ground::facing().abs(), call.number("sharpness"));
     let [x, y, z] = way.picks();
     let shares = [&x, &y, &z].map(|one| one / (&x + &y + &z));

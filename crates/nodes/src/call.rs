@@ -36,6 +36,8 @@ pub enum Reads {
     TimeUnless0(&'static str),
     /// The file that this setting names, or a text wired into the input of the same name. With `####` in it, the one of the frame.
     File(&'static str),
+    /// The same for a picture: it may be one of a film, by the settings of [`film_frame`], or stand for tiles.
+    Picture(&'static str),
     /// The scene file that this setting names, with all that it reads and links itself.
     Scene(&'static str),
     /// The camera that the scene is rendered with.
@@ -45,6 +47,23 @@ pub enum Reads {
     /// The same, and all simulations that feel each other as they were a pass before. That makes the one it is in one of them. It
     /// may give one output more than its type has: a geometry with what it wants to know in the next pass.
     World,
+}
+
+/// The number in the file's name at a frame, as Blender counts: a film of so many pictures that begins at a frame. Without a number of
+/// pictures it is the frame itself.
+pub(crate) fn film_frame(setting: &dyn Fn(&str) -> f64, frame: f64) -> f64 {
+    let many = setting("frames").floor();
+    let offset = setting("offset").floor();
+    if many < 1.0 {
+        return frame.floor() + offset;
+    }
+    let at = frame.floor() - setting("start").floor();
+    let at = if setting("cyclic") != 0.0 {
+        at.rem_euclid(many)
+    } else {
+        at.clamp(0.0, many - 1.0)
+    };
+    at + 1.0 + offset
 }
 
 /// How much a node holds and how long it may take.
@@ -140,6 +159,21 @@ impl Call<'_> {
     pub fn file(&self, setting: &str) -> Result<PathBuf> {
         let file = self.files.iter().find(|(s, _)| *s == setting);
         there(&file.expect("its code says it reads this file").1)
+    }
+
+    /// The tiles that a setting or a wired text with [`outside::TILE`] in it names.
+    pub fn tiles(&self, name: &str) -> Result<Vec<(u32, PathBuf)>> {
+        let name = &outside::at_frame(name.trim(), self.frame);
+        let all = outside::tiles(name);
+        ensure!(!all.is_empty(), "None of the tiles {name} are there");
+        let mut paths = all.iter().map(|(_, path)| path.to_string_lossy());
+        ensure!(
+            self.names.is_none_or(
+                |scene| scene.may_open(name, self.frame) || paths.all(|path| scene.may_open(&path, self.frame))
+            ),
+            "{name} is not in the scene's folder. A name that comes by a wire opens only files there"
+        );
+        Ok(all)
     }
 
     /// Where the file is that a text names which came in by a wire. The type says it reads the setting of that input's name. Opens

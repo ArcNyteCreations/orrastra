@@ -6,6 +6,7 @@
 mod body;
 mod camera;
 mod choose;
+mod columns;
 mod engine;
 mod fall;
 mod making;
