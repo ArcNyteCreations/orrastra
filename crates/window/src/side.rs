@@ -9,7 +9,7 @@ use orrastra_core::{
     shown_settings, view_settings, with_ids, with_labels,
 };
 use orrastra_nodes::camera::{CAMERA, Lens};
-use orrastra_nodes::light::light_of;
+use orrastra_nodes::light::{Measure, light_of};
 use orrastra_nodes::{Facts, Followed, Time, never_a_shape, places, try_at};
 use orrastra_scene::{
     Constraint, DIMENSIONS, DrawnAs, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, SURFACE, Scene,
@@ -1489,7 +1489,14 @@ impl Inside {
         let differs = |i: usize| compares && same.differs(step, &s.channel(i));
         let any = (0..s.wide()).any(differs);
         let units = self.units.clone();
-        let unit = shown_unit(&units, &s.unit);
+        let measure = match of {
+            Of::Node(node, _, object) => Measure::of(&self.now.scene, node, object, &s.id, self.time()),
+            _ => None,
+        };
+        let unit = match &measure {
+            Some(measure) => light_unit(measure, &s.unit),
+            None => shown_unit(&units, &s.unit),
+        };
         if ui.over(r) && !ui.is_typing() {
             let part = n.unwrap_or(((ui.mouse().map_or(0.0, |m| m[0] - row.x) / row.w * 3.0).max(0.0) as usize).min(2));
             ui.tip(
@@ -2398,12 +2405,22 @@ pub fn shown_unit<'a>(units: &'a Units, unit: &'a str) -> Unit<'a> {
             shown: &units.length,
             scale: units.scale,
             split: units.separate,
+            more: &[],
         },
         "°" => Unit {
             shown: &units.angle,
             ..Unit::plain("°")
         },
         _ => Unit::plain(unit),
+    }
+}
+
+/// How the strength of a light is shown.
+pub fn light_unit<'a>(measure: &'a Measure, unit: &'a str) -> Unit<'a> {
+    Unit {
+        shown: &measure.shown,
+        more: &measure.units,
+        ..Unit::plain(unit)
     }
 }
 

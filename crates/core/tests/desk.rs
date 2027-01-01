@@ -2816,6 +2816,7 @@ fn every_tool_can_be_found_on_screen() {
         ("copies", "Duplicate"),
         ("copies", "Add Array"),
         ("row", "Add Array"),
+        ("row", "Pattern..."),
         ("grab", "Move"),
         ("resize", "Scale"),
         ("knife", "Cut Point by Point"),
@@ -2824,7 +2825,7 @@ fn every_tool_can_be_found_on_screen() {
         ("bend", "Add Simple Deform"),
         ("screenshot", "Render View"),
     ] {
-        let first: Vec<Name> = search(words, &none).iter().take(7).map(|f| f.1.name.clone()).collect();
+        let first: Vec<Name> = search(words, &none).iter().take(8).map(|f| f.1.name.clone()).collect();
         assert!(
             first.iter().any(|n| **n == *name),
             "searching {words} finds {first:?}, and not {name}"

@@ -11,7 +11,7 @@ use orrastra_field::{Gauge, Shape, Written};
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_gpu::Card;
 use orrastra_levels::{Levels, MeshKind};
-use orrastra_nodes::light::{Light, Shines, light_of};
+use orrastra_nodes::light::{Light, Shines, lights};
 use orrastra_nodes::{Results, Time, Want};
 use orrastra_render::{Form, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Subject, Thing, View};
 use orrastra_scene::{Matrix, Name, Scene};
@@ -147,7 +147,14 @@ impl Subjects {
             let why = used.wrong;
             coats = used.coats;
             wrong.extend(why.into_iter().filter(|w| !wrong.contains(w)).collect::<Vec<_>>());
-            let known = all.iter().chain(&self.all).map(|(_, s)| s).find(|s| s.same(&subject));
+            let all_known = all.iter().chain(&self.all);
+            let known = if *lit {
+                all_known.map(|(_, s)| s).find(|s| s.same(&subject, true))
+            } else {
+                // its own first: one that follows light is another for each step of a light that is dragged
+                let own = self.all.iter().filter(|((_, lit), _)| !lit);
+                own.chain(all_known).map(|(_, s)| s).find(|s| s.same(&subject, false))
+            };
             let subject = known.cloned().unwrap_or_else(|| Arc::new(subject));
             all.push(((hidden.clone(), *lit), subject));
         }
@@ -300,14 +307,9 @@ impl Parts {
     /// The lights of a scene, and for one that has none the sun that everything stands in. Having one that is hidden is having one: whoever
     /// hides a light wants it dark.
     fn lamps(&self, scene: &Scene, hidden: &HashSet<Name>) -> Vec<Lamp> {
-        let lights = self.empties.iter().filter(|e| !hidden.contains(&e.object));
-        let lamps: Vec<Lamp> = lights.filter_map(|e| Some(lamp(e.light.as_ref()?, &e.frame))).collect();
-        if !lamps.is_empty()
-            || scene
-                .objects()
-                .iter()
-                .any(|(_, object)| light_of(scene, object).is_some())
-        {
+        let seen = self.empties.iter().filter(|e| !hidden.contains(&e.object));
+        let lamps: Vec<Lamp> = seen.filter_map(|e| Some(lamp(e.light.as_ref()?, &e.frame))).collect();
+        if !lamps.is_empty() || lights(scene).next().is_some() {
             return lamps;
         }
         vec![Lamp {
