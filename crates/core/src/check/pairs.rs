@@ -16,6 +16,8 @@ use crate::picks::{Among, dot, long, unit};
 const PLACES: usize = 40_000;
 /// So many ways out of a solid that is sized unevenly are tried.
 const MOST_WAYS: usize = 24;
+/// So many pieces of its edges that go into it are looked at.
+const MOST_CORNERS: usize = 1000;
 
 /// The boxes of these solids in the world, and which two of them meet. With two solids alone it is always those.
 pub fn near(among: &Among) -> Vec<[usize; 2]> {
@@ -50,6 +52,8 @@ struct Solid<'a> {
     is_even: bool,
     /// The ways out of its flat sides, in the world. Only of a solid that is sized unevenly.
     ways: Vec<V3>,
+    /// Its edges that go into it, in the world: one can be nearer than any side. Also only of such a solid.
+    corners: Vec<[V3; 2]>,
 }
 
 impl<'a> Solid<'a> {
@@ -72,10 +76,30 @@ impl<'a> Solid<'a> {
                 }
             }
         }
+        let mut probe = one.known.twin.gauge().probe();
+        let mut corners: Vec<[V3; 2]> = vec![];
+        if !is_even {
+            let size = long(minus(
+                one.known.twin.gauge().size()[1],
+                one.known.twin.gauge().size()[0],
+            ));
+            for edge in one.known.net.edges.iter().filter(|e| e.inside) {
+                // where a round fills it there is none
+                if probe.value(edge.is.at).abs() <= 1e-6 * size {
+                    corners.extend(
+                        edge.line
+                            .windows(2)
+                            .map(|w| [one.place.point(w[0]), one.place.point(w[1])]),
+                    );
+                }
+            }
+            corners.truncate(MOST_CORNERS);
+        }
         Some(Solid {
             is_even,
             ways,
-            probe: one.known.twin.gauge().probe(),
+            corners,
+            probe,
             place: one.place,
             least: if is_even { even[0] } else { 1.0 / norm(&back) },
             most: if is_even { even[0] } else { norm(&one.place) },
@@ -108,6 +132,14 @@ impl<'a> Solid<'a> {
             let way = if i == 0 { out } else { self.ways[i - 1] };
             if let Some(there) = self.exit(p, way, [-value, far], fine) {
                 (far, out) = (there, way);
+            }
+        }
+        for [a, b] in &self.corners {
+            let (along, to) = (minus(*b, *a), minus(p, *a));
+            let share = (dot(along, to) / dot(along, along).max(1e-300)).clamp(0.0, 1.0);
+            let to = minus(std::array::from_fn(|k| a[k] + share * along[k]), p);
+            if long(to) < far {
+                (far, out) = (long(to), unit(to));
             }
         }
         if far == all {
@@ -190,7 +222,8 @@ impl<'a> Solid<'a> {
             }
             let next = self.onto(std::array::from_fn(|k| p[k] + step * along[k]), fine);
             let there = long(minus(q, next));
-            if there < far {
+            // a step can end in the air, and that is no place on it
+            if there < far && self.value(next).abs() <= fine {
                 (p, far, step) = (next, there, f64::min(1.0, 2.0 * step));
                 continue;
             }
@@ -376,7 +409,7 @@ fn settle(one: &mut Solid, two: &mut Solid, ends: &mut [V3; 2], size: f64, fine:
         let p = one.onto(plus(p, x), fine);
         let q = two.onto(plus(q, y), fine);
         let nearer = long(minus(p, q));
-        if nearer < far {
+        if nearer < far && one.value(p).abs() <= fine && two.value(q).abs() <= fine {
             *ends = [p, q];
         }
         // it wanted to go farther than it may, and that way was right: then not a closer look yet

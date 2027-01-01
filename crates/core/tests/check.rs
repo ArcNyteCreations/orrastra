@@ -172,6 +172,40 @@ fn two_solids_say_how_deep_or_how_far() {
     }
 }
 
+/// A cube that hangs free in a big hole of a thin plate does not touch it, wherever it hangs.
+#[test]
+fn a_cube_free_in_a_hole_is_as_far_as_it_looks() {
+    let desk = Desk::open(|| {});
+    let plate = pulled("plate", Contour::Box, [0.0; 3], [1.0; 2], 0.02);
+    let hole = pulled("hole", Contour::Box, [0.0; 3], [0.5; 2], 0.1);
+    let plate = joined(plate, vec![hole], Operation::Subtract);
+    let cube = pulled("cube", Contour::Box, [0.0; 3], [0.049; 2], 0.049);
+    let even = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for at in [
+        [-0.195, -0.027, -0.019],
+        [0.3, 0.1, 0.01],
+        [0.02, -0.41, 0.0],
+        [0.0, 0.0, 0.03],
+    ] {
+        let shapes = vec![
+            checked(
+                "Plate",
+                Data::Field(plate.clone()),
+                Matrix {
+                    turn: even,
+                    at: [0.0; 3],
+                },
+            ),
+            checked("Cube", Data::Field(cube.clone()), Matrix { turn: even, at }),
+        ];
+        let report = found(&desk, shapes, 0.0);
+        let gap = report.faults.iter().find(|f| f.kind == FaultKind::Gap);
+        let is = gap.and_then(|f| f.size).expect("they are apart");
+        let wanted = 0.5 - 0.049 - at[0].abs().max(at[1].abs());
+        assert!((is - wanted).abs() < 1e-7, "{at:?}: {is} for {wanted}");
+    }
+}
+
 /// A solid that an uneven scale makes flat or long is as deep in another one as the same solid made by its size.
 #[test]
 fn a_stretched_solid_is_as_deep_as_it_looks() {
@@ -235,8 +269,21 @@ fn a_stretched_solid_is_as_deep_as_it_looks() {
     for round in 0..40 {
         let by: V3 = std::array::from_fn(|_| 10f64.powf(dice(-2.0, 1.0)));
         let other: V3 = std::array::from_fn(|k| dice(-1.0, 1.0) * (0.5 * by[k] + 0.55));
-        let same = pulled("same", Contour::Box, [0.0; 3], [0.5 * by[0], 0.5 * by[1]], 0.5 * by[2]);
-        let (is, wanted) = (deep(&unit, by, other), deep(&same, [1.0; 3], other));
+        // every other one with a square cut through it, whose corners can be nearer than any side
+        let make = |h: V3| {
+            let whole = pulled("same", Contour::Box, [0.0; 3], [h[0], h[1]], h[2]);
+            let at = [0.3 * h[0], -0.2 * h[1], 0.0];
+            let cut = pulled("cut", Contour::Box, at, [0.4 * h[0], 0.5 * h[1]], 3.0 * h[2]);
+            if round % 2 == 0 {
+                whole
+            } else {
+                joined(whole, vec![cut], Operation::Subtract)
+            }
+        };
+        let (is, wanted) = (
+            deep(&make([0.5; 3]), by, other),
+            deep(&make(by.map(|x| 0.5 * x)), [1.0; 3], other),
+        );
         // each is as good as the deepest to a few hundredths
         assert!(
             (is - wanted).abs() <= 0.05 * wanted,
