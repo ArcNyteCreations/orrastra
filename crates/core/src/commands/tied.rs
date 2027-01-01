@@ -489,7 +489,7 @@ fn loosen(edit: &mut Edit, reader: &Name) -> Result<()> {
                 Entry::Vacant(none) => drop(none.insert(copy)),
             }
         }
-        made.push(places::put_shape(edit, &node, &out, &here.of(&there), &edit.label(id))?);
+        made.push(places::put_step(edit, &node, &out, &here.of(&there), &edit.label(id))?);
     }
     if made.is_empty() {
         take_out(edit, reader);

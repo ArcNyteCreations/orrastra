@@ -566,29 +566,44 @@ fn two_that_go_at_once_leave_a_hole_where_it_was() {
     }
 }
 
+/// A face of a part, at a place.
+fn face(edit: &Edit, label: &str, place: V3) -> Value {
+    let found = Twin::new(&solid(&edit.state.scene, label))
+        .face_at(place, 0.01)
+        .unwrap();
+    let anchor = Anchor {
+        object: Some(id(&edit.state.scene, label)),
+        handle: found.handle,
+        on: 0,
+        rest: found.rest,
+        at: found.at,
+        axes: None,
+        out: None,
+    };
+    Value::List([anchor.write()].into())
+}
+
+/// An empty goes along with the part at this place, and stays there when the part is taken apart from what it is made with.
+#[track_caller]
+fn a_peg_stays(mut edit: Edit, place: V3) {
+    go(&mut edit, "add_empty", []);
+    go(&mut edit, "rename", [("label", "Peg".into())]);
+    put(&mut edit, "Peg", place);
+    let on = face(&edit, "Part", place);
+    go(&mut edit, "follow_part", [("objects", "Peg".into()), ("parts", on)]);
+    go(&mut edit, "untie", [("objects", "Part".into())]);
+    let scene = &edit.state.scene;
+    let now = places(scene, Time::first(scene)).frame(&id(scene, "Peg")).unwrap().at;
+    assert!(
+        now.iter().zip(place).all(|(a, b)| (a - b).abs() < 1e-6),
+        "{now:?}, not {place:?}"
+    );
+}
+
 /// A part and its piece come from one box. What goes along with a face of the part stays there when the part is cut with its piece and then
 /// taken apart from it. And the part can't go along with the wall of its piece, which is seen from where the part stands.
 #[test]
 fn a_part_and_its_own_piece() {
-    let at = |edit: &Edit, label: &str| {
-        let scene = &edit.state.scene;
-        places(scene, Time::first(scene)).frame(&id(scene, label)).unwrap().at
-    };
-    let face = |edit: &Edit, label: &str, place: V3| {
-        let found = Twin::new(&solid(&edit.state.scene, label))
-            .face_at(place, 0.01)
-            .unwrap();
-        let anchor = Anchor {
-            object: Some(id(&edit.state.scene, label)),
-            handle: found.handle,
-            on: 0,
-            rest: found.rest,
-            at: found.at,
-            axes: None,
-            out: None,
-        };
-        Value::List([anchor.write()].into())
-    };
     let mut sliced = scene();
     pick(&mut sliced, "Ball,Part");
     go(&mut sliced, "slice_with", []);
@@ -598,16 +613,31 @@ fn a_part_and_its_own_piece() {
         put(&mut edit, "Part Piece", [1.0, 1.0, 0.0]);
         pick(&mut edit, "Part Piece,Part");
         go(&mut edit, how, []);
-        go(&mut edit, "add_empty", []);
-        go(&mut edit, "rename", [("label", "Peg".into())]);
-        put(&mut edit, "Peg", TOP);
-        let top = face(&edit, "Part", TOP);
-        go(&mut edit, "follow_part", [("objects", "Peg".into()), ("parts", top)]);
-        go(&mut edit, "untie", [("objects", "Part".into())]);
-        let now = at(&edit, "Peg");
-        assert!(now.iter().zip(TOP).all(|(a, b)| (a - b).abs() < 1e-6), "{how}: {now:?}");
+        a_peg_stays(edit, TOP);
     }
     let wall = face(&sliced, "Part Piece", [0.0, 0.0, 0.5]);
     let why = refused(&sliced, "follow_part", [("objects", "Part".into()), ("parts", wall)]);
     assert!(why.contains("circle"), "{why}");
+}
+
+/// A box that has a scale cuts a part, and something stands on the wall of its hole, away from the middle of that.
+#[test]
+fn a_scaled_cutter_keeps_its_wall() {
+    for (size, scale) in [(2.0, 0.5), (0.5, 2.0)] {
+        for (how, z) in [("cut_with", 0.8), ("join_with", 1.3)] {
+            let mut edit = scene();
+            go(&mut edit, "add_cube", [("size", [size; 3].into())]);
+            go(&mut edit, "rename", [("label", "Box".into())]);
+            put(&mut edit, "Box", [0.0, 0.0, 1.0]);
+            let scale = [
+                ("object", "Box".into()),
+                ("param", "scale".into()),
+                ("value", [scale; 3].into()),
+            ];
+            go(&mut edit, "set_object_param", scale);
+            pick(&mut edit, "Box,Part");
+            go(&mut edit, how, []);
+            a_peg_stays(edit, [0.5, 0.3, z]);
+        }
+    }
 }
