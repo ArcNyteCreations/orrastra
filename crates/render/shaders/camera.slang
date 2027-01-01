@@ -26,6 +26,10 @@ public struct View
     public float2 decentre, uneven, aside;     // bends to one side, and more along x or y; how far the picture is moved aside
     public float grows; public uint bends;     // how much wider a pixel gets with each meter
     public float number[8];                    // of its kind
+    public float2 iris;                        // half of the opening's width and height. 0: all is sharp
+    public float focus; public uint sides;     // where it is sharp, in meters ahead; how many blades the opening has, under 3: it is round
+    public float2 lean;                        // how much farther ahead it is sharp for each meter to the right and up
+    public float turn, curved;                 // of the blades; 1: they make a circle
     public uint2 whole; public int2 begin;     // the size of the picture, and where in it the part begins that is made
     public View* moments; public uint many;    // where it is while the shutter is open, evenly apart. many: 0 when it stands still
     public uint spare;
@@ -50,6 +54,11 @@ public View view_at(View* v, float time)
     a.uneven = lerp(a.uneven, b.uneven, share);
     a.aside = lerp(a.aside, b.aside, share);
     a.grows = lerp(a.grows, b.grows, share);
+    a.iris = lerp(a.iris, b.iris, share);
+    a.focus = lerp(a.focus, b.focus, share);
+    a.lean = lerp(a.lean, b.lean, share);
+    a.turn = lerp(a.turn, b.turn, share);
+    a.curved = lerp(a.curved, b.curved, share);
     a.bends |= b.bends;
     for (uint i = 0; i < 8; i++) a.number[i] = lerp(a.number[i], b.number[i], share);
     return a;
@@ -62,7 +71,7 @@ public struct Shutter
     public float frame;          // the moment that the picture is of
     public uint rolling;         // where its lines begin: 1 at the top, 2 at the bottom, 3 left, 4 right. 0: all at once
     public float line;           // and how long each is open, of all the time
-    public uint moves;           // whether anything does, the camera too
+    public uint apart;           // 1: paths come at other moments or through other places of the lens than `Given` is of, so they don't write it
 };
 public static const uint OPENS = 256;
 
@@ -148,7 +157,29 @@ float fisheye_radius(View v, float angle)
     }
 }
 
-// `inside`: where in the pixel, 0 to 1 from its upper left corner. `lens`: two numbers by chance for where on the lens. `share`: how much
+// A place in an opening of size 1, all of it as likely.
+float2 in_opening(uint sides, float turn, float curved, float2 u)
+{
+    if (sides < 3 || curved >= 1.0)
+    {
+        float round = 2.0 * PI * u.x;
+        return sqrt(u.y) * float2(cos(round), sin(round));
+    }
+    float at = u.x * sides, half_ = PI / sides, edge = cos(half_);
+    float blade = min(floor(at), sides - 1.0);
+    // From the middle to its rim a blade is a straight one and a circle, mixed. The square of that, by which the angle has to be chosen, is
+    // three parts, each with a way of its own.
+    float straight = (1.0 - curved) * edge;
+    float3 part = float3(straight * straight * tan(half_), 2.0 * straight * curved * atanh(sin(half_)), curved * curved * half_);
+    float pick = saturate(at - blade) * (part.x + part.y + part.z), angle;
+    if (pick < part.x) angle = atan((2.0 * pick / part.x - 1.0) * tan(half_));
+    else if (pick < part.x + part.y) angle = asin(tanh((2.0 * (pick - part.x) / part.y - 1.0) * atanh(sin(half_))));
+    else angle = (2.0 * saturate((pick - part.x - part.y) / part.z) - 1.0) * half_;
+    float round = turn + 2.0 * half_ * blade + angle;
+    return sqrt(u.y) * (straight / cos(angle) + curved) * float2(cos(round), sin(round));
+}
+
+// `inside`: where in the pixel, 0 to 1 from its upper left corner. `lens`: two numbers by chance for where in the lens's opening, both 0.5: in its middle. `share`: how much
 // of the light arrives. Where the picture shows nothing it is 0, and the ray has no length.
 public Asked camera_ray(View v, uint2 pixel, float2 inside, float2 lens, float time, out float share)
 {
@@ -201,6 +232,30 @@ public Asked camera_ray(View v, uint2 pixel, float2 inside, float2 lens, float t
             float round = lerp(n[0], n[1], uv.x);
             way = normalize(float3(sin(round), lerp(n[2], n[3], uv.y), cos(round)));
             break;
+        }
+    }
+    if (any(v.iris > 0.0) && any(lens != 0.5))
+    {
+        float2 off = v.iris * in_opening(v.sides, v.turn, v.curved, lens);
+        if (v.kind <= FLAT)
+        {
+            // from the plane of the opening to where this ray meets the plane that is sharp
+            float2 middle = v.kind == FLAT ? from.xy : 0.0, side = way.xy / way.z;
+            float nearer = 1.0 - dot(v.lean, side);
+            float far = min((v.focus + dot(v.lean, middle)) / max(nearer, 1.0e-6), 1.0e6);
+            if (far > 0.0)
+            {
+                way = normalize(float3(side - off / far, 1.0));
+                from = float3(middle + off, 0.0) - way * (start / way.z);
+                start /= way.z;
+            }
+        }
+        else
+        {
+            // a camera that looks around is sharp on a ball
+            float3 x = normalize(abs(way.y) < 0.9 ? cross(float3(0.0, 1.0, 0.0), way) : cross(float3(1.0, 0.0, 0.0), way));
+            from = off.x * x + off.y * cross(way, x);
+            way = normalize(way * v.focus - from);
         }
     }
     float along = v.kind <= FLAT ? way.z : 1.0;

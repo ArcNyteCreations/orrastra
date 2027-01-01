@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, Image, Memory, Turns, Work};
 
-use crate::camera::{Projection, View};
+use crate::camera::{Iris, Projection, View};
 use crate::matcap::{self, MatCap};
 use crate::paths::{ShapesOnCard, SubjectOnCard, ViewOnCard};
 use crate::placed::SubjectThere;
@@ -106,6 +106,8 @@ pub struct Looks {
     /// Lines over the surfaces that show where one has a kink, and the fronts and backs of faces in two colors.
     pub stripes: bool,
     pub sides: bool,
+    /// Marks what this lens shows sharp, through which the view looks.
+    pub peaking: Option<Iris>,
     pub cavity: Option<Cavity>,
     pub shine: Shine,
     /// The grid stands behind everything instead of lying on the ground.
@@ -126,7 +128,7 @@ impl Looks {
         Arc::ptr_eq(&self.tints, &o.tints)
             && (self.clear, self.grid, self.axes, self.side, self.major) == (o.clear, o.grid, o.axes, o.side, o.major)
             && (self.stripes, self.sides, self.tones, self.cavity) == (o.stripes, o.sides, o.tones, o.cavity)
-            && self.shine == o.shine
+            && (self.shine, self.peaking) == (o.shine, o.peaking)
     }
 }
 
@@ -188,6 +190,9 @@ struct LookOnCard {
     lamps_back: [f32; 3],
     ball_side: u32,
     ball: u64,
+    focus: f32,
+    blurs: f32,
+    lean: [f32; 2],
 }
 
 /// A subject where a pane can see it.
@@ -750,6 +755,11 @@ impl Solid {
             lamps_back,
             ball_side: matcap::SIDE as u32,
             ball: pane.ball.as_ref().map_or(0, |b| b.1.address()),
+            focus: looks.peaking.map_or(0.0, |iris| iris.focus as f32),
+            blurs: looks
+                .peaking
+                .map_or(0.0, |iris| (iris.radius / half) as f32 * size[1] / 2.0),
+            lean: looks.peaking.map_or([0.0; 2], |iris| iris.lean.map(|x| x as f32)),
         })
     }
 }

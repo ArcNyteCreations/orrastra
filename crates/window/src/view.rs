@@ -194,6 +194,7 @@ impl Inside {
             let (parts, hidden) = self.drawn_in(i, parts);
             let rendering = self.rendering(i, &hidden, &parts);
             let look = &self.look.views[i];
+            let lens = self.lens_of(i);
             let shown = Shown {
                 parts,
                 hidden,
@@ -214,6 +215,8 @@ impl Inside {
                 axes: look.axes && look.overlays,
                 stripes: look.stripes && look.overlays,
                 sides: look.sides && look.overlays,
+                lens: lens.filter(|_| look.lens_blur),
+                peaking: lens.filter(|_| look.peaking && look.overlays),
                 // light goes its own way there
                 xray: (look.xray && look.shading != Shading::Rendered).then_some(look.clear as f32),
                 rendering,

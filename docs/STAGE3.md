@@ -578,7 +578,8 @@ Motion is written for everything that moves, and for what is seen in mirrors and
 It comes in steps. **Built:** *Motion Blur* in the render settings, off as before, with the length of the shutter, where it lies, a curve and a rolling shutter; a camera can have its own. Objects, lights with their shadows and the camera blur in finished pictures, by their keys, expressions, parents and constraints. Nothing smears over a cut, a jump, or something that appears ([DESIGN.md](DESIGN.md), *The picture engine*).
 Held to 32 pictures of single moments added up, in both walks: a wheel, triangles, a line, a swinging lamp and a turning camera; and a whole render of a scene to 16 of a slowed down one. 
 What nodes change in a shape blurs too: a cut that runs, a shape that bends, copies that move. It is made again at some moments (*Shape Steps*, 16 at first) and each is there for its share of the time, so a cut blurs in fine steps. The points of a simulation go by the speed they have, whether or not others come and go; one that doesn't say its speed stays sharp, and the render says so before it begins. Each object has a switch under Visibility.
-**To come:** the lens, and blur in the view. Not measured yet: what it costs on a real card.
+The lens blurs what is not on its plane, in finished pictures and in a Rendered view through the camera, by F-Stop, focus, blades, rotation, curvature, ratio, squeeze and tilt. In the view *Depth of Field in View* leaves it out while one works, *Focus Peaking* marks what is sharp, and an active camera shows the edges of its plane. Held to 50 pinholes at places in the opening. Muting the step *Depth of Field* keeps its values.
+**To come:** things that move blurred in the view too; *Bokeh Image*, *Cat's Eye* and the fringes of a lens, which are settings that do nothing yet. Not measured yet: what blur costs on a real card.
 
 ### 17. Under the surface, layers, finishes
 

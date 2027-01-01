@@ -179,6 +179,12 @@ shared!(ViewOnCard {
     grows: f32,
     bends: u32,
     number: [f32; 8],
+    iris: [f32; 2],
+    focus: f32,
+    sides: u32,
+    lean: [f32; 2],
+    turn: f32,
+    curved: f32,
     whole: [u32; 2],
     begin: [i32; 2],
     moments: u64,
@@ -191,7 +197,7 @@ shared!(ShutterOnCard {
     frame: f32,
     rolling: u32,
     line: f32,
-    moves: u32,
+    apart: u32,
 });
 
 shared!(Pixels {

@@ -6,6 +6,7 @@ mod checks;
 mod dice;
 mod exact;
 mod lamps;
+mod lens;
 mod moving;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

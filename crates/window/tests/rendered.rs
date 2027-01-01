@@ -57,7 +57,7 @@ fn render(shown: &Shown, size: [u32; 2]) -> Vec<u8> {
         ..Default::default()
     };
     tracer
-        .begin(&rendering.subject, false, &shown.eye.view(), size, quality, None)
+        .begin(&rendering.subject, false, &shown.view(), size, quality, None)
         .unwrap();
     while !tracer.is_finished() {
         tracer.work().unwrap();
@@ -155,6 +155,39 @@ fn a_rendered_view_is_what_a_render_is() {
 
     camera.lose(&s, &picture, s.size);
     came(&mut camera, &mut s);
+
+    // through a camera it has the blur of the camera's lens, or none while that is switched off
+    s.window.desk().run("create_camera", []);
+    s.until(|n| n.scene.objects().len() == 3);
+    let focus = [("on", 1.0.into()), ("fstop", 0.1.into())];
+    s.window.desk().run("focus_camera", focus);
+    s.until(|_| true);
+    does(&mut s, area.middle(), "look through object");
+    s.window.desk().run("select_none", []);
+    s.until(|n| n.picked.is_empty());
+    let mut lens = |s: &mut Stage, name: &str| {
+        s.go([5.0, 5.0]);
+        let began = Instant::now();
+        let picture = loop {
+            let picture = s.step(vec![]);
+            if picture.shown().unwrap().lens.is_some() == (name == "blurred") {
+                break picture;
+            }
+            assert!(began.elapsed() < PATIENCE, "the view has another lens than {name}");
+        };
+        let wants = blocks(&render(picture.shown().unwrap(), size), size[0] as usize, inside);
+        while apart(&blocks(&camera.take(s), wide, middle), &wants)[0] > 1.2 {
+            assert!(began.elapsed() < PATIENCE, "{name}: it stays away from a render");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        camera.save(s, name);
+        wants
+    };
+    let blurred = lens(&mut s, "blurred");
+    does(&mut s, area.middle(), "depth of field in view");
+    let sharp = lens(&mut s, "sharp");
+    let far = apart(&blurred, &sharp);
+    assert!(far[1] > 15.0, "{far:?}: the lens blurs nothing");
 }
 
 /// Runs something in the view whose middle this is.

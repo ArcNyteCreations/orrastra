@@ -34,7 +34,7 @@ mod tracer;
 mod tree;
 pub mod trials;
 
-pub use camera::{Bend, Part, Projection, Ray, View};
+pub use camera::{Bend, Iris, Part, Projection, Ray, View};
 pub use lights::{Lamp, LampKind};
 pub use matcap::{MATCAPS, MatCap};
 pub use material::{Column, KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot};

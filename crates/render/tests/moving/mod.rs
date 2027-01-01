@@ -135,7 +135,7 @@ fn open(from: f64, to: f64, many: u32) -> (Subject, View, Vec<View>) {
 }
 
 /// The mean over blocks of 4 by 4 pixels, so that grain counts little.
-fn coarse(light: &[[f32; 3]]) -> Vec<f32> {
+pub(super) fn coarse(light: &[[f32; 3]]) -> Vec<f32> {
     let [w, h] = SIZE.map(|s| s as usize);
     let block = |x: usize, y: usize| {
         let all = (0..16).map(|i| light[(4 * y + i / 4) * w + 4 * x + i % 4]);
@@ -145,12 +145,12 @@ fn coarse(light: &[[f32; 3]]) -> Vec<f32> {
 }
 
 /// How far two pictures are apart: in the mean, and at the worst place.
-fn apart(a: &[f32], b: &[f32]) -> [f32; 2] {
+pub(super) fn apart(a: &[f32], b: &[f32]) -> [f32; 2] {
     let off = a.iter().zip(b).map(|(a, b)| (a - b).abs());
     [off.clone().sum::<f32>() / a.len() as f32, off.fold(0.0, f32::max)]
 }
 
-fn pictured(
+pub(super) fn pictured(
     tracer: &mut Tracer,
     subject: &Subject,
     view: &View,

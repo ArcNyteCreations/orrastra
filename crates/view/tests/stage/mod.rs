@@ -188,6 +188,8 @@ pub fn seen(parts: &Parts, camera: &Camera) -> Shown {
         xray: None,
         stripes: false,
         sides: false,
+        lens: None,
+        peaking: None,
         hidden: Arc::default(),
         rendering: None,
     }

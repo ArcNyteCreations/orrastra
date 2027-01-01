@@ -31,7 +31,7 @@ pub use engine::{Lag, Late, Left, Rendering, Subjects};
 pub use fall::{Fall, Faller, Rest, Toward};
 pub use meet::Facet;
 pub use moves::{Carried, Shutter};
-pub use orrastra_render::{Projection, View};
+pub use orrastra_render::{Iris, Projection, View};
 pub use parts::{BOUNDS, Bodies, Empty, HOLD, Part, Parts, Placed, UNLOADED};
 pub use pick::Region;
 pub use small::{Small, reach, small};

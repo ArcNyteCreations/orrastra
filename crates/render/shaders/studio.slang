@@ -46,6 +46,8 @@ public struct Look
     public float3 lamps_up; public float flip;
     public float3 lamps_back; public uint ball_side;
     public uint* ball;                           // a picture of a ball, so many dots each way
+    public float focus, blurs;                   // where a lens is sharp, and by how many pixels it blurs what is a meter from the eye
+    public float2 lean;                          // when its focus is there. 0: nothing is marked. `lean`: as in camera.slang
 };
 
 public uint tint(Look* v, uint id) { return id < v.tints_many ? v.tints[id] : 0x009f9e9e; }

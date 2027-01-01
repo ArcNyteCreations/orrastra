@@ -334,6 +334,7 @@ wrong way costs a reader more than no name at all.
 | `render::Moves`, moment | Where what moves is while the shutter is open, at moments evenly apart; one of these |
 | `Moves::whiles`, while | A thing that is there for a part of the time the shutter is open only, as a shape that changes is |
 | `view::Carried` | The simulated parts of a scene, whose points go by their speed between two frames |
+| `render::Iris`, peaking | The opening of a lens and where it is sharp; marking what is |
 | `render::Exposure`, `Rolling`, `view::Shutter` | How light gets in meanwhile, and where the camera is; a sensor read line by line; when it opens and closes, as the scene or its camera says |
 | `render::Saved`, `Given` | The sums of a picture in main memory; what a pixel gives out beside its light |
 | `color::Look`, `Grade` | As Blender's "Look" in Color Management (`render::Look` is how a material takes light): a change of contrast before the view; all a scene says about its colors |

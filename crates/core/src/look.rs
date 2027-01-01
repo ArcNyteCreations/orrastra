@@ -288,6 +288,10 @@ pub struct View {
     pub stripes: bool,
     /// Faces are blue from the front and red from the back.
     pub sides: bool,
+    /// Through a camera, Rendered blurs what its lens does.
+    pub lens_blur: bool,
+    /// Through a camera, what is sharp is marked.
+    pub peaking: bool,
     /// Shapes let through what is behind them.
     pub xray: bool,
     /// How much of that comes through a shape, from 0 to 1.
@@ -488,6 +492,8 @@ impl Default for View {
             sizes: true,
             stripes: false,
             sides: false,
+            lens_blur: true,
+            peaking: false,
             xray: false,
             clear: 0.5,
             shows: all,
@@ -590,6 +596,8 @@ impl View {
             ("sizes", self.sizes),
             ("stripes", self.stripes),
             ("sides", self.sides),
+            ("lens_blur", self.lens_blur),
+            ("peaking", self.peaking),
             ("xray", self.xray),
             ("locked", self.locked),
         ];
@@ -627,6 +635,8 @@ impl View {
             sizes: is("sizes", true),
             stripes: is("stripes", false),
             sides: is("sides", false),
+            lens_blur: is("lens_blur", true),
+            peaking: is("peaking", false),
             xray: is("xray", false),
             clear: all.get("clear").and_then(Value::number).unwrap_or(0.5).clamp(0.1, 0.95),
             locked: is("locked", false),

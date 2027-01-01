@@ -11,7 +11,7 @@ use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Painting, Work};
 use orrastra_jobs::{Jobs, Urgency};
 use orrastra_levels::{MeshKind, Spot};
-use orrastra_render::{Cavity, Shine};
+use orrastra_render::{Cavity, Iris, Shine};
 use orrastra_scene::Name;
 use orrastra_scene::{Turn, back};
 use orrastra_store::CardShare;
@@ -73,6 +73,10 @@ pub struct Shown {
     /// Lines over the shapes that show where a surface has a kink, and the fronts and backs of faces in two colors.
     pub stripes: bool,
     pub sides: bool,
+    /// The lens of the camera the view looks through: the picture engine blurs as it does.
+    pub lens: Option<Iris>,
+    /// A lens of which is marked what it shows sharp.
+    pub peaking: Option<Iris>,
     /// Everything lets through so much of what is behind it, from 0 to 1.
     pub xray: Option<f32>,
     /// Objects this view leaves out.
@@ -98,6 +102,7 @@ impl Shown {
             && (self.axes, self.xray) == (o.axes, o.xray)
             && (self.by_material, self.cavity, self.shine) == (o.by_material, o.cavity, o.shine)
             && (self.stripes, self.sides) == (o.stripes, o.sides)
+            && (self.lens, self.peaking) == (o.lens, o.peaking)
             && self.rendering.is_some() == o.rendering.is_some()
     }
 }

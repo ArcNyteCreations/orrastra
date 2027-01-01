@@ -115,7 +115,7 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     Chance chance = chance_at(e, pixel, sample);
     Asked a = asked(p);
     Given* given = e.pixels.given + place_of(e, p.pixel);
-    bool gives_out = sample == 0 && first && e.shutter.moves == 0; // else `one_learn` does, of one moment
+    bool gives_out = sample == 0 && first && e.shutter.apart == 0; // else `one_learn` does
     uint turn = turn_at(bounce, passed);
     bool nothing_there = p.thing == NONE;
     float3 lamps = L.met(lights, { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.near, p.far, nothing_there, a.time });
@@ -252,7 +252,9 @@ public void one_learn<W : IWalk>(Learns told, uint2 at)
     Chance chance = chance_at(e, at, told.sample);
     float2 inside = chance.two(0, IN_PIXEL);
     float time = told.gives != 0 ? e.shutter.frame : time_of(e.shutter, &e.view, at, inside, chance.two(0, IN_SHUTTER).x), share;
-    Asked a = camera_ray(view_at(&e.view, time), at, inside, chance.two(0, IN_LENS), time, share);
+    // what is where is told as through the middle of the lens: what is blurred stays one thing there, and is found again in another picture
+    float2 lens = told.gives != 0 ? 0.5 : chance.two(0, IN_LENS);
+    Asked a = camera_ray(view_at(&e.view, time), at, inside, lens, time, share);
     Met met;
     Stand stand;
     bool done = W.meet(s, a, met, stand);
