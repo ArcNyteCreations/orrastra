@@ -263,6 +263,25 @@ fn a_loop_ends_where_a_later_step_took_the_surface() {
     assert!((found.at[2] - 0.5).abs() < 1e-6 && found.at[1].abs() > 0.2, "{found:?}");
 }
 
+/// A file can hold a shape that is the one before it twice, sixty times over. Looking for its lines went through each of them.
+#[test]
+fn a_shape_made_of_itself_has_its_lines_once() {
+    let (points, faces) = Cage::block([0.5; 3], [0.0; 3]);
+    let mut cut = Parted::new(points, faces);
+    let belt = Belt::of(&cut.faces, [0, 1]).unwrap();
+    cut.loops(&belt, &vec![vec![0.5]; belt.edges.len()]);
+    let mut made = shape(ShapeKind::Cage(Arc::new(Cage::new(cut.points, cut.faces))));
+    for _ in 0..60 {
+        made = shape(ShapeKind::Joined {
+            a: made.clone(),
+            b: vec![made],
+            how: Operation::Union,
+            seam: Seam::SHARP,
+        });
+    }
+    assert_eq!(made.partings().len(), 4);
+}
+
 /// What takes all pieces of a face gets it as it was, and a round hole through the lines between them is one circle.
 #[test]
 fn pieces_of_a_face_go_as_one() {
