@@ -385,8 +385,12 @@ fn set(edit: &mut Edit, args: &Args) -> Result<()> {
 const BELOW: f64 = 62.0;
 
 fn use_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
-    let id = named(args)?;
-    let mut new = known(edit, &id)?;
+    by_node(edit, &named(args)?)
+}
+
+/// Lets a new node say all of how a material looks. It is picked then.
+pub(super) fn by_node(edit: &mut Edit, id: &Name) -> Result<()> {
+    let mut new = known(edit, id)?;
     if let Some((node, _)) = new.fed(SURFACE)
         && let Some(node) = edit.state.scene.nodes().name(node).cloned()
     {
@@ -422,7 +426,7 @@ fn use_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
         }
     }
     new.feed(SURFACE, Some((&node, "shader")));
-    edit.put_material(&id, new);
+    edit.put_material(id, new);
     edit.state.nodes = [node].into();
     if !left.is_empty() {
         edit.say(format!(

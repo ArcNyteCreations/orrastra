@@ -35,6 +35,9 @@ pub const LATCH: Color = c(0x4a3b28);
 pub const CYAN: Color = c(0x38e0ff);
 /// What an expression works out.
 pub const DRIVEN: Color = c(0xc09bff);
+/// The edge of a number that has keys, and of one that a constraint puts another in the place of.
+pub const KEYED: Color = c(0x8fbf5a);
+pub const OVERRULED: Color = c(0x3fb5c9);
 pub const WARNING: Color = c(0xffd23f);
 pub const ERROR: Color = c(0xff8f8f);
 pub const GOOD: Color = c(0x41e29a);

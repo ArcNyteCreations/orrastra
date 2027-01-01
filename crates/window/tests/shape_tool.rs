@@ -613,7 +613,15 @@ fn faces_are_extruded_and_inset_by_their_keys() {
             let (stop, shown) = (label(&s, "The rim stops at "), label(&s, "Width "));
             let same = stop.iter().zip(&shown).any(|(stop, shown)| shown.starts_with(stop));
             assert!(same, "{stop:?}, but {shown:?} at the mouse");
-            s.key("Escape");
+            s.key("Return");
+            let stop: f64 = stop.unwrap().parse().unwrap();
+            let is_kept = |n: &orrastra_core::State| {
+                let all = n.scene.nodes().iter().filter(|(_, n)| *n.kind == *"extrude_faces");
+                let mut wide = all.filter_map(|(_, n)| n.setting("inset")?.number());
+                wide.any(|w| (w - stop).abs() < 1e-3)
+            };
+            s.until(is_kept);
+            s.key("Ctrl+Z");
         } else {
             s.key("D");
             s.write(typed);
@@ -682,6 +690,81 @@ fn faces_tilt_and_move_by_their_keys() {
         s.key("Ctrl+Z");
     }
     s.until(|n| n.scene.write() == first);
+}
+
+/// G, held or tapped while a corner is pulled, lets it go alone: the box is a free shape then, in the same step. F turns its folds, and
+/// Escape gives the box back.
+#[test]
+fn a_corner_goes_alone_by_its_key() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    plate(&mut s);
+    close(&mut s);
+    s.key("Tab");
+    s.until(|_| true);
+    let before = s.now().scene.write();
+    let folds = |n: &State| -> Vec<bool> {
+        let all = n.scene.nodes().iter().filter_map(|(_, node)| node.setting("cage"));
+        all.flat_map(|cage| {
+            let (points, faces) = orrastra_nodes::read_cage(cage).unwrap();
+            let folds: Vec<bool> = faces.iter().filter_map(|f| f.folds_out(&points)).collect();
+            folds
+        })
+        .collect()
+    };
+    let corner = at(&mut s, [0.5, -0.5, 1.0]);
+    s.go(corner);
+    lit(&mut s, "Point on Cube");
+    s.click(corner);
+    s.until(|n| n.parts.len() == 1);
+
+    // pulled by its key, and alone by the same key once more
+    s.key("G");
+    s.key("G");
+    s.key("Z");
+    s.write("0.25");
+    s.step(vec![]);
+    s.until(|n| !folds(n).is_empty());
+    // on a busy machine it may be off the screen again by now
+    let told = |s: &Stage| {
+        let all = s.window.desk().messages();
+        all.iter().any(|m| m.text.contains("is now a free shape"))
+    };
+    assert!(told(&s));
+    assert_eq!(folds(&s.now()), [true]); // the two sides stay flat
+    photo(&mut s, &mut camera, "corner-alone");
+    // and by the key once more it is a box again, and nothing says otherwise
+    s.key("G");
+    s.until(|n| folds(n).is_empty());
+    assert!(!told(&s));
+    s.key("Escape");
+    s.until(|n| n.scene.write() == before);
+
+    // turned over before it is let go
+    s.key("G");
+    s.key("G");
+    s.key("F");
+    s.key("Z");
+    s.write("0.25");
+    s.step(vec![]);
+    s.key("Return");
+    s.until(|n| folds(n) == [false]);
+    photo(&mut s, &mut camera, "corner-alone-turned");
+
+    // through the floor: nothing stops it, and a red line shows where it crosses itself
+    s.key("G");
+    for (to, next) in [("-0.6", "Tab"), ("0.3", "Tab"), ("-1.8", "Return")] {
+        s.write(to);
+        s.key(next);
+    }
+    let crosses = |n: &State| {
+        let all = n.scene.nodes().iter().filter_map(|(_, node)| node.setting("cage"));
+        let all = all.map(|cage| orrastra_nodes::read_cage(cage).unwrap());
+        all.map(|(points, faces)| orrastra_field::Cage::new(points, faces).crossings.len())
+            .sum::<usize>()
+    };
+    s.until(|n| crosses(n) > 0);
+    photo(&mut s, &mut camera, "corner-crosses");
 }
 
 /// A second press in the same place means what lies behind only for a click. A drag holds what the first one picked, whether that was

@@ -252,6 +252,7 @@ fn a_surface_shows_its_sides_and_its_stripes() {
         let shown = Shown {
             stripes,
             sides: !stripes,
+            colors: false,
             ..seen(
                 &made(&desk, &scene(shape(kind, "{}"), &[place]), &Parts::default()).0,
                 &camera,
@@ -1515,7 +1516,7 @@ fn things_go_to_the_engine_with_their_materials() {
     add("right", "field_box", &[("center", [5.0, 0.0, 0.0].into())]);
     add("steel", "field_material", &[("material", "steel".into())]);
     add("both", "field_boolean", &[("mode", "union".into())]);
-    // a cut or a bend of a steel box and what the engine has no steps for is one mesh, and the box is not there a second time
+    // a cut or a bend of a steel box and what the engine has no steps for is drawn from tiles, with the box beside it, and nothing is there twice
     add("block", "field_box", &[]);
     // more folds inside each other than the card has room for
     let folds = ["1", "2", "3", "4", "folded"];
@@ -1594,7 +1595,21 @@ fn things_go_to_the_engine_with_their_materials() {
     assert_eq!(of("golden"), [color("gold"); 2]);
     assert_eq!(of("mesh"), [color("gold")]);
     for all in ["cut_all", "bent_all"] {
-        assert_eq!(of(all), [color("oak"); 2], "{all}: the mesh, and the box beside it");
+        assert_eq!(
+            of(all),
+            [color("oak")],
+            "{all}: one thing, and the box beside it is in it"
+        );
+        let mut things = subject.things.iter();
+        let thing = things
+            .find(|thing| *parts.all[thing.id as usize].object == *all)
+            .unwrap();
+        let form = &subject.forms[thing.form as usize];
+        let end = |x: f32| thing.place[0][0] * f64::from(x) + thing.place[0][3];
+        assert!(
+            end(form.low[0]) < -0.49 && end(form.high[0]) > 15.49,
+            "{all}: all of it"
+        );
     }
     assert_eq!(of("lost"), tagged, "one that is gone counts as none");
     assert_eq!(subject.materials.len(), 3, "each once");

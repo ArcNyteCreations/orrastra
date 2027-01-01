@@ -27,7 +27,8 @@ use crate::Inside;
 use crate::cameras::camera_of;
 use crate::drawn::{is_drawn, tall_drawn};
 use crate::form::numeric;
-use crate::material::{NONE_PICKED, is_offered, shown_choice};
+use crate::list::Carried;
+use crate::material::{NONE_PICKED, Slot, is_offered, shown_choice};
 use crate::messages::Help;
 use crate::names;
 use crate::nodes::shade;
@@ -179,6 +180,8 @@ pub(crate) enum Line<'a> {
     Wrong(String, Color),
     /// Which material an object has.
     Material(&'a Name, &'a Arc<Object>),
+    /// Which material stands for one of a model file.
+    Slot(&'a Slot),
     /// Which node gives a material its surface or its displacement.
     Fed(&'a Name, &'a Material, &'static str),
     Gap,
@@ -189,7 +192,7 @@ impl Line<'_> {
         match self {
             Line::Head { .. } | Line::Rule(..) => 34.0,
             Line::Set(of, s, _) if is_drawn(*of, s) => 28.0 + tall_drawn(s),
-            Line::Set(..) | Line::More(..) | Line::Material(..) | Line::Fed(..) => 28.0,
+            Line::Set(..) | Line::More(..) | Line::Material(..) | Line::Slot(..) | Line::Fed(..) => 28.0,
             Line::Tool(..) => 32.0,
             Line::Note(_) => 24.0,
             Line::Wrong(..) => 18.0,
@@ -538,7 +541,12 @@ impl Inside {
             .filter_map(|n| scene.nodes().name(n).zip(scene.nodes().get(n)));
         let steps: Vec<(&Name, Arc<Node>)> = whole.map(|(id, node)| (id, self.node_now(id, node))).collect();
         // the node that says how its material looks, with its settings under those of the material
-        let material = object.and_then(|(_, o)| scene.materials().get(o.material()?));
+        let slots = object.map_or(vec![], |(_, o)| self.slots(&scene, o));
+        let open = slots.iter().find(|slot| slot.open).map(|slot| &slot.material);
+        let material = object.and_then(|(_, o)| {
+            let own = o.material().and_then(|id| scene.materials().get(id));
+            own.or_else(|| scene.materials().get(open?))
+        });
         let shader = material.and_then(|m| {
             let node = m.fed(SURFACE)?.0;
             scene.nodes().name(node).zip(scene.nodes().get(node))
@@ -616,7 +624,7 @@ impl Inside {
                 .push(Line::Note("The steps before these are in the Node Editor".into()));
         }
         if let Some((id, o)) = object {
-            self.material_part(ui, &mut lines, (id, o), &scene, shader.as_ref(), side.w - 36.0);
+            self.material_part(ui, &mut lines, (id, o), &scene, shader.as_ref(), &slots, side.w - 36.0);
             self.rules(&mut lines, id, o, &rules);
             for (part, all) in parts(false) {
                 self.object_part(&mut lines, id, o, part, all);
@@ -755,6 +763,7 @@ impl Inside {
                         ui.say(Id::of(("line", i)), Role::Label, text, r, |_| {});
                     }
                     Line::Material(id, object) => self.material_row(ui, r, id, object.material()),
+                    Line::Slot(slot) => self.slot_row(ui, r, slot),
                     Line::Fed(id, material, what) => self.fed_row(ui, r, id, material, what),
                     Line::Gap => {}
                 }
@@ -1428,6 +1437,23 @@ impl Inside {
         Some(driven)
     }
 
+    /// What a constraint says in place of each number of an object's place, by the channel, and the constraint's name.
+    fn overruled(&self, of: Of, channel: &str) -> Option<&'static str> {
+        let Of::Object(id, object) = of else { return None };
+        if object.constraints().all(|c| c.muted()) {
+            return None;
+        }
+        let scene = &self.now.scene;
+        let time = self.time();
+        let now = (scene.stamp(), time.frame.to_bits(), id.clone());
+        let mut known = self.overruled.borrow_mut();
+        if known.0.as_ref() != Some(&now) {
+            *known = (Some(now), places(scene, time).overruled(id));
+        }
+        let (_, by) = known.1.iter().find(|(c, _)| c == channel)?;
+        Some(object.constraints().nth(*by)?.kind()?.name)
+    }
+
     /// One row: a setting with its name, its field and its menu, in any rectangle. `at` is what the rectangle is part of,
     /// so that the same setting can show in two places.
     pub fn setting(&mut self, ui: &mut Ui, r: Rect, at: Id, of: Of, s: &Setting, n: Option<usize>) {
@@ -1506,8 +1532,25 @@ impl Inside {
             Some(measure) => light_unit(measure, &s.unit),
             None => shown_unit(&units, &s.unit),
         };
+        // a number that something else has a say in
+        let edge = |i: usize| match self.keys_of(of, s, (s.wide() > 1).then_some(i)) {
+            _ if self.overruled(of, &of.channel(s, i)).is_some() => Some(t::OVERRULED),
+            Some(keys) if keys.keyed => Some(t::KEYED),
+            _ => None,
+        };
+        let edges: Vec<_> = (0..s.wide()).map(edge).collect();
         if ui.over(r) && !ui.is_typing() {
             let part = n.unwrap_or(((ui.mouse().map_or(0.0, |m| m[0] - row.x) / row.w * 3.0).max(0.0) as usize).min(2));
+            let about = part.min(s.wide().saturating_sub(1));
+            let by = self.overruled(of, &of.channel(s, about));
+            let by = by.map(|by| {
+                format!("{by} puts something else here. Switch it off or lower its Influence to see this number")
+            });
+            let keyed = || {
+                (edges.get(about) == Some(&Some(t::KEYED)))
+                    .then(|| "It has keys: a change sets one at this frame".into())
+            };
+            let more = by.or_else(keyed);
             ui.tip(
                 id.and("tip"),
                 r,
@@ -1519,7 +1562,7 @@ impl Inside {
                     &now,
                     unit,
                     any,
-                    off,
+                    off.or(more.as_deref()),
                     self.driven(of, s, part.min(s.wide().saturating_sub(1))),
                 ),
             );
@@ -1548,6 +1591,7 @@ impl Inside {
             says: says(i),
             mixed: differs(i) || any && matches!(s.kind, Kind::Color(_)),
             off,
+            edge: edges.get(i).copied().flatten(),
             // what is set whole can't slide along with others
             group: (!matches!(of, Of::Custom(..) | Of::Addon(_))).then(|| Id::of((of.id(), &*s.unit))),
             ..numeric(range, unit)
@@ -1892,6 +1936,10 @@ impl Inside {
         let all = !ui.input.alt;
         let mine = &[of.path(&s.id)];
         let object = now.text().filter(|t| !t.is_empty());
+        let (whole, carried) = (row, self.carried_onto(ui, row));
+        if let Some(Carried::Here(object)) = &carried {
+            self.set(of, mine, Value::Text(object.clone()), "set", None, all);
+        }
         let dropper = row.cut_right(26.0);
         let takes = self.dropper.as_ref().is_some_and(|d| d.field == id);
         let help = "Pick by Clicking\nClick an object in the view or in the list. Escape leaves it as it is";
@@ -1928,6 +1976,11 @@ impl Inside {
             n.add_action(Action::Click);
             n.add_action(Action::Focus);
         });
+        match carried {
+            Some(Carried::Near) => ui.framed(whole, Color::NONE, t::AMBER.thin(0.6), t::RADIUS),
+            Some(Carried::Over) => ui.framed(whole, t::AMBER.thin(0.15), t::AMBER, t::RADIUS),
+            Some(Carried::Here(_)) | None => {}
+        }
         if !ui.is_open(id) {
             return;
         }
@@ -2536,6 +2589,9 @@ pub(crate) fn of_use(object: &Object, s: &Setting) -> bool {
         _ => true,
     }
 }
+
+/// The stamp of a scene, the frame and the object they are of; and the channels with the place of the constraint.
+pub(crate) type Overruled = (Option<(u64, u64, Name)>, Vec<(String, usize)>);
 
 /// What something goes along with, and what became of that.
 fn followed(part: Option<&Map>) -> Option<[&'static str; 2]> {
