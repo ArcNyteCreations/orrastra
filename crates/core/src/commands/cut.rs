@@ -5,21 +5,26 @@
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{
-    Kind, Map, Matrix, Name, Range, Rotation, Setting, Turn, V3, Value, after, flipped, kind, lengths, minus, turned,
-    volume,
+    Kind, Map, Matrix, Name, Range, Rotation, Scene, Setting, Turn, V3, Value, Wire, after, flipped, kind, lengths,
+    minus, neat, turned, volume,
 };
 
 use super::nodes::STEP;
+use super::places::set_origin;
 use super::steps::put_on;
-use super::{Args, Command, PICKED, Run, new, objects, plain, switch, three};
-use crate::Edit;
+use super::{Args, Command, PICKED, Run, maybe, new, objects, plain, switch, text, three};
+use crate::cutters::{about_middle, cutter_of, way_of};
+use crate::{Desk, Edit, Kept, PreferenceChange, State};
 
 /// The type of node that is one cut.
 const CUT: &str = "cut";
+/// Its output for what becomes an object of its own, and the ways of cutting that have something there.
+const PIECE: &str = "piece";
+const WITH_PIECE: [&str; 3] = ["slice", "extract", "make"];
 
 pub(super) fn list() -> Vec<Command> {
     let own = kind(CUT).expect("it is in the list");
-    let given = |s: &&Setting| !["center", "rotation", "on", "stays"].contains(&&*s.id);
+    let given = |s: &&Setting| !["center", "rotation", "off", "on", "stays"].contains(&&*s.id);
     let settings = own.settings.iter().filter(given).cloned().map(|mut s| {
         // what is drawn to the left or down, and what is drawn out of the face, is below 0
         if let ("size" | "depth", Kind::Number(range) | Kind::Numbers(range)) = (&*s.id, &mut s.kind) {
@@ -39,6 +44,11 @@ pub(super) fn list() -> Vec<Command> {
              sides it is always the middle: off, the size goes from there to the rim",
         )
     };
+    let across = switch(
+        "across",
+        "From Edge to Edge",
+        "Of a circle and equal sides: the location is on the rim, and the size goes on from there to the other side",
+    );
     let on = Setting {
         help: "The face it is drawn on, as app.get_parts() gives it: the cut goes along with it. With none it stays"
             .into(),
@@ -48,12 +58,12 @@ pub(super) fn list() -> Vec<Command> {
         three("location", "Location", "m", 10.0),
         three("rotation", "Rotation", "°", 180.0),
     ];
-    vec![Command {
-        words: "boolean difference union hole pocket slot boxcutter hard surface knife",
+    let draws = Command {
+        words: "boolean difference union hole pocket slot boxcutter hard surface knife slice groove inset",
         inputs: [objects()]
             .into_iter()
             .chain(place)
-            .chain([from_middle, on])
+            .chain([from_middle, across, on])
             .chain(settings)
             .chain([new()])
             .collect(),
@@ -65,7 +75,61 @@ pub(super) fn list() -> Vec<Command> {
             "Cut an outline into what is picked, or put one on. It stays a step: size, depth and edges can be changed later",
             Run::Change(cut),
         )
-    }]
+    };
+    let shows = Command {
+        words: "boxcutter slice extract separate split",
+        inputs: vec![
+            maybe(text("node", "Cut", "The cut's step; the picked one when left out")),
+            new(),
+        ],
+        ..plain(
+            "piece_of_cut",
+            "Piece of a Cut",
+            ("Object", 4),
+            "Make what a cut took out an object of its own, or pick that when it is one already",
+            Run::Change(piece_of_cut),
+        )
+    };
+    let keeps = Command {
+        words: "boxcutter custom shape library save cutter",
+        inputs: vec![
+            text(
+                "name",
+                "Name",
+                "What it is called from now on. A shape of this name is replaced",
+            ),
+            maybe(text(
+                "node",
+                "Cut",
+                "The cut whose shape it is. Left out: the picked one, or what was cut with last",
+            )),
+        ],
+        ..plain(
+            "keep_cut_shape",
+            "Keep Shape to Cut With...",
+            ("Object", 4),
+            "Keep the outline, depth and edges of a cut on this PC, to cut with it again in any scene",
+            Run::Outside(keep),
+        )
+    };
+    let forgets = Command {
+        inputs: vec![text("name", "Name", "One of those that were kept")],
+        words: "boxcutter custom library delete",
+        ..plain(
+            "forget_cut_shape",
+            "Remove a Shape to Cut With...",
+            ("Object", 4),
+            "Take a kept shape off the list. What was cut with it stays as it is",
+            Run::Outside(|desk, _, args| {
+                let name = args.text("name").trim();
+                let known = desk.preferences().cutters().any(|(n, _)| **n == *name);
+                ensure!(known, "No shape is kept as {name}");
+                desk.prefer([PreferenceChange::Set(Kept::Cutters, name.into(), None)]);
+                Ok(())
+            }),
+        )
+    };
+    vec![draws, shows, keeps, forgets]
 }
 
 /// An outline in the world: where its middle is, which way its axes point, and its size.
@@ -96,12 +160,8 @@ fn cut(edit: &mut Edit, args: &Args) -> Result<()> {
     }
     let outline = outline(args)?;
     let depth = number(args, "depth");
-    let mode = match args.text("mode") {
-        "cut" if depth < 0.0 => "add",
-        "add" if depth < 0.0 => "cut",
-        mode => mode,
-    };
-    let mut made: Vec<Name> = vec![];
+    let mode = way_of(args.text("mode"), args.text("until"), depth);
+    let (mut made, mut pieces): (Vec<Name>, Vec<Name>) = (vec![], vec![]);
     for object in &all {
         let first = on.as_ref().is_some_and(|a| a.object.as_ref() == Some(object));
         let Some(shape) = edit.object(object)?.node().cloned() else {
@@ -120,13 +180,141 @@ fn cut(edit: &mut Edit, args: &Args) -> Result<()> {
         settings.iter().for_each(|(name, value)| one.set(name, value.clone()));
         edit.put_node(&node, one);
         put_on(edit, object, &node, &node)?;
+        if WITH_PIECE.contains(&mode) {
+            pieces.push(piece(edit, object, &node)?);
+        }
         made.push(node);
     }
     if made.is_empty() {
         bail!("The outline reaches none of the shapes that are picked");
     }
+    if !pieces.is_empty() {
+        edit.pick(pieces);
+    }
     edit.state.nodes = made.into();
     Ok(())
+}
+
+/// An object that shows the piece of a cut, where it was cut from. Its origin is in the middle of it.
+fn piece(edit: &mut Edit, of: &Name, cut: &Name) -> Result<Name> {
+    let step = edit.node(cut)?;
+    let numbers = |name| step.setting(name).and_then(Value::numbers::<3>).unwrap_or_default();
+    let word = |name| step.setting(name).and_then(Value::text).unwrap_or_default();
+    let deep = step.setting("depth").and_then(Value::number).unwrap_or_default();
+    let (at, turn) = (numbers("center"), turned(numbers("rotation")));
+    let out: V3 = turn.map(|row| row[2]);
+    let along = |p: V3| (0..3).map(|i| (p[i] - at[i]) * out[i]).sum::<f64>();
+    let middle = match (word("mode"), word("until")) {
+        (_, "both") => 0.0,
+        ("make", _) => 0.5 * deep,
+        (_, "depth") => -0.5 * deep,
+        // as deep as the shape is there, as far as that is known without working it out
+        _ => edit.state.scene.bounds(cut).map_or(0.0, |(low, high)| {
+            along(std::array::from_fn(|i| 0.5 * (low[i] + high[i])))
+        }),
+    };
+    let [x, y] = step.at();
+    let shows = edit.add_node("field_transform", [x + STEP, y + STEP])?;
+    edit.connect(cut, PIECE, &shows, "field")?;
+    let id = edit.id()?;
+    let mut object = edit.object(of)?;
+    // it stands where the other does now, and has nothing that moves it
+    for moves in ["action", "expr", "constraints", "parent_later"] {
+        object.take(moves);
+    }
+    let label = edit.state.scene.free_label(&format!("{} Piece", edit.label(of)));
+    object.set("label", label.as_str().into());
+    object.set("node", Value::Text(shows));
+    let axes = object.transform().origin_rotation;
+    edit.put_object(&id, object);
+    set_origin(
+        edit,
+        &id,
+        std::array::from_fn(|i| neat(at[i] + middle * out[i])),
+        axes,
+        false,
+    )?;
+    Ok(id)
+}
+
+fn keep(desk: &Desk, state: &State, args: &Args) -> Result<()> {
+    let name = args.text("name").trim();
+    ensure!(!name.is_empty(), "Give it a name");
+    let is_cut = |n: &&Name| state.scene.nodes().get(n).is_some_and(|n| *n.kind == *CUT);
+    let given = args.0.get("node").and_then(Value::text).map(Name::from);
+    let node = given.or_else(|| state.nodes.iter().rev().find(is_cut).cloned());
+    let last = desk.preferences().last_cutters().into_iter().next();
+    let cutter = match node {
+        Some(node) => {
+            let step = state.scene.nodes().get(&node).filter(|n| *n.kind == *CUT);
+            let step = step.ok_or_else(|| anyhow!("{} is no cut", state.scene.title(&node)))?;
+            let shown = shown(&state.scene, node.clone());
+            let scale = shown.map_or(1.0, |id| lengths(&Edit::new(state.clone()).world(&id).turn)[0]);
+            let all = &kind(CUT).expect("it is in the list").settings;
+            let all = all
+                .iter()
+                .map(|s| (s.id.clone(), step.setting(&s.id).unwrap_or(&s.default).clone()));
+            cutter_of(&all.collect(), scale)
+        }
+        None => last.ok_or_else(|| anyhow!("Nothing was cut yet"))?,
+    };
+    desk.prefer([PreferenceChange::Set(
+        Kept::Cutters,
+        name.into(),
+        Some(Value::Map(cutter)),
+    )]);
+    desk.tell(
+        &format!("{name} is among the shapes to cut with, in the ring of the cutter"),
+        false,
+    );
+    Ok(())
+}
+
+fn piece_of_cut(edit: &mut Edit, args: &Args) -> Result<()> {
+    let given = args.0.get("node").and_then(Value::text).map(Name::from);
+    let node = given.or_else(|| edit.state.nodes.last().cloned());
+    let node = node.ok_or_else(|| anyhow!("Pick the cut first, in the view with the cutter or among the nodes"))?;
+    let title = edit.state.scene.title(&node);
+    let step = edit.node(&node)?;
+    ensure!(*step.kind == *CUT, "{title} is no cut");
+    let mode = step.setting("mode").and_then(Value::text).unwrap_or_default();
+    ensure!(
+        WITH_PIECE.contains(&mode),
+        "This cut has no piece. Its Mode has to be slice, extract or make"
+    );
+    let scene = &edit.state.scene;
+    let is_piece = |w: &&std::sync::Arc<Wire>| *w.out == *PIECE;
+    let is_there = scene
+        .wires_out(&node)
+        .filter(is_piece)
+        .find_map(|w| shown(scene, w.to.clone()));
+    if let Some(id) = is_there {
+        edit.pick(vec![id]);
+        return Ok(());
+    }
+    let of = shown(scene, node.clone()).ok_or_else(|| anyhow!("No object shows {title}"))?;
+    let id = piece(edit, &of, &node)?;
+    edit.pick(vec![id]);
+    edit.state.nodes = [node].into();
+    Ok(())
+}
+
+/// An object that shows this step, or one further on.
+fn shown(scene: &Scene, node: Name) -> Option<Name> {
+    let mut all = vec![node];
+    let mut at = 0;
+    while let Some(node) = all.get(at).cloned() {
+        if let Some(object) = scene.objects_of(&node).next() {
+            return Some(object.clone());
+        }
+        for wire in scene.wires_out(&node).filter(|w| *w.out != *PIECE) {
+            if !all.contains(&wire.to) {
+                all.push(wire.to.clone());
+            }
+        }
+        at += 1;
+    }
+    None
 }
 
 /// Puts the numbers of the hand in order: a corner and how far on from there, or the middle and the whole.
@@ -141,7 +329,13 @@ fn outline(args: &Args) -> Result<Outline> {
         _ => Some(vec![]),
     };
     let points = points.ok_or_else(|| anyhow!("The points of a drawn outline are a list: [[x, y], ...]"))?;
-    if args.0.get("centered") == Some(&false.into()) {
+    // it is turned about its middle, wherever the first point was
+    let (points, [x, y]) = about_middle(&points);
+    at = Matrix { turn, at }.point([x, y, 0.0]);
+    if round && args.is("across") {
+        at = Matrix { turn, at }.point([0.5 * size[0], 0.5 * size[1], 0.0]);
+        size = [size[0].hypot(size[1]); 2];
+    } else if args.0.get("centered") == Some(&false.into()) {
         if round {
             size = [2.0 * size[0].hypot(size[1]); 2];
         } else if args.text("shape") == "box" {
@@ -238,6 +432,13 @@ fn settings(
                 Value::List(all.into()).write_short().as_str().into()
             }
             "turn" => (side * number(args, "turn")).into(),
+            "up_to" => {
+                // the face to go up to is one of this very object, or it is of no use to it
+                let to = value.list().and_then(<[_]>::first).map(Anchor::read).transpose()?;
+                let own = to.filter(|to| to.object.as_ref().is_none_or(|of| of == object));
+                let own = own.map(|to| Anchor { object: None, ..to }.write());
+                Value::List(own.into_iter().collect())
+            }
             "rotation" | "on" => continue,
             "depth" => real(number(args, "depth").abs()),
             _ if *setting.unit == *"m" => real(value.number().unwrap_or_default()),
@@ -278,12 +479,20 @@ fn reaches(edit: &Edit, object: &Name, shape: &Name, outline: &Outline, args: &A
     });
     let deep = number(args, "depth").abs();
     let [bottom, top] = match (mode, args.text("until")) {
-        ("add", _) => [0.0, deep],
-        (_, "through") => [f64::MIN, 0.0],
+        ("add" | "make", _) => [0.0, deep],
+        (_, "both") => [-deep, deep],
+        (_, "through" | "wall" | "face") => [f64::MIN, 0.0],
         _ => [-deep, 0.0],
     };
-    let edge = 1e-6 * outline.wide;
-    let beside = (0..2).all(|i| low[i] < outline.wide - edge && high[i] > edge - outline.wide);
+    let band = number(args, "band");
+    let wide = outline.wide
+        + match args.text("band_side") {
+            "middle" => 0.5 * band,
+            "outside" => band,
+            _ => 0.0,
+        };
+    let edge = 1e-6 * wide;
+    let beside = (0..2).all(|i| low[i] < wide - edge && high[i] > edge - wide);
     // what is added has to touch it, a cut to go into it
-    beside && low[2] < top + if mode == "add" { edge } else { -edge } && high[2] > bottom - edge
+    beside && low[2] < top + if ["add", "make"].contains(&mode) { edge } else { -edge } && high[2] > bottom - edge
 }

@@ -200,6 +200,7 @@ fn pulled(outline: Contour, at: P3, degrees: f64, half: [f64; 2], tall: f64) -> 
     Pulled {
         at,
         degrees: [0.0, 0.0, degrees],
+        off: [0.0; 3],
         outline,
         half,
         tall,

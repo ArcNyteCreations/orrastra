@@ -11,7 +11,7 @@ mod flat;
 mod hull;
 mod interior;
 mod meshes;
-mod outline;
+pub(crate) mod outline;
 mod parts;
 mod text;
 pub(crate) mod to_mesh;
@@ -73,13 +73,13 @@ pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
     NodeCode {
-        version: 1,
+        version: 3,
         ..quick("cut", cut::cut)
     },
     NodeCode {
         reads: &[Reads::Id],
         sort: Sort::Whole(to_mesh::needs),
-        version: 7,
+        version: 8,
         ..rows("field_to_mesh", to_mesh::to_mesh)
     },
     rows("shape_bounds", meshes::around),
@@ -117,8 +117,9 @@ pub(crate) const CODES: &[NodeCode] = &[
         made(
             call,
             ShapeKind::Cone {
-                at: call.numbers("center"),
+                at: middle(call),
                 degrees: call.numbers("rotation"),
+                off: call.numbers("off"),
                 size: [bottom, top, height / 2.0],
             },
         )
@@ -150,7 +151,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     quick("field_edge_bevel", edges::bevels),
     NodeCode {
         sort: Sort::Whole(filter::needs),
-        version: 8,
+        version: 9,
         ..quick("field_filter", filter::filter)
     },
     quick("field_half_space", |call| {
@@ -186,10 +187,18 @@ pub(crate) const CODES: &[NodeCode] = &[
         change(call, Change::Offset(call.number("amount")))
     }),
     quick("field_outline", outline::outline),
-    quick("field_paint", |call| {
-        ensure!(call.all("layers").next().is_none(), "Orrastra can't paint yet");
-        Ok(vec![Data::Field(call.shape("field")?)])
-    }),
+    NodeCode {
+        version: 3,
+        ..quick("field_paint", |call| {
+            let shape = call.shape("field")?;
+            if call.all("layers").next().is_none() {
+                return Ok(vec![Data::Field(shape)]);
+            }
+            // paint is not on shapes yet: it goes on without, marked as not all there
+            let bare = ShapeKind::Placed(Spot::new([0.0; 3], [0.0; 3], 1.0), shape);
+            Ok(vec![Data::Field(Shape::partly(bare, call.id()))])
+        })
+    },
     long("field_parts", parts::parts),
     NodeCode {
         sort: Sort::Whole(curves::lines_need),
@@ -320,12 +329,28 @@ fn all(call: &Call, mut shapes: Vec<Arc<Shape>>) -> Result<Vec<Data>> {
 fn pulled(call: &Call, outline: Contour, half: [f64; 2], tall: f64, bend: Bend) -> Result<Vec<Data>> {
     let block = matches!(outline, Contour::Box) && bend.flat;
     let solid = Pulled {
-        at: call.numbers("center"),
+        at: middle(call),
         degrees: call.numbers("rotation"),
+        off: off(call),
         ends: if block { Ends::Block } else { Ends::Edged },
         ..straight(outline, half, tall, bend)
     };
     made(call, ShapeKind::Pulled(solid))
+}
+
+/// How far the middle of a solid is from its own axes. One that is the same all around stays in the middle of them.
+fn off(call: &Call) -> P3 {
+    let has = call.kind.setting("off").is_some();
+    if has { call.numbers("off") } else { ZERO }
+}
+
+/// Where the middle of a solid is: its own axes stand at its center, and a side that was pulled moved the middle away from them.
+fn middle(call: &Call) -> P3 {
+    let (at, off): (P3, P3) = (call.numbers("center"), off(call));
+    match off {
+        ZERO => at,
+        _ => Spot::new(at, call.numbers("rotation"), 1.0).outside(off),
+    }
 }
 
 /// In the middle of everything.
@@ -333,6 +358,7 @@ fn straight(outline: Contour, half: [f64; 2], tall: f64, bend: Bend) -> Pulled {
     Pulled {
         at: ZERO,
         degrees: ZERO,
+        off: ZERO,
         outline,
         half,
         tall,

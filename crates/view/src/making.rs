@@ -165,7 +165,7 @@ impl Making {
             ShapeKind::Placed(at, _) if at.size <= 0.0 => vec![],
             ShapeKind::Placed(at, of) => self.groups(of, &spot.then(at), deep + 1),
             ShapeKind::Joined { a, b, how, seam } => return self.joined(a, b, *how, *seam, spot, deep),
-            ShapeKind::Cone { at, degrees, size } => round(*at, *degrees, RoundKind::Cone(size.map(mm))),
+            ShapeKind::Cone { at, degrees, size, .. } => round(*at, *degrees, RoundKind::Cone(size.map(mm))),
             ShapeKind::Torus { at, degrees, size } => round(*at, *degrees, RoundKind::Torus(size.map(mm))),
             ShapeKind::Pulled(pulled) => {
                 let (what, at) = self.pulled(pulled, spot)?;
@@ -228,13 +228,8 @@ impl Making {
             size: mm(bend.size),
             flat: bend.flat,
         };
-        let mut half = pulled.half;
         let outline = match &pulled.outline {
-            Contour::Circle => {
-                half[0] -= 0.5 * pulled.wall; // the card has half the wall on each side
-                Outline::Circle
-            }
-            _ if pulled.wall > 0.0 => return None,
+            Contour::Circle => Outline::Circle,
             Contour::Box => Outline::Box,
             Contour::Sides(many) if *many <= 64 => Outline::Sides(*many),
             Contour::Sides(_) => return None,
@@ -250,7 +245,7 @@ impl Making {
         };
         let solid = Solid {
             outline,
-            half: half.map(mm),
+            half: pulled.half.map(mm),
             corner: edge(pulled.corner),
             low: -mm(pulled.tall),
             high: mm(pulled.tall),

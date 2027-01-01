@@ -2,6 +2,7 @@
 // What the surfaces answer on the card, for tests: src/surface.rs has to answer the same.
 import shapes;
 import subject;
+import records;
 import material;
 
 struct Question
@@ -39,7 +40,7 @@ void ask(uint i : SV_DispatchThreadID)
     spot.seen = true;
     spot.pick = q.pick;
     spot.material = q.material;
-    Surface m = surface_at(&s.shapes, s.materials, spot);
+    Surface m = surface_at<false>(&s.shapes, s.materials, spot);
     Light light = gives(m, spot, q.to);
     Way way = goes_on(m, spot, q.u, q.which);
     spot.seen = false;

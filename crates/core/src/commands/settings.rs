@@ -462,7 +462,9 @@ pub(super) fn give(edit: &mut Edit, of_node: bool, id: &Name, param: &str, value
     let task = Task::of_one(param, How::To(value));
     if of_node {
         let mut node = edit.node(id)?;
+        let old = node.clone();
         set_node(edit.state.scene.kind(&node), &mut node, &task, over)?;
+        guess_colors(edit, &old, &mut node);
         edit.put_node(id, node);
     } else {
         set_reaching(edit, id, &task, over)?;
@@ -529,7 +531,7 @@ fn set_object(scene: &Scene, object: &mut Object, task: &Task, over: bool) -> Re
     Ok(stopped)
 }
 
-fn free(whose: &str, name: &str, locked: bool, driven: bool) -> Result<()> {
+pub(super) fn free(whose: &str, name: &str, locked: bool, driven: bool) -> Result<()> {
     ensure!(!locked, "{name} of {whose} is locked. Right-click it to unlock it");
     ensure!(!driven, "{name} of {whose} has an expression. Take it away first");
     Ok(())
@@ -566,8 +568,9 @@ fn set_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
     let (all, without) = alike_nodes(edit, args)?;
     for id in all {
         let mut node = edit.node(&id)?;
-        let kind = edit.state.scene.kind(&node);
+        let (kind, old) = (edit.state.scene.kind(&node), node.clone());
         count.each(&tasks, |task| set_node(kind, &mut node, task, args.is("override")));
+        guess_colors(edit, &old, &mut node);
         edit.put_node(&id, node);
     }
     count.say(edit)?;
@@ -577,6 +580,92 @@ fn set_nodes(edit: &mut Edit, args: &Args) -> Result<()> {
         edit.say(format!("{without} of {picked} {have} no such step"));
     }
     Ok(())
+}
+
+/// Whether another picture holds colors or numbers goes by its name, as long as nobody chose otherwise for the one before.
+fn guess_colors(edit: &mut Edit, old: &Node, node: &mut Node) {
+    let read = |node: &Node, id: &str| {
+        let own = node.setting(id).and_then(|v| v.text().map(|t| t.to_string()));
+        own.unwrap_or_default()
+    };
+    let (was, new) = (read(old, "image"), read(node, "image"));
+    let says = |file: &str| says_data(file).map_or("colour", |_| "data");
+    let holds = read(node, "holds");
+    let is_guess = holds.is_empty() || holds == says(&was);
+    if &*node.kind != "value_image" || new == was || new.is_empty() || !is_guess || holds != read(old, "holds") {
+        return;
+    }
+    if says(&new) != says(&was) {
+        node.set("holds", says(&new).into());
+    }
+    if let Some(word) = says_data(&new) {
+        edit.say(format!(
+            "Its name says {word}, so it is read as numbers and not as colors. Color Space changes that"
+        ));
+    }
+}
+
+/// The word in the name of a picture's file by which it holds numbers: a normal, roughness or height map, or a mask. The last word that
+/// tells something counts, so `Metal046B_2K-JPG_Color.jpg` holds colors.
+fn says_data(file: &str) -> Option<String> {
+    const COLORS: [&str; 9] = [
+        "albedo",
+        "basecolor",
+        "basecolour",
+        "col",
+        "color",
+        "colour",
+        "diff",
+        "diffuse",
+        "emission",
+    ];
+    const NUMBERS: [&str; 24] = [
+        "ao",
+        "bump",
+        "bumpmap",
+        "ddn",
+        "disp",
+        "displacement",
+        "glossiness",
+        "height",
+        "heightmap",
+        "metallic",
+        "metalness",
+        "metalrough",
+        "nor",
+        "norm",
+        "normal",
+        "normaldx",
+        "normalgl",
+        "normalmap",
+        "nrm",
+        "occlusion",
+        "opacity",
+        "rgh",
+        "roughness",
+        "roughnessmap",
+    ];
+    // things are called so too: a metal plate, a robot's arm
+    const AT_THE_END: [&str; 9] = ["arm", "gloss", "mask", "metal", "mtl", "n", "orm", "rma", "rough"];
+    const SIZES: [&str; 10] = ["", "k", "px", "jpg", "png", "exr", "tif", "gl", "dx", "x"];
+    let name = file.rsplit(['/', '\\']).next()?;
+    let name = name.rsplit_once('.').map_or(name, |(name, _)| name);
+    // words apart by signs, or by a capital letter after a small one
+    let mut words = vec![String::new()];
+    let mut was_small = false;
+    for c in name.chars() {
+        if !c.is_alphabetic() || c.is_uppercase() && was_small {
+            words.push(String::new());
+        }
+        if c.is_alphabetic() {
+            words.last_mut()?.extend(c.to_lowercase());
+        }
+        was_small = c.is_lowercase();
+    }
+    let mut words = words.into_iter().rev().skip_while(|w| SIZES.contains(&&**w)).peekable();
+    let last = words.next_if(|w| AT_THE_END.contains(&&**w));
+    let tells = |w: &String| COLORS.contains(&&**w) || NUMBERS.contains(&&**w);
+    last.or_else(|| words.find(tells).filter(|w| !COLORS.contains(&&**w)))
 }
 
 fn set_node(kind: Option<&NodeKind>, node: &mut Node, task: &Task, over: bool) -> Result<bool> {
@@ -658,5 +747,41 @@ impl WhichStep {
             .into_iter()
             .find(|s| s.0 == *self)
             .map(|s| s.1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::says_data;
+
+    /// Names as the big free libraries of textures give them, and some of a person.
+    #[test]
+    fn the_name_of_a_picture_says_what_it_holds() {
+        for color in [
+            "Metal046B_2K-JPG_Color.jpg",
+            "metal_plate_diff_2k.jpg",
+            "Metal_Plate_BaseColor.png",
+            "rough_linen_diff_4k.jpg",
+            "Gloss_Paint_Diffuse.png",
+            "robot_arm_basecolor.png",
+            "mask_of_a_king_albedo.png",
+            "metal plate.jpg",
+            "arm of a robot.png",
+            "T_Wood_D.png",
+        ] {
+            assert_eq!(says_data(color), None, "{color}");
+        }
+        for numbers in [
+            "Metal046B_2K-JPG_NormalGL.jpg",
+            "Metal046B_2K-JPG_Metalness.jpg",
+            "metal_plate_nor_gl_2k.exr",
+            "metal_plate_arm_4k.jpg",
+            "rough_linen_rough_2k.png",
+            "color_wall_Displacement.tif",
+            "C:\\maps\\wood_ao.png",
+            "T_Wood_N.png",
+        ] {
+            assert!(says_data(numbers).is_some(), "{numbers}");
+        }
     }
 }

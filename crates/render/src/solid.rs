@@ -2,17 +2,17 @@
 //! Plain views: what each pixel sees first, and how that looks by the light of a studio. No material is asked and no light followed, so all
 //! pixels of a 4K picture are there in time for a hand that moves something.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
-use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
+use orrastra_gpu::{Buffer, Card, Code, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::camera::{Projection, View};
 use crate::paths::{ShapesOnCard, SubjectOnCard, ViewOnCard};
 use crate::placed::SubjectThere;
 use crate::plain::Wires;
-use crate::programs::side_by_side;
+use crate::programs::{Each, Has, side_by_side};
 use crate::subject::Subject;
 use crate::tracer::{Load, begun_beside, took};
 
@@ -228,12 +228,26 @@ enum Way {
     Through(LookOnCard),
 }
 
+fn code(has: Has) -> Code {
+    if has.pieces {
+        orrastra_gpu::code!("solid_pieces")
+    } else {
+        orrastra_gpu::code!("solid")
+    }
+}
+
+fn rays(own_walk: bool, has: Has) -> [(Code, &'static str); 3] {
+    let code = code(has);
+    let see = if own_walk { "see_own" } else { "see" };
+    [(code, "blocks_begin"), (code, see), (code, "go_on")]
+}
+
 pub(crate) struct Solid {
-    begin: Compute,
-    see: Compute,
-    go_on: Compute,
+    own_walk: bool,
+    /// What begins with blocks, what asks for all pixels, and what goes on with the slow ones.
+    follow: Each<[Compute; 3]>,
     /// Made when one looks through something for the first time.
-    through: OnceLock<Compute>,
+    through: Each<Compute>,
     paint: Compute,
     finish: Compute,
     /// Rays that go on, from one to the other and back.
@@ -245,21 +259,15 @@ pub(crate) struct Solid {
 impl Solid {
     /// `own_walk`: see [`crate::Limits`].
     pub fn new(card: &Arc<Card>, own_walk: bool) -> Result<Solid> {
-        let (solid, look) = (orrastra_gpu::code!("solid"), orrastra_gpu::code!("look"));
-        let all = [
-            (solid, "blocks_begin"),
-            (solid, if own_walk { "see_own" } else { "see" }),
-            (solid, "go_on"),
-            (look, "paint"),
-            (look, "finish"),
-        ];
+        let look = orrastra_gpu::code!("look");
+        let [begin, see, go_on] = rays(own_walk, Has::default());
+        let all = [begin, see, go_on, (look, "paint"), (look, "finish")];
         let [begin, see, go_on, paint, finish] = side_by_side(card, all)?;
         let list = || Buffer::new(card, HEAD + LEFTS * LEFT, Memory::Card);
         Ok(Solid {
-            begin,
-            see,
-            go_on,
-            through: OnceLock::new(),
+            own_walk,
+            follow: Each::new([begin, see, go_on]),
+            through: Each::default(),
             paint,
             finish,
             left: [list()?, list()?],
@@ -321,9 +329,20 @@ impl Solid {
             shift: aim.shift,
             ..Told::default()
         };
+        // no material is asked here
+        let has = Has {
+            formulas: false,
+            ..subject.has
+        };
+        let programs = self
+            .follow
+            .get(has, || side_by_side(&pane.card, rays(self.own_walk, has)))?;
         let (name, program) = match way {
-            Way::Through(_) => ("through", self.through(&pane.card)?),
-            _ => ("see", &self.see),
+            Way::Through(_) => {
+                let make = || Compute::new(&pane.card, code(has), "through");
+                ("through", self.through.get(has, make)?)
+            }
+            _ => ("see", &programs[1]),
         };
         let mut again = false;
         while self.round(
@@ -334,20 +353,13 @@ impl Solid {
             pane,
             &way,
             (name, program),
+            programs,
             told,
             again,
         )? {
             again = true;
         }
         Ok(())
-    }
-
-    fn through(&self, card: &Arc<Card>) -> Result<&Compute> {
-        if let Some(made) = self.through.get() {
-            return Ok(made);
-        }
-        let made = Compute::new(card, orrastra_gpu::code!("solid"), "through")?;
-        Ok(self.through.get_or_init(|| made))
     }
 
     /// Asks for all pixels, or `again` for those that the list of rays that go on had no room for. Gives whether there still are some.
@@ -361,6 +373,7 @@ impl Solid {
         pane: &Pane,
         way: &Way,
         (name, program): (&'static str, &Compute),
+        [begin, _, go_on]: &[Compute; 3],
         told: Told,
         again: bool,
     ) -> Result<bool> {
@@ -392,7 +405,7 @@ impl Solid {
             }
             if from == 0 && !again && !matches!(way, Way::Through(_)) {
                 let blocks = [w, h].map(|s| s.div_ceil(SIDE).div_ceil(8));
-                work.compute(&self.begin, &told, [blocks[0], blocks[1], 1]);
+                work.compute(begin, &told, [blocks[0], blocks[1], 1]);
             }
             work.compute(program, &told, [w.div_ceil(8), rows.min(h - from).div_ceil(8), 1]);
             work.send()?;
@@ -422,7 +435,7 @@ impl Solid {
                     to: to.address(),
                     ..told
                 };
-                work.compute_by(&self.go_on, &told, from, 0);
+                work.compute_by(go_on, &told, from, 0);
                 now = 1 - now;
             }
             work.copy(&self.left[now], 0, &self.counts, 0, HEAD);

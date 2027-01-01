@@ -3,7 +3,7 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
@@ -13,7 +13,7 @@ use exr::prelude::{
 use exr::{compression::Compression, meta::attribute::Chromaticities};
 use image::ImageEncoder;
 use orrastra_color::{Check, Colors, Output};
-use orrastra_core::Format;
+use orrastra_core::{Format, unfinished};
 use orrastra_render::{Given, Part};
 use orrastra_scene::Scene;
 
@@ -202,12 +202,12 @@ impl Picture {
     }
 
     /// Writes it to its place, and the one for the screen beside an EXR when that is wanted.
-    pub fn write(&self, place: &Path, how: &How) -> Result<()> {
+    pub fn write(&self, place: &Path, by: &str, how: &How) -> Result<()> {
         let format = Format::of(place)?;
-        whole(place, |file| self.encode(file, place, format, how))?;
+        whole(place, by, |file| self.encode(file, place, format, how))?;
         if format == Format::Exr && how.preview {
             let beside = place.with_extension("png");
-            whole(&beside, |file| self.encode(file, &beside, Format::Png, how))?;
+            whole(&beside, by, |file| self.encode(file, &beside, Format::Png, how))?;
         }
         Ok(())
     }
@@ -438,10 +438,9 @@ pub fn put_there(fresh: &Path, place: &Path) -> Result<()> {
     did.with_context(|| format!("{} can't be written", place.display()))
 }
 
-/// Has `write` fill a file beside the place, and moves it there.
-fn whole(place: &Path, write: impl FnOnce(&File) -> Result<()>) -> Result<()> {
-    let name = place.file_name().context("The picture has no name")?.to_string_lossy();
-    let fresh: PathBuf = place.with_file_name(format!(".{name}.{}", std::process::id()));
+/// Has `write` fill a file beside the place, and moves it there. What a process of the same final left there when it was ended is written over.
+fn whole(place: &Path, by: &str, write: impl FnOnce(&File) -> Result<()>) -> Result<()> {
+    let fresh = unfinished(place, by);
     let did = File::create(&fresh).map_err(anyhow::Error::from).and_then(|file| {
         write(&file)?;
         file.sync_all()?;
@@ -578,9 +577,9 @@ mod tests {
         for there in [true, false] {
             let place = folder.path().join(format!("{there}.exr"));
             if there {
-                picture().write(&place, &how).unwrap();
+                picture().write(&place, "test", &how).unwrap();
             }
-            part.write(&place, &how).unwrap();
+            part.write(&place, "test", &how).unwrap();
             let (red, depth) = (read(&place, "ViewLayer.Combined.R"), read(&place, "ViewLayer.Depth.Z"));
             assert_eq!([red.len(), depth.len()], [1200; 2]);
             for (i, (red, depth)) in red.into_iter().zip(depth).enumerate() {
@@ -593,10 +592,17 @@ mod tests {
         // alone, it says where it lies
         part.fill = false;
         let place = folder.path().join("alone.exr");
-        part.write(&place, &how).unwrap();
+        // what a process left there that was ended in the middle of it goes with the next try
+        fs::write(unfinished(&place, "test"), "half").unwrap();
+        part.write(&place, "test", &how).unwrap();
         assert_eq!(read(&place, "ViewLayer.Depth.Z").len(), 160);
         let read = exr::prelude::read_all_flat_layers_from_file(&place).unwrap();
         assert_eq!(read.layer_data[0].attributes.layer_position, (10, 5).into());
+        assert_eq!(
+            fs::read_dir(folder.path()).unwrap().count(),
+            3,
+            "something is left beside the pictures"
+        );
     }
 
     /// A full drive is waited for, and that has to be heard whatever the format makes of it.
@@ -673,7 +679,7 @@ mod tests {
         let numbers = |frame: &crate::frames::Frame| frame.bytes([400, 100], false, false);
         for name in ["a.exr", "a.png", "a.tif", "a.jpg"] {
             let place = folder.path().join(name);
-            picture.write(&place, &how).unwrap();
+            picture.write(&place, "test", &how).unwrap();
             let read = |burn| crate::frames::Frame::read(&place, &how.colors, burn, &vec![]).unwrap();
             let [with, as_it_is] = [read(burn), read(None)].map(|frame| numbers(&frame));
             let row = |all: &[u8], y: usize| all[y * 1200..][..1200].to_vec();
@@ -700,7 +706,7 @@ mod tests {
             ..picture
         };
         let before = read_rows(&place);
-        part.write(&place, &how).unwrap();
+        part.write(&place, "test", &how).unwrap();
         assert!(read_rows(&place)[70 * 1200..] == before[70 * 1200..]);
         assert!(
             says(&place, Format::Png)
@@ -724,7 +730,7 @@ mod tests {
         let expect = picture.bytes(&how);
         for name in ["a.png", "a.tif", "a.jpg", "a.exr"] {
             let place = folder.path().join(name);
-            picture.write(&place, &how).unwrap();
+            picture.write(&place, "test", &how).unwrap();
             assert!(is_whole(&place), "{name}");
             let bytes = fs::read(&place).unwrap();
             match &name[2..] {

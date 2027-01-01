@@ -243,8 +243,11 @@ jobs:
           - part: shapes seen  # whole pictures of them
             crates: -p orrastra-view --test 'p*'
             pack: shapes
-          - part: render materials  # the one file of the view's tests that makes the picture engine's programs
-            crates: -p orrastra-view --test like_cycles
+          - part: render materials  # the one file of the view's tests that makes the picture engine's programs, in two halves
+            crates: -p orrastra-view --test like_cycles -- nodes pictures
+            pack: shapes
+          - part: render surfaces
+            crates: -p orrastra-view --test like_cycles -- --skip nodes --skip pictures
             pack: shapes
           - part: render view  # what the picture engine gets of the view
             crates: -p orrastra-view --test 'e*'
@@ -351,8 +354,11 @@ jobs:
           # apart from the others: the software driver takes long for them, and twice as long on a slow machine
           - part: shapes  # a file of tests of the first two crates must not begin with e or l: it would run nowhere
             crates: -p orrastra-field -p orrastra-cutting -p orrastra-view --lib --bins --test '[!el]*'
-          - part: materials  # and all else the picture engine gets of the view
-            crates: -p orrastra-view --test like_cycles --test 'e*'
+          - part: materials
+            crates: -p orrastra-view --test like_cycles -- nodes pictures
+            pack: shapes
+          - part: surfaces  # and all else the picture engine gets of the view
+            crates: -p orrastra-view --test like_cycles --test 'e*' -- --skip nodes --skip pictures
             pack: shapes
           - part: window tests
             crates: -p orrastra-window --lib --test '[!r]*'
@@ -362,12 +368,15 @@ jobs:
           - part: files
             crates: -p orrastra-output
           - part: render
-            crates: -p orrastra-render
+            crates: -p orrastra-render --test pictures
+          - part: render parts  # everything but the pictures
+            crates: -p orrastra-render --lib --bins --test '[!p]*' --test 'pictures_*'
+            pack: render
           - part: tests
             crates: --workspace --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
-      GALLIVM_PERF: ${{ (startsWith(matrix.part, 'render') || matrix.part == 'materials') && 'nopt' || '' }}  # as above, for the picture engine's programs
+      GALLIVM_PERF: ${{ (startsWith(matrix.part, 'render') || matrix.part == 'materials' || matrix.part == 'surfaces') && 'nopt' || '' }}  # as above, for the picture engine's programs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Sum up the outside code
@@ -392,13 +401,15 @@ jobs:
           path: ~/linux-packages
           key: linux-packages-${{ steps.packages.outputs.machine }}-${{ steps.packages.outputs.list }}
       - run: ci/linux-packages.sh ~/linux-packages ${{ steps.packages.outputs.list }}
+      - name: Software graphics driver
+        run: ci/software-vulkan.sh
       - run: cargo fmt --check
         if: matrix.part == 'window'
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
         if: matrix.part == 'window'
       - name: Build
         id: build
-        run: cargo ${{ matrix.crates && format('test --no-run {0}', matrix.crates) || 'build' }} --locked
+        run: cargo ${{ matrix.crates && format('test --no-run --locked {0}', matrix.crates) || 'build --locked' }}
       - name: Get what makes the videos
         if: matrix.part == 'files'
         env:

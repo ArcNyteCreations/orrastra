@@ -566,13 +566,13 @@ impl Inside {
         let (grade, desk) = (scene.grade(), self.desk.clone());
         self.rendering
             .subjects
-            .keep_up(&self.desk, "Rendered view", version, move |before, _| {
+            .keep_up(&self.desk, "Rendered view", version, move |before, job| {
                 let (_, old) = before;
                 let results = engine.results(WHO);
                 if fed && !results.done {
                     return Ok(before.clone()); // they come, and until then the last ones are better than none
                 }
-                let next = old.next(&parts, &scene, &results, &views)?;
+                let next = old.next(&parts, &scene, &results, &views, &engine.bench(job))?;
                 for wrong in next.wrong.iter().filter(|w| !old.wrong.contains(w)) {
                     desk.tell(wrong, true);
                 }

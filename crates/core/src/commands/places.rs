@@ -58,12 +58,13 @@ pub(super) fn list() -> Vec<Command> {
                 axes(),
                 facing(),
                 base(),
+                only_parents(),
             ],
             keys: &["G"],
             at: Where::View,
             words: "translate location",
             refuses: PICKED,
-            ..plain("move", "Move", ("Object", 0), "Move what is picked", change(moved))
+            ..plain("move", "Move", ("Object", 0), "Move what is picked", change(|e, a| leaving(e, a, moved)))
         },
         Command {
             inputs: vec![
@@ -72,12 +73,14 @@ pub(super) fn list() -> Vec<Command> {
                 orientation(&["GLOBAL", "LOCAL", "AXES", "GIMBAL"]),
                 axes(),
                 about(),
+                only_places(),
+                only_parents(),
             ],
             keys: &["R"],
             at: Where::View,
             words: "turn",
             refuses: PICKED,
-            ..plain("rotate", "Rotate", ("Object", 0), "Turn what is picked", change(rotate))
+            ..plain("rotate", "Rotate", ("Object", 0), "Turn what is picked", change(|e, a| leaving(e, a, rotate)))
         },
         Command {
             inputs: vec![
@@ -91,6 +94,8 @@ pub(super) fn list() -> Vec<Command> {
                 },
                 axes(),
                 about(),
+                only_places(),
+                only_parents(),
             ],
             keys: &["S"],
             at: Where::View,
@@ -101,7 +106,7 @@ pub(super) fn list() -> Vec<Command> {
                 "Scale",
                 ("Object", 0),
                 "Size what is picked. -1 mirrors",
-                change(scale),
+                change(|e, a| leaving(e, a, scale)),
             )
         },
         clear(
@@ -299,7 +304,7 @@ pub(super) fn bake() -> Setting {
     switch("bake_keys", "A Key on Each Frame", help)
 }
 
-fn factor(id: &str, name: &str) -> Setting {
+pub(super) fn factor(id: &str, name: &str) -> Setting {
     let one = three(id, name, "", 2.0);
     let Kind::Numbers(range) = one.kind else { return one };
     Setting {
@@ -389,6 +394,39 @@ fn place(edit: &mut Edit, id: &Name, object: Object, way: &Matrix, every: bool) 
     Ok(())
 }
 
+fn only_places() -> Setting {
+    let help = "The objects go to where they would, but none turns or changes its size";
+    switch("only_places", "Only Places", help)
+}
+
+fn only_parents() -> Setting {
+    let help = "What hangs on them stays where it is";
+    switch("only_parents", "Leave Children", help)
+}
+
+/// Does this to what is picked, and leaves its children where they were when asked to.
+fn leaving(edit: &mut Edit, args: &Args, run: fn(&mut Edit, &Args) -> Result<()>) -> Result<()> {
+    if !args.is("only_parents") {
+        return run(edit, args);
+    }
+    let mut stay = vec![];
+    for id in tops(&edit.state.scene, args.objects(&edit.state)?) {
+        for child in edit.state.scene.children(&id).cloned().collect::<Vec<_>>() {
+            let before = edit.held(&child);
+            stay.push((id.clone(), child, before));
+        }
+    }
+    run(edit, args)?;
+    for (id, child, before) in stay {
+        let frame = edit.leads(&id);
+        let mut one = edit.object(&child)?;
+        parents::hold(&mut one, &frame, &before)
+            .ok_or_else(|| anyhow!("The scale of {} is zero, and it has children", edit.label(&id)))?;
+        edit.put_object(&child, one);
+    }
+    Ok(())
+}
+
 fn moved(edit: &mut Edit, args: &Args) -> Result<()> {
     let all = args.objects(&edit.state)?;
     move_all(edit, all, args)
@@ -457,6 +495,14 @@ fn parent_flat(edit: &Edit, id: &Name) -> anyhow::Error {
     anyhow!("The scale of the parent of {} is zero", edit.label(id))
 }
 
+/// Puts an object's origin and axes where this says, in the world. True when a lock held it back.
+pub(super) fn put_at(edit: &mut Edit, id: &Name, frame: &Matrix, near: Transform) -> Result<bool> {
+    let back = edit.carried(id).back().ok_or_else(|| parent_flat(edit, id))?;
+    let to = near.at(&back.of(frame));
+    let to = to.ok_or_else(|| anyhow!("The scale of {} is zero", edit.label(id)))?;
+    shift(edit, id, [0.0; 3], |_| to)
+}
+
 fn less(a: V3, b: V3) -> V3 {
     std::array::from_fn(|i| a[i] - b[i])
 }
@@ -483,7 +529,10 @@ fn rotate(edit: &mut Edit, args: &Args) -> Result<()> {
             let from = less(at, about);
             less(way(&turn, from), from)
         });
-        locked += usize::from(turn_by(edit, &id, &turn, numbers, shift_by)?);
+        locked += usize::from(match args.is("only_places") {
+            true => shift(edit, &id, shift_by, |t| t)?,
+            false => turn_by(edit, &id, &turn, numbers, shift_by)?,
+        });
     }
     say_held(edit, locked);
     Ok(())
@@ -499,7 +548,7 @@ fn gimbal(edit: &Edit, id: &Name, to: &Rotation) -> Result<Turn> {
 }
 
 /// How a turn is to be written in an object. One place can be said by many numbers.
-enum Numbers {
+pub(super) enum Numbers {
     /// The nearest to those it had.
     Any,
     /// With these degrees about the world's axes added, as they were typed where that can be.
@@ -516,7 +565,7 @@ pub(super) fn turn_and_shift(edit: &mut Edit, id: &Name, turn: &Turn, by: V3) ->
 }
 
 /// Turns an object about its origin and moves it, both in the world. True when a lock held it back.
-fn turn_by(edit: &mut Edit, id: &Name, turn: &Turn, numbers: Numbers, by: V3) -> Result<bool> {
+pub(super) fn turn_by(edit: &mut Edit, id: &Name, turn: &Turn, numbers: Numbers, by: V3) -> Result<bool> {
     let locked = Cell::new(false);
     let held = edit.carried(id);
     let apart = held.apart().ok_or_else(|| parent_flat(edit, id))?;
@@ -565,6 +614,10 @@ fn scale(edit: &mut Edit, args: &Args) -> Result<()> {
                 false => less(way(&much, from), from),
             }
         });
+        if args.is("only_places") {
+            held += usize::from(shift(edit, &id, shift_by, |t| t)?);
+            continue;
+        }
         let parent = edit.carried(&id);
         let back = parent.back().ok_or_else(|| parent_flat(edit, &id))?;
         held += usize::from(shift(edit, &id, shift_by, |was| {
@@ -779,12 +832,14 @@ fn geometry_to_origin(edit: &mut Edit, args: &Args) -> Result<()> {
         let users: Vec<Name> = edit.state.scene.objects_of(&node).cloned().collect();
         also += users.iter().filter(|u| !all.contains(u)).count();
         let out = carries(edit, &node)?;
-        let (new, _) = put_shape(edit, &node, &out, &Matrix::moved(less(origin, middle)), &label)?;
+        let way = Matrix::moved(less(origin, middle));
+        let (new, _) = put_shape(edit, &node, &out, &way, &label)?;
         done.insert(new.clone());
         for user in users {
             let mut one = edit.object(&user)?;
             one.set("node", Value::Text(new.clone()));
             edit.put_object(&user, one);
+            crate::rulers::go_over(edit, &user, &user, &way);
         }
     }
     if also > 0 {
@@ -852,6 +907,7 @@ fn apply(edit: &mut Edit, id: &Name, [location, rotation, scale]: [bool; 3], eve
         let out = carries(edit, &node)?;
         let (node, _) = put_shape(edit, &node, &out, &way, &label)?;
         object.set("node", Value::Text(node));
+        crate::rulers::go_over(edit, id, id, &way);
     }
     if location {
         let whole = to.frame().of(&to.from_shape());
@@ -881,7 +937,9 @@ pub(super) fn put_shape(edit: &mut Edit, node: &Name, out: &Name, way: &Matrix, 
         .kind(&whole)
         .is_some_and(|k| k.outputs.iter().any(|o| o.id == *out && *o.carries == *"field"));
     let (step, size, through) = match is_solid {
-        true if straight && even(scale) && scale[0] > 0.0 => ("field_transform", neat(scale[0]).into(), "field"),
+        true if straight && even(scale) && scale.iter().all(|x| *x > 0.0) => {
+            ("field_transform", neat(scale[0]).into(), "field")
+        }
         true => ("field_stretch", scale.map(neat).into(), "field"),
         false => ("transform_geometry", scale.map(neat).into(), "geometry"),
     };
@@ -943,6 +1001,10 @@ fn into_solid(edit: &mut Edit, node: &Name, way: &Matrix) -> Result<bool> {
     let Some((rotation, scale, slant)) = whole.apart() else {
         return Ok(false);
     };
+    let signed = scale;
+    // the solid looks the same from both sides, but where its middle lies from its axes does not
+    let off = three("off");
+    let off: V3 = std::array::from_fn(|i| neat(off[i] * scale[i]));
     let scale = scale.map(f64::abs);
     let fits = is_straight(&slant)
         && (across.is_empty() || (scale[0] - scale[1]).abs() <= 1e-9 * scale[0])
@@ -960,7 +1022,11 @@ fn into_solid(edit: &mut Edit, node: &Name, way: &Matrix) -> Result<bool> {
         let size: V3 = std::array::from_fn(|i| neat(size[i] * scale[i]));
         edit.set(node, "size", size.into())?;
     }
+    if off != [0.0; 3] {
+        edit.set(node, "off", off.into())?;
+    }
     edit.set(node, "rotation", degrees(&rotation, was).into())?;
     edit.set(node, "center", way.point(three("center")).map(neat).into())?;
+    crate::rulers::resized(edit, node, signed);
     Ok(true)
 }

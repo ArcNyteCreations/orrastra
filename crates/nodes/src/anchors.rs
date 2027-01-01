@@ -24,8 +24,10 @@ pub struct Anchor {
     pub rest: [f64; 3],
     /// In the shape's space, when it was written: to show where it was, and for what hangs on it to go along from there.
     pub at: [f64; 3],
-    /// Where the own X, Y and Z of that solid pointed then. Only what hangs on it needs them.
+    /// Where one meter along the own X, Y and Z of that solid went then. What hangs on it needs them, and what pulls it.
     pub axes: Option<[[f64; 3]; 3]>,
+    /// Out of the shape, for a face.
+    pub out: Option<[f64; 3]>,
 }
 
 impl Anchor {
@@ -38,6 +40,60 @@ impl Anchor {
     pub fn kind(&self) -> &'static str {
         let kind = KINDS.iter().find(|(kind, _)| *kind == self.handle.kind);
         kind.expect("all of them are there").1
+    }
+
+    /// The same part when nodes go by other ids: `new` says which. None when it is on none of them.
+    pub fn renamed(&self, new: impl Fn(&str) -> Option<Name>) -> Option<Anchor> {
+        let mut parts = self.handle.of.clone();
+        let mut any = false;
+        for face in &mut parts {
+            let steps = face.copies.iter_mut().map(|(step, _)| step);
+            for id in std::iter::once(&mut face.by).chain(steps) {
+                if let Some(new) = new(id) {
+                    (*id, any) = (new, true);
+                }
+            }
+        }
+        let on = parts.get(self.on)?.clone();
+        parts.sort();
+        any.then(|| Anchor {
+            on: parts.iter().position(|part| *part == on).unwrap_or(0),
+            handle: Handle {
+                kind: self.handle.kind,
+                of: parts,
+            },
+            ..self.clone()
+        })
+    }
+
+    /// The same as [`Anchor::renamed`] for one as it is written. All else in it stays, also what this version doesn't know.
+    pub fn rename_written(value: &Value, new: impl Fn(&str) -> Option<Name>) -> Option<Value> {
+        let mut all = value.map()?.clone();
+        let mut of = all.get("of")?.list()?.to_vec();
+        let mut any = false;
+        let mut swap = |id: &Value| match id {
+            Value::Text(id) => new(id).inspect(|_| any = true).map(Value::Text),
+            _ => None,
+        };
+        for face in &mut of {
+            let Value::Map(face) = face else { return None };
+            if let Some(id) = face.get("shape").and_then(&mut swap) {
+                face.set("shape", id);
+            }
+            let copies = face.get("copies").and_then(Value::list).map(<[Value]>::to_vec);
+            if let Some(mut copies) = copies {
+                for one in &mut copies {
+                    let mut pair = one.list()?.to_vec();
+                    if let Some(id) = pair.first().and_then(&mut swap) {
+                        pair[0] = id;
+                        *one = Value::List(pair.into());
+                    }
+                }
+                face.set("copies", Value::List(copies.into()));
+            }
+        }
+        all.set("of", Value::List(of.into()));
+        any.then_some(Value::Map(all))
     }
 
     pub fn write(&self) -> Value {
@@ -55,6 +111,9 @@ impl Anchor {
         if let Some(axes) = self.axes {
             all.set("axes", Value::List(axes.map(Value::from).to_vec().into()));
         }
+        if let Some(out) = self.out {
+            all.set("out", out.into());
+        }
         Value::Map(all)
     }
 
@@ -70,9 +129,9 @@ impl Anchor {
         let mut of = of.iter().map(read_face).collect::<Result<Vec<Face>>>()?;
         let most = [3, 2, 1][kind as usize];
         ensure!(
-            (1..=most).contains(&of.len()) && (most == 1 || of.len() > 1),
+            (1..=most).contains(&of.len()) && (kind != HandleKind::Point || of.len() > 1),
             "The name of a {word} has {} sides, not {}",
-            if most == 3 { "2 or 3" } else { ["", "1", "2"][most] },
+            ["", "1", "1 or 2", "2 or 3"][most],
             of.len()
         );
         let on = all.get("on").and_then(Value::number).unwrap_or_default() as usize;
@@ -103,6 +162,7 @@ impl Anchor {
         };
         Ok(Anchor {
             axes,
+            out: all.get("out").map(|_| place("out")).transpose()?,
             object: all.text("object").cloned(),
             on: of.iter().position(|f| *f == on).expect("it is one of them"),
             handle: Handle { kind, of },

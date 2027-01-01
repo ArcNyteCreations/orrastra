@@ -469,6 +469,136 @@ fn a_middle_on_the_far_side_is_not_there() {
     assert!(least > 0.1, "it is on it, {least:e} beside: {was:?}");
 }
 
+/// What each ruler says, as a script reads it.
+fn rulers(s: &mut Stage) -> Vec<(String, f64)> {
+    let desk = s.window.desk().clone();
+    let old = desk.python().log().0.len();
+    let code = "for r in app.get_rulers(): print(r['kind'], r['value'])\nprint('end')";
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    loop {
+        s.step(vec![]);
+        let log = desk.python().log().0;
+        let new: Vec<&str> = log[old..].iter().flat_map(|l| l.text.lines()).collect();
+        assert!(!new.iter().any(|l| l.contains("Error")), "{new:?}");
+        if new.contains(&"end") {
+            let said = new.iter().filter_map(|l| l.split_once(' '));
+            return said
+                .filter_map(|(a, b)| Some((a.to_owned(), b.parse().ok()?)))
+                .collect();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// With the Measure tool, by hand: from corner to corner, an edge alone, through a plate, then bent, put elsewhere and taken out.
+#[test]
+fn rulers_are_drawn_changed_and_taken_out_by_hand() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let many = |n: &State| orrastra_core::rulers(&n.scene).len();
+    let is = |(kind, value): &(String, f64), k: &str, v: f64| {
+        assert!(kind == k && (value - v).abs() < 1e-9, "{kind} {value}, not {k} {v}")
+    };
+    let (a, b) = (corner(&s, "Cube", TOP), corner(&s, "Cube.001", [1.0, 1.0, 1.0]));
+    hand(&mut s, "Measure Tool");
+    // a drag
+    over(&mut s, a);
+    s.press();
+    let on = over(&mut s, b);
+    photo(&mut s, &mut camera, "measure-drag");
+    s.step(vec![Event::Release(Button::Left)]);
+    s.go([on[0] + 60.0, on[1] - 200.0]);
+    s.until(|n| many(n) == 1);
+    is(&rulers(&mut s)[0], "length", far(a, b));
+    // two clicks, the second one quick, from the plate to the cube: how far its corner is from the face
+    let c = corner(&s, "Cube", [-1.0, -1.0, 1.0]);
+    let d = corner(&s, "Cube", [-1.0, 1.0, 1.0]);
+    let mix = |p: V3, q: V3, share: f64| -> V3 { std::array::from_fn(|i| p[i] + (q[i] - p[i]) * share) };
+    let on_top = |x: f64, y: f64| std::array::from_fn(|i| a[i] + (c[i] - a[i]) * x + (d[i] - c[i]) * y);
+    let on = over(&mut s, on_top(0.7, 0.35));
+    s.click(on);
+    let to = at(&mut s, b);
+    s.click([to[0] + 1.0, to[1] + 1.0]);
+    s.until(|n| many(n) == 2);
+    let out = {
+        let (u, v) = (minus(c, a), minus(d, c));
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        n.map(|x| x / far(n, [0.0; 3]))
+    };
+    let off = minus(b, a);
+    let off = (0..3).map(|i| off[i] * out[i]).sum::<f64>().abs();
+    is(&rulers(&mut s)[1], "length", off);
+    // an edge alone, and through the plate
+    let low = corner(&s, "Cube.001", [1.0, 1.0, -1.0]);
+    let on = over(&mut s, mix(b, low, 0.3));
+    s.click(on);
+    s.key("Return");
+    s.until(|n| many(n) == 3);
+    is(&rulers(&mut s)[2], "length", 0.5);
+    let on = over(&mut s, on_top(0.4, 0.6));
+    s.hold("Shift");
+    s.click(on);
+    s.hold("");
+    s.until(|n| many(n) == 4);
+    is(&rulers(&mut s)[3], "length", 0.4);
+    photo(&mut s, &mut camera, "measure-all");
+    // the first one bent over a corner: its label is halfway
+    let on = at(&mut s, mix(a, b, 0.5));
+    s.go(on);
+    s.press();
+    over(&mut s, low);
+    photo(&mut s, &mut camera, "measure-bend");
+    s.release();
+    s.until(|n| n.scene.write().contains("\"corner\""));
+    let ways = [minus(a, low), minus(b, low)];
+    let dot: f64 = (0..3).map(|i| ways[0][i] * ways[1][i]).sum();
+    let long = ways.map(|w| far(w, [0.0; 3]));
+    is(
+        &rulers(&mut s)[0],
+        "angle",
+        (dot / long[0] / long[1]).acos().to_degrees(),
+    );
+    // a click picks the fourth: its lower end goes to the cube, and Delete takes the ruler and no object
+    let top: V3 = on_top(0.4, 0.6);
+    let low = std::array::from_fn(|i| top[i] - 0.4 * out[i] * out[2].signum());
+    let on = over(&mut s, mix(top, low, 0.8));
+    s.click(on);
+    over(&mut s, low);
+    s.press();
+    over(&mut s, b);
+    s.release();
+    let mut said = rulers(&mut s);
+    for _ in 0..20 {
+        if (said[3].1 - off).abs() < 1e-9 {
+            break;
+        }
+        said = rulers(&mut s);
+    }
+    is(&said[3], "length", off);
+    // a third as far: the plate's corner is the start, so the cube comes nearer. Typed over what stands there
+    over(&mut s, mix(a, b, 0.2)); // until the field is where the ruler is now
+    hand(&mut s, "What the ruler says");
+    s.key("Ctrl+A");
+    s.write("20 cm");
+    photo(&mut s, &mut camera, "measure-type");
+    let stood = frame(&s.now().scene, "Cube.001").at;
+    s.key("Return");
+    s.until(|n| frame(&n.scene, "Cube.001").at != stood);
+    is(&rulers(&mut s)[3], "length", 0.2);
+    s.go(view(&s).middle());
+    let objects = s.now().scene.objects().len();
+    s.key("Delete");
+    s.until(|n| many(n) == 3);
+    s.key("Delete");
+    rulers(&mut s);
+    assert_eq!(s.now().scene.objects().len(), objects);
+}
+
 /// Where the shape itself stands.
 fn stands(scene: &Scene, label: &str) -> Matrix {
     let id: Name = scene.called(label).next().unwrap().clone();
@@ -600,6 +730,61 @@ fn a_pivot_is_pinned_and_made_the_origin() {
     assert_eq!(s.window.look().pivot_at, None);
 }
 
+/// Shift on an arrow drags a copy, and Shift+R makes the next in the same step.
+#[test]
+fn an_arrow_drags_a_copy_and_it_goes_on() {
+    let mut s = Stage::new();
+    two(&mut s);
+    let was = frame(&s.now().scene, "Cube.001");
+    s.go(view(&s).middle());
+    hand(&mut s, "Move Tool");
+    for _ in 0..20 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let long = 60.0 / (f64::from(view(&s).h) / 2.0) * s.window.look().view().camera.half_at(was.at);
+    let from = at(&mut s, [was.at[0] + long, was.at[1], was.at[2]]);
+    s.hold("Shift");
+    s.drag(from, [from[0] + 60.0, from[1] + 20.0]);
+    s.hold("");
+    s.until(|n| n.scene.objects().len() == 3 && frame(&n.scene, "Cube.002").at[0] > was.at[0] + 0.1);
+    let one = frame(&s.now().scene, "Cube.002").at;
+    assert_eq!((frame(&s.now().scene, "Cube.001"), &one[1..]), (was, &was.at[1..]));
+    s.key("Shift+R");
+    s.until(|n| n.scene.objects().len() == 4);
+    let two = frame(&s.now().scene, "Cube.003").at;
+    assert!(far(minus(two, one), minus(one, was.at)) < 1e-12);
+    s.key("Ctrl+Z");
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.objects().len() == 2);
+}
+
+/// Ctrl+M shows the planes, and a key says over which: about the 3D cursor, with Shift to a copy.
+#[test]
+fn a_key_says_across_what_to_mirror() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let was = frame(&s.now().scene, "Cube.001").at;
+    let command = orrastra_core::command("pivot_cursor").unwrap();
+    let orrastra_core::Run::Window(run) = command.run else {
+        panic!("it is done by the window");
+    };
+    run(s.window.look(), &Default::default());
+    s.go(view(&s).middle());
+    s.key("Ctrl+M");
+    photo(&mut s, &mut camera, "mirror-planes");
+    s.key("Shift+Y");
+    s.until(|n| n.scene.objects().len() == 3);
+    assert_eq!(frame(&s.now().scene, "Cube.002").at, [was[0], -was[1], was[2]]);
+    s.key("Ctrl+M");
+    s.key("X");
+    s.until(|n| frame(&n.scene, "Cube.002").at == [-was[0], -was[1], was[2]]);
+    s.key("Ctrl+M");
+    s.key("Escape");
+    assert!(!s.window.look().mirrors);
+}
+
 /// Presses End, and what floats comes down onto what is under it. The bar then says how, and does it over another way; a script gets
 /// the same.
 #[test]
@@ -671,6 +856,58 @@ fn a_dropped_thing_lands_on_what_is_below() {
     s.until(|n| frame(&n.scene, "Cube.001").at[2] < was[2]);
     let floor = corner(&s, "Cube.001", [-1.0; 3])[2];
     assert!(floor.abs() < 1e-14, "{floor:e} over the floor");
+}
+
+/// Does something and waits until it is done.
+fn does<const N: usize>(s: &mut Stage, id: &str, args: [(&str, Value); N]) {
+    let version = s.now().version;
+    s.window.desk().run(id, args);
+    s.until(|n| n.version != version);
+}
+
+/// The real ends of turned things: one stands on the other, and three have the same room between them.
+#[test]
+fn turned_things_stand_in_line_and_spread_out() {
+    let mut s = Stage::new();
+    two(&mut s);
+    let ends = |s: &Stage, label: &str, axis: usize| {
+        let all = (0..8).map(|k| corner(s, label, [0, 1, 2].map(|i| if k >> i & 1 == 0 { -1.0 } else { 1.0 }))[axis]);
+        all.fold([f64::MAX, f64::MIN], |[low, high], x| [low.min(x), high.max(x)])
+    };
+    does(&mut s, "rotate", [("by", [20.0, 35.0, 10.0].into())]);
+    s.window
+        .desk()
+        .run("select", [("objects", "Cube.001,Cube".into()), ("how", "new".into())]);
+    let still = frame(&s.now().scene, "Cube");
+    let how = [
+        ("x", false.into()),
+        ("z", true.into()),
+        ("mine", "LOW".into()),
+        ("side", "HIGH".into()),
+    ];
+    does(&mut s, "align_objects", how);
+    let (low, high) = (ends(&s, "Cube.001", 2)[0], ends(&s, "Cube", 2)[1]);
+    assert!((low - high).abs() < 1e-9, "{:e} apart", low - high);
+    assert_eq!(frame(&s.now().scene, "Cube"), still);
+    // the same step along another axis, by the strip
+    let how = Value::Map(
+        [("x".into(), true.into()), ("z".into(), false.into())]
+            .into_iter()
+            .collect(),
+    );
+    does(&mut s, "adjust_last", [("inputs", how)]);
+    let (low, high) = (ends(&s, "Cube.001", 0)[0], ends(&s, "Cube", 0)[1]);
+    assert!((low - high).abs() < 1e-9, "{:e} apart", low - high);
+
+    does(&mut s, "add_cube", []);
+    does(&mut s, "move", [("by", [9.0, 0.0, 0.0].into())]);
+    does(&mut s, "rotate", [("by", [0.0, 0.0, 45.0].into())]);
+    s.window.desk().run("select_all", []);
+    does(&mut s, "spread_objects", []);
+    let mut all = ["Cube", "Cube.001", "Cube.002"].map(|label| ends(&s, label, 0));
+    all.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let gaps = [all[1][0] - all[0][1], all[2][0] - all[1][1]];
+    assert!((gaps[0] - gaps[1]).abs() < 1e-9 && gaps[0] > 0.1, "{gaps:?}");
 }
 
 /// Quick hands, a script beside them, and things that are elsewhere at another frame.
@@ -884,4 +1121,33 @@ fn places_beside_the_work_plane_count_in_it() {
     desk.run("show_node", [("node", (&*mirror).into()), ("object", (&*cube).into())]);
     s.until(|n| made_by(n) == mirror);
     puts(&mut s, &mut camera, there, "snap-mirror", "Edge of Cube at its mirror");
+}
+
+/// Picked with the Shape tool, two faces say how big they are and what lies between them.
+#[test]
+fn what_is_picked_says_how_big_it_is() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let desk = s.window.desk().clone();
+    let code = r#"
+app.select(objects="Cube")
+app.parts_all(kind="FACE")
+app.select_parts(parts=[p for p in app.get_parts() if p["of"][0]["face"][1] == "z"])
+"#;
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    s.until(|n| n.parts.len() == 2);
+    s.go(view(&s).middle());
+    s.key("Tab");
+    let v = view(&s);
+    s.go([v.x + 40.0, v.middle()[1]]);
+    for _ in 0..200 {
+        s.step(vec![]);
+        if s.says("2 faces: 4.4 m\u{b2}") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    photo(&mut s, &mut camera, "measure-picked");
+    assert!(s.says("2 faces: 4.4 m\u{b2}"));
 }

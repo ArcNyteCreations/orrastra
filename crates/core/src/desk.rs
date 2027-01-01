@@ -13,11 +13,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_jobs::JobName;
 use orrastra_nodes::{Anchor, Engine};
-use orrastra_scene::{Map, Matrix, Name, Scene, Stamp, Time, Touched, V3, Value, one_file};
+use orrastra_scene::{Map, Name, Scene, Stamp, Time, Touched, V3, Value, one_file};
 use orrastra_store::{CardMemory, Store};
 
 use crate::ai::Ai;
-use crate::commands::drops::{self, Drops, Falling, Landed, Underway};
+use crate::commands::drops::{self, FinishedShapes, Landed, Underway};
 use crate::commands::{
     Args, Command, HIDE_OTHERS, Run, command, hidden_as_written, own_commands, pick_by, pick_these, read_hidden,
     switched, these, unknown,
@@ -79,6 +79,15 @@ pub struct State {
     pub repeat: Option<Name>,
     /// The objects that the last undo or redo changed.
     pub undone: Arc<[Name]>,
+    /// The copies that were made last.
+    pub copies: Option<Arc<Copies>>,
+}
+
+/// Copies, each with what it was copied from, for as long as they are what is picked.
+#[derive(Debug)]
+pub struct Copies {
+    pub pairs: Vec<(Name, Name)>,
+    pub linked: bool,
 }
 
 /// A command that was done, and with what.
@@ -566,6 +575,7 @@ pub(crate) struct Shared {
     behind: AtomicU64, // what was asked for and is not done
     asked: AtomicU64,  // how much ever was
     dragged: Mutex<Option<Arc<Dragged>>>,
+    refused: Mutex<Option<Ask>>,
     messages: Mutex<VecDeque<Notice>>, // the newest last
     preferences: Mutex<Arc<Preferences>>,
     drawer: Mutex<Option<Drawer>>,         // where those are on disk
@@ -594,7 +604,7 @@ pub(crate) struct Shared {
     rights: Rights,
     events: Events,
     /// Works out where things land. Set by who knows how things look.
-    pub drops: OnceLock<Box<Drops>>,
+    pub drops: OnceLock<Box<dyn FinishedShapes>>,
     folders: Option<Folders>,
     safe: AtomicBool,
     over: AtomicBool,
@@ -663,6 +673,7 @@ impl Desk {
                 behind: AtomicU64::new(0),
                 asked: AtomicU64::new(0),
                 dragged: Mutex::default(),
+                refused: Mutex::default(),
                 messages: Mutex::default(),
                 card_memory: CardMemory::new(crate::memory::card_limit(&preferences)),
                 preferences: Mutex::new(Arc::new(preferences)),
@@ -961,6 +972,11 @@ impl Desk {
         self.tell_scene(Message::Pick(what));
     }
 
+    /// The last command a person asked for, not in a drag, that said why it can't. Whoever asked for it takes it.
+    pub fn take_refused(&self) -> Option<Ask> {
+        lock(&self.shared.refused).take()
+    }
+
     /// The last drag, also after its end.
     pub fn dragged(&self) -> Option<Arc<Dragged>> {
         lock(&self.shared.dragged).clone()
@@ -1036,9 +1052,14 @@ impl Desk {
         self.tell_scene(Message::TakeBackCalls(calls, answer));
     }
 
-    /// What works out where dropped objects land.
-    pub fn drops(&self, drops: impl Fn(&Desk, &Falling) -> Result<Vec<Option<Matrix>>> + Send + Sync + 'static) {
-        let _ = self.shared.drops.set(Box::new(drops)); // the first one does
+    /// Who knows the finished shapes.
+    pub fn knows(&self, shapes: impl FinishedShapes + 'static) {
+        let _ = self.shared.drops.set(Box::new(shapes)); // the first one does
+    }
+
+    pub(crate) fn finished(&self) -> Result<&dyn FinishedShapes> {
+        let shapes = self.shared.drops.get().map(|l| &**l);
+        shapes.ok_or_else(|| anyhow!("Nothing here can work out where things land and end"))
     }
 
     pub(crate) fn tell_scene(&self, what: Message) {
@@ -1706,6 +1727,7 @@ fn run_change(edit: &mut Edit, command: &Command, args: &Args) -> Result<()> {
         bail!("{} changes nothing in the scene", command.name)
     };
     run(edit, args)?;
+    crate::rulers::leave(edit);
     edit.failed.take().map_or(Ok(()), |why| Err(anyhow!(why)))
 }
 
@@ -1783,6 +1805,8 @@ struct Going {
     stepped: bool,
     /// What could be redone when it began: there again when the drag comes to nothing.
     redo: VecDeque<Step>,
+    /// It could not be done where the hand was last, and that was said.
+    refused: bool,
     /// Something else changed the scene since. What the drag says then no longer counts.
     over: bool,
 }
@@ -1911,7 +1935,11 @@ fn run(desk: &Desk, from: &Receiver<Message>) {
                 // It works on a copy: when it fails or breaks, nothing has happened.
                 let did = catch_unwind(AssertUnwindSafe(|| now.ask(desk, &ask)));
                 let did = did.unwrap_or_else(|_| Err(anyhow!("Something in Orrastra broke; the scene is as it was")));
-                (ask.id, did)
+                let id = ask.id.clone();
+                if did.is_err() && ask.drag.is_none() {
+                    *lock(&desk.shared.refused) = Some(ask);
+                }
+                (id, did)
             }
             Message::Landed(landed) => {
                 let id = landed.of.command.id.into();
@@ -2187,6 +2215,7 @@ impl Now {
                     before: self.state.clone(),
                     stepped: false,
                     redo: VecDeque::new(),
+                    refused: false,
                     over: false,
                 })
             }
@@ -2206,7 +2235,11 @@ impl Now {
         let args = command.inputs(&before, &command.ready(&args))?;
         let name = named(command, &args, &before);
         let mut edit = Edit::new(State::clone(&before));
-        run_change(&mut edit, command, &args)?;
+        // where the hand is now it may do nothing at all, and a little further on it does again
+        let refused = run_change(&mut edit, command, &args).err();
+        if refused.is_some() {
+            edit = Edit::new(State::clone(&before));
+        }
         if stepped {
             self.undo.pop_back();
         } else if let Some(said) = &edit.said {
@@ -2226,6 +2259,10 @@ impl Now {
             self.redo = std::mem::take(&mut going.redo); // back where it began: as if nothing had been
         }
         going.stepped = changed;
+        if let Some(why) = refused.as_ref().filter(|_| !going.refused) {
+            desk.note(&format!("{why:#}"));
+        }
+        going.refused = refused.is_some();
         self.drag = Some(going);
         Ok(())
     }
@@ -2283,7 +2320,7 @@ impl Now {
             old.give_up();
         }
         if is_new {
-            desk.note("The drop was taken back before it landed");
+            desk.note("The last step was taken back before it was done");
         }
         is_new
     }
@@ -2300,7 +2337,7 @@ impl Now {
         let (moves, said) = found?;
         ensure!(
             self.state.version == over,
-            "Nothing was dropped, because the scene changed meanwhile. Try again"
+            "Nothing was moved, because the scene changed meanwhile. Try again"
         );
         let before = self.undo.back().filter(|_| adjusts).map(|step| step.before.clone());
         let before = before.unwrap_or_else(|| self.state.clone());
@@ -2715,7 +2752,7 @@ impl Now {
         let going = self.falling.as_ref();
         ensure!(
             going.is_none_or(|of| of.adjusts),
-            "Something is still falling. Change this once it has landed"
+            "Something is still on its way. Change this once it is there"
         );
         // what was changed a moment ago counts too, though it has not landed yet
         let is_newest = |of: &&Underway| of.over == self.state.version && of.command.id == last.command.id;
@@ -2763,6 +2800,22 @@ impl Now {
                 step.did.clone().ok_or_else(several)?
             }
         };
+        let goes_on = [
+            "duplicate",
+            "duplicate_linked",
+            "repeat_copy",
+            "move",
+            "rotate",
+            "scale",
+        ];
+        if step.is_none()
+            && goes_on.contains(&last.command.id)
+            && crate::commands::copies::goes_on(&self.state, desk.time(&self.state.scene))
+        {
+            let command = crate::command("repeat_copy").expect("it is in the list");
+            let args = command.inputs(&self.state, &command.ready(&Args::default().at(desk.frame())))?;
+            return self.run(desk, command, args);
+        }
         let mut args = last.args.clone();
         for input in ["objects", "nodes", "collections", "new", "frame"] {
             args.0.take(input);

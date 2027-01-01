@@ -197,10 +197,10 @@ pub(super) fn list() -> Vec<Command> {
 }
 
 /// An object, its name on screen and what it shows.
-type Shown = (Name, Name, Arc<[Data]>);
+pub(super) type Shown = (Name, Name, Arc<[Data]>);
 
 /// What each of these shows now.
-fn shown(desk: &Desk, state: &State, objects: Vec<Name>) -> Result<Vec<Shown>> {
+pub(super) fn shown(desk: &Desk, state: &State, objects: Vec<Name>) -> Result<Vec<Shown>> {
     let results = desk.engine().results("view");
     let one = |id: Name| {
         let label = state.scene.label(&id).clone();
@@ -471,7 +471,8 @@ fn place_of(twin: &Twin, part: &Anchor, world: &Matrix) -> Option<(V3, Option<Tu
         HandleKind::Face => match twin.axis(&is) {
             Some([center, axis]) => (center, stands(Some(world.way(axis)), None)),
             None => {
-                let lies = |v: &V3| (0..3).map(|i| v[i] * is.out[0][i]).sum::<f64>().abs() < 0.5;
+                let dot = orrastra_scene::dot;
+                let lies = |v: &V3| dot(*v, is.out[0]).abs() < 0.5 * dot(*v, *v).sqrt();
                 let along = is.axes.into_iter().find(lies).map(|v| world.way(v));
                 (twin.middle(&is).unwrap_or(is.at), stands(out, along))
             }

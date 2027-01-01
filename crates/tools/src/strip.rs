@@ -46,18 +46,36 @@ pub enum Turned {
     Ask(Ask),
 }
 
-/// Whether a setting of a cut changes anything, with the others as they are now. Its place comes from the hand.
+/// Whether a setting changes anything, with the others as they are now. Places come from the hand.
 pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<Value>) -> bool {
+    if matches!(setting.kind, Kind::Parts) || *setting.id == *"off" {
+        return false;
+    }
+    if of == "pull" {
+        let parts = now("parts");
+        let kinds = parts.as_ref().and_then(Value::list).unwrap_or_default().iter();
+        let mut are_faces = kinds.filter_map(|p| Some(&**p.map()?.text("kind")? == "face"));
+        return match &*setting.id {
+            "distance" => are_faces.any(|is| is),
+            "by" => are_faces.any(|is| !is),
+            _ => false,
+        };
+    }
     if !["cut", "draw_cut"].contains(&of) {
         return true;
     }
     let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
     let some = |id: &str| now(id).is_some_and(|v| v.number() != Some(0.0));
-    let deep = is("mode", "add") || !is("until", "through");
+    let adds = is("mode", "add") || is("mode", "make");
+    let out = !adds && (is("until", "through") || is("until", "wall"));
+    let deep = !out;
     match &*setting.id {
-        "center" | "location" | "rotation" | "centered" | "on" | "points" => false,
-        "until" => !is("mode", "add"),
-        "depth" | "floor" => deep,
+        "center" | "location" | "rotation" | "centered" | "across" | "on" | "up_to" | "points" => false,
+        "depth" => !out && !is("until", "face"),
+        "past" => is("until", "face"),
+        "band_side" => some("band"),
+        "gap" => is("mode", "slice"),
+        "floor" => deep,
         "floor_style" => deep && some("floor"),
         "bevel_style" => some("bevel"),
         "sides" => is("shape", "ngon"),
@@ -82,7 +100,7 @@ impl Control {
 
 /// Whether an input holds what nodes and constraints are told by in a script. Nobody types these.
 fn is_inner(input: &Setting) -> bool {
-    const INNER: [&str; 10] = [
+    const INNER: [&str; 11] = [
         "type",
         "group",
         "input",
@@ -93,6 +111,7 @@ fn is_inner(input: &Setting) -> bool {
         "constraint",
         "at",
         "rect",
+        "ruler",
     ];
     matches!(input.kind, Kind::Text) && INNER.contains(&&*input.id)
 }

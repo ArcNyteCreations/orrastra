@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytemuck::Zeroable;
-use orrastra_field::{Gauge, Shape};
+use orrastra_field::nurbs::{Surface, end_knots};
+use orrastra_field::{Gauge, Shape, ShapeKind};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_render::trials::{self, look, upright};
 use orrastra_render::{
@@ -111,6 +112,78 @@ fn every_pixel_sees_what_is_there() {
                 &wrong[..wrong.len().min(5)]
             );
         }
+    }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// Smooth surfaces as well, also one of many pieces, for which there are programs of their own.
+#[test]
+fn smooth_surfaces_are_seen() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut sheet = Surface::sheet([2.0; 2], [7, 7]);
+    for (i, p) in sheet.points.iter_mut().enumerate() {
+        p[2] = [0.3, -0.2, 0.1, -0.3, 0.25][i % 5];
+    }
+    sheet.order = [2, 3];
+    sheet.knots = [2, 3].map(|order| end_knots(7, order));
+    sheet.thickness = 0.02;
+    let shapes = [Surface::torus(0.8, 0.3), sheet].map(|s| dice::shape(ShapeKind::Surface(s)));
+    let places = [[-1.2, 0.0, 0.0], [1.2, 0.0, 0.0]];
+    let things = [0, 1].map(|i| (i as u32, upright(places[i], 1.0)));
+    let subject = Arc::new(trials::subject(&shapes, &things, DAY));
+    let (view, size) = (look([0.5, -5.0, 3.0], [0.0; 3], 0.5), [150, 100]);
+
+    // small steps along each ray, never further than the nearest surface is
+    let gauges = shapes.each_ref().map(Gauge::new);
+    let first = |pixel: usize| {
+        let ray = view
+            .ray(size, middle([pixel as u32 % size[0], pixel as u32 / size[0]]))
+            .unwrap();
+        let mut probes = gauges.each_ref().map(Gauge::probe);
+        let mut far = ray.near;
+        while far < 12.0 {
+            let away = [0, 1].map(|i| {
+                let at = std::array::from_fn(|k| ray.from[k] + far * ray.way[k] - places[i][k]);
+                probes[i].value(at)
+            });
+            if let Some(met) = away.iter().position(|a| *a < 1e-4) {
+                return (met as u32, far);
+            }
+            far += away[0].min(away[1]) * 0.9;
+        }
+        (NOTHING, far)
+    };
+    let there: Vec<_> = (0..(size[0] * size[1]) as usize).map(first).collect();
+    for id in [0, 1] {
+        let many = there.iter().filter(|t| t.0 == id).count();
+        assert!(many > 300, "{id}: {many}");
+    }
+    for own_walk in [false, true] {
+        let limits = Limits {
+            own_walk,
+            ..Limits::default()
+        };
+        let mut pane = Pane::new(&card, size).unwrap();
+        let mut tracer = Tracer::new(&card, limits).unwrap();
+        tracer.see(&mut pane, &subject, &view, None).unwrap();
+        let seen = tracer.seen(&pane).unwrap();
+        let mut probes = gauges.each_ref().map(Gauge::probe);
+        let wrong = |(pixel, seen): (usize, &Seen)| {
+            let (id, far) = there[pixel];
+            if seen.id == NOTHING {
+                return id != NOTHING;
+            }
+            // right on the surface of what it names, to the tenth of a pixel that a ray may end before it, and nothing lies before it
+            let place = middle([pixel as u32 % size[0], pixel as u32 / size[0]]);
+            let (ray, i) = (view.ray(size, place).unwrap(), seen.id as usize);
+            let met = f64::from(seen.far);
+            let at = std::array::from_fn(|k| ray.from[k] + met * ray.way[k] - places[i][k]);
+            let pixel = met * 2.0 * 0.5 / f64::from(size[1]);
+            probes[i].value(at).abs() > 0.15 * pixel || met > far + 0.15 * pixel
+        };
+        let wrong = seen.iter().enumerate().map(wrong).filter(|w| *w).count();
+        println!("{wrong} wrong");
+        assert!(wrong < 5, "{wrong} pixels see something else, own walk: {own_walk}");
     }
     assert_eq!(card.mistakes(), 0);
 }

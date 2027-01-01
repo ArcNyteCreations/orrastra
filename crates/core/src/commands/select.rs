@@ -286,6 +286,7 @@ pub(super) fn list() -> Vec<Command> {
                 change(|e, a| {
                     let name = tidy(a.text("name")).ok_or_else(|| anyhow!("A saved selection needs a name"))?;
                     let ids = a.objects(&e.state)?;
+                    ensure!(!ids.is_empty(), "Nothing is picked, so there is nothing to save");
                     let on = |p: &&Anchor| p.object.as_ref().is_some_and(|o| ids.contains(o));
                     let parts = e.state.parts.iter().filter(on).cloned().collect();
                     let mut all = saved(&e.state.scene);
@@ -426,7 +427,7 @@ fn how() -> Setting {
 }
 
 /// What kind of thing an object is to a person, by the node that makes it.
-fn type_of(scene: &Scene, id: &str) -> &'static str {
+pub(super) fn type_of(scene: &Scene, id: &str) -> &'static str {
     let node = scene.objects().get(id).and_then(|o| o.node());
     let Some(node) = node.and_then(|n| scene.nodes().get(n)) else {
         return "EMPTY";

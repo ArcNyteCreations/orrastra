@@ -48,17 +48,21 @@ const WINDOWS: Release = Release {
 /// Compiles each file into `OUT_DIR/NAME.spv` with every entry point it marks. `beside` are folders of other crates whose
 /// files these import.
 pub fn compile(files: &[&str], beside: &[&str]) {
-    all(files, beside, None);
+    all(files, beside, &[]);
 }
 
-/// The same files once more, with `name` defined in all of them (`#ifdef`). The programs are called FILE_NAME, in small letters.
-pub fn compile_with(name: &str, files: &[&str], beside: &[&str]) {
-    all(files, beside, Some(name));
+/// The same files once more, with these names defined in all of them (`#ifdef`). The programs are called FILE_NAME, in small letters, with
+/// each name.
+pub fn compile_with(names: &[&str], files: &[&str], beside: &[&str]) {
+    all(files, beside, names);
 }
 
-fn all(files: &[&str], beside: &[&str], name: Option<&str>) {
+fn all(files: &[&str], beside: &[&str], names: &[&str]) {
     let compiler = compiler();
-    let called = name.map_or(String::new(), |name| format!("_{}", name.to_lowercase()));
+    let called = names
+        .iter()
+        .map(|name| format!("_{}", name.to_lowercase()))
+        .collect::<String>();
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("run by a build script"));
     for folder in beside {
         println!("cargo::rerun-if-changed={folder}");
@@ -76,9 +80,7 @@ fn all(files: &[&str], beside: &[&str], name: Option<&str>) {
                 "{}{called}.spv",
                 from.file_stem().expect("a file name").display()
             )));
-        if let Some(name) = name {
-            run.arg(format!("-D{name}"));
-        }
+        run.args(names.iter().map(|name| format!("-D{name}")));
         for folder in beside {
             run.args(["-I", folder]);
         }

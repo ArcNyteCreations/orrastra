@@ -9,6 +9,7 @@ mod canvas;
 mod clocks;
 mod commands;
 mod complete;
+mod cutters;
 mod desk;
 mod edit;
 mod events;
@@ -34,6 +35,7 @@ mod python;
 mod recover;
 mod remake;
 mod rights;
+mod rulers;
 mod scripts;
 mod search;
 mod sessions;
@@ -52,13 +54,14 @@ pub use canvas::{
     SPREAD, TITLE, in_file, on_canvas, shown_settings,
 };
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
-pub use commands::drops::{Falling, GivenUp};
+pub use commands::drops::{Falling, FinishedShapes, GivenUp};
 pub use commands::{
     Adding, Args, Command, EXAMPLES, Run, STEPS, Unseen, Where, WhichStep, adding, command, commands, count_pattern,
     custom_values, help, hidden_as_written, hidden_parts, kept_planes, link, names_things, read_hidden, saved, unused,
     with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
+pub use cutters::{cutter_of, cutter_says, way_of};
 pub use desk::{
     Ask, Broken, Copied, Desk, Dragged, History, Last, LooseDesk, Notice, PickParts, Start, State, Who, change,
 };
@@ -66,7 +69,7 @@ pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
     Codec, Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, VideoOf, Wanted, Wish, apart,
-    encoder, file_of, frames_in, is_full, long, now_in_words, output_now, sound_of_video, step,
+    encoder, file_of, frames_in, is_full, long, now_in_words, output_now, sound_of_video, step, unfinished,
 };
 pub use folders::Folders;
 pub use home::{Home, Recent};
@@ -80,18 +83,19 @@ pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use orrastra_store::{CardMemory, CardShare, CardUse, Short, size};
 pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by, of_lights};
 pub use performance::{Average, Load, PerformanceLog, Rendered};
-pub use picks::{Among, Body, Item, Known, Nets, On};
+pub use picks::{Among, Body, Item, Known, Nets, On, Sizes};
 pub use practice::hall;
 pub use preferences::{Kept, Preference, PreferenceChange, Preferences, import, plain_name, preferences};
 pub use pulse::Pulse;
 pub use python::{CONSOLE, Line, LineKind, Mistake, Python, Running, Script, wall_is_at};
 pub use recover::Conflict;
+pub use rulers::{Reading, ReadingKind, Ruler, Standpoint, Stood, Tip, TipSpot, rulers};
 pub use scripts::{Page, Scripts};
 pub use search::{Found, FoundKind, Search, more_words, search, zone_of};
 pub use sessions::Session;
 pub use simulations::{Going, Simulating};
 pub use steps::{StepRow, Steps};
-pub use tools::{Axes, Base, CURSOR, Handling, Pivot, Pointer, SHAPE, Snapping, Target, Targets, round_to};
+pub use tools::{Axes, Base, CURSOR, Handling, MEASURE, Pivot, Pointer, SHAPE, Snapping, Target, Targets, round_to};
 pub use town::{district, write as write_town};
 pub use trial::{Part, Trial};
 pub use view_settings::{ViewSetting, Viewing, view_settings};

@@ -17,7 +17,7 @@ use crate::pace::Pace;
 use crate::paths::{
     Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, SubjectOnCard, Told, USED,
 };
-use crate::placed::{SubjectThere, sent};
+use crate::placed::{Pictures, SubjectThere, sent};
 use crate::plain::{Plains, Wires};
 use crate::programs::{First, Rest};
 use crate::recipes::Recipes;
@@ -395,6 +395,7 @@ pub struct Tracer {
     pool: Option<Pool>,
     recipes: Recipes,
     plain: Plains,
+    pictures: Pictures,
     subject: Option<SubjectThere>,
     /// For plain views, made when one is asked for first.
     solid: Option<Solid>,
@@ -452,6 +453,7 @@ impl Tracer {
             slots: (0..in_line).map(slot).collect::<Result<_>>()?,
             recipes: Recipes::new(first.sorting.clone()),
             plain: Plains::default(),
+            pictures: Pictures::default(),
             first,
             to_screen,
             rest,
@@ -699,6 +701,7 @@ impl Tracer {
             &mut self.turns,
             &mut self.recipes,
             &mut self.plain,
+            &mut self.pictures,
             subject,
             view.middle(),
             self.limits.page,
@@ -747,8 +750,8 @@ impl Tracer {
     /// In strips, as nobody knows yet how long this takes.
     fn glance(&mut self) -> Result<()> {
         let [width, high] = self.pixels.as_ref().context("no picture was begun")?.size;
-        let formulas = self.subject.as_ref().is_some_and(|s| s.formulas);
-        let glance = self.first.glance(&self.card, self.limits.own_walk, formulas)?;
+        let has = self.subject.as_ref().map(|s| s.has).unwrap_or_default();
+        let glance = self.first.glance(&self.card, self.limits.own_walk, has)?;
         let (mut rows, mut from) = (32, 0);
         while from < high {
             let mut work = begun_beside(&mut self.turns, &mut self.load)?;
@@ -771,8 +774,8 @@ impl Tracer {
     /// Hands the card one work for the paths: as much as fits its time. Waits only while all works in line are still out.
     pub fn work(&mut self) -> Result<()> {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
-        let formulas = self.subject.as_ref().is_some_and(|s| s.formulas);
-        let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, formulas)?;
+        let has = self.subject.as_ref().map(|s| s.has).unwrap_or_default();
+        let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, has)?;
         let mut told = told(&self.engine)?;
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
         // after a rest the card is slow at first, and a work as large as the last one would hold it for long
@@ -924,7 +927,10 @@ impl Tracer {
         [
             self.pool.as_ref().map_or(0, Pool::bytes) + self.solid.as_ref().map_or(0, Solid::bytes),
             self.pixels.as_ref().map_or(0, PixelsThere::bytes),
-            self.recipes.bytes() + self.plain.bytes() + self.subject.as_ref().map_or(0, |s| s.bytes),
+            self.recipes.bytes()
+                + self.plain.bytes()
+                + self.pictures.bytes()
+                + self.subject.as_ref().map_or(0, |s| s.bytes),
         ]
     }
 

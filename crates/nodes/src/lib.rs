@@ -14,9 +14,11 @@ mod kept;
 mod key;
 mod language;
 mod linked;
+mod loose;
 mod materials;
 mod measure;
 mod moves;
+mod paint;
 mod plan;
 mod points;
 mod runs;
@@ -43,12 +45,16 @@ pub use expressions::{Thing, in_circle, looked_at, read_by, try_at};
 pub use kept::Big;
 pub use key::Key;
 pub use language::Expression;
-pub use materials::{FILLING, Lobe, Part, Shader, on_principled};
+pub use loose::{Loose, Pieces, Room, loose};
+pub use materials::{FILLING, Lines, Lobe, Part, RAYS, Shader, TOGETHER, Unseen, on_principled};
 pub use measure::{Measure, Portion, Weight, balance, weight};
 pub use orrastra_scene::Time;
+pub use paint::{CHANNELS, Layers, Texture};
 pub use runs::{Bake, Frames as RunFrames, Runs};
+pub use shapes::outline::drawn_names;
 pub use stepper::simulate;
 pub use upstream::{Given, Upstream};
+pub use values::tangents;
 pub use world::{BAKED, Run, Step, Wish};
 pub use zones::Zone;
 
@@ -68,6 +74,10 @@ pub enum Data {
     Geometry(Arc<Geometry>),
     Text(Arc<str>),
     Shader(Arc<Shader>),
+    /// What paint has at each place.
+    Texture(Arc<Texture>),
+    /// Layers of paint, the lowest first.
+    Layers(Arc<Layers>),
     Bundle(Arc<Bundle>),
     /// Things for the solvers, one for each point: its attributes say what it is.
     Objects(Arc<Geometry>),
@@ -121,7 +131,10 @@ pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
         linked::CODES,
         camera::CODES,
         materials::CODES,
+        materials::MORE[0],
+        materials::MORE[1],
         moves::CODES,
+        paint::CODES,
         shapes::CODES,
         zones::CODES,
         simulations::CODES,

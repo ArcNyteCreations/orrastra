@@ -234,13 +234,14 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
     let work = move |job: &Arc<Job>| {
         let bench = engine.bench(job);
         let (none, old) = (Arc::<Surfaces>::default(), Parts::default());
-        Ok(Parts::whole(&shown, 1, time, &worked, none, &old, &bench)?.0)
+        let parts = Parts::whole(&shown, 1, time, &worked, none, &old, &bench)?.0;
+        let drawn = parts.subject(&shown, &worked, &bench)?;
+        Ok((parts, drawn))
     };
     let after = move |made| drop(send.send(made));
     desk.jobs()
         .start("picture", "Making a picture", Urgency::View, work, after);
-    let parts = made.recv()??;
-    let (drawn, wrong) = parts.subject(&scene, &results)?;
+    let (parts, (drawn, wrong)) = made.recv()??;
     wrong.iter().for_each(|why| println!("{why}"));
     let mut subject = Subject {
         sun: Some(SUN),

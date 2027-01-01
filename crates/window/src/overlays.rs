@@ -92,9 +92,13 @@ impl Inside {
         if let Some(node) = self.canvases.previewed() {
             lines.push(format!("Preview: {}", self.now.scene.title(node)));
         }
+        if i == self.look.at && look.sizes && look.overlays {
+            lines.extend(self.sizes_say());
+        }
         if i == self.look.at && self.grabs().is_some() {
             let hidden = self.grab.away.1.len();
             let key = command("show_all").map_or("", |c| self.chosen.key(c));
+            lines.extend(self.left_out_marks());
             if hidden > 0 {
                 lines.push(format!("Hidden points, edges, faces: {hidden}   {key}: show"));
             }

@@ -47,7 +47,7 @@ fn the_engine_draws_solid_as_before() {
     scene.add_wire(Wire::new("ground", "geometry", "t6", "geometry"));
     let parts = made(&desk, &scene, &Parts::default()).0;
     assert_eq!(parts.all.len(), kinds.len());
-    let subject = Arc::new(parts.subject(&Scene::new(), &Results::default()).unwrap().0);
+    let subject = Arc::new(stage::subject(&desk, &parts, &Scene::new(), &Arc::new(Results::default())).0);
     for (name, flat, xray, picked, hover) in [
         ("plain", false, None, &[][..], None),
         ("flat", true, None, &[], None),
@@ -77,4 +77,46 @@ fn the_engine_draws_solid_as_before() {
         assert!(other < 300, "{name}: {other} pixels are others");
     }
     assert_eq!(card.mistakes(), 0);
+}
+
+/// A picked thing that lies exactly in the face of another one has the same line around it as a little before that face.
+#[test]
+fn what_is_picked_wins_in_the_face_of_another() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let size = [300, 200];
+    let mut amber = |before: f64| {
+        let mut scene = Scene::new();
+        for (name, wide, at) in [("large", 2.0, 0.0), ("small", 1.0, -0.5 - before)] {
+            let node = shape("field_box", &format!(r#"{{"size": [{wide}, {wide}, {wide}]}}"#));
+            scene.set_node(name, node);
+            let mut object = Object::new(name, Some(name));
+            object.set("location", [0.0, at, 0.0].into());
+            scene.set_object(name, object);
+        }
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let subject = stage::subject(&desk, &parts, &Scene::new(), &Arc::new(Results::default())).0;
+        let camera = Camera {
+            target: [0.0; 3],
+            distance: 6.0,
+            ..Camera::FIRST
+        };
+        let mut shown = seen(&parts, &camera);
+        shown.picked = [Name::from("small")].into();
+        let mut pane = Pane::new(&card, size).unwrap();
+        let into = Image::new(&card, size, Format::Color).unwrap();
+        tracer
+            .plain(&mut pane, &shown.plainly(&Arc::new(subject)), None, &into)
+            .unwrap();
+        let dots = into.read(&mut turns).unwrap();
+        dots.chunks(4)
+            .map(|p| p[0] > p[2].saturating_add(40))
+            .collect::<Vec<_>>()
+    };
+    let (tied, before) = (amber(0.0), amber(0.002));
+    let line = before.iter().filter(|a| **a).count();
+    let other = tied.iter().zip(&before).filter(|(a, b)| a != b).count();
+    assert!(line > 200, "{line}");
+    assert!(other < line / 10, "{other} pixels of {line} are others");
 }

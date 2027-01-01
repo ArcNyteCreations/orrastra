@@ -6,6 +6,7 @@
 //! is found that way counts only if there is surface on each of them right beside it.
 
 mod net;
+mod sizes;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -18,6 +19,7 @@ use crate::shape::{Bend, Change, Contour, Ends, Pulled, Seam, SeamKind, Shape, S
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
 pub use net::{Net, NetEdge, NetFace, NetMaker, NetPiece, NetPoint};
+pub use sizes::Bearing;
 
 type P3 = [f64; 3];
 type P2 = [f64; 2];
@@ -87,11 +89,11 @@ pub struct Reached {
     /// The part of the handle whose solid says where on it this is: the one that came last. An edge that a cut made goes along
     /// with the cut.
     pub on: usize,
-    /// `at` as that solid has it.
+    /// `at` as that solid has it, told from its own axes.
     pub rest: P3,
     /// Which way each side faces there.
     pub out: Vec<P3>,
-    /// Where the own X, Y and Z of that solid point there, through copies, mirrors and bends.
+    /// Where one meter along the own X, Y and Z of that solid goes there, through copies, mirrors, bends and sizes.
     pub axes: [P3; 3],
     /// Of a round wall. The solid's own, before anything sized it.
     pub radius: Option<f64>,
@@ -304,7 +306,7 @@ impl Twin {
             },
             at: p,
             on: 0,
-            rest: who.at,
+            rest: self.real.rest(&side.route, who.at),
             out: vec![normal],
             axes: axes(&self.real, &side.route, p, 0.1 * fine),
             radius: self.real.leaf(&side.route).radius(side.side),
@@ -467,7 +469,8 @@ impl Twin {
         }
         let mut all: Vec<(f64, P3, Option<Reached>)> = vec![];
         for (route, set) in sets {
-            let Some(start) = route.and_then(|route| find.forth(&route, rest, None)) else {
+            let start = route.and_then(|route| find.forth(&route, find.of.lies_at(&route, rest), None));
+            let Some(start) = start else {
                 continue;
             };
             let sides: Vec<&Side> = set.iter().collect();
@@ -750,8 +753,10 @@ fn walk(probe: &mut Probe, eye: &Eye, from: P3, way: P3, close: f64, most: f64) 
     Some(far)
 }
 
-/// Where the own axes of the solid on a way point at a place.
+/// Where one meter along each of the own axes of the solid on a way goes at a place.
 fn axes(of: &Gauge, route: &Route, p: P3, step: f64) -> [P3; 3] {
+    // without a bend they are the same everywhere, and from far apart they are exact
+    let step = if of.bends(route) { step } else { of.long() };
     let rows = slopes(of, route, p, step);
     let all = dot(rows[0], cross(rows[1], rows[2]));
     [
@@ -759,7 +764,7 @@ fn axes(of: &Gauge, route: &Route, p: P3, step: f64) -> [P3; 3] {
         cross(rows[2], rows[0]),
         cross(rows[0], rows[1]),
     ]
-    .map(|v| unit(scale(v, all.signum())))
+    .map(|v| scale(v, 1.0 / all))
 }
 
 /// How each number of a place as the solid on a way sees it changes with the place.
@@ -790,7 +795,7 @@ impl<'a> Finder<'a> {
     pub(crate) fn stand(&self, route: &Arc<Route>, side: u32, rest: P3, near: P3) -> Option<Stand> {
         let route = route.clone();
         let side = Side { route, side };
-        let there = self.forth(&side.route, rest, Some(near))?;
+        let there = self.forth(&side.route, self.of.lies_at(&side.route, rest), Some(near))?;
         let at = self.meet(&[&side], there, 1e3)?;
         let (leaf, back) = (self.of.leaf(&side.route), self.of.back(&side.route, at));
         Some(Stand {
@@ -1107,7 +1112,7 @@ impl<'a> Finder<'a> {
         Reached {
             at,
             on,
-            rest: self.of.back(route, at).at,
+            rest: self.of.rest(route, self.of.back(route, at).at),
             axes: axes(self.of, route, at, self.fine),
             radius: sides.iter().find_map(|(s, _)| radius(s)),
             handle: Handle {
@@ -1301,7 +1306,7 @@ fn is_edge(shape: &Arc<Shape>) -> bool {
 }
 
 fn without_bends(p: &Pulled) -> Option<Pulled> {
-    if [p.corner, p.low, p.high].iter().all(|b| b.size == 0.0) {
+    if [p.corner, p.low, p.high].iter().all(|b| b.size <= 0.0) {
         return None;
     }
     let outline = match &p.outline {
@@ -1312,7 +1317,8 @@ fn without_bends(p: &Pulled) -> Option<Pulled> {
     let none = Bend::default();
     Some(Pulled {
         outline,
-        corner: none,
+        // below 0 it is where the sides are, and no bend
+        corner: if p.corner.size < 0.0 { p.corner } else { none },
         low: none,
         high: none,
         ends: Ends::Edged,

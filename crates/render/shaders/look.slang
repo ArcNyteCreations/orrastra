@@ -7,12 +7,23 @@ import studio;
 struct Told { Look* look; };
 [[vk::push_constant]] Told told;
 
+// What one sees here. Where what is picked lies in the face of another thing, rounding would choose between them, pixel by pixel: it wins.
+Seen shown(Look* v, uint i)
+{
+    Seen s = v.seen[i];
+    if (v.behind == nullptr || s.id == NONE) return s;
+    Seen b = v.behind[i];
+    if (b.id == NONE || ((tint(v, b.id) >> 24) & PICKED) == 0) return s;
+    float pixel = 2.0 * v.spread / v.size.y * (v.flat_ != 0 ? 1.0 : b.far);
+    return b.far <= s.far + 3.0 * pixel ? b : s;
+}
+
 [shader("compute")] [numthreads(8, 8, 1)]
 void paint(uint2 at : SV_DispatchThreadID)
 {
     Look* v = told.look;
     if (any(at >= uint2(v.size))) return;
-    Seen s = v.seen[at.y * uint(v.size.x) + at.x];
+    Seen s = shown(v, at.y * uint(v.size.x) + at.x);
     float4 color = { backdrop(v, float2(at) + 0.5), NOTHING };
     if (s.id != NONE) color = colored(v, s.id, s.step, unpack_way16(s.facing), ray(v, float2(at) + 0.5 + v.shift).way);
     pictures[v.color][at] = color;
@@ -25,7 +36,7 @@ float marked(Look* v, int2 at)
     Seen s = v.behind[i];
     if (s.id == NONE) return 0.0;
     if (s.id == v.hover) return 0.75;
-    float m = mark(tint(v, s.id) >> 24), there = v.seen[i].id == NONE ? NOTHING : mark(tint(v, v.seen[i].id) >> 24);
+    float m = mark(tint(v, s.id) >> 24), there = v.seen[i].id == NONE ? NOTHING : mark(tint(v, shown(v, i).id) >> 24);
     return abs(m - there) >= 0.1 ? m : 0.0;
 }
 

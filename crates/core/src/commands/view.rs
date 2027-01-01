@@ -684,6 +684,18 @@ fn shown() -> Vec<Command> {
             },
         ),
         (
+            "toggle_sizes",
+            "Sizes of What Is Picked",
+            &[],
+            "length area distance gap angle radius measure edge face",
+            2,
+            "Show how long the picked edges and how big the picked faces are, and how far two picked parts are apart",
+            |l, _| {
+                let view = l.view_mut();
+                view.sizes = !view.sizes;
+            },
+        ),
+        (
             "show_shapes",
             "Show Shapes",
             &[],

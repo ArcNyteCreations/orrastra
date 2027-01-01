@@ -257,7 +257,7 @@ fn named(scene: &Scene, tops: &BTreeSet<Name>) -> HashSet<Place> {
 fn read_from(kind: &str) -> impl Iterator<Item = &'static str> {
     let all = orrastra_nodes::codes().filter(move |c| *c.of == *kind);
     all.flat_map(|c| c.reads).filter_map(|r| match r {
-        Reads::File(setting) => Some(*setting),
+        Reads::File(setting) | Reads::Picture(setting) => Some(*setting),
         _ => None,
     })
 }
@@ -317,7 +317,11 @@ pub fn by_wire(before: &Looked, now: &Looked) -> Option<Name> {
         let beside = || {
             let mut codes = orrastra_nodes::codes().filter(|c| *c.of == *node.kind);
             node.all().map("expr").is_some()
-                || codes.any(|c| c.reads.iter().any(|r| !matches!(r, Reads::Id | Reads::File(_))))
+                || codes.any(|c| {
+                    c.reads
+                        .iter()
+                        .any(|r| !matches!(r, Reads::Id | Reads::File(_) | Reads::Picture(_)))
+                })
         };
         is_another(id)
             || ["render", "settings"].iter().any(|t| tops.contains(*t)) && beside()

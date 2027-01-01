@@ -41,6 +41,7 @@ fn solids(solid: &Solid) -> Vec<Arc<Shape>> {
     let one = |middle: [f32; 2], half: [f32; 2], corner| {
         let kind = ShapeKind::Pulled(Pulled {
             at: [0.0; 3],
+            off: [0.0; 3],
             degrees: [0.0; 3],
             outline: match solid.outline {
                 Outline::Box => Contour::Box,
@@ -155,8 +156,8 @@ fn parts(desk: &Desk, shape: Arc<Shape>) -> Parts {
 }
 
 /// As it is drawn while a hand moves, and once it rests.
-fn drawn(turns: &mut Turns, tracer: &mut Tracer, shown: &Shown) -> [Vec<u8>; 2] {
-    let subject = shown.parts.subject(&Scene::new(), &Results::default()).unwrap().0;
+fn drawn(desk: &Desk, turns: &mut Turns, tracer: &mut Tracer, shown: &Shown) -> [Vec<u8>; 2] {
+    let subject = stage::subject(desk, &shown.parts, &Scene::new(), &Arc::new(Results::default())).0;
     let plainly = shown.plainly(&Arc::new(subject));
     let mut pane = Pane::new(tracer.card(), SIZE).unwrap();
     let into = Image::new(tracer.card(), SIZE, Format::Color).unwrap();
@@ -179,7 +180,7 @@ fn draw(folder: &Path, wanted: impl Fn(usize) -> bool) -> Vec<(String, [Picture;
         let shape = &parts.all[0].shape;
         assert!(!shape.partly && shape.bodies.iter().all(|b| b.levels().is_none()));
         let name = case.name.trim().replace(", ", "-").replace(' ', "-");
-        let both = drawn(&mut turns, &mut tracer, &seen(&parts, &camera(&case.tool)));
+        let both = drawn(&desk, &mut turns, &mut tracer, &seen(&parts, &camera(&case.tool)));
         for (bytes, file) in both.iter().zip(files(folder, &name)) {
             let shown: Vec<[u8; 3]> = bytes.chunks(4).map(|p| [p[0], p[1], p[2]]).collect();
             write_png(&file, SIZE.map(|s| s as usize), &shown).unwrap();

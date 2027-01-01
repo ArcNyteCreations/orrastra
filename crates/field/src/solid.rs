@@ -102,13 +102,13 @@ pub struct Solid {
     /// Half the width and height of a box. The others use the first number, from the middle to a corner.
     pub half: [f32; 2],
     /// The outline's own corners. A regular shape only takes round ones. A drawn outline is pushed out by so much all around, which
-    /// rounds its corners.
+    /// rounds its corners, or in where that is below 0.
     pub corner: Edge,
     pub low: f32,
     pub high: f32,
     pub low_edge: Edge,
     pub high_edge: Edge,
-    /// Above 0, only a wall of this thickness along the outline.
+    /// Above 0, only this much inside the outline is kept.
     pub wall: f32,
     /// How many times it is repeated along `x`, each `spacing` further on. A drawn outline is not: the nearest of its
     /// copies would not be the one whose middle is nearest.
@@ -146,7 +146,7 @@ impl Solid {
             _ => drawn([x, y], self.points(points).iter().map(|&[x, y, ..]| [x, y])) - self.corner.size,
         };
         if self.wall > 0.0 {
-            side = side.abs() - 0.5 * self.wall;
+            side = side.max(-side - self.wall);
         }
         self.high_edge
             .both(self.low_edge.both(side, self.low - z), z - self.high)
@@ -161,7 +161,7 @@ impl Solid {
 
     pub(crate) fn bounds(&self, points: &[Point]) -> (V3, V3) {
         let around = self.points(points).iter().flat_map(|&[x, y, z, r]| {
-            let more = 0.5 * self.wall + self.corner.size;
+            let more = self.corner.size;
             match self.outline {
                 Outline::Tube { .. } => [([x, y, z], [r; 3]); 2],
                 _ => [self.low, self.high].map(|z| {
@@ -179,7 +179,6 @@ impl Solid {
         }) {
             return all;
         }
-        let grown = 0.5 * self.wall;
         let half = match self.outline {
             Outline::Box => self.half,
             _ => [self.half[0]; 2],
@@ -187,8 +186,8 @@ impl Solid {
         let more = self.spacing * self.copies.saturating_sub(1) as f32;
         let middle = self.place.outside([0.5 * more, 0.0, 0.5 * (self.low + self.high)]);
         let reach: V3 = std::array::from_fn(|i| {
-            self.place.x[i].abs() * (half[0] + grown + 0.5 * more)
-                + self.place.y[i].abs() * (half[1] + grown)
+            self.place.x[i].abs() * (half[0] + 0.5 * more)
+                + self.place.y[i].abs() * half[1]
                 + self.place.out[i].abs() * 0.5 * (self.high - self.low)
         });
         (sub(middle, reach), add(middle, reach))

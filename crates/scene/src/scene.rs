@@ -766,12 +766,12 @@ impl Scene {
     /// The node and what it is made from, nearest first. No more than `most`. Where assets are opened up, those inside instead of
     /// the assets.
     pub fn steps(&self, node: &Name, most: usize) -> Vec<Name> {
-        let mut all = vec![self.giver(node, None).clone()];
+        let mut all = vec![self.giver(node, None).0.clone()];
         let mut at = 0;
         while at < all.len() && all.len() < most {
             let node = all[at].clone();
             for wire in self.wires_in(&node) {
-                let from = self.giver(&wire.from, Some(&wire.out));
+                let (from, _) = self.giver(&wire.from, Some(&wire.out));
                 if all.len() < most && !all.contains(from) {
                     all.push(from.clone());
                 }

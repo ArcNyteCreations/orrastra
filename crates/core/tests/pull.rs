@@ -1,0 +1,690 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Pushing and pulling: what is held goes where the hand goes, all other sides stay, and it is still the same step.
+
+use std::sync::Arc;
+
+use orrastra_core::{Args, Edit, State, change, command};
+use orrastra_field::{Eye, HandleKind, Kinds, Reached, Shape, Standing, Twin};
+use orrastra_jobs::Urgency;
+use orrastra_nodes::{Anchor, Data};
+use orrastra_scene::{Map, Matrix, Name, V3, Value, back, flipped, minus, unit, way};
+
+#[path = "../../nodes/tests/works/mod.rs"]
+mod works;
+
+use works::{Works, want};
+
+fn args<const N: usize>(all: [(&str, Value); N]) -> Args {
+    all.into_iter().map(|(n, v)| (n.into(), v)).collect()
+}
+
+fn go<const N: usize>(edit: &mut Edit, id: &str, all: [(&str, Value); N]) {
+    let args = command(id).unwrap().ready(&args(all));
+    change(edit, id, &args).unwrap_or_else(|e| panic!("{id}: {e:#}"));
+}
+
+fn dot(a: V3, b: V3) -> f64 {
+    (0..3).map(|i| a[i] * b[i]).sum()
+}
+
+/// One object, with the step that is shown.
+struct Bench {
+    works: Works,
+    edit: Edit,
+    object: Name,
+}
+
+impl Bench {
+    /// A shape of this kind on an object that is moved, turned and sized.
+    fn new(kind: &str, settings: &str, scale: V3) -> Bench {
+        let mut edit = Edit::new(State::default());
+        go(&mut edit, "add_object", [("type", kind.into())]);
+        let object = edit.state.active.clone().unwrap();
+        let bench = &mut Bench {
+            works: Works::new(2, 1 << 30, &[]),
+            edit,
+            object,
+        };
+        for (param, value) in [
+            ("location", [0.7, -0.2, 0.4]),
+            ("rotation", [20.0, -35.0, 50.0]),
+            ("scale", scale),
+        ] {
+            bench.sets_object(param, value.into());
+        }
+        bench.sets(settings);
+        Bench {
+            works: Works::new(2, 1 << 30, &[]),
+            edit: Edit::new(bench.edit.state.clone()),
+            object: bench.object.clone(),
+        }
+    }
+
+    fn sets_object(&mut self, param: &str, value: Value) {
+        let object = Value::Text(self.object.clone());
+        go(
+            &mut self.edit,
+            "set_object_param",
+            [("object", object), ("param", param.into()), ("value", value)],
+        );
+    }
+
+    fn step(&self) -> Name {
+        self.edit.object(&self.object).unwrap().node().unwrap().clone()
+    }
+
+    fn sets(&mut self, settings: &str) {
+        let node = Value::Text(self.step());
+        for (param, value) in Value::read(settings).unwrap().map().unwrap().iter() {
+            let given = [
+                ("node", node.clone()),
+                ("param", Value::Text(param.clone())),
+                ("value", value.clone()),
+            ];
+            go(&mut self.edit, "set_node_param", given);
+        }
+    }
+
+    fn setting(&self, name: &str) -> Value {
+        let step = self.edit.node(&self.step()).unwrap();
+        step.setting(name).cloned().unwrap_or(Value::Null)
+    }
+
+    fn shape(&self) -> Arc<Shape> {
+        let step = self.step();
+        let results = self.works.ask(&self.edit.state.scene, vec![want(&step)], Urgency::View);
+        let outcome = &results.all[&want(&step)];
+        assert!(outcome.wrong.is_none(), "{:?}", outcome.wrong);
+        match &outcome.data.as_ref().unwrap()[0] {
+            Data::Field(shape) => shape.clone(),
+            _ => panic!("no shape"),
+        }
+    }
+
+    fn place(&self) -> Matrix {
+        self.edit.world(&self.object)
+    }
+
+    fn pull(&mut self, parts: &[&Reached], more: (&str, Value)) -> anyhow::Result<()> {
+        let anchors = parts.iter().map(|r| {
+            Anchor {
+                object: Some(self.object.clone()),
+                handle: r.handle.clone(),
+                on: r.on,
+                rest: r.rest,
+                at: r.at,
+                axes: Some(r.axes),
+                out: (r.out.len() == 1).then(|| r.out[0]),
+            }
+            .write()
+        });
+        let all = args([("parts", Value::List(anchors.collect())), more]);
+        change(&mut self.edit, "pull", &command("pull").unwrap().ready(&all))
+    }
+}
+
+/// All that a hand can take hold of, seen from all around.
+fn handles(shape: &Arc<Shape>, fine: i32) -> Vec<Reached> {
+    let twin = Twin::new(shape);
+    let [low, high] = twin.gauge().size();
+    let middle: V3 = std::array::from_fn(|i| 0.5 * (low[i] + high[i]));
+    let size = dot(minus(high, low), minus(high, low)).sqrt();
+    let mut all: Vec<Reached> = vec![];
+    for i in 0..26 {
+        // to the sides, edges and corners of a cube, a little beside
+        let k = if i < 13 { i } else { i + 1 };
+        let to = [k % 3, k / 3 % 3, k / 9].map(|x| f64::from(x) - 1.0);
+        let ahead = unit([to[0] + 0.03, to[1] + 0.05, to[2] + 0.02]).unwrap();
+        let beside = if ahead[2].abs() < 0.9 {
+            [0.0, 0.0, 1.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let cross =
+            |a: V3, b: V3| std::array::from_fn(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3]);
+        let right = unit(cross(ahead, beside)).unwrap();
+        let per = 100.0 / size;
+        let eye = Eye {
+            from: std::array::from_fn(|i| middle[i] - 2.0 * size * ahead[i]),
+            ahead,
+            right: right.map(|x| x * per),
+            up: cross(right, ahead).map(|x| x * per),
+            flat: true,
+        };
+        for x in -fine..=fine {
+            for y in -fine..=fine {
+                for one in twin.under(
+                    &eye,
+                    [x, y].map(|x| 50.0 * f64::from(x) / f64::from(fine)),
+                    7.0,
+                    Kinds::ALL,
+                ) {
+                    if !all.iter().any(|a| a.handle == one.handle) {
+                        all.push(one);
+                    }
+                }
+            }
+        }
+    }
+    all
+}
+
+/// Where the place of a part is now, along the way its side faces.
+fn now(twin: &Twin, r: &Reached) -> Option<Reached> {
+    match twin.stands(&r.handle, r.on, r.rest) {
+        Standing::Here(r) => Some(*r),
+        _ => None,
+    }
+}
+
+const DRAWN: &str = r#"[[-0.5, -0.4, "a"], [0.6, -0.4, "b"], [0.6, 0.1, "c"], [0.1, 0.5, "d"], [-0.5, 0.5, "e"]]"#;
+
+/// Every face of every solid goes as far as it was told to, along the way it faces in the scene, and no other flat face goes at all.
+#[test]
+fn a_pulled_face_goes_alone_and_as_far_as_told() {
+    let drawn = format!(
+        r#"{{"shape": "lasso", "size": [1, 1, 0.4], "points": {}}}"#,
+        Value::from(DRAWN).write_short()
+    );
+    let uneven = [1.5, 0.6, 2.0];
+    for (kind, settings, scale, least) in [
+        (
+            "field_box",
+            r#"{"size": [1, 0.7, 0.4], "center": [0.1, 0, 0.2], "rotation": [0, 30, 10]}"#,
+            uneven,
+            6,
+        ),
+        (
+            "field_cylinder",
+            r#"{"radius": 0.4, "height": 0.7, "center": [0.1, 0, 0.2]}"#,
+            [2.0; 3],
+            3,
+        ),
+        (
+            "field_cone",
+            r#"{"bottom_radius": 0.5, "top_radius": 0.2, "height": 0.7}"#,
+            [2.0; 3],
+            3,
+        ),
+        ("field_sphere", r#"{"radius": 0.4}"#, [-1.5, 1.5, 1.5], 1),
+        (
+            "field_torus",
+            r#"{"major_radius": 0.5, "minor_radius": 0.1}"#,
+            [1.0; 3],
+            1,
+        ),
+        ("field_outline", drawn.as_str(), uneven, 7),
+    ] {
+        let start = Bench::new(kind, settings, scale);
+        let shape = start.shape();
+        let all = handles(&shape, 5);
+        let faces: Vec<&Reached> = all.iter().filter(|r| r.handle.kind == HandleKind::Face).collect();
+        assert!(faces.len() >= least, "{kind}: only {} faces", faces.len());
+        let place = start.place();
+        let square = flipped(&back(&place.turn).unwrap());
+        for held in &faces {
+            let mut bench = Bench {
+                works: Works::new(2, 1 << 30, &[]),
+                edit: Edit::new(start.edit.state.clone()),
+                object: start.object.clone(),
+            };
+            bench.pull(&[held], ("distance", 0.05.into())).unwrap();
+            let twin = Twin::new(&bench.shape());
+            let went = |r: &Reached| {
+                let out = unit(way(&square, r.out[0])).unwrap();
+                // past the end of a side that got shorter it still says where that goes on
+                let at = match twin.stands(&r.handle, r.on, r.rest) {
+                    Standing::Here(now) => now.at,
+                    Standing::Covered(at) => at,
+                    _ => return None,
+                };
+                Some(dot(place.way(minus(at, r.at)), out))
+            };
+            let far = match kind {
+                // how deep the place lies now under the round skin
+                "field_sphere" | "field_torus" => {
+                    let out = way(&square, held.out[0]);
+                    -twin.gauge().probe().value(held.at) / dot(out, out).sqrt()
+                }
+                _ => went(held).unwrap_or_else(|| panic!("{kind}: {:?} is gone", held.handle)),
+            };
+            assert!((far - 0.05).abs() < 1e-6, "{kind}: {:?} went {far}", held.handle);
+            for other in faces
+                .iter()
+                .filter(|o| o.handle != held.handle && kind != "field_sphere")
+            {
+                let far = went(other);
+                assert!(
+                    far.is_none_or(|far| far.abs() < 1e-6),
+                    "{kind}: {:?} took {:?} along by {far:?}",
+                    held.handle,
+                    other.handle
+                );
+            }
+        }
+    }
+}
+
+/// The ends of a capsule are half balls: one goes out with the length, and the other stays. Its wall is its radius.
+#[test]
+fn a_capsule_goes_by_its_length_or_its_radius() {
+    let start = Bench::new("field_capsule", r#"{"radius": 0.2, "length": 0.6}"#, [2.0; 3]);
+    let all = handles(&start.shape(), 5);
+    for (side, want) in [("+z", [0.2, 0.625, 0.0125]), ("wall", [0.225, 0.6, 0.0])] {
+        let is = |r: &&Reached| r.handle.kind == HandleKind::Face && r.handle.of[0].side.as_str() == side;
+        let mut bench = Bench {
+            works: Works::new(2, 1 << 30, &[]),
+            edit: Edit::new(start.edit.state.clone()),
+            object: start.object.clone(),
+        };
+        bench
+            .pull(&[all.iter().find(is).unwrap()], ("distance", 0.05.into()))
+            .unwrap();
+        let off = bench.setting("off").numbers::<3>().unwrap_or_default()[2];
+        let is = ["radius", "length"].map(|n| bench.setting(n).number().unwrap());
+        let is = [is[0], is[1], off];
+        assert!((0..3).all(|i| (is[i] - want[i]).abs() < 1e-9), "{side}: {is:?}");
+    }
+}
+
+/// A corner lands where the hand is; the corner across it, and the solid's own axes, stay.
+#[test]
+fn a_corner_goes_with_the_hand_and_the_far_one_stays() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 0.7, 0.4]}"#, [1.5, 0.6, 2.0]);
+    let all = handles(&bench.shape(), 5);
+    let corners: Vec<&Reached> = all.iter().filter(|r| r.handle.kind == HandleKind::Point).collect();
+    assert_eq!(corners.len(), 8);
+    let held = corners[0];
+    let across = *corners
+        .iter()
+        .max_by(|a, b| {
+            let far = |r: &Reached| dot(minus(r.at, held.at), minus(r.at, held.at));
+            far(a).total_cmp(&far(b))
+        })
+        .unwrap();
+    let by = [0.03, -0.05, 0.02];
+    bench.pull(&[held], ("by", by.into())).unwrap();
+    let (twin, place) = (Twin::new(&bench.shape()), bench.place());
+    let moved = place.way(minus(now(&twin, held).unwrap().at, held.at));
+    assert!((0..3).all(|i| (moved[i] - by[i]).abs() < 1e-6), "{moved:?}");
+    let stays = minus(now(&twin, across).unwrap().at, across.at);
+    assert!(dot(stays, stays) < 1e-12, "{stays:?}");
+    assert!(bench.setting("center").numbers::<3>().is_none_or(|c| c == [0.0; 3]));
+
+    // two corners at one side take it along once
+    let side = corners
+        .iter()
+        .filter(|r| r.out.iter().any(|o| dot(*o, [1.0, 0.0, 0.0]) > 0.9));
+    let side: Vec<Reached> = side.filter_map(|r| now(&twin, r)).collect();
+    let was = bench.setting("size").numbers::<3>().unwrap();
+    let along = way(&place.turn, [0.1, 0.0, 0.0]);
+    bench
+        .pull(&side.iter().collect::<Vec<_>>(), ("by", along.into()))
+        .unwrap();
+    let size = bench.setting("size").numbers::<3>().unwrap();
+    assert!(
+        (size[0] - was[0] - 0.1).abs() < 1e-6 && size[1..] == was[1..],
+        "{size:?}"
+    );
+}
+
+/// What was cut into a side rides on it and keeps its size, its own walls and floor go alone, and a bevel stays as wide as it was.
+#[test]
+fn what_hangs_on_a_side_rides_along() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 0.7, 0.4]}"#, [1.0; 3]);
+    let top = |all: &[Reached], by: &str| {
+        let is = |r: &&Reached| {
+            r.handle.kind == HandleKind::Face && *r.handle.of[0].by == *by && r.handle.of[0].side.as_str() == "+z"
+        };
+        all.iter().find(is).cloned().unwrap()
+    };
+    let plate = bench.step();
+    let on = top(&handles(&bench.shape(), 5), &plate);
+    let anchor = Anchor {
+        object: Some(bench.object.clone()),
+        handle: on.handle.clone(),
+        on: 0,
+        rest: [0.2, 0.1, 0.2],
+        at: [0.2, 0.1, 0.2],
+        axes: Some(on.axes),
+        out: None,
+    };
+    let place = bench.place();
+    let degrees = orrastra_scene::Rotation::of(&place.turn);
+    go(
+        &mut bench.edit,
+        "draw_cut",
+        [
+            ("objects", Value::List([Value::Text(bench.object.clone())].into())),
+            ("location", place.point(anchor.at).into()),
+            ("rotation", degrees.into()),
+            ("on", Value::List([anchor.write()].into())),
+            ("size", [0.2, 0.1].into()),
+            ("depth", 0.05.into()),
+            ("bevel", 0.004.into()),
+            ("bevel_style", "round".into()),
+        ],
+    );
+    let cut = bench.step();
+    let all = handles(&bench.shape(), 12);
+    let top = top(&all, &plate);
+    let of_cut: Vec<&Reached> = all
+        .iter()
+        .filter(|r| r.handle.kind == HandleKind::Face && *r.handle.of[0].by == *cut)
+        .collect();
+    let floors = of_cut.iter().filter(|r| r.handle.of[0].side.as_str() == "-z");
+    assert_eq!((of_cut.len(), floors.count()), (5, 1));
+
+    bench.pull(&[&top], ("distance", 0.1.into())).unwrap();
+    let twin = Twin::new(&bench.shape());
+    for r in &of_cut {
+        let went = minus(now(&twin, r).unwrap().at, r.at);
+        assert!(
+            (went[2] - 0.1).abs() < 1e-6 && dot(went, went) < 0.01 + 1e-6,
+            "{:?}: {went:?}",
+            r.handle
+        );
+    }
+    for (name, value) in [
+        ("depth", 0.05.into()),
+        ("size", [0.2, 0.1].into()),
+        ("bevel", Value::from(0.004)),
+    ] {
+        assert_eq!(bench.setting(name), value);
+    }
+
+    // out of the shape is into the pocket: it gets smaller, and the far wall stays
+    let wall = |side: &str| of_cut.iter().find(|r| r.handle.of[0].side.as_str() == side).unwrap();
+    let (held, across) = (now(&twin, wall("+x")).unwrap(), now(&twin, wall("-x")).unwrap());
+    bench.pull(&[&held], ("distance", 0.03.into())).unwrap();
+    let size = bench.setting("size").numbers::<2>().unwrap();
+    assert!(
+        (size[0] - 0.17).abs() < 1e-6 && (size[1] - 0.1).abs() < 1e-9,
+        "{size:?}"
+    );
+    let twin = Twin::new(&bench.shape());
+    assert!((now(&twin, &held).unwrap().at[0] - held.at[0] + 0.03).abs() < 1e-6);
+    assert!((now(&twin, &across).unwrap().at[0] - across.at[0]).abs() < 1e-6);
+    // the floor as deep as it is pushed, and never so far up that it is gone
+    let floor = now(&twin, wall("-z")).unwrap();
+    bench.pull(&[&floor], ("distance", (-0.02).into())).unwrap();
+    assert!((bench.setting("depth").number().unwrap() - 0.07).abs() < 1e-6);
+    bench.pull(&[&floor], ("distance", 1.0.into())).unwrap();
+    let depth = bench.setting("depth").number().unwrap();
+    assert!(depth > 0.0 && depth < 1e-3, "{depth}");
+
+    // walls of every kind of outline go out of the shape, also turned ones
+    let points = Value::from(r#"[[-0.1, -0.05, "a"], [0.1, -0.05, "b"], [0.02, 0.08, "c"]]"#).write_short();
+    let drawn = format!(r#"{{"shape": "drawn", "points": {points}}}"#);
+    for (settings, walls) in [
+        (
+            r#"{"depth": 0.05, "bevel": 0, "turn": 20, "shape": "ngon", "sides": 5}"#,
+            5,
+        ),
+        (r#"{"shape": "circle"}"#, 1),
+        (r#"{"shape": "box", "corner": 0.001}"#, 4),
+        (r#"{"mode": "slice", "gap": 0.004, "corner": 0}"#, 4),
+        (drawn.as_str(), 3),
+    ] {
+        bench.sets(settings);
+        let is_wall = |r: &Reached| {
+            let of = &r.handle.of[0];
+            r.handle.kind == HandleKind::Face && *of.by == *cut && of.side.as_str() != "-z"
+        };
+        let all = handles(&bench.shape(), 12);
+        let all: Vec<&Reached> = all.iter().filter(|r| is_wall(r)).collect();
+        assert_eq!(all.len(), walls, "{settings}");
+        let was = bench.edit.state.clone();
+        for r in all {
+            bench.pull(&[r], ("distance", 0.01.into())).unwrap();
+            let to = match Twin::new(&bench.shape()).stands(&r.handle, r.on, r.rest) {
+                Standing::Here(now) => now.at,
+                Standing::Covered(at) => at,
+                other => panic!("{settings}: {:?} is {other:?}", r.handle),
+            };
+            // held in a corner it faces half another way, so only how far it went counts
+            let went = minus(to, r.at);
+            let far = dot(went, went).sqrt() * dot(went, r.out[0]).signum();
+            assert!((far - 0.01).abs() < 1e-4, "{settings}: {:?} went {far}", r.handle);
+            bench.edit = Edit::new(was.clone());
+        }
+    }
+
+    // the floor of one that goes up to a face keeps its distance to that
+    bench.sets(r#"{"mode": "cut", "shape": "box", "until": "face", "past": -0.1}"#);
+    let all = handles(&bench.shape(), 12);
+    let side = |by: &str, side: &str| {
+        let is = |r: &&Reached| *r.handle.of[0].by == *by && r.handle.of[0].side.as_str() == side;
+        all.iter()
+            .find(|r| r.handle.kind == HandleKind::Face && is(r))
+            .cloned()
+            .unwrap()
+    };
+    let below = side(&plate, "-z");
+    let to = Anchor {
+        handle: below.handle.clone(),
+        rest: below.rest,
+        at: below.at,
+        axes: Some(below.axes),
+        ..anchor
+    };
+    let mut up_to = Map::default();
+    up_to.set("up_to", Value::List([to.write()].into()));
+    bench.sets(&Value::Map(up_to).write_short());
+    let floor = handles(&bench.shape(), 12)
+        .into_iter()
+        .find(|r| {
+            r.handle.kind == HandleKind::Face && *r.handle.of[0].by == *cut && r.handle.of[0].side.as_str() == "-z"
+        })
+        .unwrap();
+    assert!((floor.at[2] - below.at[2] - 0.1).abs() < 1e-6);
+    bench.pull(&[&floor], ("distance", (-0.02).into())).unwrap();
+    assert!((bench.setting("past").number().unwrap() + 0.08).abs() < 1e-6);
+}
+
+/// The side and the corner that were held go, whichever way round the outline was written, with names or without, and also where its
+/// corners are cut flat.
+#[test]
+fn an_outline_moves_what_was_held_however_it_is_written() {
+    let clockwise = r#"[[-0.5, 0.5], [0.1, 0.5], [0.6, 0.1], [0.6, -0.4], [-0.5, -0.4]]"#;
+    let plain = r#"[[-0.5, -0.4], [0.6, -0.4], [0.6, 0.1], [0.1, 0.5], [-0.5, 0.5]]"#;
+    for corner in ["0", "0.05"] {
+        for (shape, points) in [
+            ("lasso", DRAWN),
+            ("lasso", plain),
+            ("lasso", clockwise),
+            ("ngon", ""),
+            ("box", ""),
+        ] {
+            let text = Value::from(points).write_short();
+            let settings = format!(
+                r#"{{"shape": "{shape}", "size": [1, 1, 0.4], "sides": 5, "points": {text}, "corner": {corner}, "corner_style": "flat"}}"#
+            );
+            let mut bench = Bench::new("field_outline", &settings, [1.0; 3]);
+            let start = bench.edit.state.clone();
+            let mut went = 0;
+            for held in handles(&bench.shape(), 8) {
+                bench.edit = Edit::new(start.clone());
+                let (kind, name) = (held.handle.kind, held.handle.of[0].side.clone());
+                let by = way(&bench.place().turn, [0.03, 0.02, 0.0]);
+                let pulled = match kind {
+                    HandleKind::Face => bench.pull(&[&held], ("distance", 0.03.into())),
+                    // upright, called by its one point
+                    HandleKind::Edge if held.handle.of.len() == 1 && shape == "lasso" && corner == "0" => {
+                        bench.pull(&[&held], ("by", by.into()))
+                    }
+                    _ => continue,
+                };
+                if let Err(why) = pulled {
+                    assert!(
+                        corner != "0" && why.to_string().contains("cut flat"),
+                        "{settings} {name}: {why:#}"
+                    );
+                    continue;
+                }
+                let twin = Twin::new(&bench.shape());
+                let to = match twin.stands(&held.handle, held.on, held.rest) {
+                    Standing::Here(now) => now.at,
+                    Standing::Covered(at) => at,
+                    other => panic!("{settings} {name}: {other:?}"),
+                };
+                let to = minus(to, held.at);
+                let far = match kind {
+                    HandleKind::Face => dot(to, held.out[0]) - 0.03,
+                    _ => dot(minus(to, [0.03, 0.02, to[2]]), minus(to, [0.03, 0.02, to[2]])).sqrt(),
+                };
+                assert!(far.abs() < 1e-6, "{settings} {name} went {to:?}");
+                went += 1;
+            }
+            assert!(went >= if shape == "box" { 6 } else { 7 }, "{settings}: only {went}");
+        }
+    }
+}
+
+/// A side beside one that goes nearly the same way throws no point far off, and an outline stops before it goes through itself.
+#[test]
+fn an_outline_never_goes_through_itself() {
+    let triangle = r#"[[-0.5, -0.4], [0.6, -0.4], [0.1, 0.5]]"#;
+    let steep = r#"[[-0.5, -0.4], [0.6, -0.4], [0.605, 0.0], [0.61, 0.5], [-0.5, 0.5]]"#;
+    // with a point in the middle of a straight side
+    let straight = r#"[[0, 0], [0.5, 0], [1, 0], [1, 1], [0, 1]]"#;
+    let numbers = |bench: &Bench| -> Vec<[f64; 2]> {
+        let all = Value::read(bench.setting("points").text().unwrap()).unwrap();
+        all.list()
+            .unwrap()
+            .iter()
+            .map(|p| p.outline_point().unwrap().0)
+            .collect()
+    };
+    let turn = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    for points in [DRAWN, triangle, steep, straight] {
+        let text = Value::from(points).write_short();
+        let settings = format!(r#"{{"shape": "lasso", "size": [1, 1, 0.4], "points": {text}}}"#);
+        let mut bench = Bench::new("field_outline", &settings, [1.0; 3]);
+        let (start, was) = (bench.edit.state.clone(), numbers(&bench));
+        for held in handles(&bench.shape(), 8) {
+            let name = held.handle.of[0].side.clone();
+            let pulls: Vec<(&str, Value)> = match held.handle.kind {
+                HandleKind::Face if !name.contains('z') => {
+                    [-0.05, -0.5, -2.0, 0.05, 5.0].map(|x| ("distance", x.into())).into()
+                }
+                HandleKind::Edge if held.handle.of.len() == 1 => {
+                    [[-3.0, 0.1], [3.0, 0.0], [0.0, 3.0], [0.2, -3.0], [-3.0, 0.0]]
+                        .map(|[x, y]| ("by", way(&bench.place().turn, [x, y, 0.0]).into()))
+                        .into()
+                }
+                _ => continue,
+            };
+            for pull in pulls {
+                bench.edit = Edit::new(start.clone());
+                bench.pull(&[&held], pull.clone()).unwrap();
+                let (now, n) = (numbers(&bench), was.len());
+                let area = |all: &[[f64; 2]]| (0..n).map(|i| turn([0.0; 2], all[i], all[(i + 1) % n])).sum::<f64>();
+                assert!(
+                    area(&was) * area(&now) > 0.0,
+                    "{points} {name} {pull:?}: turned over, {now:?}"
+                );
+                for i in 0..n {
+                    let (a, b) = (now[i], now[(i + 1) % n]);
+                    let long = (b[0] - a[0]).hypot(b[1] - a[1]);
+                    assert!(long > 0.99e-3, "{points} {name} {pull:?}: a side is gone, {now:?}");
+                    for p in (0..n).filter(|p| *p != i && *p != (i + 1) % n).map(|p| now[p]) {
+                        let part = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (long * long);
+                        let on = [0, 1].map(|k| a[k] + part.clamp(0.0, 1.0) * (b[k] - a[k]));
+                        let gap = (p[0] - on[0]).hypot(p[1] - on[1]);
+                        assert!(gap > 0.99e-3, "{points} {name} {pull:?}: {gap} left, {now:?}");
+                    }
+                    for j in 0..n {
+                        let (c, d) = (now[j], now[(j + 1) % n]);
+                        let crosses = turn(a, b, c) * turn(a, b, d) < 0.0 && turn(c, d, a) * turn(c, d, b) < 0.0;
+                        assert!(!crosses, "{points} {name} {pull:?}: goes through itself, {now:?}");
+                    }
+                    if let ("distance", Some(far)) = (pull.0, pull.1.number()) {
+                        let went = (a[0] - was[i][0]).hypot(a[1] - was[i][1]);
+                        assert!(went <= 3.0 * far.abs() + 1e-9, "{points} {name} by {far}: {went}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Apply Scale takes a pulled solid along as it stands, mirrored or not.
+#[test]
+fn a_pulled_solid_keeps_its_place_when_its_scale_is_applied() {
+    for kind in ["field_box", "field_cylinder", "field_cone", "field_capsule"] {
+        for scale in [[2.0; 3], [2.0, 2.0, 0.5], [-1.0, 1.0, 1.0], [1.0, 1.0, -1.0], [-1.5; 3]] {
+            let mut bench = Bench::new(kind, "{}", scale);
+            let all = handles(&bench.shape(), 5);
+            let is_top = |r: &&Reached| r.handle.kind == HandleKind::Face && r.handle.of[0].side.as_str() == "+z";
+            bench
+                .pull(&[all.iter().find(is_top).unwrap()], ("distance", 0.3.into()))
+                .unwrap();
+            let skin: Vec<V3> = handles(&bench.shape(), 5)
+                .iter()
+                .filter(|r| r.handle.kind == HandleKind::Face)
+                .map(|r| bench.place().point(r.at))
+                .collect();
+            go(&mut bench.edit, "apply_scale", []);
+            let (twin, back) = (Twin::new(&bench.shape()), bench.place().back().unwrap());
+            for p in &skin {
+                let v = twin.gauge().probe().value(back.point(*p));
+                assert!(v.abs() < 1e-3, "{kind} {scale:?}: {v} off at {p:?}");
+            }
+        }
+    }
+}
+
+/// A size with keys would leave the middle wrong at the other frames. And numbers in a file that can't be read are no reason to stop.
+#[test]
+fn keys_and_damaged_numbers_are_met_with_words() {
+    let start = Bench::new("field_box", r#"{"size": [1, 0.7, 0.4]}"#, [1.0; 3]);
+    let all = handles(&start.shape(), 5);
+    let face = all.iter().find(|r| r.handle.kind == HandleKind::Face).unwrap();
+    let bench = || Bench {
+        works: Works::new(2, 1 << 30, &[]),
+        edit: Edit::new(start.edit.state.clone()),
+        object: start.object.clone(),
+    };
+    let mut keyed = bench();
+    let key = [
+        ("node", Value::Text(keyed.step())),
+        ("param", "size".into()),
+        ("value", [1.0, 0.7, 0.4].into()),
+    ];
+    go(&mut keyed.edit, "set_key", key);
+    let why = keyed.pull(&[face], ("distance", 0.1.into())).unwrap_err().to_string();
+    assert!(why.contains("has keys"), "{why}");
+    for (setting, value) in [("size", "[1, 0.7]"), ("size", "2"), ("off", "[0.1]"), ("off", "\"a\"")] {
+        let mut bench = bench();
+        let id = bench.step();
+        let mut node = bench.edit.node(&id).unwrap();
+        node.set(setting, Value::read(value).unwrap());
+        bench.edit.put_node(&id, node);
+        bench.pull(&[face], ("distance", 0.1.into())).unwrap();
+    }
+}
+
+/// What can't be pulled says why, and nothing has changed.
+#[test]
+fn what_cannot_be_pulled_says_so() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 0.7, 0.4]}"#, [1.0; 3]);
+    let all = handles(&bench.shape(), 5);
+    let before = bench.edit.state.scene.write();
+    let edge = all.iter().find(|r| r.handle.kind == HandleKind::Edge).unwrap();
+    let why = bench
+        .pull(&[edge], ("by", [0.1, 0.1, 0.1].into()))
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("Pull a face or a corner"), "{why}");
+    assert_eq!(bench.edit.state.scene.write(), before);
+    let lock = [
+        ("node", Value::Text(bench.step())),
+        ("param", "size".into()),
+        ("on", true.into()),
+    ];
+    go(&mut bench.edit, "lock_node_param", lock);
+    let face = all.iter().find(|r| r.handle.kind == HandleKind::Face).unwrap();
+    let why = bench.pull(&[face], ("distance", 0.1.into())).unwrap_err().to_string();
+    assert!(why.contains("locked"), "{why}");
+}

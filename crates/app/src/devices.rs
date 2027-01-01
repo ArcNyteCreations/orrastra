@@ -19,6 +19,37 @@ pub fn touches() -> bool {
     TOUCHES.load(Ordering::Relaxed)
 }
 
+/// Whether the mouse is over this window all the same, when Windows says that it left. It says so also when a menu is about to take
+/// the keys, as after Alt, and tells nothing more until the mouse moves.
+#[cfg(windows)]
+pub fn is_over(window: &winit::window::Window) -> bool {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, WindowFromPoint};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|h| h.as_raw()) else {
+        return false;
+    };
+    let mut at = POINT { x: 0, y: 0 };
+    // SAFETY: both only ask, and `at` is there to be written to.
+    let under = unsafe { (GetCursorPos(&mut at) != 0).then(|| WindowFromPoint(at)) };
+    // the bar and the edges that Windows draws belong to the window too, but are not where we draw
+    let (Ok(from), size) = (window.inner_position(), window.inner_size()) else {
+        return false;
+    };
+    let is_in = |x: i32, from: i32, long: u32| (0..long as i32).contains(&(x - from));
+    // a finger that was lifted is nowhere
+    !touches()
+        && under.is_some_and(|w| w as isize == handle.hwnd.get())
+        && is_in(at.x, from.x, size.width)
+        && is_in(at.y, from.y, size.height)
+}
+
+/// Elsewhere a mouse that left has left.
+#[cfg(not(windows))]
+pub fn is_over(_: &winit::window::Window) -> bool {
+    false
+}
+
 /// What a 3D mouse says.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(not(windows), allow(dead_code))] // read on Windows only

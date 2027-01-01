@@ -99,6 +99,8 @@ enum Placed {
     Pivot,
     Plane,
     Origin,
+    Towards,
+    New(&'static str),
     PlaneFacing,
 }
 
@@ -346,6 +348,8 @@ impl Inside {
             (_, Some(Aim::Pivot)) => Some(Placed::Pivot),
             (_, Some(Aim::Plane)) => Some(Placed::Plane),
             (_, Some(Aim::Origin)) => Some(Placed::Origin),
+            (_, Some(Aim::Towards)) => Some(Placed::Towards),
+            (_, Some(Aim::New(id))) => Some(Placed::New(id)),
             (_, Some(Aim::PlaneFacing)) => Some(Placed::PlaneFacing),
             _ if self.look.tool == Some(CURSOR) => Some(Placed::Cursor),
             _ => None,
@@ -453,8 +457,19 @@ impl Inside {
                 return;
             }
             Placed::Origin => return self.put_origin(placing, landing),
+            Placed::Towards => {
+                let Some(landing) = landing else {
+                    return self.desk.note("There is nothing here to turn towards");
+                };
+                return self.desk.ask(Ask {
+                    id: "turn_towards".into(),
+                    args: [("at".into(), landing.at.map(neat).into())].into_iter().collect(),
+                    drag: Some(placing.drag),
+                });
+            }
             Placed::Plane | Placed::PlaneFacing => ("set_work_plane", scene.plane()),
             Placed::Cursor => ("set_cursor", scene.cursor()),
+            Placed::New(id) => (id, scene.cursor()),
         };
         let was = was.unwrap_or_default();
         let (location, rotation) = match landing {
@@ -470,21 +485,10 @@ impl Inside {
                     .desk
                     .note("Click a face, an edge or a point: the work plane lies there then");
             }
-            // on nothing: on the work plane, and where that is not ahead as deep as it was
-            None => {
-                let (zero, degrees) = scene.plane().unwrap_or_default();
-                let out = turned(degrees).map(|row| row[2]);
-                let [from, along] = camera.ray(at);
-                let far = dot(minus(zero, from), out) / dot(along, out);
-                let seen = far > 0.0 && far < 1e3 * camera.distance;
-                let there = match seen {
-                    true => std::array::from_fn(|i| from[i] + along[i] * far),
-                    false => camera.point(at, camera.place(was.0)[2].max(Camera::NEAR)),
-                };
-                // no more digits than the view can show
-                let step = camera.least_step(there);
-                (there.map(|x| orrastra_core::round_to(x, step)), degrees)
-            }
+            None => (
+                on_nothing(scene, &camera, at, was.0),
+                scene.plane().unwrap_or_default().1,
+            ),
         };
         let args = [("location", location.map(neat)), ("rotation", rotation)];
         self.desk.ask(Ask {
@@ -572,7 +576,7 @@ impl Inside {
         }
         if let Some(landing) = &self.snaps.shown {
             let turn = match self.look.aim {
-                Some(Aim::Plane | Aim::Origin) => axes_of(landing),
+                Some(Aim::Plane | Aim::Origin | Aim::New(_)) => axes_of(landing),
                 Some(Aim::PlaneFacing) => Some(flipped(&camera.axes())),
                 _ => None,
             };
@@ -590,6 +594,8 @@ impl Inside {
             Some(Aim::Pivot) => "Pivot",
             Some(Aim::Plane | Aim::PlaneFacing) => "Work plane",
             Some(Aim::Origin) => "Origin",
+            Some(Aim::Towards) => "Turn towards",
+            Some(Aim::New(id)) => orrastra_core::command(id).map_or(id, |c| c.name),
             None if self.look.tool == Some(CURSOR) => "3D cursor",
             None => return None,
         };
@@ -600,6 +606,23 @@ impl Inside {
         };
         Some([format!("{what}   {on}").trim_end().to_owned(), keys.into()])
     }
+}
+
+/// Where a click on nothing lands: on the work plane, and where that is not ahead as deep as `was`.
+pub(crate) fn on_nothing(scene: &Scene, camera: &Camera, at: [f64; 2], was: V3) -> V3 {
+    let (zero, degrees) = scene.plane().unwrap_or_default();
+    let out = turned(degrees).map(|row| row[2]);
+    let [from, along] = camera.ray(at);
+    let dot = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
+    let far = dot(minus(zero, from), out) / dot(along, out);
+    let seen = far > 0.0 && far < 1e3 * camera.distance;
+    let there = match seen {
+        true => std::array::from_fn(|i| from[i] + along[i] * far),
+        false => camera.point(at, camera.place(was)[2].max(Camera::NEAR)),
+    };
+    // no more digits than the view can show
+    let step = camera.least_step(there);
+    there.map(|x| orrastra_core::round_to(x, step))
 }
 
 /// The axes of a place that lies on something, by columns: Z out of it, X along its edge or side. None in the air.
@@ -623,7 +646,10 @@ fn stands(one: &Anchor, part: &Part, twins: &Twins) -> Option<Side> {
     let sum = reached.out.iter().fold([0.0; 3], |sum, n| plus(sum, *n));
     let along = match reached.out[..] {
         [a, b] => Some(across(a, b)),
-        [n] => reached.axes.into_iter().find(|v| dot(*v, n).abs() < 0.5),
+        [n] => reached
+            .axes
+            .into_iter()
+            .find(|v| dot(*v, n).abs() < 0.5 * dot(*v, *v).sqrt()),
         _ => None,
     };
     Some(Side {

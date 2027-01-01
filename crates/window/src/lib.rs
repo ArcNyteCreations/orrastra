@@ -17,9 +17,12 @@ mod grab;
 mod layout;
 mod list;
 mod many;
+mod many_marks;
 mod material;
+mod measuring;
 mod memory;
 mod messages;
+mod mirror;
 mod navigate;
 mod nodes;
 mod overlays;
@@ -27,6 +30,7 @@ mod panels;
 mod pen;
 mod picking;
 mod preferences;
+mod pulling;
 mod recover;
 mod rendering;
 mod renders;
@@ -228,6 +232,7 @@ struct Inside {
     strips: strip::Strips,
     sooner: sooner::Sooner,
     snaps: snapping::Snaps,
+    measuring: measuring::Measuring,
     cutter: cutting::Cutter,
     gizmo: gizmo::Gizmo,
     /// What can be added, round the mouse.
@@ -243,9 +248,16 @@ struct Inside {
     number_area: Rect,
     report: Option<String>,
     form: Option<Form>,
+    /// What was asked for with the last form, until it is done.
+    sent: Option<Form>,
     file: Option<File>,
     files: Files,
     pastes: bool,
+    /// It is asked for as a place.
+    pastes_place: bool,
+    /// How things were added last: where the origin was, by command, and under no name along which axes.
+    added: BTreeMap<&'static str, Value>,
+    mirror: mirror::Mirror,
     /// The search is on screen, not only asked for.
     searching: bool,
     /// It was opened over the node editor.
@@ -565,8 +577,10 @@ impl Window {
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
                 snaps: snapping::Snaps::default(),
+                measuring: measuring::Measuring::default(),
                 cutter: Default::default(),
                 gizmo: gizmo::Gizmo::default(),
+                added: BTreeMap::new(),
                 ring: orrastra_tools::Ring {
                     places: [
                         Some("add_cube"),
@@ -587,9 +601,12 @@ impl Window {
                 took: vec![],
                 report: None,
                 form: None,
+                sent: None,
                 file: None,
                 files: Files::default(),
                 pastes: false,
+                pastes_place: false,
+                mirror: mirror::Mirror::default(),
                 searching: false,
                 search_in_nodes: false,
                 search: String::new(),
@@ -789,6 +806,9 @@ impl Window {
 
     /// What is on the clipboard: a piece of a scene, or anything else.
     pub fn paste(&mut self, piece: &str) {
+        if std::mem::take(&mut self.inside.pastes_place) {
+            return self.inside.does("paste_place", [("piece", piece.into())]);
+        }
         let at = self.inside.pasted_where();
         let args = std::iter::once(("piece", piece.into())).chain(at);
         self.inside.does("paste", args);
@@ -1008,7 +1028,14 @@ impl Inside {
                 self.message_is_old();
                 self.forget_snaps();
                 (self.gizmo, self.look.pivot_at) = (gizmo::Gizmo::default(), None);
-                self.look.only_origins = false;
+                (self.look.only_origins, self.look.mirrors) = (false, false);
+            }
+            if let Some(last) = now.last.as_ref().filter(|l| l.args.0.get("stands_along").is_some()) {
+                for (of, input) in [(last.command.id, "origin"), ("", "stands_along")] {
+                    if let Some(value) = last.args.0.get(input) {
+                        self.added.insert(of, value.clone());
+                    }
+                }
             }
             if now.picked != self.now.picked && !self.look.pivot_pinned {
                 self.look.pivot_at = None;
@@ -1119,7 +1146,7 @@ impl Inside {
                     Some(parts) => parts,
                     None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?,
                 };
-                parts.plainly(&views)
+                parts.plainly(&views, &bench)
             });
         self.render();
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
@@ -1267,10 +1294,17 @@ impl Inside {
             _ => command,
         };
         self.on = objects;
+        if self.look.adds_by_click && command.inputs.iter().any(|i| *i.id == *"stands_along") {
+            self.look.aim = Some(orrastra_core::Aim::New(command.id));
+            return ui.again(0.0);
+        }
         if self.ring.places.contains(&Some(command.id)) || matches!(command.menu, Some(("Add", 0 | 1))) {
             self.ring.used(command.id);
         }
         match (command.id, command.run) {
+            ("pull", _) => self.pulls_picked(ui),
+            // with points, edges and faces in the hand its key takes those
+            ("move", _) if self.grabs().is_some() && !self.now.parts.is_empty() => self.pulls_picked(ui),
             (id, _) if orrastra_tools::tool(id).is_some() => self.begin_tool(ui, id, None),
             ("save_view", _) => self.save_view(),
             ("render_view", _) => self.render_view(),
@@ -1287,7 +1321,7 @@ impl Inside {
     fn go_now(&mut self, ui: &mut Ui, command: &'static Command) {
         match (command.id, command.run) {
             (id, _) if self.files_do(ui, id) => {}
-            ("paste", _) => self.pastes = true,
+            ("paste" | "paste_place", _) => (self.pastes, self.pastes_place) = (true, command.id == "paste_place"),
             (id, _) if self.go_script(id) => ui.again(0.0),
             (_, Run::Window(run)) if command.inputs.is_empty() => {
                 let args = command.fill(&Args::default()).unwrap_or_default();
@@ -1388,6 +1422,17 @@ impl Inside {
         {
             args.0.set("pivot", hold.middle.into());
         }
+        if command.inputs.iter().any(|i| *i.id == *"stands_along") {
+            let axes = orrastra_scene::flipped(&self.look.view().camera.axes());
+            args.0.set("view_axes", orrastra_scene::Rotation::of(&axes).into());
+            // as the last one of its kind, and along the same axes as the last thing
+            if let Some(origin) = self.added.get(command.id) {
+                args.0.set("origin", origin.clone());
+            }
+            if let Some(along) = self.added.get("") {
+                args.0.set("stands_along", along.clone());
+            }
+        }
         if command.inputs.iter().any(|i| *i.id == *"seen_from") {
             let camera = &self.look.view().camera;
             let (way, at) = if camera.flat {
@@ -1430,6 +1475,7 @@ impl Inside {
             _ => Where::Anywhere,
         };
         self.shape_key(ui, at == Where::View && !drags);
+        self.mirror_keys(ui, at == Where::View && !drags);
         self.origins_key(ui, at == Where::View && !drags);
         let chosen = self.chosen.clone();
         for &command in commands() {

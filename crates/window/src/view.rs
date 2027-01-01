@@ -114,12 +114,13 @@ impl Inside {
                 let dragged = self.drag.is_some();
                 self.view_buttons(ui, *i, *area, top_of(whole, *area));
                 self.strip(ui, *area);
+                self.ruler_field(ui, *area);
                 let touch = ui.touch(id, *area);
                 if self.navigate(ui, *i, *area, &touch, parts) {
                     return;
                 }
                 self.run_tool(ui, Some((*area, parts)));
-                if !dragged && self.places(ui, *area, &touch, parts) {
+                if !dragged && (self.measures(ui, *area, &touch, parts) || self.places(ui, *area, &touch, parts)) {
                     return;
                 }
                 if !dragged && self.gizmo(ui, *area, &touch, parts) {
@@ -139,6 +140,7 @@ impl Inside {
                 self.drops(ui, *area);
             });
         }
+        self.read_rulers(parts);
         for (i, area) in views.iter().map(|(i, area)| (*i, area)) {
             // a menu or a button of this picture can have split the panel anew: the numbers are other views then, or none.
             // Each place still gets its picture, of the view the person is in, and the next picture has them all right.
@@ -158,9 +160,11 @@ impl Inside {
                 self.camera_frame(ui, i, *area);
                 self.cut_marks(ui, i, *area, c);
                 self.snap_marks(ui, i, *area, c, eye.grid());
+                self.mirror_marks(ui, i, *area, c);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 self.words(ui, i, *area, top_of(whole, *area) + 4.0, c, eye.grid(), parts.less);
                 self.handles(ui, i, *area, c, parts);
+                self.ruler_marks(ui, i, *area, c);
                 if i == self.look.at {
                     self.gizmo_marks(ui, *area, c, parts);
                     self.tool_marks(ui, *area, c);

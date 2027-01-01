@@ -590,10 +590,10 @@ Built, but for what is below: [DESIGN.md](DESIGN.md), *Picking and tools*. The n
 
 *A person can* press a key, pick an outline from the ring, draw it on a face and see the real cut from the first pixel; set the depth, switch between cut, add, slice, intersect and mark, change every setting in the strip, and keep it with a click.
 
-**Built:** the cut as one step that rides on its face, its command and its tool, with box, circle, equal sides, clicked points and freehand; cut, add and keep inside; to a depth or through; bevels at the mouth, the floor and the corners; several objects at once. How it works: DESIGN.md, *The cutter*. **Left,** in two pull requests:
+**Built:** the cut as one step that rides on its face, its command and its tools, with box, circle, equal sides, clicked points, freehand and one side of a line; cut, add, keep inside, slice with a gap, extract and make, with the piece as an object; bands; to a depth, both ways, through, to the first wall and up to a face; bevels at the mouth, the floor and the corners; several objects at once; begun beside the part; the last cut again with one click, own shapes; the body of the cut in the view. How it works: DESIGN.md, *The cutter*. **Left,** for the third pull request:
 
-- *second:* slice with a gap, make and mark, inset and wall, taper and wedge, up to a face, both ways and to the first wall, from the view and the work plane and from beside the part, own shapes, other objects as cutters, the last cut again and earlier ones, a cut left open to be changed by its handles, objects that stay tied, a cut done on letting go
-- *third:* arcs, outlines wrapped onto a curved face, what lies in a file, holes in an outline, a cut that leaves nothing or comes loose is said, the keys of BoxCutter as a set, the 114 cases in the app, and `crates/cutting` goes
+- other objects as cutters, and objects that stay tied; taper and wedge; mark; a cut done on letting go; the second line of a band in the view
+- arcs, outlines wrapped onto a curved face, what lies in a file, holes in an outline, a cut that leaves nothing or comes loose is said, the keys of BoxCutter as a set, the 114 cases in the app, and `crates/cutting` goes
 
 Outlines: box, circle, any number of sides, clicked points with arcs, freehand, own shapes and what lies in a file. Several objects at once, through or up to a face, on curved faces, from the view. A cut that leaves nothing or that comes loose is said. The keys of BoxCutter come as a set to choose, beside our own.
 
@@ -612,6 +612,8 @@ It begins with the throwaway program whose questions stand in *Seams*. The proce
 *A person can* grab a face, an edge or a corner of any solid and pull it, and the solid follows and stays adjustable.
 
 The first two rows of the ladder and all tools on faces of solids: push, inset, extrude, offset several, tilt, replace, remove and heal; exact lengths and angles by typing; pins.
+
+**Built:** a face, a corner or a rim of any solid by a drag, by *G*, by typed numbers and by a script (`pull`), and the same for the walls, the floor and the corners of a cut, and for the points and sides of a drawn outline. What is picked goes together. How it works: DESIGN.md, *Pulling*. **Left:** one edge of a box by itself, for which the box becomes a drawn outline; extrude, inset, offset several faces into each other, tilt, replace, remove and heal; pins; the old names for scripts.
 
 *Passes if* choices 2 (the plain drag), 3, 4 and 5 do what they say, one test each; a box pulled by an edge is the same solid as before at every place but the moved faces; a removed bevel or pocket leaves the face whole; an extrude given up leaves nothing behind; the cube's try is ready for the owner.
 
@@ -635,7 +637,7 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *A person can* put an object's origin on a corner, hole or side by hand, align, spread and scatter objects, repeat a copy, separate a part of a shape, and drag things under a parent.
 
-*Built so far:* origins (O-008 to O-011, O-016, O-019). Following a feature (O-009, *Follow*) comes with O-102, because the file has to keep it.
+*Built so far:* origins (O-008 to O-011, O-016, O-019); copies, rows, rings and mirrors (O-082 to O-084, O-088, O-135, O-136). In line, spread out, turned towards a point, by chance, places alone, parents alone, copied places, where new things stand, and Separate (O-003, O-075, O-086, O-090, O-091, O-093 to O-096, O-109, O-137). Separate by material comes with materials on faces. Copies along a curve and as one object that keeps its count come with arrays. Following a feature (O-009, *Follow*) comes with O-102, because the file has to keep it.
 
 *Passes if* setting an origin never moves anything a person sees, also in a turned, sized and mirrored family; Separate and Join give back the same picture; ten copies made by repeating stand in equal steps.
 
@@ -691,6 +693,8 @@ The old Slot, Panel Line and Plug as kinds of cut. Panel lines may stand as shad
 
 *Passes if* measures on chance solids agree with a formula to 1e-9 of their size; a check of a part of 500 steps runs beside the window and can be stopped.
 
+Built: rulers in the scene and the Measure tool (DESIGN.md, *Picking and tools*). Also sizes of what is picked, and typing a ruler's number. To come: the check.
+
 ### 17. Brushes and strokes
 
 **Built:** the crate `strokes`, all that sculpting and paint stand on (DESIGN.md, *Brushes and strokes*). **Left:** the pen's pressure and tilt from Windows, and each move of the hand between two pictures; the ring on the surface, sizing by a drag, the settings with a strip to try them; brushes in the person's folder; pictures as tips; strokes in the scene file and the journal.
@@ -716,6 +720,8 @@ Draw, clay, grab, smooth, flatten, crease, pinch and trim in sight; the old app'
 *Passes if* a masked place does not change by a bit; a layer at strength 0 is the shape without it, at 1 the shape as sculpted; a made-even half is the other's mirror exactly.
 
 ### 20. Paint layers and rules
+
+**Built:** the nodes of layers, folders, filters, masks, rules and textures (DESIGN.md, *Paint*), held to the old app's answers. **Left:** the object that carries its paint; the noise of paint on the card; measuring curvature, cracks, openness and thickness, which rules go by; strokes and paths as a layer; Blur and Sharpen; `mask_data`, `tex_data`, `mask_feature`, `mask_feature_id` and `mask_flood`; the panel; test 6. No crate `paint` yet: it comes with the strokes.
 
 *A person can* stack layers of paint, pictures and rules such as edge wear, dust and drips, with masks, and change any of them later.
 

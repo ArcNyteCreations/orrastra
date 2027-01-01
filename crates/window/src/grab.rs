@@ -15,6 +15,7 @@ use orrastra_ui::{Color, Rect, Ui, rect, theme as t};
 use orrastra_view::{Part, Parts};
 
 use crate::Inside;
+use crate::many_marks::{BEHIND, ManyMarks, PIECE, PIECES, seen_and_behind};
 use crate::overlays::{HOVER, line_on_screen, on_screen};
 use crate::picking::Spot;
 use crate::side::shown_unit;
@@ -24,7 +25,7 @@ use crate::view::pointer;
 const REACH: f64 = 8.0;
 /// Of so many objects at most in one place, the nearest.
 const OBJECTS: usize = 4;
-/// So many picked parts are drawn. More say nothing more.
+/// So many picked parts are drawn one by one. Of more, all but the active one are drawn together.
 const MARKS: usize = 200;
 /// Between the stripes of a face, in points. More where it fills the view.
 const APART: f64 = 9.0;
@@ -42,8 +43,8 @@ pub(crate) struct Found {
 #[derive(Debug)]
 pub(crate) struct Grip {
     pub anchor: Anchor,
-    /// Of a face: which way it looks, in the shape's space.
-    pub out: Option<[f64; 3]>,
+    /// Which way its sides face, in the shape's space.
+    pub outs: Vec<V3>,
     /// It is picked, so it stays where it is: of an edge that was cut apart this half.
     is_picked: bool,
     /// Of a round wall, in meters.
@@ -126,6 +127,7 @@ pub(crate) struct Grab {
     /// What is lit or picked, ready to be drawn.
     marks: Vec<Mark>,
     coming: Vec<(Asked, Receiver<Mark>)>,
+    pub many: ManyMarks,
     /// From where the view looked in the last picture, and how big it was.
     seen: Option<(Camera, [f32; 2])>,
 }
@@ -135,16 +137,20 @@ pub(crate) struct Grab {
 struct Asked {
     found: Found,
     shape: Arc<Shape>,
-    /// For a face. The lines of the others are the same from everywhere.
+    /// For an edge or a face. A point is the same from everywhere.
     seen: Option<(Camera, [f32; 2])>,
 }
 
 /// How it is drawn, in the space of the shape.
 struct Mark {
     of: Asked,
+    /// The part as it was found on this shape. None when it isn't there.
+    now: Option<Arc<Grip>>,
     at: V3,
     stands: Stands,
     lines: Vec<Vec<V3>>,
+    /// Those that the shape itself hides.
+    behind: Vec<Vec<V3>>,
     /// Out of it, and one that lies in it.
     ways: Option<[V3; 2]>,
 }
@@ -169,9 +175,11 @@ impl Asked {
         let reached = twins.with(&self.shape, |twin| twin.stands(&anchor.handle, anchor.on, anchor.rest));
         let mark = |at, stands, lines| Mark {
             of: self.clone(),
+            now: None,
             at,
             stands,
             lines,
+            behind: vec![],
             ways: None,
         };
         let reached = match reached {
@@ -180,13 +188,15 @@ impl Asked {
             Standing::Covered(at) => return Ok(mark(at, Stands::Covered, vec![])),
             Standing::Gone(_) => return Ok(mark(anchor.at, Stands::Gone, vec![])),
         };
-        let lines = match self.seen {
+        let [lines, behind] = match self.seen {
             _ if anchor.handle.kind == HandleKind::Edge => {
                 let fine = 0.3 * eye.pixel(reached.at);
-                vec![twins.with(&self.shape, |twin| twin.line(&reached, fine))]
+                twins.with(&self.shape, |twin| {
+                    seen_and_behind(twin, &eye, &twin.line(&reached, fine), PIECE, PIECES)
+                })
             }
-            Some((_, size)) => stripes(&self.shape, twins, eye, size, &reached, job)?,
-            None => vec![],
+            Some((_, size)) => [stripes(&self.shape, twins, eye, size, &reached, job)?, vec![]],
+            None => [vec![], vec![]],
         };
         let out = |sum: V3, n: &V3| std::array::from_fn(|i| sum[i] + n[i]);
         let out = unit(reached.out.iter().fold([0.0; 3], out));
@@ -196,9 +206,12 @@ impl Asked {
             [a, b] => cross(a, b),
             _ => reached.axes[0],
         };
+        let at = reached.at;
         Ok(Mark {
             ways: out.map(|out| [out, along]),
-            ..mark(reached.at, Stands::Here, lines)
+            behind,
+            now: Some(Arc::new(grip_of(&self.found.object, reached))),
+            ..mark(at, Stands::Here, lines)
         })
     }
 }
@@ -361,26 +374,34 @@ pub(crate) fn part_of<'a>(parts: &'a Parts, object: &Name) -> Option<&'a Arc<Par
 }
 
 pub(crate) fn found_of(part: &Part, one: Reached) -> Found {
-    let (radius, out) = (one.radius, one.out.first().copied());
     Found {
         object: part.object.clone(),
-        grip: Some(Arc::new(Grip {
-            out,
-            anchor: anchor_of(part, one),
-            is_picked: false,
-            radius,
-        })),
+        grip: Some(Arc::new(grip_of(&part.object, one))),
+    }
+}
+
+fn grip_of(object: &Name, one: Reached) -> Grip {
+    Grip {
+        outs: one.out.clone(),
+        radius: one.radius,
+        is_picked: false,
+        anchor: anchor_on(object, one),
     }
 }
 
 pub(crate) fn anchor_of(part: &Part, one: Reached) -> Anchor {
+    anchor_on(&part.object, one)
+}
+
+fn anchor_on(object: &Name, one: Reached) -> Anchor {
     Anchor {
-        object: Some(part.object.clone()),
+        object: Some(object.clone()),
         handle: one.handle,
         on: one.on,
         rest: one.rest,
         at: one.at,
         axes: Some(one.axes),
+        out: (one.out.len() == 1).then(|| one.out[0]),
     }
 }
 
@@ -496,14 +517,25 @@ impl Inside {
         self.pick_parts(parts, how);
     }
 
-    /// A drag that begins on a part. True when it is not for a box.
-    pub(crate) fn pulls(&mut self) -> bool {
-        let part = self.grab.under_hand.take_if(|f| f.grip.is_some());
-        if part.is_some() {
-            let not = "Pulling points, edges and faces is not here yet. A click picks one, a drag from beside the shape draws a box";
-            self.desk.note(not);
-        }
-        part.is_some()
+    /// Takes the part a drag began on, if it is one of what the hand is at. With anything else behind, a box begins there.
+    pub(crate) fn part_under_hand(&mut self, parts: &Parts) -> Option<Found> {
+        let on = self.lit_objects(parts);
+        let counts = |f: &mut Found| f.grip.is_some() && on.as_ref().is_none_or(|on| on.contains(&f.object));
+        self.grab.under_hand.take_if(counts)
+    }
+
+    /// A picked part as it is on the shape that is shown now: the shape may have changed since it was picked.
+    pub(crate) fn stands_of(&self, picked: &Anchor) -> Option<Found> {
+        // two halves of an edge that was cut apart have one name
+        let is = |m: &&Mark| {
+            let of = m.of.found.grip.as_ref().map(|g| (&g.anchor.handle, g.anchor.rest));
+            Some(&m.of.found.object) == picked.object.as_ref() && of == Some((&picked.handle, picked.rest))
+        };
+        let now = self.grab.marks.iter().find(is)?.now.as_ref()?;
+        Some(Found {
+            object: picked.object.clone()?,
+            grip: Some(now.clone()),
+        })
     }
 
     /// Whether the keys chose what is lit, and the mouse is still where it was then.
@@ -590,6 +622,7 @@ impl Inside {
         if hover.is_none() && picked.is_empty() {
             if i == self.look.at {
                 self.grab.marks.clear();
+                self.grab.many = ManyMarks::default();
             }
             return;
         }
@@ -609,13 +642,14 @@ impl Inside {
             object: anchor.object.clone().unwrap_or_default(),
             grip: Some(Arc::new(Grip {
                 anchor: anchor.clone(),
-                out: None,
+                outs: vec![],
                 is_picked: true,
                 radius: None,
             })),
         };
         let shows = self.shows(i);
-        let picked = picked.iter().rev().take(MARKS).map(of);
+        let many = picked.len() > MARKS;
+        let picked = picked.iter().rev().take(if many { 1 } else { MARKS }).map(of);
         let picked: Vec<Found> = picked.filter(|f| shows(&f.object)).collect();
         let mut wanted: Vec<(Found, Color, f32)> = vec![];
         for (n, found) in picked.into_iter().enumerate() {
@@ -632,24 +666,27 @@ impl Inside {
         // while the view turns the stripes stay on the face as they were
         let here = (*camera, [view.w, view.h]);
         let turns = i == self.look.at && self.grab.seen.replace(here) != Some(here);
+        if many {
+            self.many_marks(ui, i, view, camera, parts, turns);
+        } else if i == self.look.at {
+            self.grab.many = ManyMarks::default();
+        }
         for (found, color, wide) in wanted.iter().rev() {
             let Some(part) = part_of(parts, &found.object) else {
                 continue;
             };
             let Some(shape) = part.shape.shape() else { continue };
             let eye = eye_in(camera, [&part.place, &part.back], f64::from(view.h));
-            let is_face = found
-                .grip
-                .as_ref()
-                .is_some_and(|g| g.anchor.handle.kind == HandleKind::Face);
+            let is_point = |g: &Arc<Grip>| g.anchor.handle.kind == HandleKind::Point;
+            let differs = !found.grip.as_ref().is_some_and(is_point); // from elsewhere it is seen another way
             let asked = Asked {
                 found: found.clone(),
                 shape: shape.clone(),
-                seen: (is_face && i == self.look.at).then_some((*camera, [view.w, view.h])),
+                seen: (differs && i == self.look.at).then_some((*camera, [view.w, view.h])),
             };
             let known = self.grab.marks.iter().any(|m| m.of.same(&asked));
             let on_its_way = self.grab.coming.iter().any(|(a, _)| a.found.same(found));
-            let waits = turns && is_face && self.grab.marks.iter().any(|m| m.of.found.same(found));
+            let waits = turns && differs && self.grab.marks.iter().any(|m| m.of.found.same(found));
             if waits && !known {
                 ui.again(0.05);
             }
@@ -695,22 +732,38 @@ impl Inside {
         format!("{kind} on {label}: {}{round}", sides.join(", "))
     }
 
+    /// The one kind that lights up.
+    pub(crate) fn only_word(&self) -> Option<&'static str> {
+        self.look.only.map(|only| match only {
+            HandleKind::Point => "points",
+            HandleKind::Edge => "edges",
+            HandleKind::Face => "faces",
+        })
+    }
+
     /// What the bar below says with the Shape tool in the hand.
     pub(crate) fn grab_says(&self) -> Option<[String; 2]> {
         self.grabs()?;
         let lit = self.picking.hover.as_ref().map(|f| self.words_of(f));
         let gone = self.grab.marks.iter().filter(|m| m.stands != Stands::Here).count();
+        // on the object, but on none of the kind that is asked for
+        let whole = self.picking.lit().is_some();
+        let only = self
+            .only_word()
+            .filter(|_| whole)
+            .map(|only| format!("Shape: only {only}"));
+        let sizes = self.sizes_say();
         let value = match (lit, self.look.only) {
-            (Some(lit), _) => lit,
+            (Some(lit), _) => only.map_or(lit.clone(), |only| format!("{only}. {lit}")),
             (None, _) if gone > 0 => format!("{gone} of what is picked is no longer there"),
-            (None, Some(HandleKind::Point)) => "Shape: only points".into(),
-            (None, Some(HandleKind::Edge)) => "Shape: only edges".into(),
-            (None, Some(HandleKind::Face)) => "Shape: only faces".into(),
-            (None, None) => "Shape".into(),
+            (None, _) if sizes.is_some() => sizes.unwrap_or_default(),
+            (None, _) => self
+                .only_word()
+                .map_or("Shape".into(), |only| format!("Shape: only {only}")),
         };
         let key = command("tool_shape").map_or("", |c| self.chosen.key(c));
         let keys = format!(
-            "Click: pick, again: what lies behind   Shift: add   Alt+Click: loop   B, C: box, brush   Arrows, Enter: by keys   1 2 3: only points, \
+            "Drag: pull   Click: pick, again: what lies behind   Shift: add   Alt+Click: loop   B, C: box, brush   Arrows, Enter: by keys   1 2 3: only points, \
              edges, faces   {key}: done"
         );
         Some([value, keys])
@@ -734,15 +787,16 @@ fn draw(
     let color = if here { color } else { t::TEXT_FAINT };
     let is_face = grip.anchor.handle.kind == HandleKind::Face;
     let (wide, line) = if is_face { (1.5, color.thin(0.7)) } else { (wide, color) };
-    for piece in mark.iter().flat_map(|m| &m.lines) {
+    let behind = mark.iter().flat_map(|m| &m.behind).map(|l| (l, line.thin(BEHIND)));
+    for (piece, color) in behind.chain(mark.iter().flat_map(|m| &m.lines).map(|l| (l, line))) {
         for ends in piece.windows(2) {
             let ends = [ends[0], ends[1]].map(|p| part.place.point(p));
             if let Some([a, b]) = line_on_screen(camera, view, ends) {
-                ui.line(a, b, wide, line);
+                ui.line(a, b, wide, color);
             }
         }
     }
-    let has_lines = mark.is_some_and(|m| !m.lines.is_empty());
+    let has_lines = mark.is_some_and(|m| !m.lines.is_empty() || !m.behind.is_empty());
     let at = part.place.point(mark.map_or(grip.anchor.at, |m| m.at));
     if !has_lines && let Some([x, y]) = on_screen(camera, view, at) {
         let r = rect(x - 5.0, y - 5.0, 10.0, 10.0);

@@ -6,19 +6,24 @@ mod bring;
 pub(crate) mod cameras;
 mod collections;
 mod constraints;
+pub(crate) mod copies;
 mod custom;
 mod cut;
 pub(crate) mod drops;
 mod expressions;
 mod files;
+mod fit;
 mod frames;
 mod groups;
 mod help;
 mod hiding;
 mod history;
 mod keys;
+mod lines;
 mod loading;
+mod matching;
 mod materials;
+mod naming;
 mod nodes;
 mod objects;
 mod origins;
@@ -27,14 +32,18 @@ mod parents;
 mod parts;
 mod places;
 mod planes;
-mod renders;
+mod pull;
+pub(crate) mod renders;
+mod rulers;
 mod scripts;
 mod select;
+mod separate;
 mod settings;
 pub(crate) mod simulations;
 mod step_list;
 mod steps;
 mod tools;
+mod towards;
 mod view;
 
 pub use custom::custom_values;
@@ -44,6 +53,7 @@ pub(crate) use hiding::switched;
 pub(crate) use parts::{HIDE_OTHERS, now as pick_now, start as pick_by, these};
 pub use parts::{hidden_as_written, hidden_parts, read_hidden};
 pub use planes::kept_planes;
+pub(crate) use rulers::looked_at as rulers_on;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
 pub(crate) use select::pick_these;
@@ -625,6 +635,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
         bring::list(),
+        matching::list(),
         cameras::list(),
         history::list(),
         select::list(),
@@ -633,11 +644,16 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         view::list(),
         panels::list(),
         objects::list(),
+        separate::list(),
+        naming::list(),
         places::list(),
         planes::list(),
         loading::list(),
+        copies::list(),
         origins::list(),
         drops::list(),
+        lines::list(),
+        towards::list(),
         parents::list(),
         constraints::list(),
         keys::list(),
@@ -649,12 +665,14 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         step_list::list(),
         steps::list(),
         cut::list(),
+        pull::list(),
         frames::list(),
         groups::list(),
         custom::list(),
         settings::list(),
         simulations::list(),
         renders::list(),
+        rulers::list(),
         scripts::list(),
         help::list(),
     ]
