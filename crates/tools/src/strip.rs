@@ -46,8 +46,21 @@ pub enum Turned {
     Ask(Ask),
 }
 
-/// Whether a setting of a cut changes anything, with the others as they are now. Its place comes from the hand.
+/// Whether a setting changes anything, with the others as they are now. Places come from the hand.
 pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<Value>) -> bool {
+    if matches!(setting.kind, Kind::Parts) || *setting.id == *"off" {
+        return false;
+    }
+    if of == "pull" {
+        let parts = now("parts");
+        let kinds = parts.as_ref().and_then(Value::list).unwrap_or_default().iter();
+        let mut are_faces = kinds.filter_map(|p| Some(&**p.map()?.text("kind")? == "face"));
+        return match &*setting.id {
+            "distance" => are_faces.any(|is| is),
+            "by" => are_faces.any(|is| !is),
+            _ => false,
+        };
+    }
     if !["cut", "draw_cut"].contains(&of) {
         return true;
     }

@@ -529,7 +529,7 @@ fn set_object(scene: &Scene, object: &mut Object, task: &Task, over: bool) -> Re
     Ok(stopped)
 }
 
-fn free(whose: &str, name: &str, locked: bool, driven: bool) -> Result<()> {
+pub(super) fn free(whose: &str, name: &str, locked: bool, driven: bool) -> Result<()> {
     ensure!(!locked, "{name} of {whose} is locked. Right-click it to unlock it");
     ensure!(!driven, "{name} of {whose} has an expression. Take it away first");
     Ok(())

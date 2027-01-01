@@ -392,6 +392,8 @@ jobs:
           path: ~/linux-packages
           key: linux-packages-${{ steps.packages.outputs.machine }}-${{ steps.packages.outputs.list }}
       - run: ci/linux-packages.sh ~/linux-packages ${{ steps.packages.outputs.list }}
+      - name: Software graphics driver
+        run: ci/software-vulkan.sh
       - run: cargo fmt --check
         if: matrix.part == 'window'
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings

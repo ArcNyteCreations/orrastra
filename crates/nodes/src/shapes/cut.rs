@@ -45,15 +45,20 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
     };
     let there = place(call, on.as_ref().map(|(anchor, now)| (anchor, now)));
     let now = on.as_ref().map(|(_, now)| now);
-    let below = (mode == "add").then(|| under(&of, &solid, there)).flatten();
-    let reach = reach(call, &of, &solid, there, now, below)?;
+    let [x, y] = solid.aside;
+    let over = Spot {
+        at: there.outside([x, y, 0.0]),
+        ..there
+    };
+    let below = (mode == "add").then(|| under(&of, &solid, over)).flatten();
+    let reach = reach(call, &of, &solid, over, now, below)?;
     let mut bevel = call.number("bevel");
     let mut behind = None;
     // what is added never comes out on the other side of a thin part
     if let Some([_, ends]) = below {
         bevel = bevel.min((1.0 - OFF) * ends);
         if -reach.from >= ends && call.word("until") != "both" {
-            behind = core(call, there, now, ends, solid.wide);
+            behind = core(call, there, now, ends, solid.far());
         }
     }
     let seam = match call.word("bevel_style") {
@@ -137,7 +142,7 @@ fn reach(
         };
         Ok(Some((at, square < 0.0)))
     };
-    let wide = solid.wide;
+    let wide = solid.far();
     // on a round face it stands in the material until all of its outline does
     let round = || match face {
         Some(Stand { radius: Some(r), .. }) => r - (r * r - wide * wide).max(0.0).sqrt(),
@@ -225,15 +230,15 @@ fn pulled(call: &Call, solid: &Outlined, there: Spot, reach: Reach, more: f64) -
     };
     let none = Bend::default();
     let [low, high] = if up { [none, edge] } else { [edge, none] };
+    let middle = 0.5 * (from + floor);
+    let ([x, y], [u, v]) = (solid.aside, solid.off);
     let of = Pulled {
+        at: [x, y, middle],
+        off: [u, v, middle],
         tall: 0.5 * deep,
         low,
         high,
         ..solid.of.clone()
-    };
-    let there = Spot {
-        at: add(there.at, scale(there.axes[2], 0.5 * (from + floor))),
-        ..there
     };
     let solid = shape(call, ShapeKind::Pulled(of));
     Some(shape(call, ShapeKind::Placed(there, solid)))
@@ -329,6 +334,16 @@ struct Outlined {
     wide: f64,
     /// The largest bevel its floor has room for.
     most: f64,
+    /// How far its middle lies from the place of the cut, in its own axes, which are turned as it is, and on the face.
+    off: P2,
+    aside: P2,
+}
+
+impl Outlined {
+    /// From the place of the cut to the farthest of it.
+    fn far(&self) -> f64 {
+        self.wide + libm::hypot(self.aside[0], self.aside[1])
+    }
 }
 
 /// Each side of it is moved out by `more`. None when there is nothing in it.
@@ -440,5 +455,15 @@ fn outline(call: &Call, more: f64) -> Result<Option<Outlined>> {
         ..straight(contour, half, 0.0, none)
     };
     let points = around;
-    Ok((wide > 0.0).then_some(Outlined { of, points, wide, most }))
+    let off: P2 = call.numbers("off");
+    let (sin, cos) = libm::sincos(of.turn);
+    let aside = [off[0] * cos - off[1] * sin, off[0] * sin + off[1] * cos];
+    Ok((wide > 0.0).then_some(Outlined {
+        of,
+        points,
+        wide,
+        most,
+        off,
+        aside,
+    }))
 }

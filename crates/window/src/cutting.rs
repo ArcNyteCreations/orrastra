@@ -112,10 +112,10 @@ impl Asked {
         let grip = found.grip.as_ref()?;
         let face = grip.anchor.clone();
         let part = spot.parts.all.get(*spot.parts.places.get(&found.object)? as usize)?;
-        let (faces, axes) = (grip.out?, face.axes?);
+        let (faces, axes) = (*grip.outs.first()?, face.axes?);
         // along the first own axis of the solid that lies in the face
-        let lies = |way: &&V3| (0..3).map(|i| way[i] * faces[i]).sum::<f64>().abs() < 0.7;
-        let x = *axes.iter().find(lies)?;
+        let lies = |way: &V3| (0..3).map(|i| way[i] * faces[i]).sum::<f64>().abs() < 0.7;
+        let x = axes.into_iter().filter_map(unit).find(lies)?;
         let mut at = part.place.point(face.at);
         let goes = |way: V3| {
             let end = part.place.point([0, 1, 2].map(|i| face.at[i] + way[i]));

@@ -165,7 +165,7 @@ impl Making {
             ShapeKind::Placed(at, _) if at.size <= 0.0 => vec![],
             ShapeKind::Placed(at, of) => self.groups(of, &spot.then(at), deep + 1),
             ShapeKind::Joined { a, b, how, seam } => return self.joined(a, b, *how, *seam, spot, deep),
-            ShapeKind::Cone { at, degrees, size } => round(*at, *degrees, RoundKind::Cone(size.map(mm))),
+            ShapeKind::Cone { at, degrees, size, .. } => round(*at, *degrees, RoundKind::Cone(size.map(mm))),
             ShapeKind::Torus { at, degrees, size } => round(*at, *degrees, RoundKind::Torus(size.map(mm))),
             ShapeKind::Pulled(pulled) => {
                 let (what, at) = self.pulled(pulled, spot)?;

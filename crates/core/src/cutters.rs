@@ -42,8 +42,8 @@ pub(crate) fn about_middle(points: &[Value]) -> (Vec<Value>, [f64; 2]) {
 
 /// What to keep of the inputs of `draw_cut`, or of the settings of a cut whose object is `scale` times as big.
 pub fn cutter_of(settings: &Map, scale: f64) -> Map {
-    const PLACE: [&str; 10] = [
-        "objects", "location", "rotation", "center", "centered", "across", "on", "up_to", "stays", "new",
+    const PLACE: [&str; 11] = [
+        "objects", "location", "off", "rotation", "center", "centered", "across", "on", "up_to", "stays", "new",
     ];
     let known = orrastra_scene::kind("cut").expect("it is in the list");
     let number = |name: &str| settings.get(name).and_then(Value::number).unwrap_or_default();

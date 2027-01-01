@@ -193,6 +193,7 @@ pub(crate) trait Recipes {
             turn: turned(self.three(node, "rotation")),
             at: self.three(node, "center"),
         };
+        let own = own.of(&Matrix::moved(self.three(node, "off")));
         Some(round(&own, low, high))
     }
 }

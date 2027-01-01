@@ -8,7 +8,7 @@ use anyhow::{Context, Result, ensure};
 use orrastra_field::{Bend, Contour, Ends, Pulled, ShapeKind, Spot};
 use orrastra_scene::Value;
 
-use super::{P3, ZERO, all, list, made, shape, straight};
+use super::{P3, ZERO, all, list, made, middle, shape, straight};
 use crate::{Call, Data};
 
 type P2 = [f64; 2];
@@ -43,8 +43,9 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
     };
     let here = |solid: Pulled| {
         ShapeKind::Pulled(Pulled {
-            at: call.numbers("center"),
+            at: middle(call),
             degrees: call.numbers("rotation"),
+            off: call.numbers("off"),
             ..solid
         })
     };
@@ -102,7 +103,13 @@ pub(super) fn outline(call: &Call) -> Result<Vec<Data>> {
             }
             outline = Contour::Drawn(points);
         }
+        let mut off: P3 = call.numbers("off");
+        if mirrored {
+            off[0] = 0.0 - off[0];
+        }
         Pulled {
+            at: off,
+            off,
             corner: Bend {
                 size: round,
                 flat: false,
@@ -143,11 +150,32 @@ pub(super) type Drawn = (Vec<P2>, Vec<Arc<str>>, Vec<Arc<str>>);
 /// An outline drawn by hand, the way round that has its inside on the left.
 /// Its points may have ids.
 pub(super) fn drawn(text: &str) -> Result<Drawn> {
+    let ((points, names, ids), has_ids) = called(text)?;
+    Ok(if has_ids {
+        (points, names, ids)
+    } else {
+        (points, vec![], vec![])
+    })
+}
+
+/// For the sides and for the points of a drawn outline, as the shape counts them: what each is called in the list as it is written,
+/// by its id or its place there. `flat` is how far its corners are cut off flat. The bool says whether the shape itself has these names.
+pub fn drawn_names(text: &str, flat: f64) -> Result<([Vec<Arc<str>>; 2], bool)> {
+    let ((points, names, ids), has_ids) = called(text)?;
+    let all = match flat > 0.0 {
+        true => cut_corners(&points, [&names, &ids], flat).1,
+        false => [names, ids],
+    };
+    Ok((all, has_ids))
+}
+
+/// Where a point has no id, its place in the list is its name.
+fn called(text: &str) -> Result<(Drawn, bool)> {
     let points: Option<Vec<_>> = list(text)?.iter().map(Value::outline_point).collect();
     let points = points.context("An outline is a list of points [x, y]")?;
     let has_ids = points.iter().any(|(_, id)| id.is_some());
     let name = |(i, (_, id)): (usize, &(P2, Option<Arc<str>>))| id.clone().unwrap_or_else(|| i.to_string().into());
-    let mut names: Vec<_> = points.iter().enumerate().map(name).filter(|_| has_ids).collect();
+    let mut names: Vec<_> = points.iter().enumerate().map(name).collect();
     let mut ids = names.clone();
     let mut points: Vec<P2> = points.iter().map(|(p, _)| *p).collect();
     ensure!(points.len() >= 3, "A drawn outline needs at least 3 points");
@@ -162,7 +190,7 @@ pub(super) fn drawn(text: &str) -> Result<Drawn> {
     {
         turn_round(&mut points, &mut names, &mut ids);
     }
-    Ok((points, names, ids))
+    Ok(((points, names, ids), has_ids))
 }
 
 /// The other way round. Each side keeps its name, though it starts at its other end now.

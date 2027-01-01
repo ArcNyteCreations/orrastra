@@ -11,7 +11,7 @@ mod flat;
 mod hull;
 mod interior;
 mod meshes;
-mod outline;
+pub(crate) mod outline;
 mod parts;
 mod text;
 pub(crate) mod to_mesh;
@@ -72,7 +72,10 @@ fn points_need(call: &Call) -> Result<u64> {
 pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
-    quick("cut", cut::cut),
+    NodeCode {
+        version: 3,
+        ..quick("cut", cut::cut)
+    },
     NodeCode {
         reads: &[Reads::Id],
         sort: Sort::Whole(to_mesh::needs),
@@ -114,8 +117,9 @@ pub(crate) const CODES: &[NodeCode] = &[
         made(
             call,
             ShapeKind::Cone {
-                at: call.numbers("center"),
+                at: middle(call),
                 degrees: call.numbers("rotation"),
+                off: call.numbers("off"),
                 size: [bottom, top, height / 2.0],
             },
         )
@@ -317,12 +321,28 @@ fn all(call: &Call, mut shapes: Vec<Arc<Shape>>) -> Result<Vec<Data>> {
 fn pulled(call: &Call, outline: Contour, half: [f64; 2], tall: f64, bend: Bend) -> Result<Vec<Data>> {
     let block = matches!(outline, Contour::Box) && bend.flat;
     let solid = Pulled {
-        at: call.numbers("center"),
+        at: middle(call),
         degrees: call.numbers("rotation"),
+        off: off(call),
         ends: if block { Ends::Block } else { Ends::Edged },
         ..straight(outline, half, tall, bend)
     };
     made(call, ShapeKind::Pulled(solid))
+}
+
+/// How far the middle of a solid is from its own axes. One that is the same all around stays in the middle of them.
+fn off(call: &Call) -> P3 {
+    let has = call.kind.setting("off").is_some();
+    if has { call.numbers("off") } else { ZERO }
+}
+
+/// Where the middle of a solid is: its own axes stand at its center, and a side that was pulled moved the middle away from them.
+fn middle(call: &Call) -> P3 {
+    let (at, off): (P3, P3) = (call.numbers("center"), off(call));
+    match off {
+        ZERO => at,
+        _ => Spot::new(at, call.numbers("rotation"), 1.0).outside(off),
+    }
 }
 
 /// In the middle of everything.
@@ -330,6 +350,7 @@ fn straight(outline: Contour, half: [f64; 2], tall: f64, bend: Bend) -> Pulled {
     Pulled {
         at: ZERO,
         degrees: ZERO,
+        off: ZERO,
         outline,
         half,
         tall,
