@@ -531,6 +531,8 @@ Meshes in full: open and broken ones, their own materials, bending; points as re
 
 *Measured* on an RTX 4080 with 40 rings at 3840 x 2160, million paths a second: exact ones 164, from tiles 73, smooth surfaces 12. The first way, with balls around a place instead of the way along the ray, gave 2.6 and 0.1. Smooth surfaces are still too slow, and one of them in the picture takes the exact rings to 102: the longer programs cost everything. That is the next piece of work here.
 
+**What a material moves** is moved for real, a mesh by finer faces, our own shape by tiles (DESIGN.md, "Our own shapes move without faces"). Points with a radius are balls, and each face of a mesh can name its own material.
+
 A changed shape is still sent whole: to send only the tiles that changed comes with sculpting. Next are strong bends and reliefs, then what is brought in.
 
 A bar along a curve has steps for up to 4,096 parts of the curve: with more than 256 there is a ball around each 16 of them, so only the near ones are looked at. What is still too much for steps (more than 4 bends inside each other, 12 values kept aside, 65,536 steps, a picture of more than 4 million dots, more than about 260,000 tiles, or half as many with weights, as of a very finely sculpted thing) is to become distances in tiles, a coarse filled block with fine ones at the surface, and then no shape of ours needs a mesh.
