@@ -764,6 +764,9 @@ fn reflect(node: &mut Node, plane: &Plane, name: impl Fn(Anchor) -> Anchor) -> R
         node.set("center", plane.point(at).into());
         node.set("rotation", Rotation::of(&flipped(&ways)).into());
     }
+    if let Some(at) = node.setting("mirror_at").and_then(Value::numbers::<3>) {
+        node.set("mirror_at", plane.point(at).into());
+    }
     let all: Vec<(Name, Value)> = match &*node.kind {
         "move_faces" => vec![("tilt_x".into(), other_way(node.setting("tilt_x")))],
         _ => {

@@ -249,13 +249,35 @@ impl Inside {
         }
     }
 
-    pub(crate) fn mirror_plane_marks(&mut self, ui: &mut Ui, view: Rect, camera: &Camera, parts: &Parts) {
-        self.keep_plane();
-        let Some(stands) = self.plane_stands(view, camera, parts) else {
-            return;
-        };
-        let held = self.drag.as_ref().is_some_and(|run| is_mirror(&run.drag));
-        let [x, y, out] = flipped(&stands.axes);
+    /// The planes that a cut is mirrored across while it is made.
+    fn cut_planes(&self, parts: &Parts) -> Option<Vec<Stands>> {
+        let asked = self.drag.as_ref()?.drag.asked()?;
+        let across = asked.text("mirror").filter(|m| ***m != *"none")?;
+        let on = asked.get("on").and_then(Value::list).and_then(<[_]>::first);
+        let on = on.and_then(|on| on.map()?.text("object").cloned());
+        let object = on.or_else(|| self.now.active.clone())?;
+        let part = part_of(parts, &object)?;
+        let (low, high) = Parts::bounds([part].into_iter())?;
+        let half = 0.6 * (0..3).map(|i| high[i] - low[i]).fold(0.0, f64::max);
+        let origin = self.now.scene.objects().get(&object)?.transform().origin;
+        let middle = part.place.point(origin);
+        let own = flipped(&STILL).map(|own| unit(part.place.way(own)));
+        let all = ["x", "y", "z"].into_iter().enumerate();
+        let all = all.filter(|(_, axis)| across.contains(axis)).map(|(k, _)| {
+            let [x, y, out] = [(k + 1) % 3, (k + 2) % 3, k].map(|k| own[k]);
+            let (axes, tip) = (flipped(&[x?, y?, out?]), middle);
+            Some(Stands {
+                middle,
+                axes,
+                half,
+                tip,
+            })
+        });
+        all.collect()
+    }
+
+    fn outline_plane(ui: &mut Ui, view: Rect, camera: &Camera, stands: &Stands) {
+        let [x, y, _] = flipped(&stands.axes);
         let corner = |a: f64, b: f64| beside(beside(stands.middle, x, a * stands.half), y, b * stands.half);
         let all = [
             corner(-1.0, -1.0),
@@ -269,6 +291,19 @@ impl Inside {
                 ui.line(a, b, 1.5, t::TEXT);
             }
         }
+    }
+
+    pub(crate) fn mirror_plane_marks(&mut self, ui: &mut Ui, view: Rect, camera: &Camera, parts: &Parts) {
+        for stands in self.cut_planes(parts).unwrap_or_default() {
+            Self::outline_plane(ui, view, camera, &stands);
+        }
+        self.keep_plane();
+        let Some(stands) = self.plane_stands(view, camera, parts) else {
+            return;
+        };
+        let held = self.drag.as_ref().is_some_and(|run| is_mirror(&run.drag));
+        let [x, y, out] = flipped(&stands.axes);
+        Self::outline_plane(ui, view, camera, &stands);
         let color = if held || self.plane.lit { t::VALUE } else { X };
         let long: f64 = (0..3).map(|i| (stands.tip[i] - stands.middle[i]) * out[i]).sum();
         let back = beside(stands.middle, out, 0.75 * long);

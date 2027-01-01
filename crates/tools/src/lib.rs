@@ -131,6 +131,8 @@ impl Follows {
 }
 
 const ROUND: &[&str] = &["round", "flat"];
+/// Across one plane of the part, then across more at once.
+const MIRRORS: &[&str] = &["x", "y", "z", "xy", "xz", "yz", "xyz", "none"];
 /// Of a line with two ends, also where the other keys are BoxCutter's.
 const LINE_KEYS: &[(&str, &str, &[&str])] = &[
     ("E", "ends", ROUND),
@@ -260,6 +262,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             ("Shift+Q", "corner_style", ROUND),
             ("Shift+I", "band_side", &["inside", "middle", "outside"]),
             ("Shift+W", "wedge_side", &["+x", "+y", "-x", "-y"]),
+            ("M", "mirror", MIRRORS),
         ];
         keys.extend(LINE_KEYS.iter().filter(|_| is_line));
         Tool {

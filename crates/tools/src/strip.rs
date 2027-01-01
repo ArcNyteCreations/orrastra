@@ -150,12 +150,13 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
     let by_width = banded && !is("profile", "square") && now("profile").is_some();
     let sunk = banded && (by_width || around || on("follow"));
     match &*setting.id {
-        "center" | "location" | "rotation" | "centered" | "across" | "on" | "up_to" | "points" => false,
+        "center" | "location" | "rotation" | "centered" | "across" | "on" | "up_to" | "points" | "mirror_at" => false,
         "depth" => !by_width && (sunk || !out && !is("until", "face")),
         "until" => !around,
         "profile" => banded,
         "follow" => banded && !by_width && !around,
         "around" => line,
+        "mirror" => !around,
         "ends" => line && !around,
         "taper" | "lift" => !sunk,
         "past" => is("until", "face"),

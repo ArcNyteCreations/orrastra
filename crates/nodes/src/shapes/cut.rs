@@ -118,17 +118,20 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         },
         _ => reach,
     };
-    let whole = |more: f64| pulled(call, &solid, there, round, reach, more);
+    let twins = |solid: Option<Arc<Shape>>| solid.map(|solid| mirrored(call, solid));
+    let whole = |more: f64| twins(pulled(call, &solid, there, round, reach, more));
     // a piece ends where the cut around it does, less the gap
     let piece = || -> Result<_> {
         let less = outline(call, -gap * beside)?;
-        Ok(less.and_then(|less| pulled(call, &less, there, round, reach, -gap)))
+        Ok(twins(
+            less.and_then(|less| pulled(call, &less, there, round, reach, -gap)),
+        ))
     };
     use Operation::{Intersect, Subtract, Union};
     let sunk = match sinks(call) {
         Some(seam) => {
             let reach = along_surface(call, &of, &solid, there, round, seam.size)?;
-            let line = pulled(call, &solid, there, round, reach, 0.0);
+            let line = twins(pulled(call, &solid, there, round, reach, 0.0));
             line.map(|line| sunk(call, &of, line, seam))
         }
         None => None,
@@ -137,12 +140,12 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         "cut" if sinks(call).is_some() => both(sunk, None),
         "cut" => both(joined(whole(0.0), Subtract), None),
         "add" => {
-            let mut solid = whole(0.0);
+            let mut solid = pulled(call, &solid, there, round, reach, 0.0);
             if let (Some(a), Some(b)) = (solid.clone(), behind) {
                 let (b, how, seam) = (vec![b], Subtract, Seam::SHARP);
                 solid = Some(shape(call, ShapeKind::Joined { a, b, how, seam }));
             }
-            both(joined(solid, Union), None)
+            both(joined(twins(solid), Union), None)
         }
         "intersect" => both(joined(whole(0.0), Intersect), None),
         "slice" => both(joined(whole(gap), Subtract), joined(piece()?, Intersect)),
@@ -163,6 +166,21 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         }
         other => bail!("A cut has no mode {other}"),
     }
+}
+
+/// The solid of a cut with its images across the planes that are asked for, as one: where they meet no edge is left between them.
+fn mirrored(call: &Call, mut solid: Arc<Shape>) -> Arc<Shape> {
+    let at: P3 = call.numbers("mirror_at");
+    for (k, axis) in ["x", "y", "z"].into_iter().enumerate() {
+        if call.word("mirror") != "none" && call.word("mirror").contains(axis) {
+            let out = std::array::from_fn(|i| f64::from(u8::from(i == k)));
+            // each has a number of its own, so the names of what both mirror are no others
+            let b = vec![super::reflection(call, solid.clone(), at, out, 1 << k)];
+            let (a, how, seam) = (solid, Operation::Union, Seam::SHARP);
+            solid = shape(call, ShapeKind::Joined { a, b, how, seam });
+        }
+    }
+    solid
 }
 
 /// The seam of a line that is as deep below the surface wherever that goes. None for a cut whose floor is a plane.

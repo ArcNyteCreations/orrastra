@@ -87,7 +87,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
     NodeCode {
-        version: 7,
+        version: 8,
         ..quick("cut", cut::cut)
     },
     NodeCode {
@@ -598,21 +598,20 @@ fn mirror(call: &Call) -> Result<Vec<Data>> {
     if !call.on("whole") {
         return framed(call, axes, at, Change::Mirror(axis));
     }
-    let out = axes[axis];
-    let turns = std::array::from_fn(|k| std::array::from_fn(|i| f64::from(u8::from(i == k)) - 2.0 * out[i] * out[k]));
-    let [x, y, z] = turns;
-    let image = changed(
-        call,
-        of.clone(),
-        Change::Matrix([x, y, z, scale(out, 2.0 * dot(at, out))]),
-    );
-    // it is copy 1, so its faces have names of their own
-    let image = changed(call, image, Change::Copies(vec![(1, Spot::HERE)]));
+    let image = reflection(call, of.clone(), at, axes[axis], 1);
     let size = call.number("blend");
     let kind = if size > 0.0 { SeamKind::Round } else { SeamKind::Sharp };
     let seam = Seam { kind, size, steps: 0 };
     let (a, b, how) = (of, vec![image], Operation::Union);
     Ok(vec![Data::Field(shape(call, ShapeKind::Joined { a, b, how, seam }))])
+}
+
+/// The image of a shape across a plane. Its faces are those of copy `number` of this step.
+pub(super) fn reflection(call: &Call, of: Arc<Shape>, at: P3, out: P3, number: i64) -> Arc<Shape> {
+    let turns = std::array::from_fn(|k| std::array::from_fn(|i| f64::from(u8::from(i == k)) - 2.0 * out[i] * out[k]));
+    let [x, y, z] = turns;
+    let image = changed(call, of, Change::Matrix([x, y, z, scale(out, 2.0 * dot(at, out))]));
+    changed(call, image, Change::Copies(vec![(number, Spot::HERE)]))
 }
 
 /// Where a part only comes up to the plane, the two halves would touch without being one: a line to be seen, and edges there to bevel.

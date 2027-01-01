@@ -270,3 +270,43 @@ fn nothing_is_left_of_the_plane_where_the_halves_meet() {
         );
     }
 }
+
+/// A cut that is mirrored as it is made: both are one step, and where they meet they are one cut with one edge around it.
+#[test]
+fn a_cut_is_mirrored_as_it_is_made() {
+    let mut edit = plate();
+    let mirror = Value::List([Value::Text(edit.state.nodes[0].clone())].into());
+    go(&mut edit, "delete_steps", &[("nodes", mirror)]).unwrap();
+    // one at the middle line, which its other half joins, and across Y too
+    let [at, turn] = there(&edit, [0.15, 0.3, 0.2]);
+    let cut = [
+        at,
+        turn,
+        ("size", [0.4, 0.1].into()),
+        ("depth", 0.1.into()),
+        ("bevel", 0.02.into()),
+        ("mirror", "xy".into()),
+    ];
+    go(&mut edit, "draw_cut", &cut).unwrap();
+    let shape = shape(&edit);
+    let gauge = Gauge::new(&shape);
+    let mut probe = gauge.probe();
+    for (at, is_cut) in [
+        ([0.3, 0.3, 0.15], true),
+        ([-0.3, 0.3, 0.15], true),
+        ([-0.3, -0.3, 0.15], true),
+        ([0.3, -0.3, 0.15], true),
+        ([0.0, 0.3, 0.15], true),
+        ([0.0, 0.0, 0.15], false),
+        ([0.45, 0.3, 0.15], false),
+    ] {
+        assert_eq!(probe.value(at) > 0.0, is_cut, "{at:?}");
+    }
+    // the edges of each pocket go around it, with none across its middle
+    let twin = Arc::new(Twin::new(&shape));
+    let maker = NetMaker::new(&twin);
+    let net = maker.join((0..maker.many()).map(|i| maker.piece(i)).collect());
+    let lines = net.edges.iter().map(|e| &e.line);
+    let across = lines.filter(|line| line.iter().all(|p| p[0].abs() < 0.02 && p[2] > 0.0));
+    assert_eq!(across.count(), 0);
+}

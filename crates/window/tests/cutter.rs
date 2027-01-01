@@ -806,6 +806,35 @@ fn a_mirrored_part_is_cut_and_repeated_on_either_side() {
     s.until(|n| (center(n) - 0.1).abs() < 0.01);
 }
 
+/// M while cutting mirrors the cut across the part's own planes, which are drawn then. The next cut is not mirrored.
+#[test]
+fn a_cut_is_mirrored_while_it_is_made() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    let draws = |s: &mut Stage, many: usize| {
+        run(s, "tool_cut_box");
+        let [from, to] = [[-0.4, -0.4, 1.0], [-0.15, -0.25, 1.0]].map(|p| at(s, p));
+        s.drag(from, to);
+        s.until(|n| n.scene.nodes().len() == many);
+        s.write("100mm");
+    };
+    draws(&mut s, 2);
+    s.key("M");
+    s.key("M");
+    s.until(|_| true);
+    photo(&mut s, &mut camera, "mirrored-cut");
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    let word = |s: &Stage, i: usize| cuts(s)[i].setting("mirror").and_then(Value::text).map(str::to_owned);
+    assert_eq!(word(&s, 0).as_deref(), Some("y"));
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.nodes().len() == 1);
+    draws(&mut s, 2);
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    assert_eq!(word(&s, 0).as_deref(), Some("none"));
+}
+
 /// A shape of more than 128 cuts has a mesh for the old way of drawing. The hand waited for that at each move.
 #[test]
 fn many_copies_go_with_the_hand() {

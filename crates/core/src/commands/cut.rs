@@ -30,7 +30,7 @@ const NO_SHAPE: &str =
 
 pub(super) fn list() -> Vec<Command> {
     let own = kind(CUT).expect("it is in the list");
-    let given = |s: &&Setting| !["center", "rotation", "off", "on", "stays"].contains(&&*s.id);
+    let given = |s: &&Setting| !["center", "rotation", "off", "on", "stays", "mirror_at"].contains(&&*s.id);
     let settings = own.settings.iter().filter(given).cloned().map(|mut s| {
         // what is drawn to the left or down, and what is drawn out of the face, is below 0
         if let ("size" | "depth", Kind::Number(range) | Kind::Numbers(range)) = (&*s.id, &mut s.kind) {
@@ -605,6 +605,9 @@ fn settings(
             _ => value.clone(),
         };
         all.set(&setting.id, value);
+    }
+    if args.text("mirror") != "none" {
+        all.set("mirror_at", edit.object(object)?.transform().origin.into());
     }
     Ok((all, under))
 }
