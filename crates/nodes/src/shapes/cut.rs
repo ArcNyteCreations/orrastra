@@ -252,7 +252,7 @@ fn pulled(call: &Call, solid: &Outlined, there: Spot, reach: Reach, more: f64) -
 }
 
 /// A face that is given, as it was written down and as it is now. None when there is none, or that is gone.
-fn face(call: &Call, of: &Arc<Shape>, name: &str) -> Result<Option<(Anchor, Stand)>> {
+pub(super) fn face(call: &Call, of: &Arc<Shape>, name: &str) -> Result<Option<(Anchor, Stand)>> {
     let Some(on) = call.setting(name).list().and_then(<[_]>::first) else {
         return Ok(None);
     };
@@ -311,7 +311,7 @@ fn core(call: &Call, there: Spot, face: Option<&Stand>, ends: f64, wide: f64) ->
 }
 
 /// Where it stands: Z points out of the face.
-fn place(call: &Call, face: Option<(&Anchor, &Stand)>) -> Spot {
+pub(super) fn place(call: &Call, face: Option<(&Anchor, &Stand)>) -> Spot {
     let was = Spot::new(call.numbers("center"), call.numbers("rotation"), 1.0);
     let Some((anchor, now)) = face else { return was };
     let axes = anchor.axes.unwrap_or(now.axes);

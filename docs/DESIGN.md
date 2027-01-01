@@ -904,6 +904,17 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Remove and heal needs no patching** (`core/commands/remove_parts.rs`): the name of a face says which node made it, that step goes, and the shape without it is whole. Of several pieces that one step cuts out or joins on, only the one goes. A face of the first solid itself says that no step made it.
 - **A face drawn from a round wall is made of many short sides**, each turning less than half a degree, so that no edge shows; a full circle stays one. A sliver of a round wall that only just comes through a side can be left out.
 
+## Patterns
+
+- **A pattern is one step, the node `pattern`** (`nodes/shapes/pattern.rs`), at the end of what it repeats. It names the steps (`{"step": id}`) and works none of them out again: what a step joined to the shape or cut out of it stands in the recipe, and the
+  pattern joins it or cuts it out once more at each copy, with the same rounding. So a change of the first is one of all, bevels and pockets come along, and the faces of a copy keep the names of the first, with the number of the copy. On the card a copy is one step of the recipe, and its outline is kept once.
+- **A copy keeps its number.** The first is 0, the next in its row 1, and the second row begins at 10,000 (`ROW`). With *Both Ways* they count from the first in both directions, below 0 too. So what is changed of one copy (`changes`: left out, moved, turned, larger, deeper) stays with it when the count grows.
+- **It rides on the face of the first step,** as a cut does (`on`, `stays`). A ring goes round the middle of that face unless it is told where.
+- **Each copy goes as deep as the first,** also where the first goes *through*: what it took away is what is repeated. In a ring on an oblong plate a hole from the short side can end inside it; *Change in Pattern* makes single ones deeper.
+- **What can be repeated** only adds or takes away: cuts, faces pulled out, joined shapes, patterns. What changes the whole shape can't be, and a step that leaves only what is inside neither. `pattern` puts the step after those that only add or cut and before the first mirror or bend, as the copies behind a bend would have to be bent in other ways.
+- **A pattern of a pattern** names the steps of the first one too, or the first hole would be missing in each new row.
+- **Taking the repeated step away** takes the pattern along when nothing is left for it to do.
+
 ## Brushes and strokes
 
 `crates/strokes`. Sculpting uses it; paint and hair will (docs/STAGE4.md, pieces 18 to 21).

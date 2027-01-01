@@ -58,6 +58,7 @@ pub use runs::{Bake, Frames as RunFrames, Runs};
 pub use shapes::extrude::face_room;
 pub use shapes::move_faces::can_move;
 pub use shapes::outline::drawn_names;
+pub use shapes::pattern::ROW;
 pub use shapes::sculpt::with_tiles;
 pub use stepper::simulate;
 pub use upstream::{Given, Upstream};

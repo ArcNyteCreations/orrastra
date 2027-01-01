@@ -15,6 +15,7 @@ mod meshes;
 pub(crate) mod move_faces;
 pub(crate) mod outline;
 mod parts;
+pub(crate) mod pattern;
 pub(crate) mod sculpt;
 mod text;
 pub(crate) mod to_mesh;
@@ -89,6 +90,10 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("extrude_faces", extrude::extrude)
     },
     quick("move_faces", move_faces::moved),
+    NodeCode {
+        version: 1,
+        ..quick("pattern", pattern::pattern)
+    },
     NodeCode {
         reads: &[Reads::Id],
         sort: Sort::Whole(to_mesh::needs),
