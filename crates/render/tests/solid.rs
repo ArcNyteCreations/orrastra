@@ -14,8 +14,8 @@ use orrastra_field::{Gauge, Shape, ShapeKind};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_render::trials::{self, look, upright};
 use orrastra_render::{
-    Given, Lamp, LampKind, Limits, Looks, Pane, Part, Plainly, Projection, Renderer, Seen, Subject, Tracer, View,
-    Wanted,
+    Cavity, Given, Lamp, LampKind, Limits, Looks, Pane, Part, Plainly, Projection, Renderer, Seen, Subject, Tracer,
+    View, Wanted,
 };
 
 use exact::Exact;
@@ -334,5 +334,103 @@ fn the_thread_draws_views() {
     renderer.view(3, None);
     assert!(renderer.drawn(3).is_none());
     drop((drawn, lent));
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// What one sees plainly with these looks, in red, green, blue and alpha.
+fn plain(
+    tracer: &mut Tracer,
+    card: &Arc<Card>,
+    subject: &Arc<Subject>,
+    view: View,
+    looks: Looks,
+    rests: bool,
+) -> Vec<u8> {
+    let size = [300, 200];
+    let (mut pane, into) = (
+        Pane::new(card, size).unwrap(),
+        Image::new(card, size, Format::Color).unwrap(),
+    );
+    let plainly = Plainly {
+        subject: subject.clone(),
+        view,
+        looks,
+    };
+    for number in 0..if rests { 16 } else { 1 } {
+        tracer.plain(&mut pane, &plainly, Some(number), &into).unwrap();
+    }
+    let dots = into.read(&mut Turns::new(card).unwrap()).unwrap();
+    if let Some(folder) = std::env::var_os("ORRASTRA_PICTURES") {
+        static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let file = std::fs::File::create(std::path::Path::new(&folder).join(format!("solid-{n}.png"))).unwrap();
+        let mut png = png::Encoder::new(file, size[0], size[1]);
+        png.set_color(png::ColorType::Rgba);
+        png.write_header().unwrap().write_image_data(&dots).unwrap();
+    }
+    dots
+}
+
+/// Straight from above the floor of a pocket is as gray as the face around it, and nothing says that it is there. Cavity does: the floor is
+/// darker along its walls and the face lighter along its rim, both in a moving view and at rest, and far from any edge nothing changes.
+#[test]
+fn cavity_shows_a_pocket() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let pocket = trials::put(
+        trials::block([0.5, 0.5, 0.2]),
+        [0.0, 0.0, 0.2],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    );
+    let plate = trials::cut(trials::block([1.5, 1.5, 0.2]), vec![pocket]);
+    let subject = Arc::new(trials::subject(&[plate], &[(0, upright([0.0; 3], 1.0))], DAY));
+    let mut above = look([0.0, -0.001, 5.0], [0.0; 3], 0.0);
+    above.kind = Projection::Flat { half: 1.0, before: 0.0 };
+    let looks = |cavity| Looks {
+        cavity,
+        ..Looks::default()
+    };
+    let usual = Cavity {
+        ridge: 1.0,
+        valley: 1.0,
+        fine: true,
+        reach: Some(0.2),
+    };
+    // a hundred pixels are a meter: the middle, the floor by its wall, the face by the rim, the face far from it
+    let places = [[150, 100], [196, 100], [203, 100], [270, 100]];
+    let grays = |dots: &[u8]| {
+        places.map(|[x, y]| {
+            let around = (-10..=10).map(|k: i32| i32::from(dots[((y + k) * 300 + x) as usize * 4]));
+            around.sum::<i32>() / 21
+        })
+    };
+    let before = grays(&plain(&mut tracer, &card, &subject, above, looks(None), false));
+    assert!(before.iter().all(|g| *g == before[0]), "{before:?}");
+    for rests in [false, true] {
+        let [middle, floor, rim, far] =
+            grays(&plain(&mut tracer, &card, &subject, above, looks(Some(usual)), rests)).map(|g| g - before[0]);
+        assert!(middle.abs() < 3 && far.abs() < 3, "{middle} {far}");
+        assert!(floor < -25 && rim > 15, "{floor} {rim}");
+    }
+    // the kinks that one sees from the side, by Screen alone
+    let (beside, fine) = (look([2.5, -2.5, 2.5], [0.0; 3], 0.3), Cavity { reach: None, ..usual });
+    let [was, is] = [None, Some(fine)].map(|c| plain(&mut tracer, &card, &subject, beside, looks(c), false));
+    let by = |more: bool| {
+        let both = was.chunks(4).zip(is.chunks(4));
+        both.filter(|(a, b)| {
+            if more {
+                b[0] > a[0].saturating_add(15)
+            } else {
+                a[0] > b[0].saturating_add(15)
+            }
+        })
+        .count()
+    };
+    let (lighter, darker) = (by(true), by(false));
+    assert!(
+        (200..8000).contains(&lighter) && (100..8000).contains(&darker),
+        "{lighter} {darker}"
+    );
     assert_eq!(card.mistakes(), 0);
 }

@@ -4,13 +4,13 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use orrastra_render::{Looks, Plainly, Subject};
+use orrastra_render::{Look, Looks, Plainly, Subject};
 use orrastra_scene::Name;
 
 use crate::viewer::Shown;
 
-/// Of every object, when a view doesn't show each in its own color.
-const GRAY: [f32; 3] = [0.62, 0.62, 0.63];
+/// Of every object when a view doesn't show each in its own color, and of a material that has no single one.
+pub(crate) const GRAY: [f32; 3] = [0.62, 0.62, 0.63];
 
 impl Shown {
     /// The same for the engine. Its subject was made of [`Shown::parts`].
@@ -31,6 +31,13 @@ impl Shown {
             let is_active = self.active.as_ref() == Some(&part.object);
             Looks::tint(color, picked.contains(&part.object), is_active)
         });
+        let materials = subject.materials.iter().filter(|_| self.by_material);
+        let tones: Vec<u32> = materials
+            .map(|m| match m.look {
+                Look::Principled(look) => Looks::tint(look.base_color, false, false),
+                Look::OpenPbr(look) => Looks::tint(look.base_color, false, false),
+            })
+            .collect();
         let number = |name: &Name| self.parts.places.get(name).copied();
         let hover = self.hover.as_ref().and_then(number);
         // what one looks through shows by its color that it is picked
@@ -44,7 +51,8 @@ impl Shown {
             })
         });
         Looks {
-            tints: tints.collect(),
+            tones: tones.len(),
+            tints: tints.chain(tones).collect(),
             marked,
             hover,
             clear: self.xray,
@@ -52,6 +60,7 @@ impl Shown {
             axes: self.axes,
             stripes: self.stripes,
             sides: self.sides,
+            cavity: self.cavity,
             side: self.eye.side,
             major: (self.eye.grid() * 10.0) as f32,
         }

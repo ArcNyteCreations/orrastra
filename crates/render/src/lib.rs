@@ -38,7 +38,7 @@ pub use plain::{Plain, Point};
 pub use reference::{Reference, reference};
 pub use renderer::{Drawn, Follows, Heard, OnCard, Order, Renderer, Shown, Wanted};
 pub use screen::{Lay, ToScreen};
-pub use solid::{Looks, Pane, Seen};
+pub use solid::{Cavity, Looks, Pane, Seen};
 pub use subject::{Form, Kind, Object, Rows, Subject, Thing};
 pub use surface::{ONLY_WAY, Spot, Surface, Way};
 pub use tracer::{Done, Given, Limits, Load, Pixel, Plainly, Quality, Saved, Tracer};

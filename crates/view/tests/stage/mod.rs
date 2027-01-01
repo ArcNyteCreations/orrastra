@@ -148,6 +148,8 @@ pub fn seen(parts: &Parts, camera: &Camera) -> Shown {
             side: false,
         },
         colors: true,
+        by_material: false,
+        cavity: None,
         grid: false,
         axes: false,
         xray: None,

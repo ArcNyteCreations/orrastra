@@ -9,6 +9,7 @@ use orrastra_view::{Eye, Parts, Shown};
 use crate::Inside;
 use crate::panels::LEAD;
 use crate::side::counted;
+use crate::solid::cavity;
 
 /// A point of the window as the camera wants it: up from -1 to 1, across by the same measure.
 pub(crate) fn seen_at(view: Rect, at: [f32; 2]) -> [f64; 2] {
@@ -205,6 +206,8 @@ impl Inside {
                     .filter(|h| i == self.look.at && !self.is_picked.contains(h)),
                 eye,
                 colors: look.shading == Shading::Color,
+                by_material: look.shading == Shading::Color && look.solid.has("color_by", "material"),
+                cavity: cavity(&look.solid),
                 // the grid of the work plane is in its place
                 grid: look.grid && look.overlays && self.now.scene.plane().is_none(),
                 axes: look.axes && look.overlays,
@@ -224,6 +227,7 @@ impl Inside {
         let mut bar = rect(view.x, view.y, view.w, 40.0).shrink(8.0, 0.0);
         bar.left(LEAD - 8.0);
         for (id, icon) in [
+            ("solid_options", "tria_down"),
             ("shade_rendered", "shading_rendered"),
             ("shade_color", "shading_texture"),
             ("shade_solid", "shading_solid"),

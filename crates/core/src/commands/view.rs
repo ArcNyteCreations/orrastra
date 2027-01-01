@@ -7,8 +7,8 @@ use anyhow::{Result, anyhow, bail};
 use orrastra_scene::{Map, Matrix, Scene, Value, lengths};
 
 use super::{Args, Command, Run, Where, maybe, plain, text};
-use crate::look::{Look, Seen, Shading, Task, Ways};
-use crate::{Camera, Edit, SIDES};
+use crate::look::{Look, Opens, Seen, Shading, Task, Ways};
+use crate::{Camera, Edit, SIDES, solid_settings};
 
 pub(super) fn list() -> Vec<Command> {
     let window = Run::Window;
@@ -93,7 +93,7 @@ pub(super) fn list() -> Vec<Command> {
     all.extend(sides());
     all.extend(moves());
     all.extend(shown());
-    all.push(align_to_view());
+    all.extend([align_to_view(), set_solid()]);
     all.extend(saved());
     all
 }
@@ -551,6 +551,33 @@ fn zoom(look: &mut Look, steps: f64) {
     look.together();
 }
 
+fn color_by(look: &mut Look, what: &str) {
+    let view = look.view_mut();
+    view.shading = Shading::Color;
+    view.solid.set("color_by", what.into()).expect("it is one of them");
+}
+
+/// For scripts: all that [`Opens::Solid`] has.
+fn set_solid() -> Command {
+    Command {
+        menu: None,
+        inputs: solid_settings().iter().cloned().map(maybe).collect(),
+        words: "shading viewport cavity color",
+        ..plain(
+            "set_solid",
+            "Set Solid",
+            ("", 0),
+            "How shapes look in Solid and Color, in the view the mouse was in last. What is left out stays as it is",
+            Run::Window(|l, args| {
+                let solid = &mut l.view_mut().solid;
+                for (id, value) in args.0.iter().filter(|(_, v)| **v != Value::Null) {
+                    let _ = solid.set(id, value.clone()); // the inputs were checked before
+                }
+            }),
+        )
+    }
+}
+
 /// What lies over the shapes, and how they are drawn.
 fn shown() -> Vec<Command> {
     let all: Vec<Row> = vec![
@@ -569,7 +596,7 @@ fn shown() -> Vec<Command> {
             &[],
             "shading random",
             0,
-            "Each object in a color of its own",
+            "Each object in a color of its own, or in that of its material",
             |l, _| l.view_mut().shading = Shading::Color,
         ),
         (
@@ -582,11 +609,51 @@ fn shown() -> Vec<Command> {
             |l, _| l.view_mut().shading = Shading::Rendered,
         ),
         (
+            "color_by_random",
+            "Color by Object",
+            &[],
+            "shading random viewport",
+            1,
+            "Each object in a color of its own",
+            |l, _| color_by(l, "random"),
+        ),
+        (
+            "color_by_material",
+            "Color by Material",
+            &[],
+            "shading viewport",
+            1,
+            "Shapes in the plain color of what they are made of, without its textures",
+            |l, _| color_by(l, "material"),
+        ),
+        (
+            "toggle_cavity",
+            "Cavity",
+            &[],
+            "ambient occlusion ao ridge valley curvature edges corners shading",
+            1,
+            "In Solid and Color, edges that stand out are lighter and corners darker, so that small cuts and bevels can be read",
+            |l, _| {
+                let solid = &mut l.view_mut().solid;
+                let on = !solid.is("cavity");
+                solid.set("cavity", on.into()).expect("it is a switch");
+            },
+        ),
+        (
+            "solid_options",
+            "Solid Options",
+            &[],
+            "shading viewport cavity ridge valley reach color popover settings",
+            1,
+            "How shapes look in Solid and Color, in this view",
+            |l, _| l.opens = Some(Opens::Solid),
+        ),
+        (
             "toggle_xray",
             "X-Ray",
             &["Alt+Z"],
             "transparent see through",
-            0,
+            1,
             "Shapes let through what is behind them",
             |l, _| {
                 let view = l.view_mut();
@@ -598,7 +665,7 @@ fn shown() -> Vec<Command> {
             "X-Ray Clearer",
             &[],
             "transparent see through opacity",
-            0,
+            1,
             "With X-ray on, more is seen through shapes",
             |l, _| l.view_mut().see_through(1.25),
         ),
@@ -607,7 +674,7 @@ fn shown() -> Vec<Command> {
             "X-Ray Denser",
             &[],
             "transparent see through opacity",
-            0,
+            1,
             "With X-ray on, shapes hide more of what is behind them",
             |l, _| l.view_mut().see_through(0.8),
         ),

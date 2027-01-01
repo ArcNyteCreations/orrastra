@@ -2,7 +2,7 @@
 //! Plain views: what each pixel sees first, and how that looks by the light of a studio. No material is asked and no light followed, so all
 //! pixels of a 4K picture are there in time for a hand that moves something.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
@@ -41,11 +41,24 @@ pub struct Seen {
     pub step: u32,
 }
 
+/// Edges that stand out are lighter and corners darker.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cavity {
+    /// How strong: 1 is usual.
+    pub ridge: f32,
+    pub valley: f32,
+    /// By how the surface turns within a few pixels.
+    pub fine: bool,
+    /// By what lies higher and lower so many meters around.
+    pub reach: Option<f32>,
+}
+
 /// How a plain view looks, and the lines around things in any view.
 #[derive(Clone, Default)]
 pub struct Looks {
-    /// By [`crate::Thing::id`]: see [`Looks::tint`].
+    /// By [`crate::Thing::id`]: see [`Looks::tint`]. And after them, so many by [`crate::Thing::material`], which show in their place.
     pub tints: Arc<[u32]>,
+    pub tones: usize,
     /// Things that get a line around them also where something else is in front: what is picked, and what a click would pick.
     pub marked: Option<Arc<Subject>>,
     /// The id of the one that a click would pick.
@@ -58,6 +71,7 @@ pub struct Looks {
     /// Lines over the surfaces that show where one has a kink, and the fronts and backs of faces in two colors.
     pub stripes: bool,
     pub sides: bool,
+    pub cavity: Option<Cavity>,
     /// The grid stands behind everything instead of lying on the ground.
     pub side: bool,
     /// From one strong line of the grid to the next, in meters.
@@ -75,7 +89,7 @@ impl Looks {
     pub fn same_but_hover(&self, o: &Looks) -> bool {
         Arc::ptr_eq(&self.tints, &o.tints)
             && (self.clear, self.grid, self.axes, self.side, self.major) == (o.clear, o.grid, o.axes, o.side, o.major)
-            && (self.stripes, self.sides) == (o.stripes, o.sides)
+            && (self.stripes, self.sides, self.tones, self.cavity) == (o.stripes, o.sides, o.tones, o.cavity)
     }
 }
 
@@ -125,7 +139,11 @@ struct LookOnCard {
     into: u32,
     light: u32,
     light_size: [u32; 2],
-    spare: u32,
+    tones_many: u32,
+    cavity: u32,
+    ridge: f32,
+    valley: f32,
+    reach: f32,
 }
 
 /// A subject where a pane can see it.
@@ -253,6 +271,8 @@ pub(crate) struct Solid {
     /// Made when one looks through something for the first time.
     through: Each<Compute>,
     paint: Compute,
+    /// Made when someone wants it for the first time.
+    cavity: OnceLock<Compute>,
     finish: Compute,
     /// Rays that go on, from one to the other and back.
     left: [Buffer; 2],
@@ -273,6 +293,7 @@ impl Solid {
             follow: Each::new([begin, see, go_on]),
             through: Each::default(),
             paint,
+            cavity: OnceLock::new(),
             finish,
             left: [list()?, list()?],
             empty: Buffer::of(card, &[0u32, 1, 1, 0])?,
@@ -471,6 +492,8 @@ impl Solid {
             pane.mean = Some(Image::new(&pane.card, pane.size, Format::Light)?);
         }
         let look = self.look(turns, load, aim, looks, pane)?;
+        let cavity = looks.cavity.filter(|_| looks.clear.is_none());
+        let cavity = cavity.map(|_| self.cavity(&pane.card)).transpose()?;
         if looks.clear.is_some() {
             let there = pane.there.as_ref().context("nothing was seen yet")?;
             self.follow(turns, load, &there.there, aim, pane, Way::Through(look))?;
@@ -482,8 +505,19 @@ impl Solid {
         if looks.clear.is_none() {
             work.compute(&self.paint, &[told], [w, h, 1]);
         }
+        if let Some(cavity) = cavity {
+            work.compute(cavity, &[told], [w, h, 1]);
+        }
         self.end(&mut work, look, pane, into)?;
         work.send()
+    }
+
+    fn cavity(&self, card: &Arc<Card>) -> Result<&Compute> {
+        if let Some(made) = self.cavity.get() {
+            return Ok(made);
+        }
+        let made = Compute::new(card, orrastra_gpu::code!("look"), "cavity")?;
+        Ok(self.cavity.get_or_init(|| made))
     }
 
     /// Only the line around what a click would pick is another one than in the last picture.
@@ -583,7 +617,8 @@ impl Solid {
                 | u32::from(looks.axes) << 1
                 | u32::from(flat && looks.side) << 2
                 | u32::from(looks.stripes) << 3
-                | u32::from(looks.sides) << 4,
+                | u32::from(looks.sides) << 4
+                | u32::from(looks.tones > 0) << 5,
             ground: view.at.map(|x| -x as f32),
             major: looks.major,
             shift: aim.shift,
@@ -596,7 +631,7 @@ impl Solid {
                 .filter(|_| pane.marked.is_some())
                 .map_or(0, Buffer::address),
             tints: pane.tints.as_ref().map_or(0, |t| t.1.address()),
-            tints_many: looks.tints.len() as u32,
+            tints_many: looks.tints.len().saturating_sub(looks.tones) as u32,
             hover: looks.hover.unwrap_or(u32::MAX),
             clear: looks.clear.unwrap_or(0.0),
             color: pane.color.number(),
@@ -604,7 +639,12 @@ impl Solid {
             into: NONE_MADE,
             light: NONE_MADE,
             light_size: [0; 2],
-            spare: 0,
+            tones_many: looks.tones as u32,
+            cavity: u32::from(looks.cavity.is_some_and(|c| c.fine))
+                | u32::from(looks.cavity.is_some_and(|c| c.reach.is_some())) << 1,
+            ridge: looks.cavity.map_or(0.0, |c| c.ridge),
+            valley: looks.cavity.map_or(0.0, |c| c.valley),
+            reach: looks.cavity.and_then(|c| c.reach).unwrap_or(0.0),
         })
     }
 }

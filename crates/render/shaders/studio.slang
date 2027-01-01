@@ -8,9 +8,13 @@ public static const uint NONE_MADE = 0xffffffff; // in place of an image; every 
 // In the last byte of a tint.
 public static const uint PICKED = 1, ACTIVE = 2;
 // In `Look.grid`.
-public static const uint GRID = 1, AXES = 2, BEHIND = 4, STRIPES = 8, SIDES = 16;
-// In `Seen.step`: a line or a dot, which is brighter than any side of a surface of the same color, so that it shows on it.
+public static const uint GRID = 1, AXES = 2, BEHIND = 4, STRIPES = 8, SIDES = 16, MATERIALS = 32;
+// In `Look.cavity`.
+public static const uint SCREEN = 1, WORLD = 2;
+// In `Seen.step`, beside the number of the step: a line or a dot, which is brighter than any side of a surface of the same color, so that it shows on it.
 public static const uint WIRE = 0x80000000;
+// And from here on which material it is of, as far as there is room for its number.
+public static const uint MADE_OF = 16, MADE_OF_MOST = 0x7fff, STEP_MOST = 0xffff;
 // Alpha of a picture where there is nothing but the ground.
 public static const float NOTHING = 0.9;
 
@@ -28,10 +32,12 @@ public struct Look
     public float2 shift;                         // the picture is taken so far beside, in pixels
     public float share, hover_share;             // how much of `mean` this picture is, and its line around what a click would pick
     public Seen* seen; public Seen* behind;      // `behind`: what is picked or under the mouse, as if there were nothing else. 0: nothing is
-    public uint* tints; public uint tints_many, hover;  // by id, and the one that a click would pick
+    public uint* tints; public uint tints_many, hover;  // by id and after those by material, and the one that a click would pick
     public float clear;                          // how much comes through what is seen through
     public uint color, mean, into;               // images. `mean`: of all pictures of a view at rest; alpha: how much the line around
     public uint light; public uint2 light_size;  // what a click would pick covers. `light`: what the engine makes of the view
+    public uint tones_many;                      // how many of the tints are by material
+    public uint cavity; public float ridge, valley, reach;
 };
 
 public uint tint(Look* v, uint id) { return id < v.tints_many ? v.tints[id] : 0x009f9e9e; }
@@ -56,6 +62,8 @@ float4 lit(Look* v, float3 own, uint flags, float3 up)
 public float4 colored(Look* v, uint id, uint step, float3 up, float3 way)
 {
     uint t = tint(v, id), flags = t >> 24;
+    uint made_of = (step >> MADE_OF) & MADE_OF_MOST;
+    if ((v.grid & MATERIALS) != 0) t = made_of < v.tones_many ? v.tints[v.tints_many + made_of] : 0x009f9e9e;
     float3 own = float3(t & 255, (t >> 8) & 255, (t >> 16) & 255) / 255;
     if ((step & WIRE) != 0)
     {

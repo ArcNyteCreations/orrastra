@@ -171,6 +171,11 @@ fn views_come_back_with_the_scene() {
     s.key("Ctrl+Alt+Q");
     rest(&mut s);
     assert_eq!(s.window.look().views.len(), 4);
+    let solid = &mut s.window.look().view_mut().solid;
+    solid.set("cavity", true.into()).unwrap();
+    solid.set("reach", 2.0.into()).unwrap();
+    rest(&mut s);
+    let solids: Vec<_> = s.window.look().views.iter().map(|v| v.solid.clone()).collect();
     let were: Vec<_> = s.window.look().views.iter().map(|v| v.camera).collect();
     s.window.desk().run("save_scene", [("path", path.clone())]);
     s.until(|n| n.file.is_some() && !n.changed());
@@ -184,7 +189,52 @@ fn views_come_back_with_the_scene() {
         let gap = (0..3).map(|i| (are.eye()[i] - was.eye()[i]).abs()).fold(0.0, f64::max);
         assert!(gap < 1e-6 && are.flat == was.flat, "{are:?} was {was:?}");
     }
+    let solid = other.window.look().views.iter().map(|v| v.solid.clone());
+    assert_eq!(solid.collect::<Vec<_>>(), solids);
     assert!(!other.now().changed());
+}
+
+/// The box with how Solid looks shows what counts, and what is set there is seen in the view once the engine draws it.
+#[test]
+fn solid_options_change_the_view() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    s.go(middle(&s));
+    rest(&mut s);
+    let mut camera = Camera::new(&s);
+    let wide = s.size[0] as usize;
+    // whether the edge of the cube that is nearest is lighter than both sides beside it
+    let mut comes = |s: &mut Stage, lighter: bool| {
+        let began = std::time::Instant::now();
+        loop {
+            let now = camera.take(s);
+            let row = &now[430 * wide * 4..];
+            let most = (560..640).map(|x| row[x * 4]).max().unwrap();
+            if (most > row[500 * 4].max(row[660 * 4]).saturating_add(20)) == lighter {
+                return camera.save(s, if lighter { "solid cavity" } else { "solid usual" });
+            }
+            assert!(began.elapsed().as_secs() < 60, "{lighter} never comes");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let set = |s: &mut Stage, on: bool| {
+        let orrastra_core::Run::Window(run) = orrastra_core::command("solid_options").unwrap().run else {
+            panic!("it is about the window");
+        };
+        run(s.window.look(), &Args::default());
+        rest(s);
+        assert_eq!(s.says("Ridge"), !on, "only with cavity does it do something");
+        s.click_on("Cavity");
+        rest(s);
+        assert!(s.says("Ridge") == on && s.window.look().view().solid.is("cavity") == on);
+        s.key("Escape");
+        rest(s);
+    };
+    set(&mut s, true);
+    comes(&mut s, true);
+    set(&mut s, false);
+    comes(&mut s, false);
 }
 
 #[test]
