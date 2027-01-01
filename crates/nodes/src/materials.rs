@@ -5,6 +5,7 @@
 //! (`render::KNOWN`). On points these have the plain answer: seen straight on, from the front, with nothing around.
 
 mod drawn;
+mod energy;
 mod room;
 
 use std::collections::HashMap;
@@ -22,7 +23,7 @@ pub use drawn::{Lines, RAYS, TOGETHER, Unseen};
 /// What the faces of a geometry are made of.
 const MATERIAL: &str = "material";
 
-pub(crate) const MORE: [&[NodeCode]; 2] = [drawn::CODES, room::CODES];
+pub(crate) const MORE: [&[NodeCode]; 3] = [drawn::CODES, energy::CODES, room::CODES];
 
 /// What runs through a wire of a material: all that together answers light, however it was mixed.
 #[derive(Clone, Debug, Default)]
@@ -32,6 +33,8 @@ pub struct Shader {
     pub glow: Option<Formula>,
     /// Light that goes straight on.
     pub open: Option<Formula>,
+    /// By what the way of that changes: a vector in the world, beside a way of length 1.
+    pub bend: Option<Formula>,
     /// How much of a hole in the picture it is, one number.
     pub hole: Option<Formula>,
     /// What fills it, by the names of [`FILLING`].
@@ -86,6 +89,7 @@ impl Shader {
             parts: self.parts.iter().map(part).collect(),
             glow: by(&self.glow),
             open: by(&self.open),
+            bend: by(&self.bend),
             hole: by(&self.hole),
             filling,
             layers: self.layers.clone(),
@@ -122,6 +126,7 @@ impl Shader {
         }
         self.glow = both(self.glow, other.glow);
         self.open = both(self.open, other.open);
+        self.bend = both(self.bend, other.bend);
         self.hole = both(self.hole, other.hole);
         self.lines = self.lines.or(other.lines);
         self.unseen = self.unseen.with(other.unseen);
@@ -134,7 +139,7 @@ impl Shader {
             .parts
             .iter()
             .flat_map(|p| p.has.iter().map(|(_, f)| f).chain([&p.much]));
-        let alone = [&self.glow, &self.open, &self.hole].into_iter().flatten();
+        let alone = [&self.glow, &self.open, &self.bend, &self.hole].into_iter().flatten();
         let named = self.filling.iter().map(|(_, f)| f);
         parts
             .chain(alone)
@@ -168,6 +173,7 @@ impl Shader {
             parts: self.parts.iter().map(part).collect(),
             glow: alone(&self.glow),
             open: alone(&self.open),
+            bend: alone(&self.bend),
             hole: alone(&self.hole),
             filling: self.filling.iter().map(|(name, f)| (*name, one(f))).collect(),
             layers: self.layers.iter().map(|(name, f)| (name.clone(), one(f))).collect(),
