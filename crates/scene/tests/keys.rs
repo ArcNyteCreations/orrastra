@@ -17,6 +17,7 @@ fn moment(frame: f64) -> Moment {
     Moment {
         time: Time { frame, fps: 24.0 },
         object: |scene, _, object, time| object_at(scene, object, time.frame, &mut |_, _, _| None),
+        part: |_, _, _, _| None,
         node: |scene, _, node, time| node_at(scene, node, time.frame, &mut |_, _, _| None),
     }
 }

@@ -30,6 +30,8 @@ pub struct Edit {
     pub(crate) made: Vec<Name>,
     /// The objects that were taken away. What holds on to them goes when the command is done.
     pub(crate) gone: Vec<Name>,
+    /// What goes along with a part of a shape that a command took elsewhere.
+    pub(crate) carried: crate::follow::Carried,
     /// Where a script saved it.
     pub(crate) saved: Option<OnDisk>,
 }
@@ -62,6 +64,7 @@ impl Edit {
             said: None,
             made: vec![],
             gone: vec![],
+            carried: Default::default(),
             saved: None,
         }
     }

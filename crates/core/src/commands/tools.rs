@@ -580,6 +580,17 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
             },
         ),
     ];
+    let follows: Vec<(Said, Does)> = vec![(
+        (
+            "follow_here",
+            "Follow a Face, Edge or Hole...",
+            &[],
+            "attach stick pin bolt parent surface feature child constraint",
+            "Click a face, an edge, a point or a hole: what is picked goes along with it from then on, wherever the steps of that shape \
+             take it. Nothing moves",
+        ),
+        |l, _| l.aim = (l.aim != Some(Aim::Follow)).then_some(Aim::Follow),
+    )];
     let adds: Vec<(Said, Does)> = vec![(
         (
             "toggle_add_by_click",
@@ -594,6 +605,7 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
         .chain(said("Add", 8, adds))
         .chain(said("Tools", 2, pivots))
         .chain(said("Object", 0, mirror))
+        .chain(said("Object", 2, follows))
         .chain(said("Object", 3, origins))
         .chain(said("Object", 6, towards))
 }

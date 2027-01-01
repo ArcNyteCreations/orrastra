@@ -2,7 +2,7 @@
 //! The strip over the view: the settings of the tool that runs, of the last thing done, or of the step whose part is picked. All
 //! are the same, so a number that was dragged can be made exact right after, without looking for it.
 
-use orrastra_core::SHAPE;
+use orrastra_core::{SHAPE, beveled_by};
 use orrastra_scene::{Kind, Name, Range, Setting, Units, Value};
 use orrastra_tools::{Control, Of, Strip, Turned};
 use orrastra_ui::accesskit::Role;
@@ -14,6 +14,7 @@ use crate::form::{after, numeric};
 use crate::side::{choice_name, shown_unit};
 
 const ROW: f32 = 28.0;
+const NOTE: f32 = 22.0;
 const FIELD: f32 = 74.0;
 const GAP: f32 = 14.0;
 /// More settings are in the panel at the right.
@@ -144,8 +145,9 @@ impl Inside {
             .last()
             .filter(|_| self.look.tool == Some(SHAPE) && !ruled);
         if let Some(anchor) = part {
-            let by: Name = (&*anchor.handle.of[anchor.on].by).into();
-            return Strip::of_step(&self.now, &by);
+            let made: Name = (&*anchor.handle.of[anchor.on].by).into();
+            let bevel = beveled_by(&self.now.scene, anchor);
+            return Strip::of_step(&self.now, &bevel.unwrap_or(made));
         }
         // the cut that was picked, or drawn last
         if self.look.tool.is_some_and(is_cutter)
@@ -215,9 +217,12 @@ impl Inside {
         if self.strips.at_mouse.is_some() || self.form.is_some() {
             return;
         }
-        let Some(mut strip) = self.strip_now().and_then(|s| Laid::new(ui, s, view.w - 28.0)) else {
+        let Some(strip) = self.strip_now() else { return };
+        let notes = self.strip_notes(&strip);
+        let Some(mut strip) = Laid::new(ui, strip, view.w - 28.0) else {
             return;
         };
+        strip.notes = notes;
         // in a small view what one works on is not to lie under it; the panel at the right has the rest
         while strip.rows.len() > 1 && strip.size()[1] > view.h / 5.0 {
             strip.rows.pop();
@@ -230,7 +235,37 @@ impl Inside {
         self.draw_strip(ui, r, &strip);
     }
 
-    fn draw_strip(&mut self, ui: &mut Ui, area: Rect, Laid { strip, title, rows }: &Laid) {
+    /// What there is to know about what it did.
+    fn strip_notes(&mut self, strip: &Strip) -> Vec<String> {
+        let now = self.now.clone();
+        let Some(part) = now.parts.last() else { return vec![] };
+        let runs = |id: &str| match &strip.of {
+            Of::Drag => self.drag.as_ref().is_some_and(|run| run.drag.tool().command.id == id),
+            Of::Last(_) => now.last.as_ref().is_some_and(|last| last.command.id == id),
+            Of::Step(_) | Of::Brush => false,
+        };
+        let step = match &strip.of {
+            Of::Step(step) => Some(step.clone()),
+            _ if runs("bevel") => beveled_by(&now.scene, part),
+            _ => None,
+        };
+        match (step, &part.object) {
+            (Some(step), Some(object)) => self.bevel_says(&now.scene, object, &step),
+            _ => vec![],
+        }
+    }
+
+    fn draw_strip(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        Laid {
+            strip,
+            title,
+            rows,
+            notes,
+        }: &Laid,
+    ) {
         let id = Id::of("strip");
         ui.framed(area, t::PANEL.thin(0.94), t::EDGE, t::PANEL_RADIUS);
         ui.say(id, Role::Group, &format!("Settings of {}", strip.title), area, |_| {});
@@ -289,6 +324,11 @@ impl Inside {
                     turns.push((c, turn));
                 }
             }
+        }
+        for (i, note) in notes.iter().enumerate() {
+            let r = inner.top(NOTE);
+            ui.label(r, note, Face::Plain, t::BODY, t::AMBER);
+            ui.say(id.and(("note", i)), Role::Label, note, r, |_| {});
         }
         if strip.of != Of::Drag {
             let r = rect(area.right() - 30.0, area.y + 9.0, 24.0, 24.0);
@@ -363,6 +403,8 @@ struct Laid {
     /// How wide its title is.
     title: f32,
     rows: Vec<Vec<Cell>>,
+    /// Lines below them.
+    notes: Vec<String>,
 }
 
 struct Cell {
@@ -398,7 +440,12 @@ impl Laid {
             x += wide;
             rows.last_mut().expect("there is one").push(Cell { at, label, field });
         }
-        Some(Laid { strip, title, rows })
+        Some(Laid {
+            strip,
+            title,
+            rows,
+            notes: vec![],
+        })
     }
 
     fn size(&self) -> [f32; 2] {
@@ -408,6 +455,9 @@ impl Laid {
             .map(|r| r.iter().map(|c| c.label + c.field + GAP).sum::<f32>());
         let first = [self.title + GAP].into_iter().chain(std::iter::repeat(0.0));
         let wide = wide.zip(first).map(|(row, more)| row + more).fold(0.0, f32::max);
-        [wide + 46.0, self.rows.len() as f32 * (ROW + 6.0) + 8.0]
+        [
+            wide + 46.0,
+            self.rows.len() as f32 * (ROW + 6.0) + self.notes.len() as f32 * NOTE + 8.0,
+        ]
     }
 }

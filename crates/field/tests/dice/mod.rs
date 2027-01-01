@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use orrastra_field::nurbs::Surface;
 use orrastra_field::{
-    Bend, Change, Contour, Deform, Ends, Gauge, Heights, Operation, Pattern, Profile, Pulled, Relief, Seam, SeamKind,
-    Shape, ShapeKind, Spot, Stop, Sweep, Tile, Tiles, Within, add, cross, scale, sub, unit,
+    Bend, Bevel, BevelEnd, BevelStop, Change, Contour, Corner, Deform, Ends, Gauge, Heights, Operation, Pattern,
+    Profile, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind, Spot, Stop, Sweep, Tile, Tiles, Wall, Within, add,
+    cross, dot, scale, sub, unit,
 };
 
 type P3 = [f64; 3];
@@ -102,6 +103,7 @@ impl Dice {
                 flat: self.of(2) == 0,
                 outside: self.of(2) == 0,
             },
+            10 => ShapeKind::Bevel(Box::new(self.bevel(at, [a, b, c]))),
             _ => {
                 let outline = match self.of(4) {
                     0 => Contour::Circle,
@@ -128,6 +130,83 @@ impl Dice {
                 })
             }
         })
+    }
+
+    /// Along a straight edge with a corner of any kind at both ends, or once round a pin, a hole or a cone.
+    fn bevel(&mut self, at: P3, [a, b, c]: P3) -> Bevel {
+        let (one, flat) = (unit(at), self.of(2) == 0);
+        let ratio = if flat { 0.5 + c } else { 1.0 };
+        let size = 0.3 * b;
+        let outside = self.of(2) == 0;
+        if self.of(3) == 0 {
+            let side = unit(cross(one, self.place(1.0)));
+            let other = cross(one, side);
+            let around = |i: u32| {
+                let (sin, cos) = (f64::from(i) / 12.0 * std::f64::consts::TAU).sin_cos();
+                add(at, scale(add(scale(side, cos), scale(other, sin)), a))
+            };
+            // a wall that leans is a cone
+            let lean = if self.of(2) == 0 { 1.0 } else { self.roll(0.6, 1.0) };
+            let round = if self.of(2) == 0 { lean } else { -lean };
+            let wall = Wall {
+                at,
+                way: one,
+                radius: a,
+                round,
+            };
+            return Bevel {
+                edge: 0,
+                asked: 0.0,
+                outside,
+                walls: [Wall::plane(at, one), wall],
+                flat,
+                ratio,
+                stops: (0..12).map(|i| BevelStop { at: around(i), size }).collect(),
+                ends: None,
+            };
+        }
+        let other = unit(self.place(1.0));
+        let along = unit(cross(one, other));
+        // as `Twin::bevels` makes them: a round reaches back at most two sizes, and grows only slowly where it reaches far
+        let c = dot(one, other);
+        let far = ((1.0 - c) / (1.0 + c).max(1e-9)).sqrt();
+        let size = if flat { size } else { size.min(2.0 * size / far) };
+        let less = (size - 0.8 * a * (0.4 / far.max(1.0)).min(0.25)).max(0.6 * size);
+        let mut end = |to: f64| {
+            let (all, sign) = (Corner::ALL, if flat { -1.0 } else { 1.0 });
+            let mut on = || size * [0.0, sign, sign * 0.5, sign * 0.7][self.of(4) as usize];
+            let mut beside = [[on(); 2], [on(); 2]];
+            let mut corner = all[self.of(8) as usize];
+            let rounds = !flat && beside.iter().all(|b| b[0] > 0.0);
+            match corner {
+                Corner::Ball if rounds => beside = [[size; 2]; 2],
+                Corner::Ball | Corner::OverFirst | Corner::OverSecond => corner = Corner::All,
+                Corner::Over if !rounds => corner = Corner::All,
+                _ => {}
+            }
+            let leans = scale(self.place(1.0), 0.3);
+            BevelEnd {
+                wall: Wall::plane(add(at, scale(along, to)), unit(add(scale(along, to), scale(leans, a)))),
+                corner,
+                beside,
+                triangle: None,
+            }
+        };
+        let ends = [end(-a), end(a)];
+        let stops = [(-a, size), (0.2 * a, less), (a, size)].map(|(to, size)| BevelStop {
+            at: add(at, scale(along, to)),
+            size,
+        });
+        Bevel {
+            edge: 0,
+            asked: 0.0,
+            outside,
+            walls: [Wall::plane(at, one), Wall::plane(at, other)],
+            flat,
+            ratio,
+            stops: stops.into(),
+            ends: Some(ends),
+        }
     }
 
     /// Along a line that can turn any way at each stop.

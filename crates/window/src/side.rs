@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use orrastra_core::{
-    Addon, Args, Ask, Command, PanelRow, STEPS, Viewing, command, custom_values, line, link, output_now,
-    shown_settings, view_settings, with_ids, with_labels,
+    Addon, Args, Ask, BEVEL, Command, PanelRow, STEPS, Viewing, command, custom_values, is_left_over, line, link,
+    output_now, shown_settings, view_settings, with_ids, with_labels,
 };
 use orrastra_nodes::camera::{CAMERA, Lens};
 use orrastra_nodes::light::light_of;
-use orrastra_nodes::{Facts, Time, never_a_shape, places, try_at};
+use orrastra_nodes::{Facts, Followed, Time, never_a_shape, places, try_at};
 use orrastra_scene::{
     Constraint, DIMENSIONS, DrawnAs, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, SURFACE, Scene,
     Setting, Units, User, Value, color_settings, constraint_of, is_id, lengths, object_settings, render_settings,
@@ -197,9 +197,9 @@ impl Line<'_> {
     }
 }
 
-/// What a new Bevel says of itself: edges can't be picked for it by hand yet.
-const NO_EDGES: &str = "It has no edges yet, so it changes nothing. Giving it edges by hand comes later. Until then, Corner Radius \
-                        of a Cube or Cylinder rounds all of its edges";
+/// What a new Bevel says of itself.
+const NO_EDGES: &str = "It has no edges yet, so it changes nothing. Pick edges with the Shape tool (Tab) and press Ctrl+B: that makes \
+                        a bevel that has them";
 
 /// Whether a setting that tools fill has nothing in it.
 fn is_empty_list(value: &Value) -> bool {
@@ -546,7 +546,9 @@ impl Inside {
         for (i, (id, node)) in steps.iter().enumerate() {
             let known = scene.kind(node);
             let all = known.iter().flat_map(|k| &k.settings);
-            let all = all.filter(|s| s.is_shown() && node.reads(&s.id)).collect();
+            let all = all
+                .filter(|s| s.is_shown() && scene.reads(node, &s.id) && !is_left_over(s, node.setting(&s.id)))
+                .collect();
             let before = lines.all.len();
             let of = Of::Node(id, node, object.map(|o| o.0));
             // what a camera is asked for most
@@ -565,6 +567,11 @@ impl Inside {
                     }
                     about.push(Line::Note(text));
                 }
+                if let Some((object, _)) = object {
+                    let says = self.bevel_says(&scene, object, id);
+                    let lines = says.iter().flat_map(|said| fitted(ui, said, side.w - 36.0));
+                    about.extend(lines.collect::<Vec<_>>().into_iter().map(Line::Note));
+                }
                 about.extend(
                     told.simulations
                         .iter()
@@ -581,7 +588,11 @@ impl Inside {
                 } else if known.is_some_and(|k| k.settings.is_empty()) {
                     lines.all.push(Line::Note("It has no settings".into()));
                 }
-                if *node.kind == *"field_edge_bevel" && node.setting("edits").is_none_or(is_empty_list) {
+                if *node.kind == *BEVEL
+                    && ["edges", "edits"]
+                        .iter()
+                        .all(|id| node.setting(id).is_none_or(is_empty_list))
+                {
                     lines.all.push(Line::Note(NO_EDGES.into()));
                 }
             }
@@ -2485,12 +2496,36 @@ pub(crate) fn of_use(object: &Object, s: &Setting) -> bool {
     }
 }
 
+/// What something goes along with, and what became of that.
+fn followed(part: Option<&Map>) -> Option<[&'static str; 2]> {
+    let part = Followed::read(&Value::Map(part?.clone()))?;
+    let what = match (part.center, part.part.kind()) {
+        (true, _) => "a hole",
+        (_, "edge") => "an edge",
+        (_, "point") => "a point",
+        _ => "a face",
+    };
+    let state = match () {
+        () if part.lost => ". That is gone, so it stays where it was",
+        () if part.covered => ". That is cut away or covered at this place",
+        () => "",
+    };
+    Some([what, state])
+}
+
 /// What the numbers of a part don't say.
 fn about(scene: &Scene, object: &Object, part: &str) -> Vec<String> {
     let mut all = vec![];
     if part == "Transform" {
         if let Some(parent) = object.parent().filter(|p| scene.objects().get(p).is_some()) {
-            all.push(format!("As seen from its parent, {}", scene.label(parent)));
+            let name = scene.label(parent);
+            all.push(match followed(object.followed_part()) {
+                Some([what, state]) => format!("Goes along with {what} of {name}{state}"),
+                None => format!("As seen from its parent, {name}"),
+            });
+        }
+        if let Some([what, state]) = followed(object.origin_part()) {
+            all.push(format!("Its origin goes along with {what} of its shape{state}"));
         }
         if object.constraints().any(|c| !c.muted()) {
             all.push("Its constraints move it on from here".into());

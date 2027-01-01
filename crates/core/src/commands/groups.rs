@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_nodes::{Thing, looked_at};
+use orrastra_nodes::{Thing, looked_at, never_a_shape};
 use orrastra_scene::{
     ASSET, Action, GROUP, Kind, Map, Name, Node, Object, Scene, Setting, Socket, User, Value, Wire, replace_names,
     setting_of,
@@ -900,6 +900,14 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, old: Option<&
     let within = holds(&scene, nodes.iter().filter_map(known).map(|n| &n.kind), asset.id);
     ensure!(!within, "{} can't have itself inside", asset.name);
     nothing_between(&scene, &nodes)?;
+    // nobody looks for a light or a camera inside an asset, so its object would be nothing from here on
+    let lost = |id: &&Name| never_a_shape(&scene, id) && scene.objects_of(id).next().is_some();
+    if let Some(lost) = nodes.iter().find(lost) {
+        bail!(
+            "{} is a light or a camera, and those don't work inside an asset. Take it out of the group first",
+            scene.title(lost)
+        );
+    }
     let of = if write {
         shows_what_is_read(&scene, of, &nodes)
     } else {

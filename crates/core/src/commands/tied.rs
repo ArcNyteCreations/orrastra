@@ -6,6 +6,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
+use orrastra_nodes::Followed;
 use orrastra_scene::{Matrix, Name, Node, OF_OBJECTS, Scene, Value, Wire};
 
 use super::nodes::STEP;
@@ -219,6 +220,52 @@ pub(super) fn stays_open(edit: &Edit, was: &Scene) -> Result<()> {
 /// Whether one of these nodes reads other objects, which an asset can't take along.
 pub(super) fn has_reader(scene: &Scene, nodes: &[Name]) -> bool {
     nodes.iter().any(|n| is_reader(scene, n))
+}
+
+/// Whether an object goes along with a place that it makes itself: a bolt with the wall of the hole that it cuts. Straight, or through
+/// others that go by it. It would go on by as much again each time.
+pub(crate) fn rides_itself(scene: &Scene, id: &Name) -> bool {
+    if scene.nodes_of_objects().next().is_none() {
+        return false;
+    }
+    // where its own parent is doesn't count, only what moves the part in the shape of that
+    let mut next = makers(scene, id);
+    let mut seen: HashSet<Name> = next.iter().cloned().collect();
+    while let Some(other) = next.pop() {
+        if other == *id {
+            return true;
+        }
+        let by = scene
+            .objects()
+            .get(&other)
+            .map(|o| scene.goes_by(o))
+            .unwrap_or_default();
+        let by = by.into_iter().cloned().chain(makers(scene, &other));
+        next.extend(by.filter(|o| seen.insert(o.clone())));
+    }
+    false
+}
+
+/// The other objects that the part comes from with which this one goes along.
+fn makers(scene: &Scene, id: &Name) -> Vec<Name> {
+    let object = scene.objects().get(id);
+    let part = object.and_then(|o| Followed::read(&Value::Map(o.followed_part()?.clone())));
+    let (Some(part), Some(parent)) = (part, object.and_then(|o| o.parent())) else {
+        return vec![];
+    };
+    let named: HashSet<&str> = part
+        .part
+        .handle
+        .of
+        .iter()
+        .filter_map(|face| face.by.split('/').next())
+        .collect();
+    let mut all = cutters_of(scene, std::slice::from_ref(parent));
+    all.retain(|other| {
+        let node = scene.objects().get(other).and_then(|o| o.node());
+        node.is_some_and(|n| scene.steps(n, usize::MAX).iter().any(|step| named.contains(&**step)))
+    });
+    all
 }
 
 /// What an object is cut with, in the order of the steps nearest first: objects, and what they are cut with in turn.

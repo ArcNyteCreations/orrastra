@@ -26,6 +26,45 @@ undocumented_unsafe_blocks = "deny"
 
 [profile.release]
 debug = "line-tables-only" # the build keeps orrastra.pdb beside the program, to turn a crash report into lines
+# Without it each crate is first made fast in 16 pieces and then once more across them, which took a fifth of the build. The crates
+# below do the heavy work, so they are made fast in one piece instead. Measured with their tests: as quick as before, or quicker.
+lto = "off"
+
+[profile.release.package.orrastra-color]
+codegen-units = 1
+
+[profile.release.package.orrastra-field]
+codegen-units = 1
+
+[profile.release.package.orrastra-geometry]
+codegen-units = 1
+
+[profile.release.package.orrastra-gpu]
+codegen-units = 1
+
+[profile.release.package.orrastra-levels]
+codegen-units = 1
+
+[profile.release.package.orrastra-paint]
+codegen-units = 1
+
+[profile.release.package.orrastra-render]
+codegen-units = 1
+
+[profile.release.package.orrastra-sculpt]
+codegen-units = 1
+
+[profile.release.package.orrastra-store]
+codegen-units = 1
+
+[profile.release.package.orrastra-strokes]
+codegen-units = 1
+
+[profile.release.package.orrastra-view]
+codegen-units = 1
+
+[profile.release.package.orrastra-nodes]
+codegen-units = 4 # the largest: in one piece the others wait for it
 
 [profile.dev]
 debug = "line-tables-only" # a failure still names its lines; without the rest, test builds are a fifth quicker and take half the disk

@@ -603,7 +603,11 @@ Outlines: box, circle, any number of sides, clicked points with arcs, freehand, 
 
 *A person can* bevel any edge, loop or corner they can point at, round or flat, see it grow, and never lose a wall to it.
 
-It begins with the throwaway program whose questions stand in *Seams*. The processor's half is answered there: sizes along edges are quick and right, and nothing has to catch up. The reader on the card and corners of many leaning faces are still open, and their answer goes into this file before the app gets any of it.
+**Built: bevels on picked edges.** How they work: [DESIGN.md](DESIGN.md), *Shapes* and *Picking and tools*. They need no table of sizes that the card reads: each edge is a solid with its sizes in it, so nothing was changed in how a seam is worked out. A shape without them is drawn by a program that doesn't know them.
+
+*Not as designed:* a bevel on a picked edge is held back by the walls its step finds, not by those of later cuts. Along its edge a size changes by at most 1 mm in 4, so a round gets smaller before the place that holds it back. Edges between walls that bend, as in a twisted shape, get none and say so. Where five or more walls meet, a bevel ends squarely. The wall of an outside edge that an earlier step beveled leaves a sliver at the foot of an inside edge beveled in a later one; both in one pick fit.
+
+*Left of it:* the seam of a cut going by the edge (*Seams*: today's rule stays until a way is found that is as quick at thin walls); a small bevel on everything; all bevels changed at once; a profile, a size typed for places along the edge, an angle; the stretch that is held back marked in the view.
 
 *Passes if* test 2 holds in the app, with these limits where the trial missed it: flat bevels in pockets shallower than they are may differ from the old look, in the new kind of step only; no ray through at the shortened steps near a seam, on 1,000 chance slivers; in crowded parts no more middles of walls go than in the trial (10 of 9,600), and none between faces square to each other. A wall between two beveled cuts stands at every thickness, whichever was made first, in the drag too; a bevel keeps its size to the end of its edge; sizes measured on the shape are those typed, within 0.001 mm, or the strip says what they were held to; cuts with equal sizes give the same shape in whichever order they were made, within 0.05 mm, and with unlike ones only the edge between them follows the later cut; old scenes look as they did.
 
@@ -637,7 +641,7 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *A person can* put an object's origin on a corner, hole or side by hand, align, spread and scatter objects, repeat a copy, separate a part of a shape, and drag things under a parent.
 
-*Built so far:* origins (O-008 to O-011, O-016, O-019); copies, rows, rings and mirrors (O-082 to O-084, O-088, O-135, O-136). In line, spread out, turned towards a point, by chance, places alone, parents alone, copied places, where new things stand, and Separate (O-003, O-075, O-086, O-090, O-091, O-093 to O-096, O-109, O-137). Face to face by two clicks (O-092), a constraint turned off without a jump (O-128). Separate by material comes with materials on faces. Copies along a curve and as one object that keeps its count come with arrays. Following a feature (O-009, *Follow*) comes with O-102, because the file has to keep it.
+*Built so far:* origins (O-008 to O-011, O-016, O-019); copies, rows, rings and mirrors (O-082 to O-084, O-088, O-135, O-136). In line, spread out, turned towards a point, by chance, places alone, parents alone, copied places, where new things stand, and Separate (O-003, O-075, O-086, O-090, O-091, O-093 to O-096, O-109, O-137). Face to face by two clicks (O-092), a constraint turned off without a jump (O-128). Separate by material comes with materials on faces. Copies along a curve and as one object that keeps its count come with arrays. Following a face, an edge, a point or a hole of a solid, for objects and for origins (O-009, O-102): DESIGN.md, *Following a part*.
 
 *Passes if* setting an origin never moves anything a person sees, also in a turned, sized and mirrored family; Separate and Join give back the same picture; ten copies made by repeating stand in equal steps.
 

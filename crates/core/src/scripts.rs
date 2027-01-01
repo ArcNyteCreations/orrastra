@@ -64,7 +64,7 @@ struct Shared {
     all: Mutex<All>,
     paper: Option<Paper>,
     /// Another Orrastra that is open finds this one's folder locked, and takes one of its own.
-    _lock: Option<File>,
+    held: Mutex<Option<File>>,
 }
 
 #[derive(Clone, Default)]
@@ -84,20 +84,20 @@ impl Scripts {
             return Scripts(Arc::new(Shared {
                 all: Mutex::new(all),
                 paper: None,
-                _lock: None,
+                held: Mutex::default(),
             }));
         };
         let scripts = Scripts(Arc::new(Shared {
             all: Mutex::new(all),
             paper: Some(Paper::new(folder.join(FILE), failed)),
-            _lock: Some(held),
+            held: Mutex::new(Some(held)),
         }));
         scripts.keep(&lock(&scripts.0.all));
         scripts
     }
 
     fn keep(&self, all: &All) {
-        if let Some(paper) = &self.0.paper {
+        if let Some(paper) = self.0.paper.as_ref().filter(|_| lock(&self.0.held).is_some()) {
             let all = all.clone();
             paper.write(move || all.write());
         }
@@ -110,8 +110,14 @@ impl Scripts {
         did
     }
 
-    pub(crate) fn flush(&self) {
+    /// Waits until the pages are on disk, and leaves their folder to the next start. What changes after that is not kept.
+    pub(crate) fn end(&self) {
+        let _all = lock(&self.0.all); // so nobody changes anything in between
         self.0.paper.iter().for_each(Paper::flush);
+        if let Some(held) = lock(&self.0.held).take() {
+            // closing it is not enough: a program that is just being started has it open too for a moment
+            let _ = held.unlock();
+        }
     }
 
     pub fn pages(&self) -> Vec<Page> {

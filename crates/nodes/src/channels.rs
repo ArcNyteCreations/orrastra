@@ -73,6 +73,7 @@ pub fn at(time: Time) -> Moment {
             };
             orrastra_scene::object_at(scene, object, time.frame, &mut says)
         },
+        part: crate::follow::part_at,
         node: |scene, id, node, time| {
             let driven = scene.driven(node.all());
             let Some(kind) = scene.kind(node).filter(|_| !driven.is_empty()) else {

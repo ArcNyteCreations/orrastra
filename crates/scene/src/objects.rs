@@ -156,6 +156,21 @@ impl Object {
             .any(|k| self.all.get(k).is_some())
     }
 
+    /// What it says about the face, edge, point or hole of its parent that it goes along with. `nodes::Followed` reads it.
+    pub fn followed_part(&self) -> Option<&Map> {
+        let part = self.all.get("parent_part")?.map()?;
+        (**self.all.text("parent_type")? == *"PART").then_some(part)
+    }
+
+    /// The same for its origin, which goes along with a part of its own shape.
+    pub fn origin_part(&self) -> Option<&Map> {
+        self.all.get("origin_part")?.map()
+    }
+
+    pub(crate) fn follows_part(&self) -> bool {
+        self.followed_part().is_some() || self.origin_part().is_some()
+    }
+
     /// Where it stands follows from its own settings alone, at every frame: it goes by no other object, and has no keys and no
     /// expressions. What is new and moves an object belongs here too.
     pub fn stands_alone(&self) -> bool {

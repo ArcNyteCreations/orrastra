@@ -10,6 +10,7 @@ use orrastra_scene::{
     Constraint, Kind, Map, Matrix, Name, Node, Object, Rotation, Scene, Value, constraint_of, object_setting,
 };
 
+use super::bevels::BEVEL;
 use super::{
     Args, Command, PICKED, Run, TWO, Unseen, Where, maybe, new, objects, one_of, parents, places, plain, text,
 };
@@ -341,7 +342,11 @@ pub(super) fn copy_shape(edit: &mut Edit, node: &Name, copies: &mut HashMap<Name
 pub(super) fn hung_on(scene: &Scene, id: &Name, copies: &HashMap<Name, Name>) -> Option<Node> {
     let mut node = Node::clone(scene.nodes().get(id)?);
     let settings = scene.kind(&node).into_iter().flat_map(|k| &k.settings);
-    let parts: Vec<_> = settings.filter(|s| matches!(s.kind, Kind::Parts)).collect();
+    // the old app wrote its bevels down as text
+    let old_bevels = *node.kind == *BEVEL;
+    let parts: Vec<_> = settings
+        .filter(|s| matches!(s.kind, Kind::Parts) || old_bevels && *s.id == *"edits")
+        .collect();
     let renamed = (!parts.is_empty()).then(|| node.with_ids(copies))?;
     let mut any = false;
     for setting in parts {
@@ -381,6 +386,8 @@ fn is_known(what: &str) -> bool {
         "slant",
         "parent_inverse",
         "parent_later",
+        "parent_part",
+        "origin_part",
         "locked",
         "constraints",
         "action",
@@ -440,10 +447,19 @@ pub(super) fn copy_all(edit: &mut Edit, all: &[Name], linked: bool) -> Result<Ha
             object.set("parent", Value::Text(parent));
         }
         among(&mut object, &copies);
-        if object.all().iter().any(|(what, _)| !is_known(what)) {
+        let goes_by_part = object.followed_part().is_some();
+        if object
+            .all()
+            .iter()
+            .any(|(what, _)| !is_known(what) && !(goes_by_part && **what == *"parent_type"))
+        {
             object.set("copy_of", Value::Text(old.clone()));
         }
         edit.put_object(&copies[old], object);
+    }
+    // a part of a shape that was copied too has the name it has there
+    for old in all {
+        crate::follow::own_copy(edit, &copies[old], &nodes);
     }
     super::tied::among(edit, &copies, &nodes)?;
     super::tied::stays_open(edit, &was)?; // a part may lie in the collection it is cut with, but not two that share it
@@ -675,6 +691,10 @@ fn combine(edit: &mut Edit, args: &Args, mode: &str) -> Result<()> {
         };
         for child in edit.state.scene.children(other).cloned().collect::<Vec<_>>() {
             let goes = child == main || others.contains(&&child);
+            let follows = edit.object(&child)?.followed_part().is_some();
+            if !goes && follows && parents::apart(edit, &child, &main, "go along with").is_ok() {
+                continue; // it stays on its part, see `go_over`
+            }
             if goes || parents::attach(edit, &child, &main).is_err() {
                 parents::let_go(edit, &child)?;
             }
@@ -785,7 +805,7 @@ pub(super) fn set(edit: &mut Edit, id: &Name, param: &str, value: Value) -> Resu
             return places::set_origin(edit, id, was.origin, axes, false);
         }
         "parent_takes" => {
-            let (before, frame) = (edit.held(id), object.parent().map(|p| edit.leads(p)));
+            let (before, frame) = (edit.held(id), object.parent().map(|_| edit.leads_child(&object)));
             object.set(param, value);
             if let Some(frame) = frame {
                 parents::hold(&mut object, &frame, &before)
