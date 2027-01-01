@@ -207,10 +207,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p dist cutting
+          mkdir -p dist
           cp licences/app.txt dist/THIRD_PARTY_LICENCES.txt
           cp licences/mcp.txt dist/THIRD_PARTY_LICENCES_AI.txt
-          cp licences/cutting.txt cutting/THIRD_PARTY_LICENCES.txt
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" dist/RUST_LIBRARY_LICENCES.html
           cp target/release/orrastra.exe target/release/orrastra-run.exe target/release/orrastra-render.exe LICENSE dist/
           # what stands between AI programs and the app: the link, and the walled-in Python for their scripts
@@ -231,11 +230,7 @@ jobs:
           # measures the picture engine on a real card, until a render has its own command (stage 3)
           mkdir -p picture
           cp dist/THIRD_PARTY_LICENCES.txt dist/RUST_LIBRARY_LICENCES.html dist/COLOR_LICENCES.md target/release/orrastra-picture.exe LICENSE picture/
-          # the cutting test of stage 1, beside it until stage 4 builds the real tool
-          cp dist/RUST_LIBRARY_LICENCES.html target/release/orrastra-cutting.exe LICENSE cutting/
-          printf 'cd /d "%%~dp0"\r\nstart /wait "" orrastra-cutting.exe --measure report\r\nif exist report\\cutting-report.txt (start notepad report\\cutting-report.txt) else (echo The test could not start.\r\npause)\r\n' > cutting/measure.bat
           echo "Orrastra, built from https://github.com/$GITHUB_REPOSITORY/tree/${{ github.event.pull_request.head.sha || github.sha }}" > dist/README.txt
-          cp dist/README.txt cutting/
       - name: Play the speed trial with what is packed (the software driver draws, so only the stops mean something)
         run: |
           $app = Start-Process dist/orrastra.exe --trial -PassThru -RedirectStandardOutput pictures/trial.txt
@@ -255,11 +250,6 @@ jobs:
         with:
           name: orrastra-picture-test
           path: picture
-          if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: orrastra-cutting-test
-          path: cutting
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -348,11 +338,11 @@ jobs:
             later: '-- killed_again pause_stop'
             pack: files
           - part: core
-            crates: -p orrastra-core -p orrastra-field -p orrastra-cutting
+            crates: -p orrastra-core -p orrastra-field
           - part: brushes
             crates: -p orrastra-sculpt -p orrastra-paint
           - part: others
-            crates: --workspace --exclude orrastra-core --exclude orrastra-sculpt --exclude orrastra-paint --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
+            crates: --workspace --exclude orrastra-core --exclude orrastra-sculpt --exclude orrastra-paint --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
     env:
       # The software driver makes the picture engine's programs as they are, without improving them: that took over a minute here, and
       # then the card counts as lost. They run slower, but the tests as a whole take half the time. Not so in "render parts": its
@@ -449,11 +439,11 @@ jobs:
             crates: -p orrastra-render --lib --bins --test '[!p]*' --test 'pictures_*'
             pack: render
           - part: core
-            crates: -p orrastra-core -p orrastra-field -p orrastra-cutting
+            crates: -p orrastra-core -p orrastra-field
           - part: brushes
             crates: -p orrastra-sculpt -p orrastra-paint
           - part: others
-            crates: --workspace --exclude orrastra-core --exclude orrastra-sculpt --exclude orrastra-paint --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-cutting --exclude orrastra-view --exclude orrastra-window --exclude orrastra --exclude orrastra-mcp
+            crates: --workspace --exclude orrastra-core --exclude orrastra-sculpt --exclude orrastra-paint --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-view --exclude orrastra-window --exclude orrastra --exclude orrastra-mcp
     env:
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
       GALLIVM_PERF: ${{ (startsWith(matrix.part, 'render') && matrix.part != 'render parts' || matrix.part == 'materials' || matrix.part == 'surfaces') && 'nopt' || '' }}  # as above, for the picture engine's programs
@@ -515,9 +505,6 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x1000x24" ci/lose-card.sh target/debug/orrastra & first=$!
           ORRASTRA_PLAIN_WINDOW=1 xvfb-run -a -s "-screen 0 1600x1000x24" ci/lose-card.sh target/debug/orrastra
           wait $first
-      - name: Resize, hide and close the window of the cutting test
-        if: matrix.part == 'window'
-        run: xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra-cutting
       - name: Leave only the outside code to save
         id: tidy
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || !contains(steps.cache.outputs.cache-matched-key, needs.changes.outputs.outside)) }}

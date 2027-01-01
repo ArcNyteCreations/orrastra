@@ -1378,6 +1378,14 @@ impl Inside {
         }
     }
 
+    /// For [`crate::Window::places`]: a row that is scrolled away is none to take hold of.
+    fn last_number(&mut self, ui: &Ui, row: Rect) {
+        let shown = row.both(&ui.clipped());
+        if shown.h > 0.0 {
+            self.number_area = shown;
+        }
+    }
+
     /// Gives numbers an expression, or with an empty one takes it away.
     fn set_expression(&self, of: Of, params: &[Name], text: &str, value: Value, all: bool) {
         let one = |n: &Name| Value::Text(n.clone());
@@ -1545,7 +1553,7 @@ impl Inside {
         };
         match (&s.kind, n) {
             (Kind::Number(range) | Kind::Numbers(range), _) if !three => {
-                self.number_area = row.both(&ui.clipped());
+                self.last_number(ui, row);
                 let i = n.unwrap_or(0);
                 let x = match &now {
                     Value::List(l) => l.get(i).and_then(Value::number),
@@ -1561,7 +1569,7 @@ impl Inside {
                 }
             }
             (Kind::Numbers(range), _) => {
-                self.number_area = row.both(&ui.clipped());
+                self.last_number(ui, row);
                 let all: [f64; 3] = now.numbers().unwrap_or_default();
                 if ui.over(r) && !ui.is_typing() {
                     if ui.key("Ctrl+Alt+C") || on_title && ui.key("Ctrl+C") {

@@ -2,7 +2,7 @@
 //! Cutting an outline into shapes, or putting one on. What is given is in the world. Each object it reaches gets a step of its own
 //! for it, which stays changeable and goes along with the face it was drawn on.
 
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{
     Kind, Map, Matrix, Name, Node, Range, Rotation, Scene, Setting, Turn, V3, Value, Wire, after, flipped, kind,
@@ -21,6 +21,9 @@ const CUT: &str = "cut";
 /// Its output for what becomes an object of its own, and the ways of cutting that have something there.
 const PIECE: &str = "piece";
 const WITH_PIECE: [&str; 3] = ["slice", "extract", "make"];
+
+const NO_SHAPE: &str =
+    "This cut took off a whole side, as large as that part needs, so it is nothing to cut with elsewhere";
 
 pub(super) fn list() -> Vec<Command> {
     let own = kind(CUT).expect("it is in the list");
@@ -108,8 +111,7 @@ pub(super) fn list() -> Vec<Command> {
         refuses: |s| {
             let node = s.nodes.iter().rev().find(|n| is_cut(&s.scene, n))?;
             let step = s.scene.nodes().get(node)?;
-            takes_a_side(&s.scene, node, step)
-                .then_some("This cut took off a whole side, as large as that part needs, so it can't be kept")
+            takes_a_side(&s.scene, node, step).then_some(NO_SHAPE)
         },
         ..plain(
             "keep_cut_shape",
@@ -136,7 +138,32 @@ pub(super) fn list() -> Vec<Command> {
             }),
         )
     };
-    vec![draws, shows, keeps, forgets]
+    let like = Command {
+        words: "boxcutter extract repeat same stamp copy outline",
+        inputs: vec![maybe(text("node", "Cut", "The cut; the picked one when left out"))],
+        refuses: |s| {
+            let Some(node) = s.nodes.iter().rev().find(|n| is_cut(&s.scene, n)) else {
+                return Some("Pick a cut first: click one of its walls with Shape, or its step");
+            };
+            let step = s.scene.nodes().get(node)?;
+            takes_a_side(&s.scene, node, step).then_some(NO_SHAPE)
+        },
+        ..plain(
+            "cut_like",
+            "Cut Like This One",
+            ("Object", 4),
+            "Take the outline, size, depth and edges of a cut that is there, and put the same in other places with a click each",
+            Run::Outside(|desk, state, args| {
+                let cutter = cutter_in(state, picked_cut(state, args).context("Pick a cut first")?)?;
+                desk.prefer([desk.preferences().cut_with(cutter)]);
+                desk.ask_window(
+                    crate::command("tool_cut_again").expect("it is in the list"),
+                    Args::default(),
+                )
+            }),
+        )
+    };
+    vec![draws, shows, keeps, forgets, like]
 }
 
 /// An outline in the world: where its middle is, which way its axes point, and its size.
@@ -249,27 +276,10 @@ pub(super) fn piece_of(edit: &mut Edit, of: &Name, shows: &Name) -> Result<Name>
 fn keep(desk: &Desk, state: &State, args: &Args) -> Result<()> {
     let name = args.text("name").trim();
     ensure!(!name.is_empty(), "Give it a name");
-    let given = args.0.get("node").and_then(Value::text).map(Name::from);
-    let node = given.or_else(|| state.nodes.iter().rev().find(|n| is_cut(&state.scene, n)).cloned());
-    let last = desk.preferences().last_cutters().into_iter().next();
-    let cutter = match node {
-        Some(node) => {
-            let step = state.scene.nodes().get(&node).filter(|n| *n.kind == *CUT);
-            let step = step.ok_or_else(|| anyhow!("{} is no cut", state.scene.title(&node)))?;
-            ensure!(
-                !takes_a_side(&state.scene, &node, step),
-                "{} took off a whole side, as large as that part needs. Elsewhere the same would take away whatever it meets, so it can't be kept",
-                state.scene.title(&node)
-            );
-            let shown = shown(&state.scene, node.clone());
-            let scale = shown.map_or(1.0, |id| lengths(&Edit::new(state.clone()).world(&id).turn)[0]);
-            let all = &kind(CUT).expect("it is in the list").settings;
-            let all = all
-                .iter()
-                .map(|s| (s.id.clone(), step.setting(&s.id).unwrap_or(&s.default).clone()));
-            cutter_of(&all.collect(), scale)
-        }
-        None => last.ok_or_else(|| anyhow!("Nothing was cut yet"))?,
+    let last = || desk.preferences().last_cutters().into_iter().next();
+    let cutter = match picked_cut(state, args) {
+        Some(node) => cutter_in(state, node)?,
+        None => last().ok_or_else(|| anyhow!("Nothing was cut yet"))?,
     };
     desk.prefer([PreferenceChange::Set(
         Kept::Cutters,
@@ -281,6 +291,26 @@ fn keep(desk: &Desk, state: &State, args: &Args) -> Result<()> {
         false,
     );
     Ok(())
+}
+
+/// The cut that is named, or the picked one.
+fn picked_cut(state: &State, args: &Args) -> Option<Name> {
+    let given = args.0.get("node").and_then(Value::text).map(Name::from);
+    given.or_else(|| state.nodes.iter().rev().find(|n| is_cut(&state.scene, n)).cloned())
+}
+
+/// What a step cuts with, as large as it is in the world.
+fn cutter_in(state: &State, node: Name) -> Result<Map> {
+    let step = state.scene.nodes().get(&node).filter(|n| *n.kind == *CUT);
+    let step = step.ok_or_else(|| anyhow!("{} is no cut", state.scene.title(&node)))?;
+    ensure!(!takes_a_side(&state.scene, &node, step), NO_SHAPE);
+    let all = &kind(CUT).expect("it is in the list").settings;
+    let all = all
+        .iter()
+        .map(|s| (s.id.clone(), step.setting(&s.id).unwrap_or(&s.default).clone()));
+    let shown = shown(&state.scene, node);
+    let scale = shown.map_or(1.0, |id| lengths(&Edit::new(state.clone()).world(&id).turn)[0]);
+    Ok(cutter_of(&all.collect(), scale))
 }
 
 fn is_cut(scene: &Scene, node: &Name) -> bool {

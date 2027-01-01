@@ -87,6 +87,8 @@ pub struct Drawn {
     pub number: u64,
     /// Nothing better comes.
     pub finished: bool,
+    /// How long it was in the making, as the one who waits for it has it.
+    pub took: Duration,
 }
 
 /// A picture as far as it is. Nothing writes into the image while someone holds it. Work begun after this was handed out finds it there.
@@ -762,7 +764,7 @@ impl<'s> Making<'_, 's, '_> {
         let Some(i) = oldest.or_else(steps).map(|(i, _)| *i) else {
             return Ok(false);
         };
-        let asleep = self.busy.is_none_or(|b| b.elapsed() > ASLEEP);
+        let (began, asleep) = (Instant::now(), self.busy.is_none_or(|b| b.elapsed() > ASLEEP));
         let there = self.views.get_mut(&i).expect("just found");
         let (number, wanted) = there.wanted.clone().expect("it is old or has steps");
         let drawn = match there.light {
@@ -773,6 +775,8 @@ impl<'s> Making<'_, 's, '_> {
         match drawn {
             Ok((drawn, lit)) => {
                 let mut state = lock(self.shared);
+                let took = began.elapsed();
+                let drawn = drawn.map(|drawn| Drawn { took, ..drawn });
                 // it may have been wanted back by now, and a picture would hold it
                 let is_ours = state.card.as_ref().is_some_and(|c| Arc::ptr_eq(c, self.card));
                 if let Some(view) = state.views.get_mut(&i).filter(|_| is_ours) {
@@ -816,6 +820,7 @@ impl<'s> Making<'_, 's, '_> {
                 image,
                 number,
                 finished: false,
+                took: Duration::ZERO,
             });
         }
         let image = there.image(card, *size)?;
@@ -838,6 +843,7 @@ impl<'s> Making<'_, 's, '_> {
             image,
             number,
             finished,
+            took: Duration::ZERO,
         })
     }
 

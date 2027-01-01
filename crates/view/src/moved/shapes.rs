@@ -472,6 +472,7 @@ fn a_thin_sheet_stays() {
             at: [0.0, 0.0, up],
             degrees: [0.0; 3],
             off: [0.0; 3],
+            along: 2,
             outline: Contour::Box,
             half: [5.0; 2],
             tall: 0.5 * thick,
@@ -483,6 +484,7 @@ fn a_thin_sheet_stays() {
             wall: 0.0,
             names: vec![],
             points: vec![],
+            along: 2,
         };
         let shape = Shape::new(ShapeKind::Pulled(pulled), &"a".into());
         let by = Formula::attribute("N", ValueKind::Vector, [0.0; 3]) * (0.05 * thick);
@@ -524,6 +526,7 @@ fn a_plate_on_a_large_block_stays() {
             at,
             degrees: [0.0; 3],
             off: [0.0; 3],
+            along: 2,
             outline: Contour::Box,
             half,
             tall,
@@ -535,6 +538,7 @@ fn a_plate_on_a_large_block_stays() {
             wall: 0.0,
             names: vec![],
             points: vec![],
+            along: 2,
         };
         Shape::new(ShapeKind::Pulled(pulled), &"a".into())
     };

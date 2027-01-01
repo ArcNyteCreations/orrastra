@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, anyhow, ensure};
 use orrastra_field::{Gauge, Mesher, Shape, cross, dot, long, scale, sub};
 use orrastra_geometry::Bench;
 use orrastra_scene::{Rotation, STILL, Turn, standing};
@@ -73,30 +73,64 @@ impl Piece {
 
 /// The pieces of a shape.
 pub fn loose(shape: &Arc<Shape>, bench: &Bench) -> Result<Pieces> {
-    let gauge = Arc::new(Gauge::new(shape));
-    ensure!(!gauge.is_endless(), "it goes on without an end");
-    let [low, high] = gauge.whole();
-    ensure!((0..3).all(|k| low[k] <= high[k]), "there is nothing in it");
-    let longest = sub(high, low).into_iter().fold(0.0, f64::max);
-    let mut cell = longest / f64::from(CELLS[0]);
-    let mut pieces = found(&gauge, [low, high], CELLS[0], bench)?;
-    if pieces.iter().any(|p| p.is_thin(cell)) {
-        cell = longest / f64::from(CELLS[1]);
-        pieces = found(&gauge, [low, high], CELLS[1], bench)?;
-    }
-    let (thin, pieces): (Vec<Piece>, Vec<Piece>) = pieces.into_iter().partition(|p| p.is_thin(cell));
+    let Seen {
+        pieces,
+        thin,
+        ends,
+        cell,
+    } = Seen::of(shape, bench)?.ok_or_else(|| anyhow!("there is nothing in it"))?;
     ensure!(
         !pieces.is_empty(),
         "all of it is thinner than {:.3} m, too thin for its size to tell what hangs together",
         2.0 * cell
     );
-    let (beside, caught) = spaces(pieces, &thin, [low, high], cell, bench)?;
+    let (beside, caught) = spaces(pieces, &thin, ends, cell, bench)?;
     Ok(Pieces {
         beside,
         caught,
         thin: thin.len(),
         thinnest: 2.0 * cell,
     })
+}
+
+/// In how many pieces a shape is, 0 when there is nothing of it. What is too thin for its size doesn't count beside others.
+pub fn how_many_pieces(shape: &Arc<Shape>, bench: &Bench) -> Result<usize> {
+    let seen = Seen::of(shape, bench)?;
+    Ok(seen.map_or(0, |s| s.pieces.len().max(usize::from(!s.thin.is_empty()))))
+}
+
+/// All that hangs together, as far as cells tell.
+struct Seen {
+    pieces: Vec<Piece>,
+    thin: Vec<Piece>,
+    ends: [P3; 2],
+    cell: f64,
+}
+
+impl Seen {
+    fn of(shape: &Arc<Shape>, bench: &Bench) -> Result<Option<Seen>> {
+        let gauge = Arc::new(Gauge::new(shape));
+        ensure!(!gauge.is_endless(), "it goes on without an end");
+        let ends @ [low, high] = gauge.whole();
+        if (0..3).any(|k| low[k] > high[k]) {
+            return Ok(None);
+        }
+        let longest = sub(high, low).into_iter().fold(0.0, f64::max);
+        let mut cell = longest / f64::from(CELLS[0]);
+        let mut pieces = found(&gauge, ends, CELLS[0], bench)?;
+        if pieces.is_empty() || pieces.iter().any(|p| p.is_thin(cell)) {
+            cell = longest / f64::from(CELLS[1]);
+            pieces = found(&gauge, ends, CELLS[1], bench)?;
+        }
+        let (thin, pieces): (Vec<Piece>, Vec<Piece>) = pieces.into_iter().partition(|p| p.is_thin(cell));
+        let seen = Seen {
+            pieces,
+            thin,
+            ends,
+            cell,
+        };
+        Ok(Some(seen).filter(|s| !(s.pieces.is_empty() && s.thin.is_empty())))
+    }
 }
 
 /// What hangs together on a mesh of so many cells, the largest first.
