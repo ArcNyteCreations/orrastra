@@ -150,7 +150,7 @@ pub fn back(a: &Turn) -> Option<Turn> {
 }
 
 /// The rotation nearest to `a`, which must not be mirrored or flat.
-pub(crate) fn nearest(a: &Turn) -> Turn {
+pub fn nearest(a: &Turn) -> Turn {
     let mut now = *a;
     for _ in 0..60 {
         let Some(other) = back(&now) else { return STILL };

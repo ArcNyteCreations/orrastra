@@ -9,6 +9,6 @@ mod old;
 mod strokes;
 
 pub use gathered::{Gathered, Ground, Look};
-pub use laid::{CHANNELS, Laid, Went};
+pub use laid::{CHANNELS, Laid, Went, brushes};
 pub use old::Path;
 pub use strokes::Strokes;

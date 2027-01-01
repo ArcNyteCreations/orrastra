@@ -16,7 +16,7 @@ use orrastra_nodes::sky::skies;
 use orrastra_render::{
     Drawn, Follows, Heard, Limits, OnCard, Order, Plainly, Quality, Renderer, Shown as Made, Subject, View, Wanted,
 };
-use orrastra_scene::{Material, Name};
+use orrastra_scene::Name;
 use orrastra_ui::Ui;
 use orrastra_view::{ByRays, Lag, Left, Parts, Rendering, Shown, Subjects, Surfaces};
 
@@ -273,7 +273,7 @@ impl RenderPen {
             seen.calm = rendering.denoise;
             let asked = Asked {
                 subject: rendering.subject.clone(),
-                view: shown.eye.view(),
+                view: shown.view(),
                 size: *size,
             };
             if !seen.asked.as_ref().is_some_and(|a| a.same(&asked)) {
@@ -358,7 +358,7 @@ impl RenderPen {
                 let wanted = Wanted {
                     plainly: Plainly {
                         subject: subject.clone(),
-                        view: shown.eye.view(),
+                        view: shown.view(),
                         looks,
                     },
                     size: *size,

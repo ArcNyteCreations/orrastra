@@ -271,7 +271,7 @@ fn a_round_has_the_size_asked_for_at_any_angle() {
         let far = 0.05 / f64::max(sin.abs(), cos.abs());
         line.push([far * cos, far * sin]);
         let solid = Pulled {
-            outline: Contour::Drawn(line),
+            outline: Contour::Drawn(orrastra_field::outline::straight_line(line)),
             ..block([0.05, 0.05, 0.02])
         };
         let shape = named(ShapeKind::Pulled(solid), "a");

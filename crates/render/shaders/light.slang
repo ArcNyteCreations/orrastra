@@ -51,16 +51,32 @@ public struct Looks_out
     public uint history;         // of its path: see paths.slang
     public float near, far;      // the stretch of it that is asked about
     public bool ends;            // it meets nothing at the end of that
+    public float time;           // in the shutter
 
     public bool from_camera() { return (history >> 28) == 0; }
 };
+
+public OneLamp lamp_at(Lights* l, uint i, float time)
+{
+#ifdef MOVES
+    Lamp* lamp = l.lamps + i;
+    if (lamp.moves == 0) return *lamp;
+    Lamp* all_ = l.lamps + lamp.moves;
+    float2 when = between(all_.moves, time);
+    Lamp now = mixed(all_ + uint(when.x), all_ + uint(when.x) + 1, when.y);
+    now.trail = lamp.trail;
+    return now;
+#else
+    return l.lamps + i;
+#endif
+}
 
 // What a path asks of the lamps of a picture. There are two ways to go about it, and a program for each: on a real card everything that a
 // program has in it slows all its paths, also where none needs it, and all lamps together are a lot more than the sun.
 public interface ILamps
 {
     // From a place that faces `up`. `which` chooses the lamp, `u` the place on it.
-    static Asks ask(Lights* l, float3 at, float3 up, float which, float2 u);
+    static Asks ask(Lights* l, float3 at, float3 up, float which, float2 u, float time);
     // The light of the lamps that a ray runs into, each weighed against asking it.
     static float3 met(Lights* l, Looks_out o);
 };
@@ -68,7 +84,7 @@ public interface ILamps
 // For pictures with one sun and no other lamp, or with none at all. The same light as by `AllLamps`.
 public struct LoneSun : ILamps
 {
-    public static Asks ask(Lights* l, float3 at, float3 up, float which, float2 u)
+    public static Asks ask(Lights* l, float3 at, float3 up, float which, float2 u, float time)
     {
         float chance = sun_chance(l.sun_wide);
         return { around(l.sun, u, u.x * l.sun_wide), ENDLESS, sun_glows(l) / chance, chance, l.sun_number, 1.0 };
@@ -85,14 +101,14 @@ public struct LoneSun : ILamps
 
 public struct AllLamps : ILamps
 {
-    public static Asks ask(Lights* l, float3 at, float3 up, float which, float2 u)
+    public static Asks ask(Lights* l, float3 at, float3 up, float which, float2 u, float time)
     {
         Asks none = { up, 0.0, 0.0, ONLY_WAY, 0, 1.0 };
         if (l.lamps_many == 0) return none;
         uint i = 0;
         float taken = l.lamps_many == 1 ? 1.0 : choose(l.tree, at, up, which, i);
         if (taken <= 0.0) return none;
-        Lamp* lamp = l.lamps + i;
+        OneLamp lamp = lamp_at(l, i, time);
         Sent s = ask_one(lamp, at, u);
         if (!any(s.light > 0.0)) return none;
         // of this lamp alone, also where suns stand in front of each other: each comes to its light by itself
@@ -107,7 +123,7 @@ public struct AllLamps : ILamps
         for (uint i = 0; o.ends && i < l.suns_many; i++)
         {
             worked++;
-            Lamp* sun = l.lamps + i;
+            OneLamp sun = lamp_at(l, i, o.time);
             Sent s = comes_from(sun, o.way);
             if (any(s.light > 0.0)) light += s.light * counts(l, sun, o, s.chance);
         }
@@ -116,7 +132,7 @@ public struct AllLamps : ILamps
         uint i;
         while (search.next(l.tree, o.at, o.way, o.far, i))
         {
-            Lamp* lamp = l.lamps + i;
+            OneLamp lamp = lamp_at(l, i, o.time);
             Sent s = hit(lamp, o.at, o.way);
             if (any(s.light > 0.0) && s.far > o.near && s.far <= o.far) light += s.light * counts(l, lamp, o, s.chance);
         }
@@ -124,7 +140,7 @@ public struct AllLamps : ILamps
     }
 
     // How much of its light counts for a ray that ran into it. `chance`: that who asks this lamp asks this way.
-    static float counts(Lights* l, Lamp* lamp, Looks_out o, float chance)
+    static float counts(Lights* l, OneLamp lamp, Looks_out o, float chance)
     {
         if (o.from_camera()) return (lamp.flags & SEEN) != 0 ? 1.0 : 0.0;
         if ((lamp.flags & ALONE) != 0) return o.chance < ONLY_WAY ? 0.0 : (o.history & WAS_THROUGH) != 0 ? lamp.shares.z : lamp.shares.y;

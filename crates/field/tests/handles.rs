@@ -5,10 +5,11 @@ use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 use std::time::Instant;
 
+use orrastra_field::outline::{self, straight_line};
 use orrastra_field::{
-    Bend, Cage, Change, Contour, Deform, Ends, Eye, Face, Gauge, Gone, HandleKind, Kinds, Net, NetMaker, Operation,
-    Pulled, Reached, Seam, SeamKind, Shape, ShapeKind, Spot, Standing, Twin, Which, add, cross, dot, long, scale,
-    stand, sub, unit,
+    Bend, Cage, Change, Contour, Deform, Ends, Eye, Face, Gauge, Gone, HandleKind, Kinds, Lean, Net, NetMaker,
+    Operation, Pulled, Reached, Seam, SeamKind, Shape, ShapeKind, Spot, Standing, Twin, Which, add, cross, dot, long,
+    scale, stand, sub, unit,
 };
 
 type P3 = [f64; 3];
@@ -209,6 +210,7 @@ fn pulled(outline: Contour, at: P3, degrees: f64, half: [f64; 2], tall: f64) -> 
         low: none,
         high: none,
         turn: 0.0,
+        lean: Lean::default(),
         ends: Ends::Edged,
         wall: 0.0,
         names: vec![],
@@ -580,7 +582,7 @@ fn an_edge_picked_at_its_very_end_is_found_again() {
 #[test]
 fn an_edge_of_a_drawn_outline_is_its_point() {
     let drawn = |points: &[(&str, [f64; 2])]| {
-        let outline = Contour::Drawn(points.iter().map(|(_, p)| *p).collect());
+        let outline = Contour::Drawn(straight_line(points.iter().map(|(_, p)| *p)));
         let ids: Vec<Arc<str>> = points.iter().map(|(id, _)| (*id).into()).collect();
         let mut solid = pulled(outline, [0.0; 3], 0.0, [0.0; 2], 0.04);
         (solid.names, solid.points) = (ids.clone(), ids);
@@ -817,6 +819,105 @@ fn net(shape: &Arc<Shape>) -> Net {
     make.join(all)
 }
 
+/// A box whose sides lean in, with a floor that slopes, has the edges and faces of what is left of a pyramid. A round one is a cone.
+#[test]
+fn what_leans_has_its_faces_and_edges() {
+    let lean = Lean {
+        rate: -0.5,
+        level: -0.2,
+        ends: [[0.0; 2], [0.25, 0.0]],
+    };
+    let leaning = |outline| Pulled {
+        lean,
+        ..pulled(outline, [0.0; 3], 0.0, [0.4, 0.3], 0.2)
+    };
+    let all = shape(ShapeKind::Pulled(leaning(Contour::Box)), "box");
+    let of = net(&all);
+    assert_eq!((of.points.len(), of.edges.len(), of.faces.len()), (8, 12, 6));
+    assert!(of.faces.iter().all(|f| f.flat));
+    // at the top x = 0.4 - 0.5 (z + 0.2) and z = 0.2 + 0.25 x
+    let x = (0.4 - 0.5 * 0.4) / (1.0 + 0.5 * 0.25);
+    let corner = [x, 0.3 - 0.5 * (0.4 + 0.25 * x), 0.2 + 0.25 * x];
+    assert!(
+        of.points.iter().any(|p| long(sub(p.is.at, corner)) < 1e-9),
+        "{corner:?}"
+    );
+    let base = of.faces.iter().find(|f| f.is.out[0][2] < -0.99).unwrap();
+    assert!((base.area.unwrap() - 0.48).abs() < 1e-9);
+
+    let round = net(&shape(ShapeKind::Pulled(leaning(Contour::Circle)), "round"));
+    assert_eq!((round.edges.len(), round.faces.len()), (2, 3));
+    let wall = round.faces.iter().find(|f| !f.flat).unwrap();
+    assert!(
+        wall.is.radius.is_none() && (wall.is.out[0][2] - 0.2f64.sqrt()).abs() < 1e-6,
+        "{:?}",
+        wall.is
+    );
+
+    // round sides that go on smoothly in straight ones do so at every height
+    let quarter = (PI / 8.0).tan();
+    let line = vec![
+        [-0.4, -0.3, 0.0],
+        [0.4, -0.3, 0.0],
+        [0.4, 0.1, quarter],
+        [0.2, 0.3, 0.0],
+        [-0.4, 0.3, 0.0],
+    ];
+    let of = net(&shape(ShapeKind::Pulled(leaning(Contour::Drawn(line))), "drawn"));
+    assert_eq!(of.faces.len(), 7);
+    let low = of
+        .edges
+        .iter()
+        .filter(|e| e.line.iter().all(|p| (p[2] + 0.2).abs() < 1e-9));
+    let around: f64 = low.flat_map(|e| e.line.windows(2)).map(|w| long(sub(w[1], w[0]))).sum();
+    assert!((around - (2.8 - 0.4 + 0.1 * PI)).abs() < 1e-3, "{around}");
+}
+
+/// The line around the top of a plate with a round hole, a slot and two round corners, one of them cut, seen moved and twice as large.
+#[test]
+fn a_face_has_an_outline() {
+    let quarter = (PI / 8.0).tan();
+    let line = vec![
+        [-0.4, -0.3, 0.0],
+        [0.4, -0.3, 0.0],
+        [0.4, 0.2, quarter],
+        [0.3, 0.3, 0.0],
+        [-0.4, 0.3, 0.0],
+    ];
+    let plate = shape(
+        ShapeKind::Pulled(pulled(Contour::Drawn(line), [0.0; 3], 0.0, [0.0; 2], 0.1)),
+        "plate",
+    );
+    let round = |x: f64, r: f64| {
+        shape(
+            ShapeKind::Pulled(pulled(Contour::Circle, [x, 0.0, 0.0], 0.0, [r, r], 0.5)),
+            "round",
+        )
+    };
+    let all = cut(&cut(&plate, round(0.1, 0.08), "hole"), round(-0.4, 0.1), "bite");
+    let net = net(&all);
+    let top = net.faces.iter().position(|f| f.flat && f.is.out[0][2] > 0.9).unwrap();
+    for mirrored in [1.0, -1.0] {
+        let found = net
+            .outline(top as u32, 1e-7, |[x, y, z]| {
+                [2.0 * mirrored * x + 1.0, 2.0 * y, 2.0 * z]
+            })
+            .unwrap();
+        let [_, right, up, out] = found.plane;
+        assert!(long(sub(cross(right, up), out)) < 1e-9 && out[2] > 0.999, "{out:?}");
+        let corner = (1.0 - PI / 4.0) * 0.1 * 0.1;
+        let covers = 4.0 * (0.8 * 0.6 - corner - PI * 0.08 * 0.08 - 0.5 * PI * 0.1 * 0.1);
+        let areas = found.lines.iter().map(|line| 0.5 * outline::area(line).abs());
+        let (most, sum) = areas.fold((0.0, 0.0), |(most, sum): (f64, f64), a| (most.max(a), sum + a));
+        assert!((2.0 * most - sum - covers).abs() < 1e-6, "{most} {sum} {covers}");
+        // four straight sides and the piece beside the bite, a corner, the bite and the hole
+        let many: usize = found.lines.iter().map(Vec::len).sum();
+        assert!(found.lines.len() == 2 && many <= 10, "{:?}", found.lines);
+    }
+    let wall = net.faces.iter().position(|f| !f.flat).unwrap();
+    assert!(net.outline(wall as u32, 1e-7, |p| p).is_none());
+}
+
 fn far_from(p: P3, line: &[P3]) -> f64 {
     let ways = line.windows(2).map(|w| {
         let to = sub(w[1], w[0]);
@@ -1046,6 +1147,7 @@ fn a_round_covers_a_face_only_when_nothing_is_left() {
             low: round,
             high: round,
             turn: 0.0,
+            lean: Lean::default(),
             ends: Ends::Edged,
             wall: 0.0,
             names: vec![],

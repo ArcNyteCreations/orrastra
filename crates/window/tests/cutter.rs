@@ -29,8 +29,12 @@ fn at(s: &mut Stage, p: V3) -> [f32; 2] {
 
 /// A cube of 1 m on the ground, as big as the view, with nothing picked.
 fn cube() -> Stage {
+    alone("add_cube")
+}
+
+fn alone(solid: &str) -> Stage {
     let mut s = Stage::new();
-    s.window.desk().run("add_cube", []);
+    s.window.desk().run(solid, []);
     s.until(|n| n.picked.len() == 1);
     s.go(view(&s).middle());
     s.key("Home");
@@ -415,7 +419,8 @@ fn a_slice_follows_the_hand_as_a_cut_does() {
         let settled = camera.whole(&settled, s.size);
         photo(&mut s, &mut camera, &format!("slice-{pieces}"));
         // the bar and the lists may say something else by then, and the dot of the piece's origin follows with the scene
-        let (v, wide) = (view(&s), s.size[0] as usize);
+        let (mut v, wide) = (view(&s), s.size[0] as usize);
+        v.h -= 60.0; // where a note may stand in one of them: that the engine gets ready, on a machine that is slow with that
         let other = (sooner
             .as_chunks::<4>()
             .0
@@ -456,6 +461,180 @@ fn a_key_after_a_number_is_a_key() {
     s.until(|n| n.nodes.len() == 1);
     has(&cuts(&s)[0], "depth", &[0.1016]);
     has(&cuts(&s)[0], "band", &[0.0]);
+}
+
+/// Walls that lean and a floor that slopes come by their keys, and the lines of the cutter stand where the shape then is.
+#[test]
+fn a_cut_leans_and_goes_around_a_wall() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    run(&mut s, "tool_cut_box");
+    let [from, to] = [[-0.3, -0.35, 1.0], [0.3, 0.1, 1.0]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    for (number, key) in [("0.2", "P"), ("20", "W"), ("0.15", "Shift+W")] {
+        s.write(number);
+        s.key(key);
+    }
+    s.until(|n| {
+        n.scene
+            .nodes()
+            .iter()
+            .any(|(_, n)| n.setting("wedge").is_some_and(|w| *w == 0.15.into()))
+    });
+    photo(&mut s, &mut camera, "leaning");
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    for (name, is) in [("depth", 0.2), ("taper", 20.0), ("wedge", 0.15)] {
+        has(&cuts(&s)[0], name, &[is]);
+    }
+    assert_eq!(cuts(&s)[0].setting("wedge_side").unwrap().text(), Some("+y"));
+    photo(&mut s, &mut camera, "leaning-kept");
+
+    let mut s = alone("add_cylinder");
+    let mut camera = Camera::new(&s);
+    run(&mut s, "tool_cut_box");
+    let on = |turn: f64, z: f64| {
+        let (sin, cos) = (turn - 45.0).to_radians().sin_cos();
+        [0.25 * cos, 0.25 * sin, z]
+    };
+    let [from, to] = [on(-50.0, 0.3), on(20.0, 0.7)].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    s.write("0.05");
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    photo(&mut s, &mut camera, "straight-in");
+    let step = s.now().nodes[0].clone();
+    let set = |s: &mut Stage, name: &'static str, value: Value| {
+        s.window.desk().run(
+            "set_node_param",
+            [("node", (&*step).into()), ("param", name.into()), ("value", value)],
+        );
+    };
+    set(&mut s, "wrap", true.into());
+    s.until(|n| n.scene.nodes().get(&step).unwrap().setting("wrap") == Some(&true.into()));
+    photo(&mut s, &mut camera, "around");
+    set(&mut s, "mode", "mark".into());
+    s.until(|n| {
+        n.scene
+            .nodes()
+            .get(&step)
+            .unwrap()
+            .setting("mode")
+            .and_then(Value::text)
+            == Some("mark")
+    });
+    photo(&mut s, &mut camera, "marked");
+}
+
+/// Arcs while an outline is clicked, the outline of a face that has a hole, and one out of a file: each is cut with the next click.
+#[test]
+fn round_outlines_and_what_has_holes() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    run(&mut s, "tool_cut_line");
+    for (key, p) in [
+        ("", [-0.2, -0.3, 1.0]),
+        ("", [0.2, -0.3, 1.0]),
+        ("A", [0.2, -0.1, 1.0]),
+        ("A", [-0.2, -0.1, 1.0]),
+        ("A", [-0.2, -0.3, 1.0]),
+    ] {
+        if !key.is_empty() {
+            s.key(key);
+        }
+        let p = at(&mut s, p);
+        s.go(p);
+        s.until(|_| true);
+        if p[1] > 0.0 && key == "A" {
+            photo(&mut s, &mut camera, "arc-drawn");
+        }
+        s.click(p);
+    }
+    let deep = at(&mut s, [-0.2, -0.1, 0.8]);
+    s.go(deep);
+    s.until(|_| true);
+    photo(&mut s, &mut camera, "slot-drawn");
+    s.click(deep);
+    s.until(|n| n.nodes.len() == 1);
+    let lines = |settings: &Value| Value::read(settings.text().unwrap()).unwrap().outline().unwrap();
+    let slot = lines(cuts(&s)[0].setting("points").unwrap());
+    let bends: Vec<f64> = slot[0].iter().map(|p| p.bend.abs()).collect();
+    assert!(
+        bends
+            .iter()
+            .zip([0.0, 1.0, 0.0, 1.0])
+            .all(|(a, b)| (a - b).abs() < 0.05),
+        "{bends:?}"
+    );
+    s.key("Escape");
+
+    // the top of the cube, which has the slot in it now
+    let object = s.now().picked[0].clone();
+    let step = s
+        .now()
+        .scene
+        .nodes()
+        .iter()
+        .find(|(_, n)| *n.kind != *"cut")
+        .unwrap()
+        .0
+        .clone();
+    let face = format!(
+        r#"[{{"object": "{object}", "kind": "face", "of": [{{"shape": "{step}", "face": "+z"}}], "rest": [0.3, 0.3, 0.5]}}]"#
+    );
+    s.window
+        .desk()
+        .run("select_parts", [("parts", Value::read(&face).unwrap())]);
+    s.until(|n| n.parts.len() == 1);
+    s.window.desk().run("cut_like_face", []);
+    let last = |s: &Stage| lines(s.window.desk().preferences().last_cutters()[0].get("points").unwrap());
+    let began = Instant::now();
+    while last(&s).len() != 2 {
+        assert!(began.elapsed().as_secs() < 20, "{:?}", s.window.desk().notice());
+        std::thread::sleep(Duration::from_millis(10));
+        s.step(vec![]);
+    }
+    s.step(vec![]);
+    assert_eq!(s.window.look().tool, Some("cut_again"));
+    let sides: Vec<usize> = last(&s).iter().map(Vec::len).collect();
+    assert!(
+        sides.contains(&4) && sides.iter().all(|n| (4..=6).contains(n)),
+        "{sides:?}"
+    );
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("ring.svg");
+    let ring = r#"<svg xmlns="http://www.w3.org/2000/svg" width="0.4m" height="400mm" viewBox="0 0 40 40">
+        <path fill-rule="evenodd" d="M4 4 H36 A4 4 0 0 1 40 8 V36 H4 Z M12 20 a8 8 0 1 0 16 0 a8 8 0 1 0 -16 0 Z"/></svg>"#;
+    std::fs::write(&path, ring.replace("0.4m", "400mm")).unwrap();
+    s.window
+        .desk()
+        .run("cut_like_file", [("path", path.to_str().unwrap().into())]);
+    let began = Instant::now();
+    while last(&s).iter().map(Vec::len).max() != Some(5) {
+        assert!(
+            began.elapsed().as_secs() < 20,
+            "{:?} {:?}",
+            s.window.desk().notice(),
+            last(&s)
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        s.step(vec![]);
+    }
+    let to = at(&mut s, [0.1, 0.25, 1.0]);
+    s.go(to);
+    s.until(|_| true);
+    photo(&mut s, &mut camera, "ring-from-a-file");
+    s.click(to);
+    s.until(|n| n.scene.nodes().len() == 3);
+    photo(&mut s, &mut camera, "ring-cut");
+    assert!(
+        cuts(&s)
+            .iter()
+            .any(|cut| lines(cut.setting("points").unwrap()).len() == 2)
+    );
 }
 
 /// Begun beside the part with nothing that says where, a cut lies across the view. It goes through, or nothing of it would be seen.
@@ -614,7 +793,6 @@ fn many_copies_go_with_the_hand() {
     panic!("the view was ahead {ahead} times");
 }
 
-/// A cutter that stays an object is a box of lines: it is picked by those, and what it cuts follows the hand.
 /// Who prefers it has the cut when they let go, as deep as the last one.
 #[test]
 fn a_cut_is_done_on_letting_go() {
@@ -722,6 +900,7 @@ fn a_cut_that_parts_a_cube_or_eats_it_is_said() {
     }
 }
 
+/// A cutter that stays an object is a box of lines: it is picked by those, and what it cuts follows the hand.
 #[test]
 fn another_object_cuts_and_is_moved_by_its_box() {
     let mut s = cube();

@@ -21,10 +21,12 @@ orrastra-field = { path = "../field" }
 orrastra-geometry = { path = "../geometry" }
 orrastra-jobs = { path = "../jobs" }
 orrastra-nodes = { path = "../nodes" }
+orrastra-paint = { path = "../paint" }
 orrastra-scene = { path = "../scene" }
 orrastra-sculpt = { path = "../sculpt" }
 orrastra-store = { path = "../store" }
 orrastra-strokes = { path = "../strokes" }
+usvg = { version = "0.51", default-features = false } # the one the icons are drawn with
 
 [dev-dependencies]
 tempfile = "3"

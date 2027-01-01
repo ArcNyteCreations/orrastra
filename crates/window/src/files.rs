@@ -241,6 +241,7 @@ impl Inside {
             "collect_files" if self.now.file.is_some() => self.open_box(ui, Boxed::Along("collect_files")),
             "bring_in" => self.file = Some(File::Bring),
             "link_scene" => self.file = Some(File::Link),
+            "cut_like_file" => self.file = Some(File::Drawing),
             "import_scene" => self.file = Some(File::Model),
             "add_sky_picture" => self.file = Some(File::Sky),
             "make_town" => self.file = Some(File::Town),

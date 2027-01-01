@@ -491,6 +491,7 @@ fn nothing_comes_beside_a_shape_in_tiles() {
             low: none,
             high: none,
             turn: 0.0,
+            lean: Default::default(),
             ends: Ends::Edged,
             wall: 0.0,
             names: vec![],

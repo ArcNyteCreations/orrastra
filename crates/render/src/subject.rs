@@ -129,6 +129,28 @@ pub struct Subject {
     pub skies: Vec<Arc<LightPicture>>,
     /// Light that comes from everywhere alike.
     pub sky: V3,
+    /// What of it moves while the shutter is open.
+    pub moves: Moves,
+}
+
+/// Where things, objects and lamps are while the shutter is open, each by its number in the subject: at moments that are evenly apart, two
+/// at least, the first as it opens and the last as it closes. In between it goes straight from one to the next, so what turns needs a moment
+/// every few degrees. What isn't here stands still. One that is flat at some moment, or turned inside out on the way, counts as standing still.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Moves {
+    pub things: Vec<(u32, Vec<Rows>)>,
+    pub objects: Vec<(u32, Vec<Rows>)>,
+    /// They keep their kind.
+    pub lamps: Vec<(u32, Vec<Lamp>)>,
+    /// Things that are there from one time to another alone, counted from 0 as it opens to 1 as it closes. What changes its shape is one of these for
+    /// each of many moments.
+    pub whiles: Vec<(u32, [f32; 2])>,
+}
+
+impl Moves {
+    pub fn is_empty(&self) -> bool {
+        self.things.is_empty() && self.objects.is_empty() && self.lamps.is_empty() && self.whiles.is_empty()
+    }
 }
 
 impl Subject {
@@ -144,5 +166,6 @@ impl Subject {
             && self.things == other.things
             && self.objects == other.objects
             && self.materials == other.materials
+            && self.moves == other.moves
     }
 }

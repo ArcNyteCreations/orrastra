@@ -85,12 +85,20 @@ fn made_from(solid: &Solid) -> Result<(Vec<CagePoint>, Vec<CageFace>)> {
     match solid.outline() {
         None | Some("box") => Ok(Cage::block(half, off)),
         Some("drawn") => {
-            let (at, names, _) = drawn_outline(&solid.word("points"))?;
+            let lines = drawn_outline(&solid.word("points"))?;
+            let [line] = lines.as_slice() else {
+                bail!("{title} has a hole in its outline, and a corner can't go alone then");
+            };
+            ensure!(
+                line.points.iter().all(|p| p[2] == 0.0),
+                "{title} has a round side, and a corner can't go alone then"
+            );
+            let (at, names) = (&line.points, &line.names);
             let (n, along) = (at.len() as u32, solid.ways()[2]);
             let ends = [-half[along], half[along]];
             let places = ends
                 .iter()
-                .flat_map(|end| at.iter().map(|[u, v]| solid.own([*u, *v, *end])));
+                .flat_map(|end| at.iter().map(|[u, v, _]| solid.own([*u, *v, *end])));
             let points = places.enumerate().map(|(i, place)| CagePoint {
                 id: i.to_string().into(),
                 at: add(place, off).map(neat),

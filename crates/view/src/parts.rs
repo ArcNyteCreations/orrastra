@@ -19,6 +19,7 @@ use orrastra_scene::{Frames, Matrix, Name, Object, Scene, V3, Value};
 use crate::body::Body;
 use crate::engine::{Drawn, Subjects};
 use crate::making::{Making, What, plain, shorter};
+use crate::moves::Pose;
 use crate::ray::Ray;
 use crate::surfaces::{AT_ONCE, Surface, Surfaces};
 
@@ -313,6 +314,19 @@ impl Parts {
                 surfaces = Arc::new(surfaces.more(&parts, bench)?);
             }
         }
+    }
+
+    /// Where these objects are at a moment, and the lights they are then.
+    pub(crate) fn poses(&self, scene: &Scene, time: Time, ids: Vec<Name>, job: &Arc<Job>) -> Result<Vec<Pose>> {
+        let stands = Stand::all(scene, time, ids, self.renders, job)?;
+        let pose = |stand| match stand {
+            Stand::Shape(place, _) => Pose { place, light: None },
+            Stand::Empty(empty) => Pose {
+                place: empty.frame,
+                light: empty.light,
+            },
+        };
+        Ok(stands.into_iter().map(pose).collect())
     }
 
     /// What this version of a scene looks like at a moment, as far as its [`Parts::wants`] are worked out. What did not change is
@@ -998,7 +1012,7 @@ fn shape_node<'a>(scene: &Scene, object: &'a Object) -> Option<&'a Name> {
 }
 
 /// Whether its light can be another one at another frame, though its object stands still.
-fn is_lit_by_keys(scene: &Scene, object: &Object) -> bool {
+pub(crate) fn is_lit_by_keys(scene: &Scene, object: &Object) -> bool {
     let node = light_of(scene, object).and_then(|node| scene.nodes().get(node));
     node.is_some_and(|node| !scene.driven(node.all()).is_empty())
 }

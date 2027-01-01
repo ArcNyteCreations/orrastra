@@ -135,6 +135,12 @@ struct Driven {
     wrong: Option<String>,
 }
 
+/// What is engraved on lenses, a third of a stop apart.
+const F_STOPS: [f64; 34] = [
+    0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.5, 2.8, 3.2, 3.5, 4.0, 4.5, 5.0, 5.6, 6.3, 7.1, 8.0, 9.0,
+    10.0, 11.0, 13.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 29.0, 32.0,
+];
+
 impl Driven {
     fn on(&self) -> Option<&Name> {
         self.is_node.then_some(&self.id)
@@ -1489,6 +1495,11 @@ impl Inside {
         });
         row.left(6.0);
         let text = match n {
+            // in frames, and as cameras say it
+            None if *s.id == *"shutter" => match now.number() {
+                Some(frames) => format!("{} ({}°)", s.name, (frames * 3600.0).round() / 10.0),
+                None => s.name.to_string(),
+            },
             None => s.name.to_string(),
             Some(0) => format!("{} {}", s.name, axis(s, 0)),
             Some(i) => axis(s, i),
@@ -1594,6 +1605,7 @@ impl Inside {
             edge: edges.get(i).copied().flatten(),
             // what is set whole can't slide along with others
             group: (!matches!(of, Of::Custom(..) | Of::Addon(_))).then(|| Id::of((of.id(), &*s.unit))),
+            rungs: if *s.id == *"fstop" { &F_STOPS } else { &[] },
             ..numeric(range, unit)
         };
         match (&s.kind, n) {
