@@ -507,9 +507,9 @@ Lamps and the world as things of the scene with all of Blender's settings and na
 
 The old app's 15 commands for lights and world work. A missing sky picture or IES file is loud and listed, and lamps are in the scene's counts.
 
-*Passes if* a table lists Blender's light and world settings and each has its control and its picture against a reference; a lamp typed in lumens, candela or lux lights a gray card as its numbers say; an old scene's lamps open with the same numbers.
+*Passes if* a table lists Blender's light and world settings and each has its control and its picture against a reference; a lamp typed in lumens, candela or lux lights a gray card as its numbers say. (Lamps of scenes from the old app are left out: only one of its scenes matters, and that is lit anew by hand.)
 
-It comes in steps. **Built:** a light of each type that one adds, moves, aims and changes, with color, temperature, power, exposure, size, cone and spread, and the engine shines them ([DESIGN.md](DESIGN.md), *Lights*). **Still to come, in this order:** the lamps of older scenes become such objects; then units, factors, shadows and who sees a light, gels, patterns, IES, barn doors and flags; then the world: sky, sun by time and place, a sky picture.
+It comes in steps. **Built:** a light of each type that one adds, moves, aims and changes, with color, temperature, power, exposure, size, cone and spread, and the engine shines them ([DESIGN.md](DESIGN.md), *Lights*). Its strength can be typed in lumens, candela, nits or lux. **Still to come, in this order:** factors, shadows and who sees a light, gels, patterns, IES, barn doors and flags; then the world: sky, sun by time and place, a sky picture.
 
 ### 10. Huge scenes
 
@@ -530,6 +530,8 @@ Meshes in full: open and broken ones, their own materials, bending; points as re
 **Distances in tiles are a step too,** for filters and sculpts alike (`TILES`). The tiles go to the card in 1 KB each, 2 with weights, behind a tree of boxes 4 to a side that finds the tile of a place, or says how far the nearest is (field/src/tiles/on_card.rs). Where tiles begin and end the value may jump, so a ray goes right to each such place and looks again there. Between corners the value goes straight, as in the gauge; which way the surface faces is read from a curve past the corners, or the light would show each cell.
 
 *Measured* on an RTX 4080 with 40 rings at 3840 x 2160, million paths a second: exact ones 164, from tiles 73, smooth surfaces 12. The first way, with balls around a place instead of the way along the ray, gave 2.6 and 0.1. Smooth surfaces are still too slow, and one of them in the picture takes the exact rings to 102: the longer programs cost everything. That is the next piece of work here.
+
+**What a material moves** is moved for real, a mesh by finer faces, our own shape by tiles (DESIGN.md, "Our own shapes move without faces"). Points with a radius are balls, and each face of a mesh can name its own material.
 
 A changed shape is still sent whole: to send only the tiles that changed comes with sculpting. Next are strong bends and reliefs, then what is brought in.
 

@@ -3,16 +3,17 @@
 //! are the same, so a number that was dragged can be made exact right after, without looking for it.
 
 use orrastra_core::{SHAPE, beveled_by};
+use orrastra_nodes::light::Measure;
 use orrastra_scene::{Kind, Name, Range, Setting, Units, Value};
 use orrastra_tools::{Control, Of, Strip, Turned};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Change, Face, Id, Item, Rect, TextField, Typed, Ui, What, rect, theme as t};
+use orrastra_ui::{Change, Face, Id, Item, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
 
 use crate::Inside;
 use crate::cutting::is_cutter;
 use crate::form::{after, numeric};
 use crate::painting::VALUE;
-use crate::side::{choice_name, shown_unit};
+use crate::side::{choice_name, light_unit, shown_unit};
 
 const ROW: f32 = 28.0;
 const NOTE: f32 = 22.0;
@@ -31,14 +32,7 @@ pub(crate) struct Turn {
 }
 
 /// A number, several of them, a switch or a choice, where the person can turn it.
-pub(crate) fn turned(
-    ui: &mut Ui,
-    id: Id,
-    mut r: Rect,
-    s: &Setting,
-    now: Option<&Value>,
-    units: &Units,
-) -> Option<Turn> {
+pub(crate) fn turned(ui: &mut Ui, id: Id, mut r: Rect, s: &Setting, now: Option<&Value>, unit: Unit) -> Option<Turn> {
     let turn = |value: Value, change: &Change| Turn {
         value,
         drag: change.drag,
@@ -59,7 +53,7 @@ pub(crate) fn turned(
         }
         Kind::Number(range) => {
             let x = now.and_then(Value::number).unwrap_or_default();
-            let how = numeric(range, shown_unit(units, &s.unit));
+            let how = numeric(range, unit);
             let change = ui.number(id, r, &s.name, x, &how)?;
             let default = s.default.number().unwrap_or_default();
             Some(turn(kept(after(x, default, change.clone()), range), &change))
@@ -69,7 +63,7 @@ pub(crate) fn turned(
                 Some(l) => l.iter().filter_map(Value::number).collect(),
                 None => vec![0.0; 3],
             };
-            let how = numeric(range, shown_unit(units, &s.unit));
+            let how = numeric(range, unit);
             let w = (r.w - 4.0 * (all.len().max(1) - 1) as f32) / all.len().max(1) as f32;
             let mut new = None;
             for i in 0..all.len() {
@@ -92,7 +86,7 @@ pub(crate) fn turned(
         }
         Kind::Color(range) => {
             let rgb = now.and_then(Value::numbers).unwrap_or_default();
-            let change = ui.color(id, r, &s.name, rgb, &numeric(range, shown_unit(units, &s.unit)))?;
+            let change = ui.color(id, r, &s.name, rgb, &numeric(range, unit))?;
             let value = match &change.what {
                 What::Row(all) => Value::List(all.iter().map(|x| (*x).into()).collect()),
                 What::Default => s.default.clone(),
@@ -332,8 +326,20 @@ impl Inside {
                             },
                         ));
                     }
-                } else if let Some(turn) = turned(ui, me, r, &c.setting, Some(&c.value), &units) {
-                    turns.push((c, turn));
+                } else {
+                    let measure = match &strip.of {
+                        Of::Step(node) => {
+                            let object = self.now.active.as_ref();
+                            Measure::of(&self.now.scene, node, object, &c.setting.id, self.time())
+                        }
+                        _ => None,
+                    };
+                    let unit = match &measure {
+                        Some(measure) => light_unit(measure, &c.setting.unit),
+                        None => shown_unit(&units, &c.setting.unit),
+                    };
+                    let turn = turned(ui, me, r, &c.setting, Some(&c.value), unit);
+                    turns.extend(turn.map(|turn| (c, turn)));
                 }
             }
         }

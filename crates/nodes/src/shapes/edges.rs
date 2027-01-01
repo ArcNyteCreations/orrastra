@@ -195,7 +195,9 @@ impl Parts<'_> {
             format!("It is on a flat face of {name}, and there is no such face in this shape any more")
         })?;
         let by = face.get("offset").and_then(Value::numbers).unwrap_or(ZERO);
-        Ok((solid, Spot::new(add(solid.at, by), solid.degrees, 1.0)))
+        let spot = solid.spot();
+        let at = add(spot.at, by);
+        Ok((solid, Spot { at, ..spot }))
     }
 
     fn flat(&self, face: &Map) -> Result<Flat> {
@@ -228,7 +230,7 @@ fn solid<'a>(of: &'a Arc<Shape>, by: &str) -> Option<&'a Pulled> {
     None
 }
 
-/// A face of a solid as its own axes see it: `+x` to `-z`, or as [`Pulled::side`] reads it.
+/// A face of a solid, with its outline in X and Y: `+x` to `-z`, or as [`Pulled::side`] reads it.
 fn side(solid: &Pulled, name: &str) -> Option<(P3, P3, [P3; 2])> {
     if let (Contour::Drawn(points), Some(i)) = (&solid.outline, solid.side(name)) {
         let (a, b) = (*points.get(i)?, points[(i + 1) % points.len()]);
@@ -244,7 +246,8 @@ fn side(solid: &Pulled, name: &str) -> Option<(P3, P3, [P3; 2])> {
     }
     let (up, axis) = match name.as_bytes() {
         [sign @ (b'+' | b'-'), axis @ b'x'..=b'z'] => {
-            (if *sign == b'+' { 1.0 } else { -1.0 }, usize::from(axis - b'x'))
+            let axis = solid.ways().iter().position(|k| *k == usize::from(axis - b'x'))?;
+            (if *sign == b'+' { 1.0 } else { -1.0 }, axis)
         }
         _ => return None,
     };

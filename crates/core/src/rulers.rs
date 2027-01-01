@@ -434,6 +434,18 @@ impl Ruler {
         Ok(ruler)
     }
 
+    /// As a person means it who points at two places: how far it is from one to the other. Between faces or edges that lie side by
+    /// side that is square to them; where that would be nothing, or an angle, it is straight from place to place.
+    pub fn between_places(mut self, stands: impl FnMut(&Tip) -> Result<Stood>) -> Result<Ruler> {
+        if self.end.is_none() || self.corner.is_some() || self.straight {
+            return Ok(self);
+        }
+        let says = self.says(stands)?;
+        let far = long(minus(says.held[1], says.held[0]));
+        self.straight = says.kind == ReadingKind::Angle || says.value <= LEVEL * far;
+        Ok(self)
+    }
+
     /// What it says, with each end held against its object.
     pub fn says(&self, mut stands: impl FnMut(&Tip) -> Result<Stood>) -> Result<Reading> {
         let start = stands(&self.start)?;

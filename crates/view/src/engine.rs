@@ -2,22 +2,26 @@
 //! What the picture engine gets of what the view shows.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use anyhow::Result;
 use orrastra_color::Colors;
-use orrastra_field::Written;
+use orrastra_field::{Gauge, Shape, Written};
 use orrastra_geometry::{Bench, Geometry};
+use orrastra_gpu::Card;
 use orrastra_levels::{Levels, MeshKind};
-use orrastra_nodes::light::{Light, Shines, light_of};
+use orrastra_nodes::light::{Light, Shines, lights};
 use orrastra_nodes::{Results, Time, Want};
-use orrastra_render::{Column, Form, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Subject, Thing, View};
+use orrastra_render::{Form, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Subject, Thing, View};
 use orrastra_scene::{Matrix, Name, Scene};
 
 use crate::coats::Coats;
-use crate::columns;
+use crate::columns::{self, Known};
 use crate::materials::{Asks, Materials};
 use crate::meet::copy_place;
+use crate::moved::shapes::Became;
+use crate::moved::{self, Moved};
 use crate::parts::{self, Bodies, MM, Parts, Source};
 use crate::surfaces::Surface;
 use crate::viewer::Eye;
@@ -31,6 +35,47 @@ pub struct Rendering {
     pub parts: Parts,
     /// It follows light, and that is shown so. None for a plain view.
     pub colors: Option<Arc<Colors>>,
+    /// Where whoever draws it says how long it lags behind.
+    pub lag: Arc<Lag>,
+}
+
+/// How long a picture that follows light has been on its way. The window says so to the person.
+#[derive(Debug, Default)]
+pub struct Lag(Mutex<Option<Late>>);
+
+/// A picture that is not there yet.
+#[derive(Clone, Copy, Debug)]
+pub struct Late {
+    pub since: Instant,
+    /// How many programs the card's driver makes for it first, and how many of them it has made.
+    pub programs: Option<[u32; 2]>,
+    /// What [`Card::programs`] said when it began.
+    had: Option<u32>,
+}
+
+impl Lag {
+    /// It is not there. `card`: what it is drawn with, once there is something to draw.
+    pub fn waits(&self, card: Option<&Card>) {
+        let mut late = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let late = late.get_or_insert_with(|| Late {
+            since: Instant::now(),
+            programs: None,
+            had: None,
+        });
+        if let Some([made, begun]) = card.map(Card::programs) {
+            let had = *late.had.get_or_insert(made);
+            late.programs = (made < begun).then(|| [made - had, begun - had]);
+        }
+    }
+
+    /// A new one came.
+    pub fn came(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    pub fn now(&self) -> Option<Late> {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl Eye {
@@ -102,7 +147,14 @@ impl Subjects {
             let why = used.wrong;
             coats = used.coats;
             wrong.extend(why.into_iter().filter(|w| !wrong.contains(w)).collect::<Vec<_>>());
-            let known = all.iter().chain(&self.all).map(|(_, s)| s).find(|s| s.same(&subject));
+            let all_known = all.iter().chain(&self.all);
+            let known = if *lit {
+                all_known.map(|(_, s)| s).find(|s| s.same(&subject, true))
+            } else {
+                // its own first: one that follows light is another for each step of a light that is dragged
+                let own = self.all.iter().filter(|((_, lit), _)| !lit);
+                own.chain(all_known).map(|(_, s)| s).find(|s| s.same(&subject, false))
+            };
             let subject = known.cloned().unwrap_or_else(|| Arc::new(subject));
             all.push(((hidden.clone(), *lit), subject));
         }
@@ -175,10 +227,33 @@ impl Parts {
                 ..Object::default()
             });
             let own = part.shape.drawn();
-            let first = all.recipes(&part.shape, &own.recipes);
-            for (form, (what, places)) in (first..).zip(&own.recipes) {
+            let drawn = objects[id as usize];
+            let moved = match &part.shape.from {
+                Source::Shape(shape) => {
+                    let mut of = MadeOf {
+                        materials: &mut materials,
+                        scene,
+                        object,
+                        said: None,
+                        drawn,
+                    };
+                    all.moved_shape(shape, own, &mut of, bench)?
+                }
+                Source::Geometry(_) => None,
+            };
+            let recipes = moved.as_deref().unwrap_or(&own.recipes);
+            let first = match &moved {
+                Some(recipes) => recipes.iter().map(|(form, _)| all.form(form)).collect(),
+                None => {
+                    let first = all.recipes(&part.shape, recipes);
+                    (first..).take(recipes.len()).collect::<Vec<_>>()
+                }
+            };
+            for (form, (what, places)) in first.into_iter().zip(recipes) {
                 let Kind::Recipe(written) = &what.kind else { continue };
-                let material = materials.of(scene, object, written.made_of.as_deref());
+                let said = written.made_of.as_deref();
+                let is_smooth = moved.is_some() && materials.moves(scene, object, said).is_some();
+                let material = materials.with(scene, object, said, &[], is_smooth);
                 all.takes(0, places.len() as u64)?;
                 all.things.extend(places.iter().map(|own| Thing {
                     form,
@@ -194,14 +269,18 @@ impl Parts {
                     continue;
                 };
                 let place = inner.as_ref().map_or(part.place, |inner| part.place.of(inner));
-                let asks = materials.asks(scene, object, placed.made_of.as_deref());
-                let mut of = |columns: &[Column]| materials.with(scene, object, placed.made_of.as_deref(), columns);
-                match &part.shape.from {
-                    Source::Geometry(geometry) => {
-                        all.geometry(levels, Some((geometry, &asks)), &place, id, &mut of, bench)?;
-                    }
-                    Source::Shape(_) => all.geometry(levels, None, &place, id, &mut of, bench)?,
-                }
+                let geometry = match &part.shape.from {
+                    Source::Geometry(geometry) => Some(geometry),
+                    Source::Shape(_) => None,
+                };
+                let mut of = MadeOf {
+                    materials: &mut materials,
+                    scene,
+                    object,
+                    said: placed.made_of.as_deref(),
+                    drawn,
+                };
+                all.geometry(levels, geometry, &place, id, &mut of, bench)?;
             }
         }
         let subject = Subject {
@@ -228,14 +307,9 @@ impl Parts {
     /// The lights of a scene, and for one that has none the sun that everything stands in. Having one that is hidden is having one: whoever
     /// hides a light wants it dark.
     fn lamps(&self, scene: &Scene, hidden: &HashSet<Name>) -> Vec<Lamp> {
-        let lights = self.empties.iter().filter(|e| !hidden.contains(&e.object));
-        let lamps: Vec<Lamp> = lights.filter_map(|e| Some(lamp(e.light.as_ref()?, &e.frame))).collect();
-        if !lamps.is_empty()
-            || scene
-                .objects()
-                .iter()
-                .any(|(_, object)| light_of(scene, object).is_some())
-        {
+        let seen = self.empties.iter().filter(|e| !hidden.contains(&e.object));
+        let lamps: Vec<Lamp> = seen.filter_map(|e| Some(lamp(e.light.as_ref()?, &e.frame))).collect();
+        if !lamps.is_empty() || lights(scene).next().is_some() {
             return lamps;
         }
         vec![Lamp {
@@ -250,7 +324,14 @@ impl Parts {
     /// What has to be worked out to know how the materials look, beside [`Parts::all_wanted`]. Only the picture engine asks for it.
     pub fn looks(&self, scene: &Scene, time: Time) -> Vec<Want> {
         let used = crate::parts::seen(scene, time, self.renders).map(|(_, object)| scene.material_of(object));
-        let used: HashMap<_, _> = used.collect(); // each once, of a thousand objects
+        let mut used: HashMap<_, _> = used.collect(); // each once, of a thousand objects
+        // what faces say they are made of is known once they are worked out, so all that the nodes name come along
+        let named = scene.materials_in_nodes();
+        used.extend(
+            named
+                .iter()
+                .filter_map(|id| Some((Some(scene.materials().full(id)?.0), &**scene.materials().get(id)?))),
+        );
         let feeds = used.values().flat_map(|m| m.feeds()).map(|(_, node, _)| node);
         let paint = crate::parts::seen(scene, time, self.renders).filter_map(|(_, object)| object.paint());
         let nodes = feeds.chain(paint.map(|p| &**p));
@@ -293,8 +374,7 @@ fn lamp(light: &Light, frame: &Matrix) -> Lamp {
 
 /// What the engine draws of a shape or a geometry.
 pub(crate) struct Drawn {
-    /// Each with where it stands in the shape's space.
-    recipes: Vec<(Arc<Form>, Vec<Rows>)>,
+    recipes: Recipes,
     /// Which of [`Bodies::bodies`] it draws as the mesh that the view has: geometry, and what of a shape it has no steps for.
     meshes: Vec<usize>,
 }
@@ -346,8 +426,39 @@ struct Gathered {
     room: Option<[u64; 2]>,
 }
 
-/// By where the levels lie, and the geometry if columns of it are read: both are held so that no other can lie there.
-type Geometries = HashMap<(usize, usize, Vec<Column>), (Arc<Levels>, Option<Arc<Geometry>>, Arc<Drawable>)>;
+/// Forms of a shape, each with where it stands in the shape's space.
+type Recipes = Vec<(Arc<Form>, Vec<Rows>)>;
+
+/// A shape, and what it is once moved. Else it stays as it was, and whether that is because it is too thin.
+type MovedShape = (Arc<Shape>, Result<Arc<Recipes>, bool>);
+
+type Held = (Arc<Levels>, Option<Arc<Geometry>>, Arc<Drawable>);
+/// What faces say they are made of, each once.
+type Said = Arc<[Arc<str>]>;
+
+/// What was made of geometries, by where they lie: they are held so that no other can lie there.
+#[derive(Clone, Default)]
+struct Geometries {
+    /// By the levels, the geometry if it is asked itself, and what its faces say with the columns that are read.
+    all: HashMap<(usize, usize, Vec<columns::Of>), Held>,
+    /// What the faces of a geometry say they are made of.
+    said: HashMap<usize, (Arc<Geometry>, Said)>,
+    /// How materials move faces.
+    moved: Vec<Known>,
+    /// Shapes that were moved: by where the shape lies, and how each of its parts moves.
+    shapes: HashMap<(usize, Vec<Option<Known>>), MovedShape>,
+}
+
+/// What a geometry is made of: its object's material, if that names one, or else what its faces say.
+struct MadeOf<'a, 'b> {
+    materials: &'a mut Materials<'b>,
+    scene: &'a Scene,
+    object: Option<&'a orrastra_scene::Object>,
+    /// What the shape says of all of it.
+    said: Option<&'a str>,
+    /// The same object for the engine.
+    drawn: Object,
+}
 
 /// What is said of a part: what it is made of, and its number.
 #[derive(Clone, Copy)]
@@ -358,8 +469,8 @@ struct What {
 
 /// What a geometry is for the engine.
 struct Drawable {
-    /// Its own triangles, lines and dots.
-    forms: Vec<Arc<Form>>,
+    /// Its own triangles, lines and dots, each with the number of what it is made of in the key.
+    forms: Vec<(usize, Arc<Form>)>,
     /// Its copies: of which of its things, and where that stands in it.
     copies: Vec<(usize, Matrix)>,
 }
@@ -416,62 +527,167 @@ impl Gathered {
         });
     }
 
-    /// `of`: the geometry itself, and what the material asks of it beside what every surface has. `material`: the number of the one that
-    /// reads these columns.
+    /// A way to move faces with a number of its own. The same as in the subject before has the same number, so what it moved stays.
+    fn moved(&mut self, how: Moved) -> Known {
+        let known = self.geometries.moved.iter().chain(&self.old.moved);
+        let last = known.clone().map(|k| k.0).max();
+        let same = known.clone().find(|k| *k.1 == how).cloned();
+        let known = same.unwrap_or_else(|| Known(last.map_or(0, |last| last + 1), Arc::new(how)));
+        if !self.geometries.moved.contains(&known) {
+            self.geometries.moved.push(known.clone());
+        }
+        known
+    }
+
+    /// What is drawn of a shape once its materials have moved it. None: they don't.
+    fn moved_shape(
+        &mut self,
+        shape: &Arc<Shape>,
+        own: &Drawn,
+        of: &mut MadeOf,
+        bench: &Bench,
+    ) -> Result<Option<Arc<Recipes>>> {
+        let said = own.recipes.iter().filter_map(|(form, _)| match &form.kind {
+            Kind::Recipe(written) => Some(written.made_of.as_deref()),
+            _ => None,
+        });
+        if !said
+            .into_iter()
+            .any(|said| of.materials.moves(of.scene, of.object, said).is_some())
+        {
+            return Ok(None);
+        }
+        let gauge = Arc::new(Gauge::new(shape));
+        let named = gauge.materials().iter().map(|of| Some(of.name.as_str()));
+        let ways = named.chain([None]).map(|said| {
+            let moves = of.materials.moves(of.scene, of.object, said)?;
+            Some(self.moved(Moved::new(moves, &of.drawn)))
+        });
+        let key = (Arc::as_ptr(shape).addr(), ways.collect::<Vec<_>>());
+        let known = self.geometries.shapes.get(&key).or_else(|| self.old.shapes.get(&key));
+        let held = match known {
+            Some(held) => held.clone(),
+            None => {
+                let ways = key.1.iter().map(|way| way.as_ref().map(|known| known.1.clone()));
+                let moved = match moved::shapes::moved(shape, &gauge, ways.collect(), bench)? {
+                    Became::Moved(moved) => Ok(Arc::new(Form::all_of(&moved))),
+                    Became::Same => Err(false),
+                    Became::TooThin => Err(true),
+                };
+                (shape.clone(), moved)
+            }
+        };
+        let recipes = held.1.clone();
+        if let Err(true) = recipes {
+            let name = of.object.and_then(|o| o.label()).map_or("A shape", |name| name);
+            of.materials.wrong.insert(format!(
+                "{name} is too thin for its size to be moved for real by its material, so it only looks bumpy. Make it thicker, or smaller"
+            ));
+        }
+        self.geometries.shapes.insert(key, held);
+        Ok(recipes.ok())
+    }
+
+    /// What the faces of it say they are made of, each once.
+    fn said(&mut self, geometry: &Arc<Geometry>) -> Result<Said> {
+        let key = Arc::as_ptr(geometry).addr();
+        let known = self.geometries.said.get(&key).or_else(|| self.old.said.get(&key));
+        let said = match known {
+            Some((_, said)) => said.clone(),
+            None => columns::said(geometry)?.into(),
+        };
+        self.geometries.said.insert(key, (geometry.clone(), said.clone()));
+        Ok(said)
+    }
+
+    /// `from`: the geometry itself, where it is one.
     fn geometry(
         &mut self,
         levels: &Arc<Levels>,
-        of: Option<(&Arc<Geometry>, &Asks)>,
+        from: Option<&Arc<Geometry>>,
         place: &Matrix,
         id: u32,
-        material: &mut dyn FnMut(&[Column]) -> u32,
+        of: &mut MadeOf,
         bench: &Bench,
     ) -> Result<()> {
         // of one that is flat there is nothing to see, as in the view
         if levels.patches.is_empty() || place.back().is_none() {
             return Ok(());
         }
-        let columns = of.map_or(vec![], |(geometry, asks)| columns::columns(geometry, asks));
-        let of_columns = of.filter(|_| !columns.is_empty()).map(|(geometry, _)| geometry);
+        let all_one = of.object.is_some_and(|o| of.scene.has_material(o));
+        let said = match from.filter(|_| !all_one) {
+            Some(geometry) => self.said(geometry)?,
+            None => [].into(),
+        };
+        let mut part = |of: &mut MadeOf, named: Option<&Arc<str>>| {
+            let said = named.map(|said| &**said).or(of.said);
+            // only what has faces can be cut finer
+            let faces = from.filter(|geometry| geometry.faces.many() > 0);
+            let moves = faces.and_then(|_| of.materials.moves(of.scene, of.object, said));
+            let is_smooth = moves.as_ref().is_some_and(|moves| !moves.and_bumps);
+            let asks = of.materials.asks(of.scene, of.object, said, is_smooth);
+            let columns = |asks: &Asks| from.map_or(vec![], |geometry| columns::columns(geometry, asks));
+            let moved = moves.map(|moves| {
+                let how = self.moved(Moved::new(moves, &of.drawn));
+                let reads = columns(&how.1.asks());
+                (how, reads)
+            });
+            columns::Of {
+                said: named.cloned(),
+                columns: columns(&asks),
+                moved,
+            }
+        };
+        let parts: Vec<_> = match said.is_empty() {
+            true => vec![part(of, None)],
+            false => said.iter().map(|said| part(of, Some(said))).collect(),
+        };
+        // the levels know nothing of columns, balls, parts and what moves
+        let is_more = |part: &columns::Of| !part.columns.is_empty() || part.moved.is_some();
+        let asked = from.filter(|g| parts.len() > 1 || is_more(&parts[0]) || columns::has_balls(g));
         let key = (
             Arc::as_ptr(levels).addr(),
-            of_columns.map_or(0, |g| Arc::as_ptr(g).addr()),
-            columns,
+            asked.map_or(0, |g| Arc::as_ptr(g).addr()),
+            parts,
         );
-        if !self.geometries.contains_key(&key) {
-            self.takes(1, levels.whole_corners())?;
+        if !self.geometries.all.contains_key(&key) {
+            let moved = key.2.iter().filter(|part| part.moved.is_some()).count() as u64;
+            self.takes(1, levels.whole_corners() + moved * moved::CORNERS)?;
         }
-        let drawable = match self.geometries.get(&key).or_else(|| self.old.get(&key)) {
+        let drawable = match self.geometries.all.get(&key).or_else(|| self.old.all.get(&key)) {
             Some((.., drawable)) => drawable.clone(),
-            None => Arc::new(Drawable {
-                forms: match of_columns {
+            None => {
+                let forms = match asked {
                     Some(geometry) => columns::forms(geometry, levels.patches[0].middle, &key.2, bench)?,
-                    None => whole(levels)?,
-                }
-                .into_iter()
-                .map(Arc::new)
-                .collect(),
-                copies: copies(levels)?,
-            }),
+                    None => whole(levels)?.into_iter().map(|form| (0, form)).collect(),
+                };
+                Arc::new(Drawable {
+                    forms: forms.into_iter().map(|(part, form)| (part, Arc::new(form))).collect(),
+                    copies: copies(levels)?,
+                })
+            }
         };
-        let held = (levels.clone(), of_columns.cloned(), drawable.clone());
-        self.geometries.insert(key.clone(), held);
+        let held = (levels.clone(), asked.cloned(), drawable.clone());
         self.takes(0, (drawable.forms.len() + drawable.copies.len()) as u64)?;
-        // what is made of copies alone has no surface that could lack anything
-        if !drawable.forms.is_empty() {
+        let own = place.of(&Matrix::moved(levels.patches[0].middle));
+        for (part, form) in &drawable.forms {
+            let part = &key.2[*part];
+            let said = part.said.as_deref().or(of.said);
+            let is_smooth = part.moved.as_ref().is_some_and(|(how, _)| how.1.is_smooth());
             let what = What {
-                material: material(&key.2),
+                material: (of.materials).with(of.scene, of.object, said, &part.columns, is_smooth),
                 id,
             };
-            let own = place.of(&Matrix::moved(levels.patches[0].middle));
-            for form in &drawable.forms {
-                let form = self.form(form);
-                self.thing(form, &own, what);
-            }
+            let form = self.form(form);
+            self.thing(form, &own, what);
         }
+        self.geometries.all.insert(key, held);
         for (thing, at) in &drawable.copies {
-            let of = of.and_then(|(geometry, asks)| Some((geometry.things.get(*thing)?, asks)));
-            self.geometry(&levels.things[*thing], of, &place.of(at), id, material, bench)?;
+            let from = match from {
+                Some(geometry) => geometry.things.get(*thing),
+                None => None,
+            };
+            self.geometry(&levels.things[*thing], from, &place.of(at), id, of, bench)?;
         }
         Ok(())
     }

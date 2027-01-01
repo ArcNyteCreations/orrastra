@@ -202,8 +202,11 @@ pub(super) fn list() -> Vec<Command> {
         ),
     ];
     let tools = tools.into_iter().flat_map(|(id, name, icon, keys, help, run)| {
-        rows("Tools", vec![(id, name, keys, "active tool", 0, help, run)])
-            .map(move |c| Command { icon: Some(icon), ..c })
+        let words = match id {
+            "tool_shape" => "active tool edit mode vertex vertices points edges faces polygon",
+            _ => "active tool",
+        };
+        rows("Tools", vec![(id, name, keys, words, 0, help, run)]).map(move |c| Command { icon: Some(icon), ..c })
     });
     tools
         .chain(rows("Tools", kinds))
@@ -276,7 +279,7 @@ fn cuts() -> impl Iterator<Item = Command> {
                 "tool_cut_lasso",
                 "Cut Freehand",
                 &[],
-                "draw free line lasso boxcutter",
+                "draw free line lasso boxcutter engrave",
                 "Draw an outline on a face with the button held down",
             ),
             |l, _| hold(l, "cut_lasso"),

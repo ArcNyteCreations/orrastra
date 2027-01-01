@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use orrastra_core::{
     Aim, Axes, Base, CURSOR, Command, Editor, Look, MEASURE, Opens, PAINT, Pie, Pivot, Run, SCULPT, SHAPE, Shading,
-    Target, Ways, command, commands, of_lights, plain_name,
+    Target, Ways, command, commands, plain_name,
 };
 use orrastra_field::HandleKind;
+use orrastra_nodes::light::lights;
 use orrastra_tools::TRANSFORM;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Button, Color, Face, Id, Item, Rect, Ui, rect, theme as t};
@@ -895,7 +896,7 @@ impl Inside {
             said.extend(active.map(|a| format!("active: {}", self.now.scene.label(a))));
         }
         said.push(counted(self.now.scene.objects().len(), "object"));
-        let lights = of_lights(&self.now.scene).len();
+        let lights = lights(&self.now.scene).count();
         if lights > 0 {
             said.push(counted(lights, "light"));
         }
