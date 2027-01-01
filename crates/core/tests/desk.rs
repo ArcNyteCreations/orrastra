@@ -2800,6 +2800,25 @@ fn every_tool_can_be_found_on_screen() {
     }
     assert_eq!(&*search("cyl", &none)[0].1.name, "Cylinder");
     assert!(search("boolean", &none).iter().any(|f| &*f.1.name == "Add Boolean"));
+    // words of people who don't know ours
+    for (words, name) in [
+        ("copies", "Duplicate"),
+        ("copies", "Add Array"),
+        ("row", "Add Array"),
+        ("grab", "Move"),
+        ("resize", "Scale"),
+        ("knife", "Cut Point by Point"),
+        ("vertex", "Shape Tool"),
+        ("hollow", "Add Solidify"),
+        ("bend", "Add Simple Deform"),
+        ("screenshot", "Render View"),
+    ] {
+        let first: Vec<Name> = search(words, &none).iter().take(7).map(|f| f.1.name.clone()).collect();
+        assert!(
+            first.iter().any(|n| **n == *name),
+            "searching {words} finds {first:?}, and not {name}"
+        );
+    }
     let _ = Ask {
         id: "undo".into(),
         args: Args::default(),
