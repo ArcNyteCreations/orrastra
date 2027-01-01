@@ -4,10 +4,11 @@ use std::collections::HashSet;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{
-    Collection, Ids, Kind, Map, Material, Name, Node, NodeKind, Object, Scene, Setting, Value, Wire, kinds,
+    Collection, Ids, Kind, Map, Material, Name, Node, NodeKind, Object, Scene, Setting, Value, Wire, kinds, setting_of,
 };
 
 use crate::desk::OnDisk;
+use crate::keyed::part_of;
 use crate::near::meant;
 use crate::{Desk, State};
 
@@ -32,6 +33,8 @@ pub struct Edit {
     pub(crate) gone: Vec<Name>,
     /// What goes along with a part of a shape that a command took elsewhere.
     pub(crate) carried: crate::follow::Carried,
+    /// An object whose place was changed where a constraint says otherwise, so nobody sees it: with the word for it, and the constraint.
+    pub(crate) overruled: Option<(Name, &'static str, &'static str)>,
     /// Where a script saved it.
     pub(crate) saved: Option<OnDisk>,
 }
@@ -39,7 +42,7 @@ pub struct Edit {
 /// What a command has to say.
 #[derive(PartialEq)]
 pub(crate) struct Said {
-    what: String,
+    pub what: String,
     done: bool,
 }
 
@@ -66,6 +69,7 @@ impl Edit {
             made: vec![],
             gone: vec![],
             carried: Default::default(),
+            overruled: None,
             saved: None,
         }
     }
@@ -218,6 +222,30 @@ impl Edit {
 
     /// The same for an object.
     pub fn put_object(&mut self, id: &str, object: Object) {
+        let was = self.state.scene.objects().get(id);
+        let was = was.filter(|o| o.constraints().any(|c| !c.muted())).cloned();
+        let was = was.map(|o| self.object_now(id, &o));
+        self.put_object_now(id, object);
+        if let Some(was) = was.filter(|_| self.overruled.is_none()) {
+            self.overruled = self.has_no_say(id, &was);
+        }
+    }
+
+    /// Whether what was changed on an object's place is what a constraint says anyway.
+    fn has_no_say(&self, id: &str, was: &Object) -> Option<(Name, &'static str, &'static str)> {
+        let now = self.object(id).ok()?;
+        let number = |o: &Object, channel: &str| part_of(channel, o.setting(setting_of(channel))?);
+        let all = self.places().overruled(id);
+        let (channel, by) = all.into_iter().find(|(c, _)| number(was, c) != number(&now, c))?;
+        let what = match setting_of(&channel) {
+            "location" => "where it stands",
+            "scale" => "how big it is",
+            _ => "how it is turned",
+        };
+        Some((id.into(), what, now.constraints().nth(by)?.kind()?.name))
+    }
+
+    fn put_object_now(&mut self, id: &str, object: Object) {
         let known = self.state.scene.objects().get(id);
         if known.is_none_or(|o| !self.is_driven(o.all())) {
             return self.put_bare_object(id, object);

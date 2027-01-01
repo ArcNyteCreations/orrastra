@@ -5,11 +5,12 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
-use orrastra_scene::{Name, Scene, V3, Wire};
+use orrastra_nodes::footing;
+use orrastra_scene::{Name, Node, Scene, V3, Value, Wire};
 
 use super::groups::{first_output, put_in};
 use super::patterns::repeated;
-use super::steps::{in_words, put_on};
+use super::steps::{in_words, name_apart, put_on};
 use super::{Args, Command, Run, maybe, new, nodes, plain, text};
 use crate::steps::{Steps, each_face, main_wire};
 use crate::{Edit, State, graph};
@@ -525,7 +526,7 @@ fn again(edit: &mut Edit, steps: &Steps, nodes: &[Name], (here, at): (bool, [f64
 }
 
 fn duplicate(edit: &mut Edit, args: &Args) -> Result<()> {
-    let (_, steps) = home(edit, args)?;
+    let (end, steps) = home(edit, args)?;
     let nodes = in_order(&edit.state.scene, &steps, &args.nodes(&edit.state)?)?;
     let scene = edit.state.scene.clone();
     let [x, y] = edit.place(&nodes[0]);
@@ -561,6 +562,8 @@ fn duplicate(edit: &mut Edit, args: &Args) -> Result<()> {
     if next.is_none() {
         edit.show_instead(last, from)?;
     }
+    let end = if next.is_none() { from } else { &end };
+    name_apart(edit, end, &new.values().cloned().collect())?;
     edit.state.nodes = nodes.iter().map(|n| new[n].clone()).collect();
     Ok(())
 }
@@ -584,7 +587,7 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
     let mut seen: HashSet<Name> = [last.clone()].into();
     let to = args.objects(&edit.state)?;
     let (mut done, mut left): (Vec<Name>, Vec<String>) = (vec![], vec![]);
-    let (mut hangs, mut stands) = (String::new(), String::new());
+    let (mut hangs, mut stands, mut nothing) = (String::new(), String::new(), String::new());
     for object in &to {
         let shape = edit.object(object)?.node().cloned();
         let Some(shape) = shape else {
@@ -622,9 +625,14 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
         if let Some(stays) = shift(edit, &new, &faces.found, by)? {
             stands = format!(". {stays} has no place that could be moved along with the origin");
         }
+        if new.iter().all(|step| idle(edit, step)) {
+            let (label, it) = (edit.label(object), if new.len() == 1 { "it" } else { "they" });
+            let s = if new.len() == 1 { "s" } else { "" };
+            nothing += &format!(". On {label} {it} cut{s} nothing");
+        }
         done.push(edit.label(object));
     }
-    let mut also = hangs + &stands;
+    let mut also = nothing + &hangs + &stands;
     match (done.len(), left.first()) {
         (0, Some(why)) => bail!("{first} fits none of them. {why}"),
         (0, None) => bail!("Pick another object that is to get {first} too"),
@@ -652,6 +660,23 @@ fn copy(edit: &mut Edit, args: &Args) -> Result<()> {
         false => edit.say(done + &also),
     }
     Ok(())
+}
+
+/// A cut that reaches nothing of what it goes on from. False when that can't be told.
+fn idle(edit: &Edit, step: &Name) -> bool {
+    let scene = &edit.state.scene;
+    let Some(node) = scene.nodes().get(step).filter(|n| *n.kind == *"cut") else {
+        return false;
+    };
+    if !matches!(node.setting("mode").and_then(Value::text), Some("cut" | "slice")) {
+        return false;
+    }
+    // what it takes is what the same cut would leave if it left only what is inside
+    let mut node = Node::clone(node);
+    node.set("mode", "intersect".into());
+    let mut apart = Edit::new(edit.state.clone());
+    apart.put_node(step, node);
+    footing(&apart.state.scene, step, edit.time()).is_empty() == Some(true)
 }
 
 /// Whether these steps can come after this shape, one after the other.

@@ -109,6 +109,7 @@ fn typed(x: f64, usual: f64, change: Change) -> Option<Drawn<f64>> {
 
 fn numeric<'a>(low: f64, high: f64, off: Option<&'a str>) -> Numeric<'a> {
     Numeric {
+        edge: None,
         low,
         high,
         usual: Some([0.0, 1.0]),

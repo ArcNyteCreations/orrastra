@@ -200,13 +200,13 @@ pub fn look(at: [f64; 3], to: [f64; 3], half: f64) -> View {
     View::plain(at, [right, across(back, right), back], half)
 }
 
-pub const NOON: Lamp = Lamp {
-    light: [3.0, 2.9, 2.7],
-    kind: LampKind::Sun {
+pub const NOON: Lamp = Lamp::new(
+    [3.0, 2.9, 2.7],
+    LampKind::Sun {
         to: [0.5, -0.4, 0.8],
         wide: 0.53,
     },
-};
+);
 
 /// So many of these shapes in their places, by their number.
 pub fn subject(shapes: &[Arc<Shape>], places: &[(u32, Rows)], sun: Lamp) -> Subject {
@@ -394,10 +394,10 @@ pub fn lamps(many: u32, low: [f64; 3], high: [f64; 3]) -> Vec<Lamp> {
             },
         };
         let strong = 4.0 * some(7).powi(3) as f32;
-        Lamp {
-            light: [strong, 0.5 * strong, if i.is_multiple_of(7) { strong } else { 0.0 }],
+        Lamp::new(
+            [strong, 0.5 * strong, if i.is_multiple_of(7) { strong } else { 0.0 }],
             kind,
-        }
+        )
     };
     (0..many).map(one).collect()
 }

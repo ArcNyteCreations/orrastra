@@ -637,11 +637,13 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *Passes if* choices 1, 2 (that corner alone) and 6 do what they say, one test each; cuts, bevels, strokes, measures and pins on a box hang where they hung after it became an outline, a cage, and a box again; cuts and bevels after a cage measure what was typed; on chance cages with crossings, inside is what a slow count of windings says, in the picture, the cut, the weight and the export, and the crossing is red; every tool leaves a closed solid closed; on the 4090, the whole way with scene and nodes, a corner dragged in a cage with sharp edges stays within 25 ms in 99 of 100 pictures at 192 triangles, and at 768 within 25 in the middle and 33 in 99 of 100, turning the view too; a cage of 12,288 can still be pulled.
 
+**First part built:** a corner or an edge of a box or of a drawn outline goes alone with *G*, its faces fold and *F* turns the fold, a crossing is red, and *Back to a Box*. Points, edges and faces of a free shape are pulled alike. How it works: DESIGN.md, *Pulling*. **Left:** loop cut, knife, bridge, fill, merge, extrude and inset on a cage; only what is near the hand worked out anew; the speeds on the 4090; the old names for scripts.
+
 ### 8. Origins, copies, order among objects
 
 *A person can* put an object's origin on a corner, hole or side by hand, align, spread and scatter objects, repeat a copy, separate a part of a shape, and drag things under a parent.
 
-*Built so far:* origins (O-008 to O-011, O-016, O-019); copies, rows, rings and mirrors (O-082 to O-084, O-088, O-135, O-136). In line, spread out, turned towards a point, by chance, places alone, parents alone, copied places, where new things stand, and Separate (O-003, O-075, O-086, O-090, O-091, O-093 to O-096, O-109, O-137). Face to face by two clicks (O-092), a constraint turned off without a jump (O-128). Separate by material comes with materials on faces. Copies along a curve and as one object that keeps its count come with arrays. Following a face, an edge, a point or a hole of a solid, for objects and for origins (O-009, O-102): DESIGN.md, *Following a part*.
+*Built so far:* origins (O-008 to O-011, O-016, O-019); copies, rows, rings and mirrors (O-082 to O-084, O-088, O-135, O-136). In line, spread out, turned towards a point, by chance, places alone, parents alone, copied places, where new things stand, and Separate (O-003, O-075, O-086, O-090, O-091, O-093 to O-096, O-109, O-137). Face to face by two clicks (O-092), a constraint turned off without a jump (O-128). Separate by material comes with materials on faces. Copies along a curve and as one object that keeps its count come with arrays. Following a face, an edge, a point or a hole of a solid, for objects and for origins (O-009, O-102): DESIGN.md, *Following a part*. Driven numbers look driven (O-122). Objects near what moves, turns or is sized go along (O-097): DESIGN.md, *Pulling along what is near*. A row of the scene list is dropped on a setting that takes an object (F-076). Moving the source of copies and leaving the copies (O-134) is *Leave Children* on move, rotate and scale.
 
 *Passes if* setting an origin never moves anything a person sees, also in a turned, sized and mirrored family; Separate and Join give back the same picture; ten copies made by repeating stand in equal steps.
 
@@ -659,7 +661,7 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *Passes if* a changed copy keeps its change when the count grows; the middle of a mirror has no seam and no doubled edge; 1,000 copies cost the drag no more than one.
 
-**Built, first part.** Rows, grids and rings of any steps that cut or add, as one step, with copies left out, moved, turned, sized or deepened. How it works: DESIGN.md, *Patterns*. Left, in this order: patterns by hand (while cutting, by a drag, copies left out by a click), and with that the time of a drag on a real card; the mirrored part; along an edge and over a face. Bevels of edges picked by hand (piece 4) aren't repeated yet.
+**Built, first two parts.** Rows, grids and rings of any steps that cut or add, as one step, by V while cutting, by a drag or by a command, with copies left out, moved, turned, sized or deepened. How it works: DESIGN.md, *Patterns*. Left, in this order: the time of a drag on a real card; the mirrored part; along an edge and over a face. Bevels of edges picked by hand (piece 4) aren't repeated yet.
 
 ### 11. Lines, slots, holes, hardware
 

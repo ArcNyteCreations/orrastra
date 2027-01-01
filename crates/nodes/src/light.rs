@@ -16,9 +16,12 @@ use crate::{Data, NodeCode, places};
 /// The type of node that an object shows when it is a light.
 pub const LIGHT: &str = "light";
 
-pub(crate) const CODES: &[NodeCode] = &[quick(LIGHT, |call| {
-    Ok(vec![Data::Light(Light::of(&|id| call.setting(id).clone()))])
-})];
+pub(crate) const CODES: &[NodeCode] = &[NodeCode {
+    version: 2,
+    ..quick(LIGHT, |call| {
+        Ok(vec![Data::Light(Light::of(&|id| call.setting(id).clone()))])
+    })
+}];
 
 /// As the picture engine has it: a light without any size still shines.
 const LEAST: f64 = 1e-4;
@@ -33,6 +36,12 @@ pub struct Light {
     power: f64,
     normalized: bool,
     pub shape: Shines,
+    /// Whether things stand in the way of its light.
+    pub shadow: bool,
+    /// By the camera itself.
+    pub seen: bool,
+    /// How much of it counts for what scatters light, for what shines and for what lets it through.
+    pub shares: [f32; 3],
 }
 
 /// The form of a light. Lengths are in meters, angles in degrees from side to side.
@@ -61,6 +70,9 @@ impl Light {
             color,
             power: number(if of == "sun" { "strength" } else { "power" }) * number("exposure").exp2(),
             normalized: of == "sun" || on("normalize"),
+            shadow: on("cast_shadow"),
+            seen: on("visible_camera"),
+            shares: ["diffuse", "glossy", "transmission"].map(|id| number(id) as f32),
             shape: match of {
                 "sun" => Shines::Sun { angle: number("angle") },
                 "spot" => Shines::Spot {

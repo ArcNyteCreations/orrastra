@@ -379,6 +379,7 @@ impl Ui {
                 unit: Unit::plain(unit),
                 mixed: false,
                 off: None,
+                edge: None,
                 says: of.says.filter(|_| name == 0),
                 name: None,
                 along: &[],
