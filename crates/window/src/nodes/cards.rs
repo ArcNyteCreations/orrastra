@@ -207,7 +207,7 @@ impl Inside {
         let mut last = None;
         for row in &card.rows {
             // the names of objects, keys and expressions come from elsewhere in the scene
-            if matches!(row.setting.kind, Kind::Object) {
+            if matches!(row.setting.kind, Kind::Object | Kind::Collection) {
                 return None;
             }
             if last.replace(&row.node) == Some(&row.node) {

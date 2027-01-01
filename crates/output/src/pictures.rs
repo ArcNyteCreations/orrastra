@@ -14,6 +14,7 @@ use exr::{compression::Compression, meta::attribute::Chromaticities};
 use image::ImageEncoder;
 use orrastra_color::{Check, Colors, Output};
 use orrastra_core::{Format, unfinished};
+use orrastra_denoise::Grainy;
 use orrastra_render::{Given, Part};
 use orrastra_scene::Scene;
 
@@ -58,9 +59,11 @@ pub struct Picture {
     pub light: Vec<[f32; 3]>,
     /// The same with its grain, when that was taken out and is to be kept. Else empty.
     pub noisy: Vec<[f32; 3]>,
+    /// What was known of its pixels when that was done. As many as `noisy` has.
+    pub seen: Vec<Grainy>,
     /// The depth and what goes with it is wanted beside the light.
     pub layers: bool,
-    /// For those, and beside a picture with its grain.
+    /// For those.
     pub given: Vec<Given>,
     /// What the file says about it, by name.
     pub about: About,
@@ -360,11 +363,11 @@ impl Picture {
             for (k, of) in ["R", "G", "B"].into_iter().enumerate() {
                 let all = self.noisy.iter().map(|l| l[k]).collect();
                 channels.push(channel(&format!("ViewLayer.Noisy Image.{of}"), all, 0.0, how.half));
-                let all = self.given.iter().map(|g| g.albedo()[k]).collect();
+                let all = self.seen.iter().map(|s| s.color[k].to_f32()).collect();
                 channels.push(channel(&format!("ViewLayer.Denoising Albedo.{of}"), all, 0.0, true));
             }
             for (k, of) in ["X", "Y", "Z"].into_iter().enumerate() {
-                let all = self.given.iter().map(|g| g.normal()[k]).collect();
+                let all = self.seen.iter().map(|s| s.facing[k].to_f32()).collect();
                 channels.push(channel(&format!("ViewLayer.Denoising Normal.{of}"), all, 0.0, true));
             }
         }
@@ -567,6 +570,7 @@ mod tests {
             fill: false,
             pixel: 1.0,
             noisy: vec![],
+            seen: vec![],
             light,
             layers: true,
             given: vec![given; 1200],

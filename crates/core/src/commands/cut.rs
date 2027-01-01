@@ -104,6 +104,13 @@ pub(super) fn list() -> Vec<Command> {
                 "The cut whose shape it is. Left out: the picked one, or what was cut with last",
             )),
         ],
+        // before a name is asked for
+        refuses: |s| {
+            let node = s.nodes.iter().rev().find(|n| is_cut(&s.scene, n))?;
+            let step = s.scene.nodes().get(node)?;
+            takes_a_side(&s.scene, node, step)
+                .then_some("This cut took off a whole side, as large as that part needs, so it can't be kept")
+        },
         ..plain(
             "keep_cut_shape",
             "Keep Shape to Cut With...",
@@ -216,7 +223,16 @@ fn piece(edit: &mut Edit, of: &Name, cut: &Name) -> Result<Name> {
     let [x, y] = step.at();
     let shows = edit.add_node("field_transform", [x + STEP, y + STEP])?;
     edit.connect(cut, PIECE, &shows, "field")?;
-    let id = edit.id()?;
+    let id = piece_of(edit, of, &shows)?;
+    let axes = edit.object(&id)?.transform().origin_rotation;
+    let at = std::array::from_fn(|i| neat(at[i] + middle * out[i]));
+    set_origin(edit, &id, at, axes, false)?;
+    Ok(id)
+}
+
+/// An object for what was cut out of another one.
+pub(super) fn piece_of(edit: &mut Edit, of: &Name, shows: &Name) -> Result<Name> {
+    let (id, was) = (edit.id()?, edit.state.scene.clone());
     let mut object = edit.object(of)?;
     // it stands where the other does now, and has nothing that moves it
     for moves in ["action", "expr", "constraints", "parent_later"] {
@@ -224,25 +240,17 @@ fn piece(edit: &mut Edit, of: &Name, cut: &Name) -> Result<Name> {
     }
     let label = edit.state.scene.free_label(&format!("{} Piece", edit.label(of)));
     object.set("label", label.as_str().into());
-    object.set("node", Value::Text(shows));
-    let axes = object.transform().origin_rotation;
+    object.set("node", Value::Text(shows.clone()));
     edit.put_object(&id, object);
-    set_origin(
-        edit,
-        &id,
-        std::array::from_fn(|i| neat(at[i] + middle * out[i])),
-        axes,
-        false,
-    )?;
+    super::tied::stays_open(edit, &was)?; // the part may lie in the collection it is cut with, but not its piece
     Ok(id)
 }
 
 fn keep(desk: &Desk, state: &State, args: &Args) -> Result<()> {
     let name = args.text("name").trim();
     ensure!(!name.is_empty(), "Give it a name");
-    let is_cut = |n: &&Name| state.scene.nodes().get(n).is_some_and(|n| *n.kind == *CUT);
     let given = args.0.get("node").and_then(Value::text).map(Name::from);
-    let node = given.or_else(|| state.nodes.iter().rev().find(is_cut).cloned());
+    let node = given.or_else(|| state.nodes.iter().rev().find(|n| is_cut(&state.scene, n)).cloned());
     let last = desk.preferences().last_cutters().into_iter().next();
     let cutter = match node {
         Some(node) => {
@@ -273,6 +281,10 @@ fn keep(desk: &Desk, state: &State, args: &Args) -> Result<()> {
         false,
     );
     Ok(())
+}
+
+fn is_cut(scene: &Scene, node: &Name) -> bool {
+    scene.nodes().get(node).is_some_and(|n| *n.kind == *CUT)
 }
 
 /// Whether its outline is all there is on one side of a line: far larger than what it cuts. Nothing in the scene says so.

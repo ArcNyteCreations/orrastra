@@ -477,3 +477,50 @@ fn a_cut_across_the_view_goes_through() {
     all.sort();
     assert_eq!(all, ["depth", "through"]);
 }
+
+/// A cutter that stays an object is a box of lines: it is picked by those, and what it cuts follows the hand.
+#[test]
+fn another_object_cuts_and_is_moved_by_its_box() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    let size = [0.5; 3].into();
+    s.window
+        .desk()
+        .run("add_sphere", [("size", size), ("location", [0.5, -0.5, 0.75].into())]);
+    s.until(|n| n.scene.objects().len() == 2);
+    s.window.desk().run("select", [("objects", "Sphere,Cube".into())]);
+    s.until(|n| n.picked.len() == 2);
+    photo(&mut s, &mut camera, "tied-before");
+    s.window.desk().run("cut_with", []);
+    s.until(|n| n.scene.nodes().len() == 4);
+    photo(&mut s, &mut camera, "tied-cut");
+    s.window.desk().run("select_none", []);
+    s.until(|n| n.picked.is_empty());
+    let now = s.now();
+    let ball = now.scene.called("Sphere").next().unwrap();
+    let place = now.scene.objects().get(ball).unwrap().transform().location;
+    // on a corner of its box, where the ball itself is not
+    let corner = at(&mut s, [place[0] + 0.25, place[1] - 0.25, place[2] + 0.25]);
+    s.click(corner);
+    s.until(|n| n.picked.len() == 1);
+    assert_eq!(s.now().active.as_deref(), Some(&**ball));
+    let shape = |s: &mut Stage| {
+        let parts = s.step(vec![]).shown().unwrap().parts.clone();
+        assert!(
+            parts.all.len() == 1 && parts.empties.len() == 1,
+            "one part, and one box"
+        );
+        parts.all[0].shape.shape().unwrap().clone()
+    };
+    let before = shape(&mut s);
+    s.key("G");
+    s.go([corner[0] - 60.0, corner[1]]);
+    let began = Instant::now();
+    while std::sync::Arc::ptr_eq(&shape(&mut s), &before) {
+        assert!(began.elapsed().as_secs() < 10, "the hole stays behind the hand");
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    photo(&mut s, &mut camera, "tied-moving");
+    s.click([corner[0] - 60.0, corner[1]]);
+    s.until(|n| n.scene.objects().get(ball).unwrap().transform().location != place);
+}

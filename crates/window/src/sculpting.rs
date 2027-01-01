@@ -17,7 +17,7 @@ use orrastra_strokes::{
     Brush, Eye, Laying, Sample, Stroke, Surface, Symmetry, Touch as Place, brush_settings, has_size,
 };
 use orrastra_tools::{Control, Of, Strip};
-use orrastra_ui::{Button, Color, Cursor, Entry, Face, Id, Rect, Touch, Ui, reckon, rect, theme as t};
+use orrastra_ui::{Button, Color, Cursor, Entry, Face, Id, Passed, Rect, Touch, Ui, reckon, rect, theme as t};
 use orrastra_view::{Part, Parts};
 
 use crate::Inside;
@@ -517,15 +517,15 @@ impl Inside {
         }
         let known = self.sculpt.under.as_ref().filter(|(of, _)| of.same(&asked));
         if touch.pressed && ui.held(Button::Left) && self.sculpt.press.is_none() {
-            let (at, time) = (mouse, ui.input.time);
+            let (at, time, pen) = (mouse, ui.input.time, ui.input.pen);
             let line = lines && (self.last_end().is_some() || self.sculpt.stroke.is_some());
             self.sculpt.press = Some(Press {
                 answer: known.is_none().then(|| self.finds(&asked)),
                 under: known.map(|(_, under)| under.clone()),
                 asked: asked.clone(),
-                samples: [sample(at, time)].into(),
+                samples: [sample(Passed { at, time, pen })].into(),
                 ended: line,
-                invert: ui.input.ctrl && !ui.input.shift,
+                invert: (ui.input.ctrl && !ui.input.shift) != pen.is_some_and(|p| p.flipped),
                 line,
                 smooths,
             });
@@ -597,14 +597,15 @@ impl Inside {
     /// What a press becomes, once it is known what it is on.
     fn begin_stroke(&mut self, ui: &mut Ui, view: Rect, parts: &Parts) {
         let Some(press) = &mut self.sculpt.press else { return };
+        let (time, pen) = (ui.input.time, ui.input.pen);
         let over = press.ended;
-        let hand = ui.input.path.iter().map(|(at, time)| sample(*at, *time));
+        let hand = ui.input.path.iter().copied().map(sample);
         if !over && (press.samples.len() > 1 || !ui.pressed(Button::Left)) {
             press.samples.extend(hand);
             if let Some(mouse) = ui.input.mouse
                 && press.samples.back().is_some_and(|s| s.at != mouse.map(f64::from))
             {
-                press.samples.push_back(sample(mouse, ui.input.time));
+                press.samples.push_back(sample(Passed { at: mouse, time, pen }));
             }
         }
         press.ended |= !ui.held(Button::Left);
@@ -674,7 +675,7 @@ impl Inside {
             && let Some(ends) = self.line_to(&press.asked.sight, press.asked.at, parts)
         {
             let time = ui.input.time;
-            press.samples = ends.map(|at| sample(at, time)).into();
+            press.samples = ends.map(|at| sample(Passed { at, time, pen: None })).into();
         }
         let setting = |id: &str| {
             let node = scene.nodes().get(goes_on.as_ref()?)?;
@@ -744,13 +745,16 @@ impl Inside {
         if self.sculpt.press.is_none() {
             let mut told = lock(&stroke.told);
             if !told.ended && !told.dropped {
-                told.samples
-                    .extend(ui.input.path.iter().map(|(at, time)| sample(*at, *time)));
+                told.samples.extend(ui.input.path.iter().copied().map(sample));
                 if let Some(mouse) = ui.input.mouse
                     && ui.input.path.is_empty()
                     && ui.moved() != [0.0; 2]
                 {
-                    told.samples.push_back(sample(mouse, ui.input.time));
+                    told.samples.push_back(sample(Passed {
+                        at: mouse,
+                        time: ui.input.time,
+                        pen: ui.input.pen,
+                    }));
                 }
                 told.until = ui.input.time;
                 told.ended = !ui.held(Button::Left);
@@ -1090,12 +1094,13 @@ impl Inside {
     }
 }
 
-fn sample(at: [f32; 2], time: f64) -> Sample {
+/// A mouse presses fully.
+fn sample(Passed { at, time, pen }: Passed) -> Sample {
     Sample {
         at: at.map(f64::from),
-        pressure: 1.0,
-        tilt: [0.0; 2],
-        turn: 0.0,
+        pressure: pen.map_or(1.0, |p| p.pressure.into()),
+        tilt: pen.map_or([0.0; 2], |p| p.tilt.map(f64::from)),
+        turn: pen.map_or(0.0, |p| p.turn.into()),
         time,
     }
 }

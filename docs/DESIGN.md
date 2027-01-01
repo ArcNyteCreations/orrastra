@@ -121,6 +121,7 @@ can show one node, each with its own place and origin.
   `covered`. So whoever asks for places reads them, and no shape has to be worked out for it. Only with `moves` is the part found anew at each frame (`Moment::part`).
 - After every command `follow::keep_up` looks at those whose shape is another one now (`Scene::followers`), within the same step to undo. A part is found in only those steps that its name speaks of (`field::Ground`), so a cut elsewhere costs nothing. **When the part is gone, what followed it stays where it was and says so; when it comes back, it is
   followed again.** When something else was cut away at that place, the thing goes on with the face and the panel says it. Steps that are not quick, such as sculpting, are left out: the shape before them counts. What makes another shape of the same thing (Apply, Join, Own Copy, copies) says so in `Edit::carried`, so nothing jumps.
+- **A thing that cuts may stand on what it cuts,** but not go along with a part that it makes itself, such as the wall of its own hole: it would go on by as much again each time. `follow_part` refuses that in words, and one that comes to do it later stays where it is (`rides_itself`).
 - Not yet: parts of meshes; an origin follows what commands change, not a shape with keys; while a shape is dragged that something follows, the view shows it the long way, as the scene has it.
 - **A copy after a copy** (`core/commands/copies.rs`): `repeat_copy` reads the step from where the copies stand to what they were copied from
   (`State::copies`), so it holds after a move, turn or size made in between. *Repeat Last* (*Shift+R*) runs it as long as the moved copies are picked.
@@ -675,9 +676,10 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
 
 - **The network is Open Image Denoise 2.5's, the programs are ours** (`denoise.slang`, `network.rs`). So it runs on any card the engine runs on, also without one, needs nothing installed and shares the card's memory with the engine: no picture goes through main memory on its way in. A test holds it to what Intel's own program answers.
 - **What it gets** is one record a pixel, `Grainy` in `render/shaders/grainy.slang`, which `Tracer::grainy` makes of the sums: light, which way the surface faces, how much light it gives back, and how far the mean of every second sample is from the mean of all. The sums stay as they are.
+  Facing and color are the mean of up to 16 samples. Their first surfaces are looked up once more when the picture is done (`learn`), so paths carry nothing for it. With one sample the network took an edge that runs through a pixel for a ragged one, and smeared a pattern whose squares are a few pixels wide.
 - **It only has a say where there is grain.** A network guesses: it smears a fine scratch that the samples show well. So that last number tells how strong the grain still is, and as it goes, the plain mean comes back, until nothing else is left (`SEEN_FROM`, `SEEN_ALL`). With more samples a picture always ends at the true one.
 - **Tiles leave no seams.** They share twice as much as the network looks around itself, and one brightness is measured for the whole picture, so tiles give the same as one piece, to the bit. How large they are goes by the memory that is free.
-- **In a final** (*Denoise*) it comes after the last sample, in short works, and waits for a moving hand as the paths do. When it can't be done the picture keeps its grain and the render says why. An EXR also has the picture as it was and what the network was told (*Denoising Data*), under the names Blender gives them; with that, depth and ids are never touched.
+- **In a final** (*Denoise*) it comes after the last sample, in short works, and waits for a moving hand as the paths do. When it can't be done it is tried once more; after that the picture keeps its grain and the render says why. An EXR also has the picture as it was and what the network was told (*Denoising Data*), under the names Blender gives them; with that, depth and ids are never touched.
   A region is cleaned as if nothing was around it, so at its edge it can differ a little from the whole picture.
 
 ## The views and the engine
@@ -860,6 +862,14 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **What the last cut was set to is kept on this PC** (`Kept::Tools`), once a cut is kept. Bevels and corners wait for their key.
 - **A drawn outline with round corners** is the line pushed outward by the corner's size. A gap and a band move a drawn outline by the distance to its line too, out or in (a corner below 0), so what is thinner than the gap goes and nothing crosses itself. The card does so too (`solid_as_drawn` in `field.slang`), and the grid of its sides reaches so much farther. *Keep inside*, also the piece of a cut, is a solid of its own kind (`Join::Keep`): what lies outside it goes.
 
+### Other objects as cutters
+
+- **They stay objects.** The node `object_shape` gives the shape of another object, or of all solids in a collection, and goes into an ordinary Boolean (`cut_with`, `join_with`, `keep_inside`, `slice_with` in `core/commands/tied.rs`). So the seams, the modes and the step list of a Boolean are there without more code. `cut` and `join`, which use the others up, stay beside them.
+- **No wire leads to the other object.** The plan asks the scene which nodes the step reads and where they stand (`others` in `nodes/plan.rs`), at the frame that is asked for. Each of them counts as an input behind the step's own, and the places go into its key, so a cutter that moves, or whose own steps change, makes the part anew, and nothing else does. A circle is refused by the command and said by the plan.
+- **`from` says from which object the cutter is seen**, mostly the part itself. Slices and linked copies share the step and therefore the place: a slice that is put aside keeps its shape.
+- **Nobody loses a hole by accident.** A copy made alone goes on with the cutter as the original does; one made together with its cutter gets that copy, but a collection stays one for both: a copied cutter lies in it too and cuts both. An asset takes no such step, as the objects it reads are not in it. When the object goes that the cutter was seen from, one at the same place takes over, else the shape stays as it is. Copy and paste, and the library, bring the cutters along. When a cutter is deleted the part goes on without it, and that is said.
+- **Show As: Bounds** is a setting of every object. The view draws the box around it as lines, as for one that isn't loaded, and a click on them picks it. Where the box isn't known without working the shape out, it stays solid. Renders go by *In Renders*, which the commands switch off for cutters.
+
 ## Pulling
 
 - **A pull changes the step that made the part** (`core/commands/pull.rs`): a size, a radius, a depth or a point of a drawn outline. So nothing new is in the steps, and the numbers stay changeable. One command, `pull`, does it for faces, edges and points, of any step of the object, also of walls and floors of cuts.
@@ -870,6 +880,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **The shape counts the sides of an outline without names its own way round,** and twice where corners are cut flat. `nodes::drawn_names` says which point of the written list each is.
 - **A drawn outline stops a millimeter before it would go through itself,** and the end of a side goes along the side beside it only while that is at most three times as far.
 - **A face seen straight from the front goes with the hand up and down.**
+- **A drag holds what was clicked last, when it begins in the same place** (`Inside::part_under_hand`). What lights up there by then is what lies behind it, for the next click. On an object that isn't picked a drag draws a box, and a line says so.
 - **What can't be pulled says so before the drag begins:** the command is tried once on a copy of the scene. A locked setting or one that an expression says is never changed by a pull.
 - **Picked parts are found anew before a pull**, because the shape may have changed since they were picked (`Mark::now`).
 - **Extrude and inset are one step** (`nodes/shapes/extrude.rs`, node `extrude_faces`): the faces by their names, a distance, and the width of the rim, each above or below 0. Out it adds solids, in it takes them away, at 0 it is the shape as it came. So a drag goes through 0 without a new beginning, and given up it leaves no step.
@@ -937,6 +948,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 **By hand** (`window/sculpting.rs`; the brush in the hand is `Sculpts` in `core`, so scripts and search reach it):
 
 - The window only notes where the mouse goes, all places between two pictures (`Input::path`), and at what time. What is under the ring is asked beside it.
+- A pen is a mouse that Windows makes of it, so everything works with one. How hard it presses, how it leans and whether its eraser is down is read from the pen's own messages before (`app/devices.rs`), with all places between two pictures, and goes along in `Input::path`. The eraser turns a brush around.
 - A job lays dabs for some 25 ms, or as long as showing them took the last time, then hands the scene the stroke so far with the command `sculpt_stroke`, as a drag: one step of undo, and after a crash the scene has the part that was there. The next job goes on.
 - What an object weighs is worked out only a second after the last stroke (`is_sculpting`). Of results with tiles the engine of the nodes keeps few old ones (`TILED`).
 - What a stroke left is given to `sculpt::keep` *before* the command, so the node finds it and plays nothing. Of a stroke that grows only the last three states stay.

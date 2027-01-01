@@ -6,7 +6,7 @@ use orrastra_nodes::light::Shines;
 use orrastra_nodes::places;
 use orrastra_scene::{Name, V3};
 use orrastra_ui::{Button, Color, Face, Id, Quad, Rect, Ui, accesskit::Role, rect, theme as t};
-use orrastra_view::{Empty, Parts, UNLOADED};
+use orrastra_view::{BOUNDS, Empty, Parts, UNLOADED};
 
 use crate::Inside;
 
@@ -355,7 +355,7 @@ pub(crate) fn on_screen(camera: &Camera, view: Rect, at: V3) -> Option<[f32; 2]>
 
 /// Whether an empty is of the kinds that are shown, or picked. The box of a shape that is not loaded counts as a shape.
 pub(crate) fn shows_empty(kinds: Kinds, empty: &Empty) -> bool {
-    match *empty.display == *UNLOADED {
+    match [UNLOADED, BOUNDS].contains(&&*empty.display) {
         true => kinds.shapes,
         false => kinds.empties,
     }
@@ -385,7 +385,7 @@ pub(crate) fn lines_of(empty: &Empty) -> impl Iterator<Item = [V3; 2]> {
             .flat_map(|light| lines_of_light(&light.shape))
             .collect(),
         "ARROWS" => (0..3).map(|i| axis(i, 0.0)).collect(),
-        "CUBE" | UNLOADED => {
+        "CUBE" | UNLOADED | BOUNDS => {
             let corner = |k: usize| std::array::from_fn(|i| if k >> i & 1 == 0 { -1.0 } else { 1.0 });
             let edges = (0..8).flat_map(|k| (0..3).filter(move |i| k >> i & 1 == 0).map(move |i| [k, k | 1 << i]));
             edges.map(|e| e.map(corner)).collect()

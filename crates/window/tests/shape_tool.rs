@@ -623,3 +623,73 @@ fn faces_are_extruded_and_inset_by_their_keys() {
     s.key("Ctrl+Z");
     s.until(|n| n.scene.write() == before);
 }
+
+/// A second press in the same place means what lies behind only for a click. A drag holds what the first one picked, whether that was
+/// long ago or a moment.
+#[test]
+fn a_drag_holds_what_was_just_clicked() {
+    for (add, place, waits) in [
+        ("add_cube", [0.5, 0.0, 0.5], true),
+        ("add_cube", [0.5, 0.0, 0.5], false),
+        ("add_cylinder", [0.1, 0.1, 1.0], true),
+        ("add_sphere", [0.35355339, 0.0, 0.85355339], true),
+    ] {
+        let mut s = Stage::new();
+        s.window.desk().run(add, []);
+        s.until(|n| n.picked.len() == 1);
+        close(&mut s);
+        s.key("Tab");
+        let before = s.now().scene.write();
+        let from = at(&mut s, place);
+        s.go(from);
+        lit(&mut s, "Face on");
+        s.click(from);
+        if waits {
+            s.until(|n| n.parts.len() == 1);
+        }
+        drags(&mut s, from, [from[0] + 20.0, from[1] - 40.0]);
+        s.release();
+        s.until(|n| n.scene.write() != before && n.parts.len() == 1);
+    }
+}
+
+/// What a person is told while the Shape tool is on, when what they do means something else than they may think.
+#[test]
+fn the_shape_tool_says_what_stops_it() {
+    let mut s = Stage::new();
+    let said = |s: &Stage| s.window.desk().notice().map(|n| n.text.to_string()).unwrap_or_default();
+    // its keys count as soon as it is on, with the mouse still on its button
+    s.step(vec![]);
+    s.click_on("Shape Tool   Tab");
+    s.key("3");
+    assert!(s.window.look().only.is_some(), "{}", said(&s));
+    s.key("3");
+    assert_eq!(s.window.look().only, None);
+
+    let desk = s.window.desk().clone();
+    desk.run("add_cube", []);
+    s.until(|n| n.picked.len() == 1);
+    desk.run("add_cylinder", []);
+    desk.run("move", [("by", [0.0, 2.0, 0.0].into())]);
+    s.until(|n| n.scene.objects().len() == 2);
+    close(&mut s);
+    // a drag on another object than the picked one
+    let before = s.now().scene.write();
+    let side = at(&mut s, [0.5, 0.0, 0.5]);
+    s.go(side);
+    lit(&mut s, "Face on Cube");
+    let far = [side[0] - 300.0, side[1]];
+    drags(&mut s, side, far);
+    assert!(said(&s).starts_with("Cylinder is picked"), "{}", said(&s));
+    s.key("Escape");
+    s.release();
+    // once it is clicked the side goes with the hand, as far as it can
+    s.click(side);
+    s.until(|n| n.parts.len() == 1);
+    drags(&mut s, side, far);
+    s.until(|n| n.scene.write() != before);
+    s.go([side[0] - 600.0, side[1]]);
+    s.until(|_| true);
+    assert!(said(&s).contains("can't go any further"), "{}", said(&s));
+    s.release();
+}

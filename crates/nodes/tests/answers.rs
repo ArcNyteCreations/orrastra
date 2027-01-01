@@ -195,10 +195,11 @@ fn nodes_answer_as_the_old_app() {
         Value::Map(node) => text(node, "type").map(str::to_string),
         _ => None,
     }));
-    // cut.rs and extrude.rs beside this look at cuts and pulled faces; crates/view/tests/picture.rs, like_cycles.rs,
+    // cut.rs, objects.rs and extrude.rs beside this look at the first three; crates/view/tests/picture.rs, like_cycles.rs,
     // simulations.rs, copies.rs, linked.rs, sculpt.rs and strokes.rs look at these, and crates/core/tests/lights.rs at lights
     let others = [
         "cut",
+        "object_shape",
         "extrude_faces",
         "field_stretch",
         "particle_step",
