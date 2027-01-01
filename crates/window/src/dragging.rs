@@ -663,7 +663,16 @@ impl Inside {
     /// Tells the tool what was done, and does what it answers. True when it is over.
     pub(crate) fn told(&self, run: &mut Running, input: Input, camera: &Camera) -> bool {
         let told = run.drag.take(input, camera);
-        if let Some(ask) = told.ask {
+        if let Some(mut ask) = told.ask {
+            // what is kept is what the hand was shown
+            for input in ["inset", "width"] {
+                if let Some(wide) = ask.args.0.get(input).and_then(Value::number) {
+                    let stops = self.up_to_its_stop(&run.drag, input, wide);
+                    if stops < wide {
+                        ask.args.0.set(input, stops.into());
+                    }
+                }
+            }
             self.desk.ask(ask);
         }
         if let Some(why) = told.refused {

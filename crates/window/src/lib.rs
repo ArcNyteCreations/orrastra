@@ -1202,7 +1202,7 @@ impl Inside {
         if wanted != self.wanted && self.canvases.works_out(number) {
             let of = |w: &Wanted| (w.version, w.time, w.preview.clone());
             if of(&wanted) != of(&self.wanted) {
-                let held = ui.held(Button::Left);
+                let held = ui.held(Button::Left) || self.drag.is_some();
                 let urgency = if held { Urgency::Hand } else { Urgency::View };
                 self.clock.asked = Instant::now();
                 engine.want("view", number, &scene, time, urgency, move |scene| {
@@ -1225,7 +1225,7 @@ impl Inside {
             .keep_up(&self.desk, "Told", version, move |_, _| Ok(Told::of(&of.0, &of.1)));
         let (surfaces, parts) = (self.surfaces.get(), self.parts.get());
         // while it plays each frame needs its rough ones first
-        let finer = !ui.held(Button::Left) && !self.look.plays;
+        let finer = !self.look.plays && !self.hand_works(ui);
         let lays = finer && !surfaces.lack(&parts, false) && surfaces.lacks_tiles(&parts);
         if lays || surfaces.lack(&parts, finer) {
             let urgency = if finer { Urgency::View } else { Urgency::Hand };
