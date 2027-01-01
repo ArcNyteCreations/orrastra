@@ -46,6 +46,7 @@ fn pulled(outline: Contour, [a, b, tall]: [f64; 3], corner: Bend) -> Arc<Shape> 
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     }))
 }
 

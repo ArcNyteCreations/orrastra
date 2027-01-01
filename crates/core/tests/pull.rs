@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use orrastra_core::{Args, Edit, State, change, command};
-use orrastra_field::{Eye, HandleKind, Kinds, Reached, Shape, Standing, Twin};
+use orrastra_field::{Eye, Gauge, HandleKind, Kinds, Reached, Shape, Standing, Twin};
 use orrastra_jobs::Urgency;
 use orrastra_nodes::{Anchor, Data};
 use orrastra_scene::{Map, Matrix, Name, V3, Value, back, flipped, minus, unit, way};
@@ -670,14 +670,6 @@ fn keys_and_damaged_numbers_are_met_with_words() {
 fn what_cannot_be_pulled_says_so() {
     let mut bench = Bench::new("field_box", r#"{"size": [1, 0.7, 0.4]}"#, [1.0; 3]);
     let all = handles(&bench.shape(), 5);
-    let before = bench.edit.state.scene.write();
-    let edge = all.iter().find(|r| r.handle.kind == HandleKind::Edge).unwrap();
-    let why = bench
-        .pull(&[edge], ("by", [0.1, 0.1, 0.1].into()))
-        .unwrap_err()
-        .to_string();
-    assert!(why.contains("Pull a face or a corner"), "{why}");
-    assert_eq!(bench.edit.state.scene.write(), before);
     let lock = [
         ("node", Value::Text(bench.step())),
         ("param", "size".into()),
@@ -687,4 +679,110 @@ fn what_cannot_be_pulled_says_so() {
     let face = all.iter().find(|r| r.handle.kind == HandleKind::Face).unwrap();
     let why = bench.pull(&[face], ("distance", 0.1.into())).unwrap_err().to_string();
     assert!(why.contains("locked"), "{why}");
+    let edge = all.iter().find(|r| r.handle.kind == HandleKind::Edge).unwrap();
+    let before = bench.edit.state.scene.write();
+    let why = bench.pull(&[edge], ("by", [0.1; 3].into())).unwrap_err().to_string();
+    assert!(why.contains("a lock"), "{why}");
+    assert_eq!(bench.edit.state.scene.write(), before);
+}
+
+/// Each edge of a box goes with the hand while the other eleven stay. The box is an outline then, of the same shape and with the same
+/// names, so what hangs on it goes on.
+#[test]
+fn one_edge_of_a_box_goes_alone() {
+    for (round, scale) in [(0.0, [1.0, 1.4, 0.8]), (0.05, [1.0; 3])] {
+        let settings = format!(
+            r#"{{"size": [1, 0.7, 0.4], "off": [0.1, -0.05, 0.2], "center": [0.2, 0, 0.1], "rotation": [10, 20, 30], "corner_radius": {round}}}"#
+        );
+        let first = Bench::new("field_box", &settings, scale);
+        let was = first.shape();
+        let all = handles(&was, 5);
+        let edges: Vec<&Reached> = all.iter().filter(|r| r.handle.kind == HandleKind::Edge).collect();
+        assert_eq!(edges.len(), 12);
+        for edge in &edges {
+            let mut bench = Bench {
+                works: Works::new(2, 1 << 30, &[]),
+                edit: Edit::new(first.edit.state.clone()),
+                object: first.object.clone(),
+            };
+            let place = bench.place();
+            // so little that it is the same solid
+            bench.pull(&[edge], ("by", [1e-13; 3].into())).unwrap();
+            assert_eq!(bench.setting("shape"), "lasso".into());
+            let (a, b) = (Gauge::new(&was), Gauge::new(&bench.shape()));
+            let (mut a, mut b) = (a.probe(), b.probe());
+            for i in 0..500 {
+                let p = [7, 11, 13].map(|k| f64::from(i * k % 101) / 50.0 - 0.9);
+                let (x, y) = (a.value(p), b.value(p));
+                assert!((x - y).abs() < 1e-9, "{:?} at {p:?}: {x} is {y}", edge.handle);
+            }
+
+            let by = [0.05, 0.04, -0.06];
+            bench.pull(&[edge], ("by", by.into())).unwrap();
+            let twin = Twin::new(&bench.shape());
+            // along the edge there is nothing to go
+            let along = unit(place.way(cross(edge.out[0], edge.out[1]))).unwrap();
+            for one in &edges {
+                let there = lies(&twin, one);
+                let went = minus(place.point(there), place.point(one.at));
+                // what is on an edge that is slanted now may also slide along it
+                let here = one.handle == edge.handle;
+                let same = dot(one.out[0], edge.out[0]).abs() + dot(one.out[1], edge.out[1]).abs() > 1.99
+                    || dot(one.out[0], edge.out[1]).abs() + dot(one.out[1], edge.out[0]).abs() > 1.99;
+                if same {
+                    let asked = if here { by } else { [0.0; 3] };
+                    let off = minus(went, asked);
+                    let off = minus(off, along.map(|x| x * dot(off, along)));
+                    assert!(
+                        dot(off, off).sqrt() < 1e-6,
+                        "{:?} with {:?}: {off:?}",
+                        one.handle,
+                        edge.handle
+                    );
+                }
+            }
+            for face in all.iter().filter(|r| r.handle.kind == HandleKind::Face) {
+                let now = lies(&twin, face);
+                let beside = edge.handle.of.contains(&face.handle.of[0]);
+                // one that was met on a round edge lies beside its plane
+                let off = dot(minus(now, face.at), face.out[0]);
+                assert!(
+                    beside || round > 0.0 || off.abs() < 1e-6,
+                    "{:?} goes {off}",
+                    face.handle
+                );
+            }
+            // and back again
+            bench.pull(&[edge], ("by", by.map(|x| -x).into())).unwrap();
+            let back = Gauge::new(&bench.shape());
+            let mut back = back.probe();
+            for i in 0..100 {
+                let p = [7, 11, 13].map(|k| f64::from(i * k % 101) / 50.0 - 0.9);
+                assert!((a.value(p) - back.value(p)).abs() < 1e-6);
+            }
+            // an edge that runs another way says what is the matter
+            let other = edges
+                .iter()
+                .find(|e| dot(unit(place.way(cross(e.out[0], e.out[1]))).unwrap(), along).abs() < 0.9);
+            let why = bench
+                .pull(&[other.unwrap()], ("by", by.into()))
+                .unwrap_err()
+                .to_string();
+            assert!(why.contains("can go alone yet"), "{why}");
+        }
+    }
+}
+
+fn cross(a: V3, b: V3) -> V3 {
+    std::array::from_fn(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3])
+}
+
+/// Where a part is, also where this place of it was pushed in since.
+#[track_caller]
+fn lies(twin: &Twin, r: &Reached) -> V3 {
+    match twin.stands(&r.handle, r.on, r.rest) {
+        Standing::Here(now) => now.at,
+        Standing::Covered(at) => at,
+        gone => panic!("{:?}: {gone:?}", r.handle),
+    }
 }

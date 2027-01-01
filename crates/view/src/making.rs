@@ -222,7 +222,7 @@ impl Making {
     }
 
     fn pulled(&mut self, pulled: &Pulled, spot: &Spot) -> Option<(What, [f64; 3])> {
-        let there = spot.then(&Spot::new(pulled.at, pulled.degrees, 1.0));
+        let there = spot.then(&pulled.spot());
         let mm = |x: f64| (x * there.size * MM) as f32;
         let edge = |bend: Bend| Edge {
             size: mm(bend.size),

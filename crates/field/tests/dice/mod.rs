@@ -355,5 +355,6 @@ pub fn block([a, b, tall]: P3) -> Pulled {
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     }
 }

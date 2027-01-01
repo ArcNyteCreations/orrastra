@@ -157,6 +157,7 @@ impl Block {
                 wall: 0.0,
                 names: vec![],
                 points: vec![],
+                along: 2,
             }),
             &name.into(),
         );
@@ -573,6 +574,7 @@ fn round_ends(name: &str, outline: Contour, z: f64, half: f64, tall: f64, round:
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     };
     Shape::new(ShapeKind::Pulled(solid), &name.into())
 }

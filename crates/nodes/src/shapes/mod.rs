@@ -12,6 +12,7 @@ mod flat;
 mod hull;
 mod interior;
 mod meshes;
+pub(crate) mod move_faces;
 pub(crate) mod outline;
 mod parts;
 pub(crate) mod sculpt;
@@ -82,6 +83,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         version: 1,
         ..quick("extrude_faces", extrude::extrude)
     },
+    quick("move_faces", move_faces::moved),
     NodeCode {
         reads: &[Reads::Id],
         sort: Sort::Whole(to_mesh::needs),
@@ -380,6 +382,7 @@ fn straight(outline: Contour, half: [f64; 2], tall: f64, bend: Bend) -> Pulled {
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     }
 }
 

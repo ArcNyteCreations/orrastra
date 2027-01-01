@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Faces that go out, in or at a tilt, with the walls beside them carried on.
+
+#[path = "../../field/tests/dice/mod.rs"]
+#[allow(dead_code)] // only its rolls are used here
+mod dice;
+mod works;
+
+use std::sync::Arc;
+
+use dice::Dice;
+use orrastra_field::{Gauge, Shape, Twin};
+use orrastra_nodes::Data;
+use orrastra_scene::{Map, Node, Scene, Value};
+
+use works::{Works, want, wire};
+
+type P3 = [f64; 3];
+
+fn dot(a: P3, b: P3) -> f64 {
+    (0..3).map(|i| a[i] * b[i]).sum()
+}
+
+/// What comes of these steps, one after the other.
+fn made(steps: &[(&str, &str, String)]) -> Arc<Shape> {
+    let mut scene = Scene::new();
+    let mut last: Option<&str> = None;
+    for (id, kind, settings) in steps {
+        let settings: Map = Value::read(settings).unwrap().map().unwrap().clone();
+        scene.set_node(id, Node::new(kind, settings, [0.0; 2]));
+        if let Some(last) = last {
+            wire(&mut scene, &format!("{last}.field"), &format!("{id}.field"));
+        }
+        last = Some(id);
+    }
+    let results = Works::new(2, 1 << 30, &[]).work(&scene, [last.unwrap()]);
+    let outcome = &results.all[&want(last.unwrap())];
+    assert!(outcome.wrong.is_none(), "{:?}", outcome.wrong);
+    match &outcome.data.as_ref().unwrap()[0] {
+        Data::Field(shape) => shape.clone(),
+        _ => panic!("no shape"),
+    }
+}
+
+fn face(by: &str, side: &str, at: P3) -> String {
+    format!(r#"{{"kind": "face", "of": [{{"shape": "{by}", "face": "{side}"}}], "rest": {at:?}, "at": {at:?}}}"#)
+}
+
+/// A block with an outline of chance that only bends outward is what lies under all its sides. With one or two of them moved or
+/// tilted, it is what lies under the sides with these in their new places, however slanted the others are.
+#[test]
+fn the_sides_beside_it_are_carried_on() {
+    let (mut looked, mut came, mut went) = (0, 0, 0);
+    for seed in 0..120 {
+        let mut dice = Dice(7_919 * seed + 3);
+        let n = 3 + dice.of(5) as usize;
+        let mut turns: Vec<f64> = (0..n).map(|i| (i as f64 + dice.roll(-0.35, 0.35)) / n as f64).collect();
+        turns.sort_by(f64::total_cmp);
+        let points = turns.iter().map(|t| {
+            let (sin, cos) = (t * std::f64::consts::TAU).sin_cos();
+            [0.3 * cos, 0.3 * sin]
+        });
+        let points: Vec<[f64; 2]> = points.collect();
+        let tall = dice.roll(0.1, 0.3);
+        // each side by its normal and how far out it is
+        let mut planes: Vec<(String, P3, f64, P3)> = vec![];
+        for i in 0..n {
+            let (a, b) = (points[i], points[(i + 1) % n]);
+            let long = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let out = [(b[1] - a[1]) / long, (a[0] - b[0]) / long, 0.0];
+            let on = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.0];
+            planes.push((format!("s{i}"), out, dot(out, on), on));
+        }
+        for (side, z) in [("+z", 1.0), ("-z", -1.0)] {
+            planes.push((side.into(), [0.0, 0.0, z], 0.5 * tall, [0.0, 0.0, 0.5 * z * tall]));
+        }
+        let first = dice.of(planes.len() as u32) as usize;
+        let second = (first + 1 + dice.of(planes.len() as u32 - 1) as usize) % planes.len();
+        let picked = if dice.of(2) == 0 {
+            vec![first]
+        } else {
+            vec![first, second]
+        };
+        let (far, x, y) = (dice.roll(-0.04, 0.04), dice.roll(-15.0, 15.0), dice.roll(-15.0, 15.0));
+        let drawn = format!(r#"{{"shape": "lasso", "size": [1, 1, {tall}], "points": "{points:?}"}}"#);
+        let block = ("block", "field_outline", drawn);
+        let whole = made(std::slice::from_ref(&block));
+        let faces: Vec<String> = picked
+            .iter()
+            .map(|i| face("block", &planes[*i].0, planes[*i].3))
+            .collect();
+        let step = format!(
+            r#"{{"distance": {far}, "tilt_x": {x}, "tilt_y": {y}, "faces": [{}]}}"#,
+            faces.join(", ")
+        );
+        for i in &picked {
+            let (name, _, _, on) = planes[*i].clone();
+            let handle = orrastra_field::Face {
+                by: "block".into(),
+                solid: 0,
+                side: name,
+                copies: vec![],
+            };
+            let rims = Twin::new(&whole).rims(&handle, on, on).unwrap().unwrap();
+            let all = || rims.all[0].points.iter();
+            let middle = [0, 1].map(|k| {
+                let (low, high) = all().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p[k]), b.max(p[k])));
+                0.5 * (low + high)
+            });
+            let up = [-y.to_radians().tan(), x.to_radians().tan()];
+            let long = (1.0 + up[0] * up[0] + up[1] * up[1]).sqrt();
+            let out = rims.at.turn([-up[0] / long, -up[1] / long, 1.0 / long]);
+            let on = rims.at.outside([middle[0], middle[1], far]);
+            (planes[*i].1, planes[*i].2) = (out, dot(out, on));
+        }
+        let moved = made(&[block, ("out", "move_faces", step.clone())]);
+        let (was, is) = (Gauge::new(&whole), Gauge::new(&moved));
+        let (mut was, mut is) = (was.probe(), is.probe());
+        for _ in 0..400 {
+            let mut p = [dice.roll(-0.45, 0.45), dice.roll(-0.45, 0.45), dice.roll(-0.3, 0.3)];
+            if dice.of(2) == 0 {
+                // near where a face went
+                let (_, out, off, _) = &planes[picked[dice.of(picked.len() as u32) as usize]];
+                let by = off - dot(*out, p) + dice.roll(-0.03, 0.03);
+                p = [0, 1, 2].map(|k| p[k] + by * out[k]);
+            }
+            let far = planes
+                .iter()
+                .map(|(_, out, off, _)| dot(*out, p) - off)
+                .fold(f64::MIN, f64::max);
+            if far.abs() < 1e-5 {
+                continue;
+            }
+            looked += 1;
+            let before = was.value(p) < 0.0;
+            came += usize::from(!before && far < 0.0);
+            went += usize::from(before && far > 0.0);
+            let value = is.value(p);
+            assert!(
+                (value < 0.0) == (far < 0.0),
+                "seed {seed}: {far} away from {p:?} it says {value}, {picked:?} of {n} sides, {step}"
+            );
+        }
+    }
+    assert!(looked > 30_000 && came > 300 && went > 300, "{looked} {came} {went}");
+}
+
+/// A plate with a hole through it, a pocket and a round post, tilted on top: the hole stays open, the pocket keeps its floor, and
+/// what stands on the face stays as it is.
+#[test]
+fn what_is_in_a_tilted_face_stays() {
+    let cut = |how: &str| format!(r#"{{"mode": {how}, "center": [0.1, 0, 0.04]}}"#);
+    let hole = cut(r#""cut", "shape": "circle", "size": [0.06, 0.06], "depth": 0.3"#);
+    let pocket = hole.replace("0.1, 0,", "-0.1, 0,").replace("0.3", "0.02");
+    let steps = |faces: &str, far: f64, tilt: f64| {
+        made(&[
+            ("plate", "field_box", r#"{"size": [0.4, 0.26, 0.08]}"#.into()),
+            ("hole", "cut", hole.clone()),
+            ("pocket", "cut", pocket.clone()),
+            (
+                "out",
+                "move_faces",
+                format!(r#"{{"distance": {far}, "tilt_y": {tilt}, "faces": [{faces}]}}"#),
+            ),
+        ])
+    };
+    let top = face("plate", "+z", [0.0, 0.1, 0.04]);
+    for (far, tilt) in [(0.01, 0.0), (0.03, 4.0), (-0.005, 0.0), (0.0, 2.0), (0.0, -2.0)] {
+        let shape = steps(&top, far, tilt);
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        let mut dice = Dice(11);
+        for _ in 0..4000 {
+            let p = [dice.roll(-0.22, 0.22), dice.roll(-0.14, 0.14), dice.roll(-0.05, 0.1)];
+            let over = 0.04 + far - f64::to_radians(tilt).tan() * p[0];
+            let out = [p[0].abs() - 0.2, p[1].abs() - 0.13, -0.04 - p[2], p[2] - over];
+            let out = out.into_iter().fold(f64::MIN, f64::max);
+            let hole = 0.03 - (p[0] - 0.1).hypot(p[1]);
+            let pocket = (0.03 - (p[0] + 0.1).hypot(p[1])).min(p[2] - 0.02);
+            let value = out.max(hole).max(pocket);
+            if value.abs() > 1e-4 {
+                let is = probe.value(p);
+                assert!((is < 0.0) == (value < 0.0), "{far} {tilt}: {is} at {p:?}, not {value}");
+            }
+        }
+    }
+}
