@@ -469,6 +469,8 @@ fn on_card(
 struct Later<'s> {
     /// The next one is at the end. None: nobody has asked yet which.
     plain: Option<Vec<(Code, &'static str)>>,
+    /// Those for paint, on a plain shape and on one with bevels: they take the longest, so they don't wait for a rendered view.
+    paint: Option<Vec<(Code, &'static str)>>,
     lit: Option<Vec<(Code, &'static str)>>,
     goes: Option<ScopedJoinHandle<'s, ()>>,
 }
@@ -482,8 +484,16 @@ impl Later<'_> {
             all
         };
         let plain = self.plain.get_or_insert_with(|| turned(solid::later(own))).pop();
+        let paint = || {
+            let both = || {
+                [false, true]
+                    .into_iter()
+                    .flat_map(|pieces| Rest::for_paint(card, own, [pieces, false, false]))
+            };
+            self.paint.get_or_insert_with(|| turned(both().collect())).pop()
+        };
         let lit = || self.lit.get_or_insert_with(|| turned(Rest::later(card, own))).pop();
-        plain.or_else(|| light.then(lit).flatten())
+        plain.or_else(paint).or_else(|| light.then(lit).flatten())
     }
 }
 
