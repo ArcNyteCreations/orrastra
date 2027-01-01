@@ -2,6 +2,7 @@
 //! What the window and the process that renders tell each other: small files in a folder for each final. So either may end, by itself or
 //! by force, and the other goes on.
 
+use std::collections::HashSet;
 use std::fs::{self, File, TryLockError};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -444,13 +445,10 @@ impl Finals {
     /// Which frames of it are in their files, by its own doing.
     pub fn made(&self, id: &str) -> Vec<i64> {
         let all = fs::read_to_string(self.folder_of(id).join(MADE)).unwrap_or_default();
-        all.lines().filter_map(|l| l.parse().ok()).collect()
-    }
-
-    /// Forgets all but these: the others are gone or damaged, and are made again.
-    pub fn keeps_made(&self, id: &str, frames: &[i64]) -> Result<()> {
-        let all: String = frames.iter().map(|f| format!("{f}\n")).collect();
-        Ok(fs::write(self.folder_of(id).join(MADE), all)?)
+        // one that was made again, as it was gone, stands there twice
+        let mut seen = HashSet::new();
+        let frames = all.lines().filter_map(|l| l.parse().ok());
+        frames.filter(|f| seen.insert(*f)).collect()
     }
 
     pub fn has_made(&self, id: &str, frame: i64) -> Result<()> {

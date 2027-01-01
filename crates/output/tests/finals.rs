@@ -325,6 +325,13 @@ fn broken_pictures(home: &Path) {
     for frame in 1..=3 {
         read(home.join(format!("a_{frame:04}.png")));
     }
+    // a folder that can't be reached for one start costs nothing of what is listed
+    let away = ask(home, "away", &scene, &[1, 2], "out/a_####.png", 300.0);
+    away.has_made("away", 1).unwrap();
+    fs::write(home.join("out"), "no folder").unwrap();
+    start(&away).wait().unwrap();
+    assert_eq!(away.made("away"), [1]);
+    assert_eq!(away.progress("away").unwrap().done, 0);
 }
 
 fn paused(home: &Path) {

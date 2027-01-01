@@ -404,7 +404,7 @@ impl Desk {
         missing.sort();
         ensure!(
             !frames.is_empty(),
-            "All {there} pictures {} are damaged",
+            "All {there} pictures in {} are damaged",
             output.display()
         );
         if !missing.is_empty() && !anyway {

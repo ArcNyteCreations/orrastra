@@ -91,6 +91,8 @@ struct Work<'a> {
     took: (Duration, u32),
     /// How many pictures there were when this process began.
     there: usize,
+    /// Listed as made, but gone or damaged when this process began.
+    gone: Vec<i64>,
     writer: Writer,
     sums: SumsWriter,
     saves: Duration,
@@ -133,13 +135,8 @@ pub fn work(finals: &Finals, id: &str) -> Result<()> {
     desk.log_performance(None);
     let mut now = finals.progress(id).unwrap_or_default();
     (now.stage, now.does) = (Stage::Renders, "Opening the scene".into());
-    // what a person or a crash took away or broke since is made again
-    let mut made = finals.made(id);
-    let there = made.len();
-    made.retain(|f| is_whole(&one.file(*f)));
-    if made.len() < there {
-        finals.keeps_made(id, &made)?;
-    }
+    // what a person or a crash took away or broke since is made again. The list stays: a drive may be away for just this start
+    let (made, gone): (Vec<i64>, Vec<i64>) = finals.made(id).into_iter().partition(|f| is_whole(&one.file(*f)));
     now.skipped = 0;
     now.done = made.len();
     let _ = finals.say(id, &now);
@@ -169,6 +166,7 @@ pub fn work(finals: &Finals, id: &str) -> Result<()> {
             looked: Instant::now(),
             took: (Duration::ZERO, 0),
             there: made.len(),
+            gone,
             notes: vec![],
             video: None,
             now: now.clone(),
@@ -975,7 +973,9 @@ impl Work<'_> {
             &self.one.id,
             &format!("Wrote {} to go on from after a crash", size(self.now.kept)),
         );
-        self.now.done = self.finals.made(&self.one.id).len();
+        let made = self.finals.made(&self.one.id).into_iter();
+        let there = |f: &i64| !self.gone.contains(f) || is_whole(&self.one.file(*f));
+        self.now.done = made.filter(there).count();
         for dark in self.writer.dark() {
             self.note(format!("Frame {dark} is all black"));
         }
