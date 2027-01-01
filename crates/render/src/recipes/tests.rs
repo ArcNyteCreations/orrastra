@@ -621,7 +621,22 @@ fn smooth_surfaces_are_met() {
         sheet.thickness = 0.02;
         all.push(sheet);
     }
-    let shapes: Vec<_> = all.into_iter().map(|s| dice::shape(ShapeKind::Surface(s))).collect();
+    let mut flat = Surface::sheet([1.5, 2.5], [3, 2]);
+    (flat.order, flat.knots) = ([3, 2], [(3, 3), (2, 2)].map(|(many, order)| end_knots(many, order)));
+    flat.thickness = 0.3;
+    let of = |s| dice::shape(ShapeKind::Surface(s));
+    let [thin, flat] = [all[all.len() - 2].clone(), flat].map(of);
+    let mut shapes: Vec<_> = all.into_iter().map(of).collect();
+    // thin ones joined to others, which were once read as more of the first
+    for spot in [Spot::HERE, Spot::new([0.2, 0.0, 0.3], [70.0, 0.0, 20.0], 1.0)] {
+        let other = dice::shape(ShapeKind::Placed(spot, flat.clone()));
+        let pair = |a: &Arc<Shape>, b: &Arc<Shape>| {
+            let (a, b) = (a.clone(), vec![b.clone()]);
+            let (how, seam) = (Operation::Union, Seam::SHARP);
+            dice::shape(ShapeKind::Joined { a, b, how, seam })
+        };
+        shapes.extend([pair(&thin, &other), pair(&other, &shapes[0])]);
+    }
     let mut bench = Bench::new();
     let (asked, bad) = compare(&mut bench, &shapes, 1000, &mut dice);
     assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
@@ -683,5 +698,104 @@ fn a_shape_is_the_same_each_time() {
     }
     let alone: Vec<u8> = all.flat_map(|i| hits(&mut bench, i..i + 1)).collect();
     assert!(alone == first, "a shape is another one with others beside it");
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
+/// Distances in tiles are met where they are, with so many tiles that the card finds them through several boxes: a ball with waves on it, and
+/// one with a crease where the tiles stop on their way.
+#[test]
+fn tiles_are_met() {
+    use orrastra_field::{Change, Tile, Tiles, Within};
+    use orrastra_field::{add, cross, long};
+    let stretched = |cell: f64, stretch: P3, times: f64, value: &dyn Fn(P3) -> f64| {
+        let mut tiles = Tiles::new(cell);
+        (tiles.stretch, tiles.times) = (stretch, times);
+        let size = cell * Tiles::CELLS as f64;
+        let shrunk = |p: P3| -> P3 { std::array::from_fn(|k| p[k] / stretch[k]) };
+        for i in 0..64_000 {
+            let tile = [i % 40, i / 40 % 40, i / 1600].map(|x| x - 20);
+            if (long(shrunk(tile.map(|x| (x as f64 + 0.5) * size))) - 1.0).abs() < 1.2 * size {
+                let at = |i| shrunk(Tiles::corner(tile, i).map(|x| x as f64 * cell));
+                tiles.set(
+                    tile,
+                    (0..Tiles::CORNERS).map(|i| (value(at(i)) / times) as f32).collect(),
+                );
+            }
+        }
+        tiles
+    };
+    let filled = |cell, value: &dyn Fn(P3) -> f64| stretched(cell, [1.0; 3], 1.0, value);
+    let waves = |p: P3| long(p) - 1.0 + 0.01 * (20.0 * p[0]).sin() * (15.0 * p[1]).sin();
+    let mut cut = filled(1.0 / 128.0, &|p| 1.0 - 0.02 - long(p));
+    cut.ends = Some(Box::new(filled(1.0 / 128.0, &|p| 0.3 - p[2].abs())));
+    let ball = dice::shape(ShapeKind::Surface(orrastra_field::nurbs::Surface::sphere(1.0)));
+    let with = |within, tiles| {
+        let all = vec![(within, Arc::new(tiles))];
+        let [low, high] = Gauge::new(&ball).size();
+        let room = [low.map(|x| x - 0.1), high.map(|x| x + 0.1)];
+        let change = Change::Tiles { all, room };
+        dice::shape(ShapeKind::Changed {
+            of: ball.clone(),
+            change,
+        })
+    };
+    // all of one strength, as where a second stroke lies well inside of the first
+    let mut blended = Tiles::new(1.0 / 32.0);
+    for (at, tile) in filled(blended.cell, &|p| long(p) - 1.1).iter() {
+        let weights = vec![Tile::ALL; Tiles::CORNERS];
+        blended.put(at, Some(Tile::new(tile.corners().into(), Some(weights)).into()));
+    }
+    let shapes = [
+        with(Within::Blend, blended),
+        with(Within::Instead, filled(1.0 / 128.0, &waves)),
+        with(Within::Cut, cut),
+        // as of a thing that was scaled unevenly
+        with(Within::Instead, stretched(1.0 / 64.0, [1.0, 1.0, 2.0], 0.3, &waves)),
+    ];
+    let mut bench = Bench::new();
+    let (asked, bad) = compare(&mut bench, &shapes, 1000, &mut Dice(5));
+    assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
+
+    // of large cells too the light shows none: each place of a ball faces away from its middle
+    let round = with(Within::Instead, filled(1.0 / 16.0, &|p| long(p) - 1.0));
+    let parts = bench.parts(&[Gauge::new(&round)]);
+    let mut dice = Dice(6);
+    let rays: Vec<_> = (0..1000)
+        .map(|_| {
+            let from = scale(unit(dice.place(1.0)), 9.0);
+            let way = unit(sub(dice.place(0.5), from));
+            (from, way, parts[0].as_ref().unwrap()[0].ray(from, way))
+        })
+        .collect();
+    let part = &parts[0].as_ref().unwrap()[0];
+    let hits = bench.meet(&rays.iter().map(|r| r.2.0).collect::<Vec<_>>());
+    for ((from, way, (_, begins)), hit) in rays.iter().zip(hits) {
+        let at = add(*from, scale(*way, (begins + f64::from(hit.far)) * part.unit()));
+        let off = long(cross(unit(at), hit.up.map(f64::from))).asin().to_degrees();
+        assert!(hit.far > 0.0 && off < 0.5, "{off} degrees at {at:?}");
+    }
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
+/// A bar along a curve of a thousand parts, as a rope that was wound up.
+#[test]
+fn a_long_curve_is_met() {
+    use orrastra_field::{Change, Deform};
+    let turn = |i: u32| {
+        let t = f64::from(i) * 0.06;
+        [0.5 * t.cos(), 0.5 * t.sin(), 0.02 * t - 0.6]
+    };
+    let points: Vec<P3> = (0..1000).map(turn).collect();
+    let long: f64 = points
+        .windows(2)
+        .map(|two| orrastra_field::long(sub(two[1], two[0])))
+        .sum();
+    let bar = dice::shape(ShapeKind::Pulled(dice::block([0.05, 0.03, long])));
+    let change = Change::Deform(Deform::Curve { axis: 2, points });
+    let shapes = [dice::shape(ShapeKind::Changed { of: bar, change })];
+    let mut bench = Bench::new();
+    let (asked, bad) = compare(&mut bench, &shapes, 1000, &mut Dice(8));
+    assert!(asked >= 1000, "only {asked} rays: it was left out");
+    assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
     assert_eq!(bench.card.mistakes(), 0);
 }
