@@ -19,7 +19,7 @@ use orrastra_core::{
 use orrastra_denoise::{Cleaned, Denoiser, Grainy};
 use orrastra_gpu::Card;
 use orrastra_nodes::camera::Shot;
-use orrastra_render::{Done, Limits, Part, Projection, Quality, Saved, Tracer, View};
+use orrastra_render::{Done, Exposure, Limits, Part, Projection, Quality, Saved, Tracer, View};
 use orrastra_scene::{Name, Scene};
 
 use crate::ahead::{Coming, Meshes, Ready};
@@ -787,6 +787,11 @@ impl Work<'_> {
         let tracer = &mut there.tracer;
         // what counts so far is in the sums: a card that is lost takes along what came after them
         let base = *spent;
+        let exposure = match &ready.shutter {
+            Some((shutter, shots)) => shutter.exposure(self.moments(shots, view, picture)?),
+            None => Exposure::default(),
+        };
+        tracer.exposes(exposure);
         let begin = tracer.begin(&ready.subject, false, view, picture, quality, saved.as_deref());
         begin.with_context(|| match tracer.card().memory_free() {
             free if free < 1 << 30 => format!(
@@ -1046,6 +1051,19 @@ impl Work<'_> {
                 .map(Duration::from_secs_f64),
         };
         Ok((view, picture, quality))
+    }
+
+    /// What the camera sees at each of these moments, for the picture of this view.
+    fn moments(&self, shots: &[Shot], view: &View, picture: [u32; 2]) -> Result<Vec<View>> {
+        let whole = view.part.map_or(picture, |part| part.whole);
+        let one = |shot| {
+            let seen = orrastra_view::through(shot, whole, view.pixel)?;
+            Ok(View {
+                part: view.part,
+                ..seen
+            })
+        };
+        shots.iter().map(one).collect()
     }
 
     /// One sum for everything the picture depends on. The scene is the final's own and never changes.

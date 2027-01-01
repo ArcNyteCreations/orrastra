@@ -42,6 +42,7 @@ shared!(ThingOnCard {
     material: u32,
     id: u32,
     object: u32,
+    moves: u32,
 });
 
 shared!(Page {
@@ -79,6 +80,8 @@ shared!(ObjectOnCard {
     size: V3,
     random: f32,
     color: [f32; 4],
+    moves: u32,
+    middle: V3,
 });
 
 shared!(PictureOnCard {
@@ -107,6 +110,7 @@ shared!(ShapesOnCard {
     wire_wide: f32,
     wire_grows: f32,
     spare: u32,
+    ways: u64,
 });
 
 shared!(MaterialsOnCard {
@@ -146,7 +150,7 @@ shared!(LampOnCard {
     number: u32,
     flags: u32,
     shares: V3,
-    spare: u32,
+    moves: u32,
 });
 
 shared!(PlainOnCard {
@@ -177,6 +181,17 @@ shared!(ViewOnCard {
     number: [f32; 8],
     whole: [u32; 2],
     begin: [i32; 2],
+    moments: u64,
+    many: u32,
+    spare: u32,
+});
+
+shared!(ShutterOnCard {
+    opens: u64,
+    frame: f32,
+    rolling: u32,
+    line: f32,
+    moves: u32,
 });
 
 shared!(Pixels {
@@ -202,6 +217,7 @@ shared!(Engine {
     bounces_most: u32,
     seed: u32,
     picture: u32,
+    shutter: ShutterOnCard,
 });
 
 shared!(Counts {

@@ -295,6 +295,7 @@ impl Parts {
             materials: std::mem::take(&mut materials.all),
             lamps: self.lamps(scene, hidden),
             sky: [0.25; 3],
+            ..Subject::default()
         };
         Ok((subject, materials, all.geometries))
     }
@@ -346,7 +347,7 @@ impl Parts {
 }
 
 /// A light as the engine has it, from where it stands with axes of length 1.
-fn lamp(light: &Light, frame: &Matrix) -> Lamp {
+pub(crate) fn lamp(light: &Light, frame: &Matrix) -> Lamp {
     let axis = |i: usize| frame.turn.map(|row| row[i]);
     let (at, back, watts) = (frame.at, axis(2), light.watts());
     Lamp {
@@ -778,7 +779,7 @@ fn copies(levels: &Levels) -> Result<Vec<(usize, Matrix)>> {
 }
 
 /// From a form's own space to the world.
-fn rows(place: &Matrix, own: &Rows) -> Rows {
+pub(crate) fn rows(place: &Matrix, own: &Rows) -> Rows {
     std::array::from_fn(|r| {
         let on = |c: usize| (0..3).map(|k| place.turn[r][k] * own[k][c]).sum::<f64>();
         [on(0), on(1), on(2), on(3) + place.at[r]]

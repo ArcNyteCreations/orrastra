@@ -27,7 +27,62 @@ public struct View
     public float grows; public uint bends;     // how much wider a pixel gets with each meter
     public float number[8];                    // of its kind
     public uint2 whole; public int2 begin;     // the size of the picture, and where in it the part begins that is made
+    public View* moments; public uint many;    // where it is while the shutter is open, evenly apart. many: 0 when it stands still
+    public uint spare;
 };
+
+// The camera at a moment of the shutter.
+public View view_at(View* v, float time)
+{
+    if (v.many == 0) return *v;
+    float2 when = between(v.many, time);
+    float share = when.y;
+    View a = v.moments[uint(when.x)], b = v.moments[uint(when.x) + 1];
+    a.at = lerp(a.at, b.at, share);
+    a.back = normalize(lerp(a.back, b.back, share));
+    a.right = normalize(cross(lerp(a.up, b.up, share), a.back));
+    a.up = cross(a.back, a.right);
+    a.near = lerp(a.near, b.near, share);
+    a.far = lerp(a.far, b.far, share);
+    a.round = lerp(a.round, b.round, share);
+    a.falloff = lerp(a.falloff, b.falloff, share);
+    a.decentre = lerp(a.decentre, b.decentre, share);
+    a.uneven = lerp(a.uneven, b.uneven, share);
+    a.aside = lerp(a.aside, b.aside, share);
+    a.grows = lerp(a.grows, b.grows, share);
+    a.bends |= b.bends;
+    for (uint i = 0; i < 8; i++) a.number[i] = lerp(a.number[i], b.number[i], share);
+    return a;
+}
+
+// How light gets in while the shutter is open.
+public struct Shutter
+{
+    public float* opens;         // by when which part of all light is in, as `OPENS` even parts of it have it. None: it is open alike all the time
+    public float frame;          // the moment that the picture is of
+    public uint rolling;         // where its lines begin: 1 at the top, 2 at the bottom, 3 left, 4 right. 0: all at once
+    public float line;           // and how long each is open, of all the time
+    public uint moves;           // whether anything does, the camera too
+};
+public static const uint OPENS = 256;
+
+// When the light comes in that a path brings, for a number by chance.
+public float time_of(Shutter s, View* v, uint2 pixel, float2 inside, float by)
+{
+    if (s.opens != nullptr)
+    {
+        float at = by * float(OPENS);
+        uint i = min(uint(at), OPENS - 1);
+        by = lerp(s.opens[i], s.opens[i + 1], at - float(i));
+    }
+    if (s.rolling != 0)
+    {
+        float2 on = saturate((float2(int2(pixel) + v.begin) + inside) / float2(v.whole));
+        float along = s.rolling <= 2 ? on.y : on.x;
+        by = ((s.rolling & 1) != 0 ? along : 1.0 - along) * (1.0 - s.line) + by * s.line;
+    }
+    return float(uint(by * 65535.0)) / 65535.0; // as a path keeps it
+}
 
 static const float PI = 3.14159265;
 

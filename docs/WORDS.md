@@ -331,6 +331,8 @@ wrong way costs a reader more than no name at all.
 | `render::Renderer`, `Order`, `Shown`, `Heard` | The engine's thread; a picture that is wanted; one as far as it is; what the thread tells |
 | `render::Follows` | How a picture that is wanted stands to those before and after it: alone, one of many while something moves, or the one at rest after them |
 | `render::OnCard` | The renderer works on a card as long as this is there |
+| `render::Moves`, moment | Where what moves is while the shutter is open, at moments evenly apart; one of these |
+| `render::Exposure`, `Rolling`, `view::Shutter` | How light gets in meanwhile, and where the camera is; a sensor read line by line; when it opens and closes, as the scene or its camera says |
 | `render::Saved`, `Given` | The sums of a picture in main memory; what a pixel gives out beside its light |
 | `color::Look`, `Grade` | As Blender's "Look" in Color Management (`render::Look` is how a material takes light): a change of contrast before the view; all a scene says about its colors |
 | `color::Output`, `Colors` | The screen or file the colors are for; a grade worked out for one, as the card reads it |

@@ -255,6 +255,72 @@ static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
             ),
         ),
         (
+            "Motion Blur",
+            switch(
+                "motion_blur",
+                "Motion Blur",
+                "What moves while the shutter is open is blurred: objects, lights with their shadows, and everything when the camera moves. \
+                 Nothing smears over a cut or a jump",
+                false,
+            ),
+        ),
+        (
+            "Motion Blur",
+            one(
+                "shutter",
+                "Shutter",
+                "How long the shutter is open, in frames. 0.5 is the 180 degrees of film, 1 is 360. A camera can have its own in Camera Body",
+                "",
+                number([0.001, 2.0], [0.05, 1.0], 0.05, 3),
+                0.5.into(),
+            ),
+        ),
+        (
+            "Motion Blur",
+            one(
+                "shutter_at",
+                "Shutter Position",
+                "Where the open time lies: it starts at the frame, has it in its middle, or ends at it",
+                "",
+                words(&["start", "centre", "end"]),
+                "centre".into(),
+            ),
+        ),
+        (
+            "Motion Blur",
+            one(
+                "shutter_curve",
+                "Shutter Curve",
+                "How open the shutter is over its time, as pairs of time and how open it is. 0:0 0.2:1 0.8:1 1:0 opens and closes softly, 0:0 0.5:1 1:0 \
+                 more so, and 0:1 1:0 leaves a trail on one side. Empty: open alike all the time",
+                "",
+                Kind::Text,
+                "".into(),
+            ),
+        ),
+        (
+            "Motion Blur",
+            one(
+                "rolling",
+                "Rolling Shutter",
+                "Reads the picture line by line, as phones and many video cameras do: what is fast leans",
+                "",
+                words(&["off", "top_bottom", "bottom_top", "left_right", "right_left"]),
+                "off".into(),
+            ),
+        ),
+        (
+            "Motion Blur",
+            one(
+                "rolling_share",
+                "Line Time",
+                "How long each line is open, of all the time the shutter takes",
+                "",
+                number([0.001, 1.0], [0.01, 1.0], 0.01, 3),
+                0.1.into(),
+            ),
+        ),
+        (
             "Render File",
             one(
                 "output",

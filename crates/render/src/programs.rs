@@ -17,6 +17,8 @@ pub(crate) struct Has {
     pub asks: Asks,
     /// Some of its shapes are of many pieces, or have bevels (`PIECES` in recipe.slang).
     pub pieces: bool,
+    /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
+    pub moves: bool,
 }
 
 /// Of its materials, whichever asks most.
@@ -38,6 +40,14 @@ impl Has {
 
 /// How first rays are asked on this card, for pictures that have at most this.
 fn by(card: &Card, own: bool, has: Has) -> Code {
+    if has.moves {
+        return match (card.asks_rays() && !own, has.asks) {
+            (true, Asks::Probes) => orrastra_gpu::code!("by_rays_formulas_moves_pieces_probes"),
+            (true, _) => orrastra_gpu::code!("by_rays_formulas_moves_pieces"),
+            (false, Asks::Probes) => orrastra_gpu::code!("by_own_formulas_moves_pieces_probes"),
+            (false, _) => orrastra_gpu::code!("by_own_formulas_moves_pieces"),
+        };
+    }
     match (card.asks_rays() && !own, has.asks, has.pieces) {
         (true, Asks::Numbers, false) => orrastra_gpu::code!("by_rays"),
         (true, Asks::Formulas, false) => orrastra_gpu::code!("by_rays_formulas"),
@@ -55,6 +65,9 @@ fn by(card: &Card, own: bool, has: Has) -> Code {
 }
 
 fn slow(has: Has) -> Code {
+    if has.moves {
+        return orrastra_gpu::code!("slow_formulas_moves_pieces");
+    }
     match (has.asks, has.pieces) {
         (Asks::Numbers, false) => orrastra_gpu::code!("slow"),
         (_, false) => orrastra_gpu::code!("slow_formulas"),
@@ -64,7 +77,7 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 6]);
+pub(crate) struct Each<T>([OnceLock<T>; 8]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -81,7 +94,9 @@ impl<T> Each<T> {
     }
 
     fn of(&self, has: Has) -> &OnceLock<T> {
-        &self.0[has.asks as usize + 3 * usize::from(has.pieces)]
+        let plain = has.asks as usize + 3 * usize::from(has.pieces);
+        let moves = 6 + usize::from(has.asks == Asks::Probes);
+        &self.0[if has.moves { moves } else { plain }]
     }
 
     pub fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {

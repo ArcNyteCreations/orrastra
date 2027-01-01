@@ -332,10 +332,10 @@ jobs:
           # Renders from start to file. Each is a process with a card of its own. A new test lands in the first one by itself.
           - part: files
             crates: -p orrastra-output
-            later: '-- --skip killed_again --skip pause_stop --skip an_animation'
+            later: '-- --skip killed_again --skip pause_stop --skip an_animation --skip what_moves'
           - part: files stopped
             crates: -p orrastra-output --test finals
-            later: '-- killed_again pause_stop an_animation'
+            later: '-- killed_again pause_stop an_animation what_moves'
             pack: files
           - part: core
             crates: -p orrastra-core -p orrastra-field

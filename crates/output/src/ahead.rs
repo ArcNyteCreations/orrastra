@@ -13,7 +13,7 @@ use orrastra_nodes::camera::{self, Shot};
 use orrastra_nodes::{Data, Want, Wrong};
 use orrastra_render::Subject;
 use orrastra_scene::{Name, Scene, Time};
-use orrastra_view::{Parts, Surfaces};
+use orrastra_view::{Parts, Shutter, Surfaces};
 
 /// A frame that is worked out.
 pub struct Ready {
@@ -22,6 +22,8 @@ pub struct Ready {
     pub wrong: Vec<String>,
     /// The camera at this frame with its name. None when it is seen from somewhere else.
     pub shot: Option<(Shot, Name)>,
+    /// When the picture gets its light, and the camera at moments evenly apart meanwhile, or none when it stands still. None when nothing is to blur.
+    pub shutter: Option<(Shutter, Vec<Shot>)>,
 }
 
 /// What took long to get ready of large geometry and of shapes that are drawn as a mesh. The next frame takes from it what is the same there.
@@ -135,8 +137,8 @@ fn work_out(
         std::thread::sleep(Duration::from_millis(2));
     };
     waits.store(false, Ordering::Relaxed);
-    let shot = match &camera {
-        None => None,
+    let (shot, shutter) = match &camera {
+        None => (None, Shutter::of(&state.scene, None)?.map(|s| (s, vec![]))),
         Some(want) => {
             let cameras = camera::cameras(&state.scene);
             let name = cameras
@@ -154,19 +156,30 @@ fn work_out(
                     why.flatten().unwrap_or_default()
                 );
             };
-            let by = camera::carried(&state.scene, &want.node, time);
-            Some((path.at(time.frame).carried(&by), name.clone()))
+            let at = |frame: f64| {
+                let by = camera::carried(&state.scene, &want.node, Time { frame, ..time });
+                path.at(frame).carried(&by)
+            };
+            let shot = at(time.frame);
+            let shutter = Shutter::of(&state.scene, Some(&shot.lens))?;
+            let shutter = shutter.map(|s| (s.clone(), s.shots(time.frame, at)));
+            (Some((shot, name.clone())), shutter)
         }
     };
     let mut wrong = wrongs(&state.scene, &results.wrong);
     let (send, made) = channel();
     let (engine, scene) = (engine.clone(), state.scene.clone());
     let known = meshes.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let opens = shutter.as_ref().map(|(shutter, _)| shutter.clone());
     let work = move |job: &Arc<Job>| {
         let bench = engine.bench(job);
         let old = Parts::for_renders();
         let (parts, surfaces) = Parts::whole(&scene, version, time, &results, known, &old, &bench)?;
-        Ok((parts.subject(&scene, &results, &bench)?, surfaces))
+        let (mut subject, wrong) = parts.subject(&scene, &results, &bench)?;
+        if let Some(shutter) = opens {
+            subject.moves = parts.moves(&subject, &scene, &shutter, job)?;
+        }
+        Ok(((subject, wrong), surfaces))
     };
     let after = move |made| drop(send.send(made));
     desk.jobs().start(who, "Making a picture", Urgency::View, work, after);
@@ -180,7 +193,12 @@ fn work_out(
             .is_some_and(|(_, why)| more.iter().any(|m| m.ends_with(why)))
     });
     wrong.extend(more);
-    Ok(Ready { subject, wrong, shot })
+    Ok(Ready {
+        subject,
+        wrong,
+        shot,
+        shutter,
+    })
 }
 
 fn in_words(scene: &Scene, node: &Name, wrong: &Wrong) -> Option<String> {

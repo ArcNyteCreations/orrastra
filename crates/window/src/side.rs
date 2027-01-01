@@ -1480,6 +1480,11 @@ impl Inside {
         });
         row.left(6.0);
         let text = match n {
+            // in frames, and as cameras say it
+            None if *s.id == *"shutter" => match now.number() {
+                Some(frames) => format!("{} ({}°)", s.name, (frames * 3600.0).round() / 10.0),
+                None => s.name.to_string(),
+            },
             None => s.name.to_string(),
             Some(0) => format!("{} {}", s.name, axis(s, 0)),
             Some(i) => axis(s, i),

@@ -575,6 +575,9 @@ Motion is written for everything that moves, and for what is seen in mirrors and
 
 *Passes if* a turning wheel, a moving cut and a bending shape match references of many single moments added up; a moving lamp's shadow blurs; points of a simulation that change in number still blur; the focus is a plane, and the view shows the same blur as the final.
 
+It comes in steps. **Built:** *Motion Blur* in the render settings, off as before, with the length of the shutter, where it lies, a curve and a rolling shutter; a camera can have its own. Objects, lights with their shadows and the camera blur in finished pictures, by their keys, expressions, parents and constraints. Nothing smears over a cut, a jump, or something that appears ([DESIGN.md](DESIGN.md), *The picture engine*).
+Held to 32 pictures of single moments added up, in both walks: a wheel, triangles, a line, a swinging lamp and a turning camera; and a whole render of a scene to 16 of a slowed down one. **To come:** what nodes move inside an object (cuts, shapes that bend, copies), points of a simulation by their speed, the switch of each object, the lens, and blur in the view. Not measured yet: what it costs on a real card.
+
 ### 17. Under the surface, layers, finishes
 
 *A person can* render wax, leaves and oiled wood with the light going in, and paint over primer over metal with a scratch through it.

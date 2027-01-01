@@ -242,6 +242,7 @@ impl View {
             number: std::array::from_fn(|i| number.get(i).map_or(0.0, |x| *x as f32)),
             whole: size,
             begin,
+            ..Default::default()
         }
     }
 }
