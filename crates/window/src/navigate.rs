@@ -398,6 +398,20 @@ impl Inside {
 
     /// Has a view go to where it shows this box. None: to where it began.
     pub(crate) fn frame_box(&mut self, ui: &Ui, i: usize, view: Rect, found: Option<(V3, V3)>) {
+        let to = match found {
+            Some(found) => self.framing(ui, i, view, found),
+            None => Camera {
+                target: Camera::FIRST.target,
+                distance: Camera::FIRST.distance,
+                ..self.look.views[i].camera
+            },
+        };
+        self.look.views[i].jump(to);
+        self.look.together();
+    }
+
+    /// From where a box is seen whole, looking the same way as now.
+    pub(crate) fn framing(&self, ui: &Ui, i: usize, view: Rect, (low, high): (V3, V3)) -> Camera {
         // The part of the view that nothing lies over.
         let mut free = view;
         if view.w > 420.0 && view.h > 260.0 {
@@ -409,14 +423,9 @@ impl Inside {
         let half = f64::from(view.h / 2.0).max(1.0);
         let size = [free.w, free.h].map(|x| f64::from(x) / 2.0 / half);
         let room = [spot(ui, view, free.middle()), size];
-        let look = &mut self.look.views[i];
-        let mut to = look.camera;
-        match found {
-            Some((low, high)) => to.frame(low, high, room),
-            None => (to.target, to.distance) = (Camera::FIRST.target, Camera::FIRST.distance),
-        }
-        look.jump(to);
-        self.look.together();
+        let mut to = self.look.views[i].camera;
+        to.frame(low, high, room);
+        to
     }
 
     fn do_task(&mut self, ui: &mut Ui, task: Task, i: usize, view: Rect, parts: &Parts) {
