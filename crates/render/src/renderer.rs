@@ -737,7 +737,7 @@ impl<'s> Making<'_, 's, '_> {
             samples >= pixels
         } else {
             // no pixel is newly complete before a good part of them had another sample
-            at.elapsed() > often && samples > before && samples > pixels / 8
+            at.elapsed() > often && samples > before && samples > pixels / 8 && !self.stays(*number, order)
         };
         if finished || ready {
             tracer.show()?;
@@ -926,6 +926,14 @@ impl<'s> Making<'_, 's, '_> {
         }
         self.shown = Some((self.began, 0, false));
         Ok(())
+    }
+
+    /// Whether the picture of a move stays as it was cleaned first, until the next one. More samples would bring its grain back: a small picture
+    /// gets hundreds of them in its sky while the rest still has its first, and only their mean is known.
+    fn stays(&self, number: u64, order: &Order) -> bool {
+        let there = self.place.and_then(|i| self.views.get(&i));
+        let cleaned = |v: &ViewThere| v.calms(order.size) && v.calm.as_ref().is_some_and(|(_, of)| *of == number);
+        order.follows == Follows::Moving && there.is_some_and(cleaned)
     }
 
     /// Whether the view that is worked on has its light with its grain and wants it without, or the other way round.

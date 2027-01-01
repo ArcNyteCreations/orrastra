@@ -288,6 +288,13 @@ fn a_view_at_rest_is_as_without() {
             let shown = waits(place, &|s| s.order == number);
             assert_eq!(shown.calm, Some(calm), "picture {i} of a move");
         }
+        if calm {
+            // the hand has stopped, and the last picture is there until the one at rest is: with more samples its grain came back
+            let last = renderer.newest_in(place).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            let now = renderer.newest_in(place).unwrap();
+            assert_eq!((now.order, now.samples), (last.order, last.samples));
+        }
         let number = orders(place, step(&view, 3), Follows::Resting);
         waits(place, &|s| s.order == number && s.calm == Some(calm));
         if calm {
