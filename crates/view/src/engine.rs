@@ -39,6 +39,8 @@ pub struct Rendering {
     pub colors: Option<Arc<Colors>>,
     /// Then the grain is taken out while it moves.
     pub denoise: bool,
+    /// Paint is on something, or about to be: the engine gets ready for that.
+    pub paints: bool,
     /// Where whoever draws it says how long it lags behind.
     pub lag: Arc<Lag>,
 }

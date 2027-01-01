@@ -335,10 +335,7 @@ impl SubjectThere {
             lamps: !lamps.are_plain(),
             has: Has {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
-                pieces: subject
-                    .forms
-                    .iter()
-                    .any(|f| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces())),
+                pieces: subject.has_pieces(),
                 moves: !subject.moves.is_empty(),
             },
             bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
