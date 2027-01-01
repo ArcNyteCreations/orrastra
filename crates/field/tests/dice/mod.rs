@@ -291,7 +291,7 @@ impl Dice {
     fn tiles(&mut self, of: &Arc<Shape>) -> (Within, Arc<Tiles>) {
         let gauge = Gauge::new(of);
         let bounds = gauge.size().map(|p| p.map(|x| x.clamp(-3.0, 3.0)));
-        let long = (0..3).map(|k| bounds[1][k] - bounds[0][k]).fold(0.0, f64::max);
+        let long = (0..3).map(|k| bounds[1][k] - bounds[0][k]).fold(0.1, f64::max); // there may be nothing of it
         let (cell, waves) = (long / self.roll(14.0, 40.0), self.place(3.0).map(|x| x / long));
         let within = [Within::Add, Within::Cut, Within::Instead, Within::Shift, Within::Blend][self.of(5) as usize];
         let (mut probe, mut tiles) = (gauge.probe(), Tiles::new(cell));

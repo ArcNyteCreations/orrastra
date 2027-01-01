@@ -532,11 +532,13 @@ uint smooth_steps(Recipe* r, uint first, uint many, uint k)
 {
     Step* s = r.steps + (r.lists[first + k] & NUMBER);
     uint how = s.d > 0.0 ? UNION : NEAREST, n = 1;
+    const float4 same = float4(s.b, s.c, s.d, s.e);    // another one beside it can be thicker, or have other points
     for (; k + n < many; n++)
     {
         uint word = r.lists[first + k + n];
         s = r.steps + (word & NUMBER);
         if (kind_of(s) != SHEETS || word >> 30 != AS_WRITTEN || how_of(s) != how || seam_of(s) != SHARP) break;
+        if (any(float4(s.b, s.c, s.d, s.e) != same)) break;
     }
     return n;
 }

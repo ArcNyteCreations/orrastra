@@ -621,7 +621,22 @@ fn smooth_surfaces_are_met() {
         sheet.thickness = 0.02;
         all.push(sheet);
     }
-    let shapes: Vec<_> = all.into_iter().map(|s| dice::shape(ShapeKind::Surface(s))).collect();
+    let mut flat = Surface::sheet([1.5, 2.5], [3, 2]);
+    (flat.order, flat.knots) = ([3, 2], [(3, 3), (2, 2)].map(|(many, order)| end_knots(many, order)));
+    flat.thickness = 0.3;
+    let of = |s| dice::shape(ShapeKind::Surface(s));
+    let [thin, flat] = [all[all.len() - 2].clone(), flat].map(of);
+    let mut shapes: Vec<_> = all.into_iter().map(of).collect();
+    // thin ones joined to others, which were once read as more of the first
+    for spot in [Spot::HERE, Spot::new([0.2, 0.0, 0.3], [70.0, 0.0, 20.0], 1.0)] {
+        let other = dice::shape(ShapeKind::Placed(spot, flat.clone()));
+        let pair = |a: &Arc<Shape>, b: &Arc<Shape>| {
+            let (a, b) = (a.clone(), vec![b.clone()]);
+            let (how, seam) = (Operation::Union, Seam::SHARP);
+            dice::shape(ShapeKind::Joined { a, b, how, seam })
+        };
+        shapes.extend([pair(&thin, &other), pair(&other, &shapes[0])]);
+    }
     let mut bench = Bench::new();
     let (asked, bad) = compare(&mut bench, &shapes, 1000, &mut dice);
     assert!(bad.is_empty(), "{} of {asked} wrong: {}", bad.len(), &bad[0][..300]);
