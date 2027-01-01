@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_color::{Check, Colors, Grade, Output};
-use orrastra_core::{CardShare, CardUse, Desk, Only, Rendered, Shading, Urgency, shown_mask};
+use orrastra_core::{CardShare, CardUse, Desk, Only, PAINT, Rendered, Shading, Urgency, shown_mask};
 use orrastra_gpu::{Card, Image};
 use orrastra_nodes::sky::skies;
 use orrastra_nodes::{Time, Want};
@@ -260,6 +260,11 @@ impl RenderPen {
             self.quiet = quiet;
             self.renderer.stir();
         }
+        self.renderer.paints(
+            views
+                .iter()
+                .any(|(shown, _)| shown.rendering.as_ref().is_some_and(|r| r.paints)),
+        );
         self.plainly(views);
         self.views.resize_with(views.len(), Seen::default);
         self.colors = None;
@@ -749,10 +754,14 @@ impl Inside {
         let long = late.since.elapsed();
         ui.again(SOON.saturating_sub(long).as_secs_f64().max(0.1));
         let seconds = long.as_secs();
+        let what = match self.look.tool {
+            Some(PAINT) => "Paint",
+            _ => "Rendered",
+        };
         match late.programs {
             _ if long < SOON => vec![],
             Some([made, of]) => vec![
-                format!("Rendered gets ready: {made} of {of}, {seconds} s"),
+                format!("{what} gets ready: {made} of {of}, {seconds} s"),
                 "The graphics card is set up for it. Next time it is quicker".into(),
             ],
             None => vec![format!("The rendered picture is on its way, {seconds} s")],
@@ -762,11 +771,13 @@ impl Inside {
     /// What the engine draws a view from, if that is there. `parts`: see [`Inside::drawn_in`].
     pub(crate) fn rendering(&self, view: usize, hidden: &Arc<HashSet<Name>>, parts: &Parts) -> Option<Rendering> {
         let look = &self.look.views[view];
+        let paints = self.look.tool == Some(PAINT) || self.now.scene.has_paint();
         let plain = |subject: &Arc<Subject>| Rendering {
             subject: subject.clone(),
             parts: parts.clone(),
             colors: None,
             denoise: false,
+            paints,
             lag: Arc::default(),
         };
         if !look.shows.shapes {
@@ -795,6 +806,7 @@ impl Inside {
                 parts: made.0.clone(),
                 colors: Some(colors.clone()),
                 denoise,
+                paints,
                 lag: lag.cloned().unwrap_or_default(),
             });
         }

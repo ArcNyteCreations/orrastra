@@ -141,6 +141,14 @@ pub struct Subject {
     pub moves: Moves,
 }
 
+impl Subject {
+    /// Some of its shapes are of many pieces, or have bevels.
+    pub(crate) fn has_pieces(&self) -> bool {
+        let has = |f: &Arc<Form>| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces());
+        self.forms.iter().any(has)
+    }
+}
+
 /// Where things, objects and lamps are while the shutter is open, each by its number in the subject: at moments that are evenly apart, two
 /// at least, the first as it opens and the last as it closes. In between it goes straight from one to the next, so what turns needs a moment
 /// every few degrees. What isn't here stands still. One that is flat at some moment, or turned inside out on the way, counts as standing still.
