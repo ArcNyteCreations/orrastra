@@ -23,8 +23,11 @@ type Solids = Vec<Arc<Shape>>;
 const LEFT: f64 = 1e-3;
 /// Two walls that face nearly this way count as square.
 pub(super) const SQUARE: f64 = 0.01;
-/// So many places around a face are looked at.
+/// So many places around a face are looked at, or along a side as long as all of it.
 const LOOKS: usize = 24;
+/// So much of a face's size a pocket goes out over its open sides, or a wall of no thickness would be left there. Little, as it takes that
+/// much of something thin beside it that no look met.
+const BESIDE: [f64; 2] = [2e-3, 2e-4];
 
 pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
     let of = call.shape("field")?;
@@ -190,15 +193,22 @@ impl One<'_> {
             .filter(|r| r.sides.iter().any(|s| open(r, s)))
             .collect();
         if !edges.is_empty() {
-            let (grows, deep) = self.room(&edges, &open, from, far);
-            if deep > 0.0 {
-                let keeps = |side: &RimSide| match self.grows {
-                    Some(grows) => -grows(side),
-                    None if self.is_shared(side) => 0.0,
-                    None => self.inset.max(0.0),
-                };
-                let grown = self.moved(&|rim, side| if open(rim, side) { -grows } else { keeps(side) });
-                let floor = if deep < far { -deep } else { floor };
+            let keeps = |side: &RimSide| match self.grows {
+                Some(grows) => -grows(side),
+                None if self.is_shared(side) => 0.0,
+                None => self.inset.max(0.0),
+            };
+            let Room { grows, sides } = self.room(&edges, &open, from, far);
+            // beside some nothing stands, all the way down. Beside the others it goes only as far as what stands there
+            let free: Vec<_> = sides.iter().filter(|s| s.1 >= far).collect();
+            let all_open: Vec<_> = sides.iter().filter(|s| s.1 > 0.0).collect();
+            let least = all_open.iter().map(|s| s.1).fold(far, f64::min);
+            for (some, floor) in [(free, floor), (if least < far { all_open } else { vec![] }, -least)] {
+                if some.is_empty() {
+                    continue;
+                }
+                let goes = |side: &RimSide| some.iter().any(|s| std::ptr::eq(s.0, side));
+                let grown = self.moved(&|_, side| if goes(side) { -grows } else { keeps(side) });
                 all.extend(self.bodies(&grown, from, floor, false));
             }
         } else if larger {
@@ -408,53 +418,104 @@ impl One<'_> {
             .any(|h| is_there(&h))
     }
 
-    /// How far a pocket can go out over the open edges of the face without touching anything else, and how deep it can there.
-    fn room(&self, edges: &[&Rim], open: &dyn Fn(&Rim, &RimSide) -> bool, from: f64, far: f64) -> (f64, f64) {
+    /// How far a pocket can go out over the open sides of the face without touching anything else, and how deep it can beside each.
+    fn room<'b>(&self, edges: &[&'b Rim], open: &dyn Fn(&Rim, &RimSide) -> bool, from: f64, far: f64) -> Room<'b> {
+        let size = wide(&self.rims.all[0]);
         let sides = edges.iter().flat_map(|rim| {
             let n = rim.points.len();
             (0..n).filter(|i| open(rim, &rim.sides[*i])).map(move |i| {
                 let (a, b) = (rim.points[i], rim.points[(i + 1) % n]);
                 let long = libm::hypot(b[0] - a[0], b[1] - a[1]);
-                (a, b, [(b[1] - a[1]) / long, (a[0] - b[0]) / long])
+                (&rim.sides[i], a, b, [(b[1] - a[1]) / long, (a[0] - b[0]) / long])
             })
         });
         let sides: Vec<_> = sides.collect();
-        let every = sides.len().div_ceil(LOOKS).max(1);
-        let size = wide(&self.rims.all[0]);
-        let mut best = (0.0, 0.0);
-        for share in [OVER, 0.05, OFF, 0.01, 0.004, 0.001, 2e-4] {
-            let grows = share * size;
-            let mut deep = far;
-            for (a, b, out) in sides.iter().step_by(every) {
-                for (on, off) in [(0.02, 1.0), (0.5, 1.0), (0.98, 1.0), (0.3, 0.5), (0.7, 0.5)] {
-                    let p = [0, 1].map(|k| a[k] + on * (b[k] - a[k]) + off * grows * out[k]);
-                    let first = match self.down(p, from) {
-                        None => 0.0,
-                        Some(met) => met.first().map_or(far, |h| -h - 0.01 * grows),
-                    };
-                    deep = deep.min(first);
-                }
-            }
-            if deep > best.1 {
-                best = (grows, deep);
-            }
-            if best.1 >= far {
-                break;
-            }
+        // where the whole part ends with a side nothing can stand beside it
+        let is_end = |(_, a, _, out): &(&RimSide, P2, P2, P2)| {
+            let way = self.rims.at.turn([out[0], out[1], 0.0]);
+            beyond(self.of, way) - dot(way, self.rims.at.outside([a[0], a[1], 0.0])) <= 1e-6 * size
+        };
+        if sides.iter().all(is_end) {
+            let sides = sides.iter().map(|s| (s.0, far)).collect();
+            return Room {
+                grows: OVER * size,
+                sides,
+            };
         }
-        best
+        // the pieces of a round wall are many, and alike
+        let every = sides.len().div_ceil(4 * LOOKS);
+        let room = |share: f64| {
+            let grows = share * size;
+            let looked = sides.iter().step_by(every).map(|(_, a, b, out)| {
+                let deep = |on: f64| {
+                    let p = [0, 1].map(|k| a[k] + on * (b[k] - a[k]) + grows * out[k]);
+                    match self.down(p, from) {
+                        None => 0.0,
+                        Some(met) => met.first().map_or(far, |h| (-h - 0.01 * grows).clamp(0.0, far)),
+                    }
+                };
+                let many = (LOOKS as f64 * libm::hypot(b[0] - a[0], b[1] - a[1]) / size)
+                    .ceil()
+                    .max(1.0) as usize;
+                let on = |i: usize| match many {
+                    1 => 0.5,
+                    _ => 0.02 + 0.96 * i as f64 / (many - 1) as f64,
+                };
+                let all = (0..many).map(|i| (i, deep(on(i))));
+                let (i, mut least) = all.min_by(|a, b| a.1.total_cmp(&b.1)).expect("there is one");
+                // the highest place of something round lies between two
+                let (mut low, mut high) = (on(i.saturating_sub(1)), on((i + 1).min(many - 1)));
+                for _ in 0..if least > 0.0 && least < far { 16 } else { 0 } {
+                    let two = [2.0 * low + high, low + 2.0 * high].map(|x| x / 3.0);
+                    let [x, y] = two.map(&deep);
+                    least = least.min(x).min(y);
+                    if x < y {
+                        high = two[1];
+                    } else {
+                        low = two[0];
+                    }
+                }
+                least
+            });
+            let looked: Vec<f64> = looked.collect();
+            let sides = sides.iter().enumerate().map(|(i, s)| {
+                let next = i.div_ceil(every) % looked.len();
+                (s.0, looked[i / every].min(looked[next]))
+            });
+            Room {
+                grows,
+                sides: sides.collect(),
+            }
+        };
+        let free = |room: &Room| room.sides.iter().map(|s| s.1).sum::<f64>();
+        let first = room(BESIDE[0]);
+        if first.sides.iter().all(|s| s.1 >= far) {
+            return first;
+        }
+        let less = room(BESIDE[1]);
+        if free(&less) > free(&first) { less } else { first }
     }
+}
+
+/// What is free beside the open sides of a face.
+struct Room<'a> {
+    /// So far out over each.
+    grows: f64,
+    /// The sides, each with how deep nothing stands there.
+    sides: Vec<(&'a RimSide, f64)>,
+}
+
+/// How far a shape goes along a way, at the most.
+fn beyond(of: &Arc<Shape>, way: P3) -> f64 {
+    let hold = of.hold();
+    (0..3).map(|k| (way[k] * hold[0][k]).max(way[k] * hold[1][k])).sum()
 }
 
 /// From the lowest to the highest of a shape over the plane of a face. With a way in the plane, along that.
 pub(super) fn ends(of: &Arc<Shape>, rims: &Rims, along: Option<usize>) -> (f64, f64) {
-    let [low, high] = of.hold();
     let way: P3 = rims.at.axes[along.unwrap_or(2)];
-    let corners = (0..8).map(|i| {
-        let p: P3 = std::array::from_fn(|k| if i >> k & 1 == 0 { low[k] } else { high[k] });
-        dot(sub(p, rims.at.at), way)
-    });
-    corners.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)))
+    let on = dot(way, rims.at.at);
+    (-beyond(of, scale(way, -1.0)) - on, beyond(of, way) - on)
 }
 
 /// Whether the whole part is under this face.

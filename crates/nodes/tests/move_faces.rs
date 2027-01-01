@@ -225,24 +225,30 @@ fn a_face_beside_moved_ones_goes_however_the_steps_are_called() {
     assert_eq!(all[0], all[1]);
 }
 
-/// A block put in later fills the pocket whose floor had been moved: the step leaves that face out. It broke, and the object was gone.
+/// A block put in later covers the floor that had been moved: the step leaves that face out. It broke, and the object was gone.
 #[test]
 fn a_face_that_is_covered_by_now_is_left_out() {
     let floor = face("pocket", "-z", [0.0, 0.0, 0.1]);
-    let pocket = r#"{"mode": "cut", "center": [0, 0, 0.2], "size": [0.1, 0.1], "depth": 0.1}"#;
-    let steps = |step: &str, filled: bool| {
-        let mut all = vec![
+    for far in [-0.05, 0.05] {
+        let steps = [
             ("block", "field_box", r#"{"size": [0.4, 0.4, 0.4]}"#.to_owned()),
-            ("pocket", "cut", pocket.to_owned()),
+            (
+                "pocket",
+                "cut",
+                r#"{"mode": "cut", "center": [0, 0, 0.2], "size": [0.1, 0.1], "depth": 0.1}"#.into(),
+            ),
+            (
+                "fill",
+                "cut",
+                r#"{"mode": "add", "center": [0, 0, 0], "size": [0.2, 0.2], "depth": 0.25}"#.into(),
+            ),
+            (
+                "out",
+                "move_faces",
+                format!(r#"{{"distance": {far}, "faces": [{floor}]}}"#),
+            ),
         ];
-        if filled {
-            all.push(("fill", "cut", pocket.replace(r#""cut""#, r#""raise""#)));
-        }
-        all.push(("out", step, format!(r#"{{"distance": -0.05, "faces": [{floor}]}}"#)));
-        let shape = made(&all);
-        Gauge::new(&shape).probe().value([0.0, 0.0, 0.08])
-    };
-    for step in ["move_faces", "extrude_faces"] {
-        println!("{step} {} {}", steps(step, false), steps(step, true));
+        let shape = made(&steps);
+        assert!(Gauge::new(&shape).probe().value([0.0, 0.0, 0.1]) < -0.05, "{far}");
     }
 }

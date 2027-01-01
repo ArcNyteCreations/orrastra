@@ -72,6 +72,8 @@ pub struct Open {
     title: String,
     cursor: Cursor,
     theme: Option<Theme>,
+    /// Nothing was drawn yet, and it is as dark or light as its pictures will be.
+    blank: bool,
     /// How many pixels a point had in the last picture.
     scale: f32,
 }
@@ -104,6 +106,31 @@ fn attributes(events: &ActiveEventLoop, number: u32, spot: Spot, trial: bool) ->
         None => look,
     }
 }
+
+/// What Windows fills our windows with where nothing was drawn. Left to itself that is white, which glares until the first picture is there.
+#[cfg(windows)]
+fn blank(window: &Window, color: Option<[u8; 3]>) {
+    use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GCLP_HBRBACKGROUND, SetClassLongPtrW};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|h| h.as_raw()) else {
+        return;
+    };
+    // SAFETY: the window is there and belongs to this thread, and only we gave its class a brush, so the old one is ours to delete.
+    unsafe {
+        let brush = color.map_or(std::ptr::null_mut(), |[r, g, b]| {
+            CreateSolidBrush(u32::from_le_bytes([r, g, b, 0]))
+        });
+        let old = SetClassLongPtrW(handle.hwnd.get() as _, GCLP_HBRBACKGROUND, brush as isize);
+        if old != 0 {
+            DeleteObject(old as _);
+        }
+    }
+}
+
+/// Elsewhere whoever shows the windows decides it.
+#[cfg(not(windows))]
+fn blank(_: &Window, _: Option<[u8; 3]>) {}
 
 /// Opens the card the person chose. One that can't draw must not keep them from the page where it is chosen.
 fn on_the_chosen(place: Place, checker: Checker, desk: &Desk, tells: bool) -> Result<Screen> {
@@ -197,8 +224,11 @@ impl Open {
             title: String::new(),
             cursor: Cursor::Arrow,
             theme: None,
+            blank: true,
             scale: 1.0,
         };
+        open.colors(all.inside.theme());
+        blank(&open.window, Some(all.inside.theme().ground()));
         open.scale = open.scale_now(all);
         open.moved(all);
         Ok(open)
@@ -210,6 +240,23 @@ impl Open {
         self.screen();
         self.window.set_visible(true);
         self.stale = true;
+    }
+
+    /// Its first picture is on the screen.
+    pub fn shown(&mut self) {
+        if std::mem::take(&mut self.blank) {
+            blank(&self.window, None); // or it would flash while its size changes
+        }
+    }
+
+    /// The title bar goes with the theme.
+    fn colors(&mut self, theme: Theme) {
+        if self.theme.replace(theme) != Some(theme) {
+            self.window.set_theme(Some(match theme {
+                Theme::Light => winit::window::Theme::Light,
+                Theme::Dark | Theme::Contrast => winit::window::Theme::Dark,
+            }));
+        }
     }
 
     /// Whether [`Open::picture`] would make one now.
@@ -297,14 +344,7 @@ impl Open {
                 Cursor::Cross => CursorIcon::Crosshair,
             });
         }
-        let theme = all.inside.theme();
-        if self.theme.replace(theme) != Some(theme) {
-            // the title bar goes with it
-            self.window.set_theme(Some(match theme {
-                Theme::Light => winit::window::Theme::Light,
-                Theme::Dark | Theme::Contrast => winit::window::Theme::Dark,
-            }));
-        }
+        self.colors(all.inside.theme());
         let title = all.inside.title(self.number);
         if self.title != title {
             self.window.set_title(&title);
