@@ -362,3 +362,30 @@ fn an_asset_gives_paint() {
         is_asset();
     }
 }
+
+/// A normal or roughness map read as colors looks wrong in a way nobody finds.
+#[test]
+fn a_picture_named_like_a_normal_map_holds_numbers() {
+    let bench = Bench::new();
+    bench.run("add_node", [("type", "value_image".into())]);
+    let node = bench.0.now().nodes.last().unwrap().clone();
+    let holds = || {
+        let node = bench.0.now().scene.nodes().get(&node).unwrap().clone();
+        node.setting("holds").map(|v| v.text().unwrap().to_string())
+    };
+    let pick = |file: &str| {
+        let to: [(&str, Value); 3] = [
+            ("node", (&*node).into()),
+            ("param", "image".into()),
+            ("value", file.into()),
+        ];
+        bench.run("set_node_param", to);
+    };
+    pick("/maps/normal days/brick_wall.png");
+    assert_ne!(holds().as_deref(), Some("data"));
+    pick("/maps/BrickWall_2K_NormalGL.png");
+    assert_eq!(holds().as_deref(), Some("data"));
+    assert!(bench.0.notice().unwrap().text.contains("normal"));
+    pick("/maps/BrickWall_2K_Color.png");
+    assert_eq!(holds().as_deref(), Some("colour"));
+}

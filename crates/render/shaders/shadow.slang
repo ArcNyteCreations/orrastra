@@ -11,6 +11,7 @@ import forms;
 import walk;
 import bounce;
 import values;
+import probes;
 import engine;
 
 public Asked asked(ShadowRay* r)
@@ -59,6 +60,7 @@ static const uint PANES = 4;         // that a shadow ray goes through at once. 
 public void one_shadow<W : IWalk>(Told told, uint i)
 {
     Engine* e = told.engine;
+    scene_there = &e.subject;
     seen_by = &e.view;
     if (i >= e.counts.bounce_many) return;
     uint path = e.ready[in_ring(e, e.counts.bounce_from + i)];

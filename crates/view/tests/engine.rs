@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
-use orrastra_nodes::Results;
 use orrastra_render::{Form, Kind, Limits, Projection, Quality, Tracer, View};
 use orrastra_scene::{Name, Object, Wire};
 use orrastra_view::{Parts, Subjects};
@@ -61,7 +60,7 @@ fn the_picture_engine_shows_the_same() {
         ("dots", points, true),
     ] {
         let parts = made(&desk, &scene, &Parts::default()).0;
-        let subject = parts.subject(&scene, &desk.engine().results("view")).unwrap().0;
+        let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
         let marched = |f: &Arc<Form>| !matches!(f.kind, Kind::Triangles(_) | Kind::Lines(_) | Kind::Dots(_));
         let marched = subject.forms.iter().filter(|f| marched(f)).count();
         let (forms, of_steps) = if name == "faces" { (3, 1) } else { (1, 0) };
@@ -153,7 +152,7 @@ fn the_picture_engine_takes_a_million_copies() {
     ];
     let scene = wired(&nodes, &["ground.geometry all.points", "box.geometry all.things"]);
     let parts = made(&desk, &scene, &Parts::default()).0;
-    let subject = parts.subject(&scene, &desk.engine().results("view")).unwrap().0;
+    let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
     println!("{} things", subject.things.len());
     assert!(subject.things.len() >= 1_000_000);
     assert_eq!(subject.forms.len(), 1);
@@ -188,8 +187,8 @@ fn what_stays_the_same_is_the_same_for_the_engine() {
     let everything = Arc::default();
     let bar = Arc::new([Name::from("bar")].into());
     let views = [Arc::clone(&everything), Arc::clone(&bar)];
-    let (parts, none) = (made(&desk, &scene, &Parts::default()).0, Results::default());
-    let first = Subjects::default().next(&parts, &scene, &none, &views).unwrap();
+    let (parts, none) = (made(&desk, &scene, &Parts::default()).0, Arc::default());
+    let first = stage::next(&desk, &Subjects::default(), &parts, &scene, &none, &views);
     let all = first.get(&everything).unwrap();
     assert_eq!(first.get(&bar).unwrap().things.len() + 1, all.things.len());
 
@@ -197,14 +196,14 @@ fn what_stays_the_same_is_the_same_for_the_engine() {
     brighter.set_own_setting("exposure", 2.0.into());
     assert!(brighter.grade() != scene.grade());
     let parts = made(&desk, &brighter, &parts).0;
-    let second = first.next(&parts, &brighter, &none, &views).unwrap();
+    let second = stage::next(&desk, &first, &parts, &brighter, &none, &views);
     assert!(Arc::ptr_eq(second.get(&everything).unwrap(), all));
 
     let mut moved = Object::new("bar", Some("bar"));
     moved.set("location", [0.0, 0.0, 3.0].into());
     brighter.set_object("bar", moved);
     let parts = made(&desk, &brighter, &parts).0;
-    let third = second.next(&parts, &brighter, &none, &views).unwrap();
+    let third = stage::next(&desk, &second, &parts, &brighter, &none, &views);
     let now = third.get(&everything).unwrap();
     assert!(!Arc::ptr_eq(now, all), "it does not show the move");
     assert!(now.forms.iter().zip(&all.forms).all(|(a, b)| Arc::ptr_eq(a, b)));

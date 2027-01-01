@@ -1,0 +1,48 @@
+Ambient Occlusion	39 154	0.80874 0.67152 0.56861
+Ambient Occlusion	37 171	0.91699 0.73166 0.59266
+Ambient Occlusion	40 141	0.95 0.75 0.6
+Ambient Occlusion	69 158	0.94043 0.74468 0.59787
+Ambient Occlusion, inside	99 112	0.57964 0.57964 0.57964
+Ambient Occlusion, inside	104 129	0.56429 0.56429 0.56429
+Ambient Occlusion, inside	97 99	0.83111 0.83111 0.83111
+Ambient Occlusion, inside	132 106	0.80572 0.80572 0.80572
+Ambient Occlusion, by another thing	155 67	0.84321 0.84321 0.84321
+Ambient Occlusion, by another thing	146 80	0.99908 0.99908 0.99908
+Ambient Occlusion, by another thing	145 55	0.94434 0.94434 0.94434
+Ambient Occlusion, by another thing	138 72	1 1 1
+Ambient Occlusion, only local	208 34	1 1 1
+Ambient Occlusion, only local	208 49	1 1 1
+Ambient Occlusion, only local	193 27	1 1 1
+Ambient Occlusion, only local	197 45	1 1 1
+Bevel	83 209	0.47706 0.47313 0.74719
+Bevel	89 227	0.48554 0.47618 0.74844
+Bevel	81 196	0.44897 0.46324 0.74006
+Bevel	118 204	0.49979 0.43904 0.74057
+Bevel, only its own edges	144 158	0.52102 0.51424 0.74871
+Bevel, only its own edges	134 173	0.52102 0.51424 0.74871
+Bevel, only its own edges	133 145	0.52102 0.51424 0.74871
+Bevel, only its own edges	126 164	0.51861 0.51536 0.74878
+Raycast, how far	201 120	0.84071 0.84071 0.84071
+Raycast, how far	200 137	0.84071 0.84071 0.84071
+Raycast, how far	203 107	0.84071 0.84071 0.84071
+Raycast, how far	234 124	0.92589 0.92589 0.92589
+Raycast, where	256 80	0.87646 0.36385 0.50865
+Raycast, where	262 96	0.86407 0.3328 0.50495
+Raycast, where	255 67	0.88571 0.37642 0.52596
+Raycast, where	290 74	0.93109 0.32945 0.51185
+Raycast, its normal	131 261	0.52102 0.51424 0.74871
+Raycast, its normal	121 279	0.52102 0.51424 0.74871
+Raycast, its normal	137 249	0.52102 0.51424 0.74871
+Raycast, its normal	158 281	0.39578 0.2738 0.52176
+Raycast, whether	192 217	1 1 1
+Raycast, whether	191 236	1 1 1
+Raycast, whether	175 209	1 1 1
+Raycast, whether	179 231	1 1 1
+Raycast, only local	250 172	0.5 0.5 0.5
+Raycast, only local	257 190	0.5 0.5 0.5
+Raycast, only local	232 170	0.5 0.5 0.5
+Raycast, only local	244 189	0.5 0.5 0.5
+Raycast, whether itself	305 124	1 1 1
+Raycast, whether itself	298 138	1 1 1
+Raycast, whether itself	293 111	1 1 1
+Raycast, whether itself	289 130	1 1 1

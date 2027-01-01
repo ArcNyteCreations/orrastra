@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the picture engine makes of a scene's materials, and of the nodes that say how they look.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use orrastra_geometry::{Formula, ValueKind};
 use orrastra_nodes::{self as nodes, Data, Layers, Results, Shader, Want, Wrong};
-use orrastra_render::{Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Slot};
+use orrastra_render::{Column, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Slot};
 use orrastra_scene::{
     DISPLACEMENT, MODELS, Material as Kept, Name, Object, SURFACE, Scene, Value, material_setting, matter,
 };
@@ -24,28 +25,89 @@ enum Of {
     Matter(&'static str),
 }
 
+/// Names of attributes, and how many numbers of each.
+pub(crate) type Asks = Arc<BTreeSet<(Arc<str>, usize)>>;
+
+struct Made {
+    name: String,
+    material: Material,
+    asks: Asks,
+    /// It can't be made, and that is told already.
+    is_wrong: bool,
+    numbers: Vec<(Vec<Column>, u32)>,
+}
+
 /// Each once, however many things are made of it.
 pub(crate) struct Materials<'a> {
     pub all: Vec<Material>,
     /// What can't be drawn as it says, and why, in words.
-    pub wrong: Vec<String>,
+    pub wrong: BTreeSet<String>,
     /// By what it is, and the paint on it.
-    known: HashMap<(Of, Option<Name>), u32>,
+    known: HashMap<(Of, Option<Name>), usize>,
+    /// Of each as the scene has it: what else its formulas ask for, and its number for each set of columns that forms have. The first is
+    /// for none.
+    made: Vec<Made>,
     results: &'a Results,
+    /// What a color is multiplied by so that the exposure of the scene leaves it as it is.
+    gain: f64,
 }
 
 impl<'a> Materials<'a> {
     pub fn new(results: &'a Results) -> Materials<'a> {
         Materials {
             all: vec![],
-            wrong: vec![],
+            wrong: BTreeSet::new(),
             known: HashMap::new(),
+            made: vec![],
             results,
+            gain: (-f64::from(results.scene.grade().exposure)).exp2(),
         }
     }
 
     /// What a part of this object is made of. `said`: what its shape says of that part, which counts where the object names none.
     pub fn of(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>) -> u32 {
+        self.with(scene, object, said, &[])
+    }
+
+    /// What its nodes read beside what every surface has.
+    pub fn asks(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>) -> Asks {
+        let at = self.known_as(scene, object, said);
+        self.made[at].asks.clone()
+    }
+
+    /// The same as `of` for a form that has these columns.
+    pub fn with(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>, columns: &[Column]) -> u32 {
+        let at = self.known_as(scene, object, said);
+        let made = &mut self.made[at];
+        let known = made.numbers.iter().find(|(of, _)| of == columns);
+        if let Some((_, number)) = known {
+            return *number;
+        }
+        let mut material = made.material.clone();
+        material.reads_columns(columns);
+        if !made.is_wrong {
+            let lacks = material.lacks();
+            let lacks: Vec<_> = lacks
+                .iter()
+                .map(|n| if **n == *"uv" { "UV map" } else { &**n })
+                .collect();
+            let lacks = (!lacks.is_empty()).then(|| {
+                format!(
+                    "it reads {}, which the surface doesn't have. That counts as 0",
+                    lacks.join(" and ")
+                )
+            });
+            if let Some(why) = material.wrong().or(lacks) {
+                self.wrong.insert(format!("{}: {why}", made.name));
+            }
+        }
+        self.all.push(material);
+        let number = self.all.len() as u32 - 1;
+        made.numbers.push((columns.to_vec(), number));
+        number
+    }
+
+    fn known_as(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>) -> usize {
         let said = said.filter(|_| !object.is_some_and(|o| scene.has_material(o)));
         let paint = object.and_then(|o| o.paint()).cloned();
         match said.and_then(matter) {
@@ -58,51 +120,39 @@ impl<'a> Materials<'a> {
         }
     }
 
-    fn index(&mut self, of: (Of, Option<Name>), make: impl FnOnce() -> Kept) -> u32 {
+    fn index(&mut self, of: (Of, Option<Name>), make: impl FnOnce() -> Kept) -> usize {
         if let Some(at) = self.known.get(&of) {
             return *at;
         }
         let kept = make();
         let paint = of.1.as_ref().map(|node| layers(self.results, node));
-        let paint = paint.and_then(|paint| paint.map_err(|why| self.wrong.push(why)).ok().flatten());
-        let made = by_nodes(&kept, self.results).map(|bare| {
-            let Some(layers) = paint else { return bare };
-            let mut made = bare.clone();
-            paint::put_on(&mut made, layers);
-            match made.wrong().filter(|_| bare.wrong().is_none()) {
-                Some(why) => {
-                    self.wrong.push(format!("Paint: {why}"));
-                    bare
-                }
-                None => made,
-            }
-        });
-        let (made, wrong) = match made {
-            Ok(made) => {
-                let lacks = made
-                    .lacks()
-                    .iter()
-                    .map(|n| if **n == *"uv" { "UV map" } else { &**n }.to_owned())
-                    .collect::<Vec<_>>();
-                let lacks = (!lacks.is_empty()).then(|| {
-                    format!(
-                        "it reads {}, which the surface doesn't have. That counts as 0",
-                        lacks.join(" and ")
-                    )
+        let paint = paint.and_then(|paint| paint.map_err(|why| self.wrong.insert(why)).ok().flatten());
+        let name = kept.label().map_or("A material", |l| l).to_owned();
+        let (mut material, (wrong, is_wrong)) = match by_nodes(&kept, self.results, self.gain) {
+            Ok((bare, later)) => {
+                let painted = paint.map(|layers| {
+                    let mut made = bare.clone();
+                    paint::put_on(&mut made, layers);
+                    made
                 });
-                let wrong = made.wrong().or(lacks);
-                (made, wrong)
+                let too_much = painted.as_ref().and_then(Material::wrong);
+                let too_much = too_much.filter(|_| bare.wrong().is_none());
+                let made = painted.filter(|_| too_much.is_none()).unwrap_or(bare);
+                self.wrong.extend(too_much.map(|why| format!("Paint: {why}")));
+                (made, (later, false))
             }
-            Err(why) => (Material::cannot(), Some(why)),
+            Err(why) => (Material::cannot(), (Some(why), true)),
         };
-        if let Some(why) = wrong {
-            let name = kept.label().map_or("A material", |l| l);
-            self.wrong.push(format!("{name}: {why}"));
-        }
-        self.all.push(made);
-        let at = self.all.len() as u32 - 1;
-        self.known.insert(of, at);
-        at
+        self.wrong.extend(wrong.iter().map(|why| format!("{name}: {why}")));
+        self.made.push(Made {
+            name,
+            asks: Arc::new(material.asks()),
+            material,
+            is_wrong,
+            numbers: vec![],
+        });
+        self.known.insert(of, self.made.len() - 1);
+        self.made.len() - 1
     }
 }
 
@@ -153,7 +203,7 @@ fn given<'a>(results: &'a Results, node: &str, out: &str) -> Result<Option<&'a D
 }
 
 /// With what nodes give in place of its numbers.
-fn by_nodes(kept: &Kept, results: &Results) -> Result<Material, String> {
+fn by_nodes(kept: &Kept, results: &Results, gain: f64) -> Result<(Material, Option<String>), String> {
     let base = look(kept);
     let moved = match kept.fed(DISPLACEMENT) {
         Some((node, out)) => match given(results, node, out)? {
@@ -166,20 +216,19 @@ fn by_nodes(kept: &Kept, results: &Results) -> Result<Material, String> {
     if let Some((node, out)) = kept.fed(SURFACE) {
         match given(results, node, out)? {
             Some(Data::Shader(shader)) => {
-                let shader = moved.map(|by| shader.moved(&by));
-                let made = match &shader {
-                    Some(moved) => shaded(moved),
-                    None => match given(results, node, out)? {
-                        Some(Data::Shader(plain)) => shaded(plain),
-                        _ => unreachable!("it was one a moment ago"),
-                    },
-                };
-                return Ok(Material {
-                    open_shadows: base.open_shadows,
+                let shader = moved.map_or_else(|| Shader::clone(shader), |by| shader.moved(&by));
+                let is_shown = !shader.unseen.by.contains(&"ray_shadow");
+                let group = shader.lines.as_ref().map_or(0, |l| l.number.saturating_add(1));
+                let made = Material {
+                    // one that throws no shadow does so by letting its rays through
+                    open_shadows: base.open_shadows || !is_shown,
                     hidden_back: base.hidden_back,
                     hidden_back_shadows: base.hidden_back_shadows,
-                    ..made
-                });
+                    bumps_as_they_are: base.bumps_as_they_are,
+                    group,
+                    ..shaded(&shader.drawn(gain))
+                };
+                return Ok((made, later(&shader)));
             }
             Some(Data::Nothing) | None => {}
             _ => return Err("what is wired into its surface is no shader".into()),
@@ -219,7 +268,24 @@ fn by_nodes(kept: &Kept, results: &Results) -> Result<Material, String> {
     }
     let all: Vec<_> = numbers.iter().map(|(name, f)| (&**name, f)).collect();
     set_all(&mut made, &all);
-    Ok(made)
+    Ok((made, None))
+}
+
+/// What the picture leaves out of it, in words.
+fn later(shader: &Shader) -> Option<String> {
+    let unseen = &shader.unseen;
+    let all = [
+        (unseen.shadow_catcher, "Shadow Catcher"),
+        (!unseen.lit_by.trim().is_empty(), "Light Linking"),
+        (!unseen.shadows_from.trim().is_empty(), "Shadow Linking"),
+    ];
+    let named: Vec<_> = all.iter().filter(|(is, _)| *is).map(|(_, name)| *name).collect();
+    (!named.is_empty()).then(|| {
+        format!(
+            "its {} is kept, but the picture doesn't show it yet",
+            named.join(" and its ")
+        )
+    })
 }
 
 /// What a wire of a material carries, as the engine has it. One surface alone needs no mixture.
@@ -366,6 +432,7 @@ fn look(material: &Kept) -> Material {
         open_shadows: value(material, "transparent_shadow").unwrap_or(true),
         hidden_back: is("backface_culling"),
         hidden_back_shadows: is("backface_culling_shadow"),
+        bumps_as_they_are: !value(material, "bump_correction").unwrap_or(true),
         ..Material::new(look)
     }
 }

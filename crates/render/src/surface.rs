@@ -454,6 +454,8 @@ pub struct Surface {
     steps: Option<Steps>,
     /// Glass that reflects nothing.
     whole: bool,
+    /// Its light comes up on bumps as it is.
+    as_they_are: bool,
     /// How often a path takes each part.
     parts: [f64; PARTS],
 }
@@ -584,6 +586,15 @@ fn grazes(up: P, n: P, to: P) -> f64 {
 }
 
 impl Surface {
+    /// How much of the light from there is on its bumps already.
+    fn comes_up(&self, to: P) -> f64 {
+        if self.as_they_are {
+            1.0
+        } else {
+            grazes(self.up, self.n, to)
+        }
+    }
+
     fn new(m: &Packed, v: &[f64; LOOK_SLOTS], spot: &Spot, mixed_in: &Mixed) -> Surface {
         let t = tables();
         let open_pbr = m.flags & flags::OPEN_PBR != 0;
@@ -595,6 +606,7 @@ impl Surface {
         let mut o = Surface {
             up: spot.up,
             eye: spot.eye,
+            as_they_are: m.flags & flags::BUMPS_AS_THEY_ARE != 0,
             ..Default::default()
         };
 
@@ -953,7 +965,7 @@ impl Surface {
                     Some(_) => {}
                     None => {
                         let f = times(self.flat, self.grain.gives(self.n, self.eye, to));
-                        add(FLAT, scaled(f, grazes(self.up, self.n, to)), slant / PI);
+                        add(FLAT, scaled(f, self.comes_up(to)), slant / PI);
                     }
                 }
             }
@@ -977,7 +989,7 @@ impl Surface {
                     add(PANE, scaled(self.behind, f), p);
                 }
                 let f = times(self.flat_behind, self.grain.gives(self.n, self.eye, mirrored));
-                add(FLAT_BEHIND, scaled(f, grazes(self.up, self.n, to)), slant / PI);
+                add(FLAT_BEHIND, scaled(f, self.comes_up(to)), slant / PI);
             }
         }
         (sum, chances)
@@ -1703,6 +1715,7 @@ mod tests {
             Material {
                 mixture: Some(mixture),
                 hidden_back: self.number() < 0.1,
+                bumps_as_they_are: self.number() < 0.3,
                 ..Material::new(Look::Principled(Principled::default()))
             }
         }
@@ -1777,6 +1790,7 @@ mod tests {
             &mut turns,
             &mut recipes,
             &mut plains,
+            &mut Default::default(),
             &subject,
             [0.0; 3],
             64,
@@ -2082,7 +2096,7 @@ mod tests {
     /// is never below 0: so each number goes there twice, once turned round.
     #[test]
     fn formulas_are_worked_out_on_the_card() {
-        use orrastra_geometry::{BitMath, Compare, Dots, Feature, Metric, Picture, SpotPart, VoronoiPart, Wrap};
+        use orrastra_geometry::{BitMath, Compare, Dots, Feature, Metric, Picture, SpotPart, Tiles, VoronoiPart, Wrap};
         let place = Formula::attribute("sh_own", ValueKind::Vector, [0.0; 3]);
         let [x, y, z] = place.picks();
         let mut all: Vec<(String, Formula)> = vec![];
@@ -2291,6 +2305,10 @@ mod tests {
                 }
             }
         }
+        let tiles = [(1001, dots[0].clone()), (1012, dots[1].clone())];
+        let how = RowMath::tiles(std::sync::Arc::new(Tiles::new(tiles)), Wrap::Extend, true);
+        let near = Formula::join([&x * 1.5 + 0.7, &x * 0.9 + 0.9, 0.0.into()]);
+        row("Tiles".into(), how, &[&near], ValueKind::Several(4));
 
         let mut materials = vec![];
         let mut names = vec![];
