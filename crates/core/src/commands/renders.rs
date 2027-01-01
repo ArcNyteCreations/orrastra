@@ -394,12 +394,8 @@ fn video(desk: &Desk, args: &Args) -> Result<Wish> {
         id => {
             let all = desk.finals();
             let one = all.iter().find(|f| *f.of.id == *id);
-            VideoOf::Files(
-                one.context("This render is not in the list any more")?
-                    .of
-                    .output
-                    .clone(),
-            )
+            let one = &one.context("This render is not in the list any more")?.of;
+            VideoOf::Of(one.output.clone(), one.frames.clone())
         }
     };
     Ok(Wish {

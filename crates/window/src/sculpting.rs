@@ -2,7 +2,7 @@
 //! What a brush for sculpting does to an object.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use orrastra_core::{Desk, Job, chance, sculpted_by};
@@ -15,6 +15,8 @@ use orrastra_view::Part;
 use crate::Inside;
 use crate::brushing::{Drawn, End, Hand, Lays, MOMENT, Reached};
 
+/// A job takes at most so long for dabs when it is behind.
+const LONGEST: Duration = Duration::from_millis(100);
 /// So many points at once, between two looks at the clock.
 const PORTION: usize = 2;
 
@@ -39,6 +41,8 @@ struct Laid {
     sculpting: Option<Sculpting>,
     /// So many points of it.
     points: usize,
+    /// What it took the last time to make tiles of them and tell the scene.
+    showing: Duration,
 }
 
 /// The shape that the strokes of an object lie on, or will lie on. None while the view shows another one.
@@ -66,6 +70,8 @@ impl Lays for Sculpt {
         let changed = now.hand.follow(drawn, &now.surface)?;
         let (ready, stroke) = (now.hand.ready(), &now.hand.stroke);
         let mut new = changed && ready == 0;
+        // behind the hand, no less time goes into dabs than into showing them
+        let moment = MOMENT.max(now.showing.min(LONGEST));
         while now.points < ready {
             let to = ready.min(now.points + PORTION);
             let sculpting = match &mut now.sculpting {
@@ -74,10 +80,11 @@ impl Lays for Sculpt {
             };
             sculpting.lay(stroke, now.points..to)?;
             (now.points, new) = (to, true);
-            if began.elapsed() > MOMENT {
+            if began.elapsed() > moment {
                 break;
             }
         }
+        let shows = Instant::now();
         if new && !stroke.points.is_empty() {
             if ready == 0 {
                 // all of it can still change, so it is laid anew
@@ -88,9 +95,10 @@ impl Lays for Sculpt {
                     points: stroke.points[..now.points].to_vec(),
                     ..stroke.clone()
                 };
-                let clay = now.sculpting.as_ref().context("nothing is laid")?.clay()?;
+                let clay = now.sculpting.as_mut().context("nothing is laid")?.clay()?;
                 self.tell(drawn, desk, &now, &stroke, &clay)?;
             }
+            now.showing = shows.elapsed();
         }
         let reached = if now.points < ready {
             Reached::More
@@ -132,6 +140,7 @@ impl Sculpt {
             before,
             sculpting: None,
             points: 0,
+            showing: Duration::ZERO,
         })
     }
 

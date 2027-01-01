@@ -2,6 +2,7 @@
 //! What the picture engine gets of what the view shows.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -36,6 +37,8 @@ pub struct Rendering {
     pub parts: Parts,
     /// It follows light, and that is shown so. None for a plain view.
     pub colors: Option<Arc<Colors>>,
+    /// Then the grain is taken out while it moves.
+    pub denoise: bool,
     /// Where whoever draws it says how long it lags behind.
     pub lag: Arc<Lag>,
 }
@@ -102,6 +105,27 @@ pub struct Subjects {
     coats: Coats,
     /// What of the materials can't be drawn as it says, and why.
     pub wrong: Vec<String>,
+    /// One for all that come from each other.
+    pub by_rays: Arc<ByRays>,
+}
+
+/// What whoever draws plain views and whoever works out [`Parts`] tell each other.
+#[derive(Default)]
+pub struct ByRays {
+    /// The engine failed at one, and [`Viewer`](crate::Viewer) draws instead.
+    pub refused: AtomicBool,
+    /// The engine has shown a picture, and so many windows still wait for their first. Until then `Viewer` draws those.
+    pub shown: AtomicBool,
+    pub waiting: AtomicUsize,
+}
+
+impl ByRays {
+    /// Whether the engine draws all there is, so that nothing needs a mesh that it has steps for.
+    pub fn is_all(&self) -> bool {
+        self.shown.load(Ordering::Relaxed)
+            && self.waiting.load(Ordering::Relaxed) == 0
+            && !self.refused.load(Ordering::Relaxed)
+    }
 }
 
 /// What a view leaves out, and whether it follows light.
@@ -168,6 +192,7 @@ impl Subjects {
             geometries,
             coats,
             wrong,
+            by_rays: self.by_rays.clone(),
         })
     }
 
@@ -299,9 +324,10 @@ impl Parts {
         Ok((subject, materials, all.geometries))
     }
 
-    /// Whether a shape with bevels is seen. A plain view of it is `Viewer`'s, by its recipe: the engine takes seven times as long with them.
+    /// Whether a shape with bevels is seen and no sculpt over them. A plain view of it is `Viewer`'s, by its recipe: the engine takes seven
+    /// times as long with them.
     fn has_bevels(&self, hidden: &HashSet<Name>) -> bool {
-        let has = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.has_bevels());
+        let has = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.is_slow());
         let mut seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
         seen.any(|part| part.shape.drawn().recipes.iter().any(has))
     }

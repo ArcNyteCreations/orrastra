@@ -49,6 +49,8 @@ pub(crate) struct Brushing {
     /// A press that isn't a stroke yet: nobody knows what it is on, or the last stroke isn't done.
     press: Option<Press>,
     stroke: Option<Arc<Drawn>>,
+    /// When the last stroke was done.
+    last: Option<Instant>,
     /// The objects of the last strokes and where these ended: a straight one goes on from there.
     ends: Vec<(Name, End)>,
     /// The size or the strength follows the mouse.
@@ -705,17 +707,32 @@ impl Inside {
             if stroke.asked.load(Ordering::Acquire) {
                 self.desk.take_back(stroke.drag);
             }
-            self.brushing.stroke = None;
+            (self.brushing.stroke, self.brushing.last) = (None, Some(Instant::now()));
         } else if stroke.done.load(Ordering::Acquire) {
             let end = lock(&stroke.lays).end();
             self.brushing.ends.extend(end.map(|end| (stroke.object.clone(), end)));
             let many = self.brushing.ends.len().saturating_sub(ENDS);
             self.brushing.ends.drain(..many);
-            self.brushing.stroke = None;
+            (self.brushing.stroke, self.brushing.last) = (None, Some(Instant::now()));
         } else if stroke.more.swap(false, Ordering::AcqRel) {
             self.stroke_job();
         }
         ui.again(0.0);
+    }
+
+    /// Whether strokes come one after the other. Nobody reads then what the object weighs, and to work that out takes the processors from
+    /// the next stroke. Asks to be drawn again once it is over.
+    pub(crate) fn is_brushing(&self, ui: &mut Ui) -> bool {
+        const OVER: Duration = Duration::from_secs(1);
+        let last = || Some(OVER.saturating_sub(self.brushing.last?.elapsed()));
+        let left = match self.brushing.stroke {
+            Some(_) => OVER,
+            None => last().unwrap_or_default(),
+        };
+        if !left.is_zero() {
+            ui.again(left.as_secs_f64());
+        }
+        !left.is_zero()
     }
 
     fn stroke_job(&self) {
