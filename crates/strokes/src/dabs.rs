@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_PI_4, SQRT_2, TAU};
 use std::ops::{Bound, RangeBounds};
 use std::sync::Arc;
 
-use orrastra_scene::{STILL, Turn, V3, after, back, flipped, minus, plus, unit, way};
+use orrastra_scene::{Matrix, STILL, Turn, V3, after, back, flipped, minus, plus, unit, way};
 
 use crate::stroke::on_grid;
 use crate::{Brush, Curve, Point, Stroke};
@@ -155,6 +155,15 @@ impl Dab {
         let Some(out) = out else { return 0.0 };
         let away = dot(out, self.toward).clamp(-1.0, 1.0).acos().to_degrees();
         ((front - away) / FADES).clamp(0.0, 1.0)
+    }
+
+    /// The same where what it lies on went there. None where nothing could be found again, because that was made flat.
+    pub fn moved(&self, by: &Matrix) -> Option<Dab> {
+        Some(Dab {
+            at: by.point(self.at),
+            frame: after(&self.frame, &back(&by.turn)?),
+            ..self.clone()
+        })
     }
 
     /// The step in the shape's space that goes one meter of the world out of the brush.
@@ -393,6 +402,16 @@ impl Stroke {
     /// Whether the stroke has gone anywhere yet.
     pub(crate) fn goes(&self) -> bool {
         self.goes_at(0).is_some()
+    }
+
+    /// Where its mirrored and turned copies lie, from the one under the hand: [`Dab::copy`] is a place in it.
+    pub fn sides(&self) -> Vec<Matrix> {
+        let all = self.copies().into_iter();
+        let one = |copy: Copy| Matrix {
+            turn: flipped(&copy.back()),
+            at: copy.place([0.0; 3]),
+        };
+        all.map(one).collect()
     }
 
     fn copies(&self) -> Vec<Copy> {

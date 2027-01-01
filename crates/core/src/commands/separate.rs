@@ -8,7 +8,7 @@ use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::{Data, Loose, Pieces, Room, loose};
 use orrastra_scene::{Name, V3, Value};
 
-use super::objects::{copy_shape, delete_unused, solid};
+use super::objects::{copy_shape, delete_unused, paint_goes_along, solid};
 use super::origins::shown;
 use super::{Args, Command, PICKED, Run, Where, new, objects, plain, text};
 use crate::{Ask, Desk, Edit, State, Urgency};
@@ -115,35 +115,37 @@ fn joined(edit: &mut Edit, id: &Name) -> Result<Vec<Name>> {
         let part = copy_shape(edit, part, &mut copies)?;
         // what stood on the join now stands on this one part
         copies.insert(at.clone(), part.clone());
-        shapes.push(if top == at {
-            part
-        } else {
-            copy_shape(edit, &top, &mut copies)?
-        });
+        let shape = match top == at {
+            true => part,
+            false => copy_shape(edit, &top, &mut copies)?,
+        };
+        shapes.push((shape, copies));
     }
     each_an_object(edit, id, shapes)
 }
 
-/// The object shows the first of these shapes, and new ones beside it the others.
-fn each_an_object(edit: &mut Edit, id: &Name, shapes: Vec<Name>) -> Result<Vec<Name>> {
+/// The object shows the first of these shapes, and new ones beside it the others. Each says what in it is a copy of what.
+fn each_an_object(edit: &mut Edit, id: &Name, shapes: Vec<(Name, HashMap<Name, Name>)>) -> Result<Vec<Name>> {
     let label = edit.label(id);
     let mut made = vec![id.clone()];
     let mut object = edit.bare_object(id)?;
-    let old = object.node().cloned();
+    let old = [object.node().cloned(), object.paint().cloned()];
     let mut shapes = shapes.into_iter();
-    let first = shapes.next().ok_or_else(|| anyhow!("There is nothing in {label}"))?;
-    for shape in shapes {
+    let (first, copies) = shapes.next().ok_or_else(|| anyhow!("There is nothing in {label}"))?;
+    for (shape, copies) in shapes {
         let new = edit.id()?;
         let mut one = edit.bare_object(id)?;
         edit.own_action(&new, &mut one);
         one.set("label", edit.state.scene.free_label(&label).as_str().into());
         one.set("node", Value::Text(shape));
+        paint_goes_along(edit, &mut one, &copies)?;
         edit.put_object(&new, one);
         made.push(new);
     }
     object.set("node", Value::Text(first));
+    paint_goes_along(edit, &mut object, &copies)?;
     edit.put_object(id, object);
-    old.into_iter().for_each(|old| delete_unused(edit, old));
+    old.into_iter().flatten().for_each(|old| delete_unused(edit, old));
     Ok(made)
 }
 
@@ -237,18 +239,20 @@ fn by_boxes(edit: &mut Edit, args: &Args) -> Result<()> {
                 rooms.push(room.numbers::<9>().ok_or_else(wrong)?);
             }
             let (within, without) = rooms.split_first().ok_or_else(wrong)?;
-            let copy = copy_shape(edit, &top, &mut HashMap::new())?;
+            let mut copies = HashMap::new();
+            let copy = copy_shape(edit, &top, &mut copies)?;
             let space = space(edit, &copy, within, without)?;
-            shapes.push(cut(edit, &copy, &out, "intersect", &[space])?);
+            shapes.push((cut(edit, &copy, &out, "intersect", &[space])?, copies));
             spaces.push((*within, without.to_vec()));
         }
         // the object itself keeps all that is in none of these
-        let copy = copy_shape(edit, &top, &mut HashMap::new())?;
+        let mut copies = HashMap::new();
+        let copy = copy_shape(edit, &top, &mut copies)?;
         let spaces: Vec<Name> = spaces
             .iter()
             .map(|(within, without)| space(edit, &copy, within, without))
             .collect::<Result<_>>()?;
-        shapes.insert(0, cut(edit, &copy, &out, "subtract", &spaces)?);
+        shapes.insert(0, (cut(edit, &copy, &out, "subtract", &spaces)?, copies));
         made.extend(each_an_object(edit, id, shapes)?);
     }
     edit.pick(made);

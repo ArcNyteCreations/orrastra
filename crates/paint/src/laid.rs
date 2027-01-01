@@ -5,7 +5,7 @@ use std::f64::consts::SQRT_2;
 
 use anyhow::{Result, ensure};
 use half::f16;
-use orrastra_scene::{V3, Value, back};
+use orrastra_scene::{Matrix, V3, Value, back};
 use orrastra_strokes::{Dab, Stroke};
 
 /// What a brush can paint, and how many numbers each has. A brush has them in its setting `paint`, and only those it changes.
@@ -45,12 +45,17 @@ pub struct Laid {
     pub(crate) cell: f64,
     /// Whether some dabs ask which way the surface faces.
     pub(crate) asks_out: bool,
+    /// Where its copies lie, from the one under the hand.
+    copies: Vec<Matrix>,
     /// Of the old app, which kept no side.
     all_sides: bool,
     detail: f64,
     /// The radius of its smallest dab, in the shape's own space.
     thin: f64,
 }
+
+/// Where what a stroke lies on went since: from this of its points on.
+pub type Went = (usize, Matrix);
 
 /// The narrowest rim that is drawn, as a part of the radius. Less would show the tiles.
 const RIM: f64 = 1.0 / 16.0;
@@ -101,6 +106,7 @@ impl Laid {
             builds,
             cell: 0.0,
             asks_out: false,
+            copies: stroke.sides(),
             all_sides: brush.is("all_sides"),
             detail,
             thin: 0.0,
@@ -129,6 +135,49 @@ impl Laid {
             };
         }
         self
+    }
+
+    /// The same stroke where what it lies on is now. Its copies go as their own side does: when a box becomes wider, both ends go
+    /// out. None when something can't be followed.
+    pub fn moved(&self, went: &[Went]) -> Option<Laid> {
+        let copies: Option<Vec<[Matrix; 2]>> = self.copies.iter().map(|c| Some([*c, c.back()?])).collect();
+        let copies = copies?;
+        let dabs = self.dabs.iter().map(|press| {
+            let by = went.iter().rev().find(|(from, _)| *from <= press.dab.point);
+            let dab = match by {
+                Some((_, by)) => {
+                    let [there, back] = &copies[press.dab.copy];
+                    press.dab.moved(&there.of(by).of(back))?
+                }
+                None => press.dab.clone(),
+            };
+            Some(Press { dab, ..*press })
+        });
+        let dabs = dabs.collect::<Option<_>>()?;
+        let laid = Laid {
+            dabs,
+            paints: self.paints.clone(),
+            copies: self.copies.clone(),
+            ..*self
+        };
+        Some(laid.looked())
+    }
+
+    /// Whether it makes no difference that can be seen which of two ways it went.
+    pub fn lies_alike(&self, a: &[Went], b: &[Went]) -> bool {
+        // from the middle of the shape to the farthest dab, in cells
+        let reach = self
+            .dabs
+            .iter()
+            .flat_map(|p| p.dab.at)
+            .fold(1e-3, |all: f64, x| all.max(x.abs()));
+        let fine = 1e-3 * self.cell;
+        let alike = |(a, b): (&Went, &Went)| {
+            let turn = (0..9).map(|i| (a.1.turn[i / 3][i % 3] - b.1.turn[i / 3][i % 3]).abs());
+            let goes = (0..3).map(|i| (a.1.at[i] - b.1.at[i]).abs());
+            a.0 == b.0 && turn.fold(0.0, f64::max) * reach < fine && goes.fold(0.0, f64::max) < fine
+        };
+        a.len() == b.len() && a.iter().zip(b).all(alike)
     }
 
     /// No cell of it can be larger.

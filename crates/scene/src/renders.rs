@@ -226,6 +226,25 @@ static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
             ),
         ),
         (
+            "Render Quality",
+            switch(
+                "denoise",
+                "Denoise",
+                "Takes out the grain that is left, and only where there is some: where the samples made a pixel clean, it stays as it is",
+                false,
+            ),
+        ),
+        (
+            "Render Quality",
+            switch(
+                "denoising_data",
+                "Denoising Data",
+                "An EXR without its grain also keeps the picture as it was, and the colors and sides of surfaces, so its grain can be taken \
+                 out again in another way without rendering",
+                true,
+            ),
+        ),
+        (
             "Render File",
             one(
                 "output",
