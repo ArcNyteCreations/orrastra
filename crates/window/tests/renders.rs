@@ -61,7 +61,7 @@ fn a_view_is_rendered_and_closing_leaves_it_going() {
     let samples = if std::env::var_os("ORRASTRA_PICTURES").is_some() {
         9000
     } else {
-        600
+        2000 // of 600 it was done on a quick machine before anybody could press Pause
     };
     let settings = [
         ("width", 64.into()),
