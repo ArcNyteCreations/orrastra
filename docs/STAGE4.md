@@ -348,7 +348,7 @@ Lists that many pieces add to (commands, node types, `LATER` in `core/src/search
 
 **Reviews.** Every piece: a fresh Opus session. A second review by Fable for all that touch the card, threads or saved files: 1, 3 to 7, 10, 13, 17 to 22, 24 to 26, 31 and 34, and the parts of others that change a scene's file.
 
-**Tests.** All checks on GitHub stay under 10 minutes together. What a tool does is tested through `tools` with made-up hands: moves in, scene out, no window. Every new drag is in `every_tool_gives_back_what_was_there`. Chance parts (steps, pulls, cuts, reorders, undos) run through thousands of cases for three rules: undo gives back the same file, nothing is attached by a guess, no ray goes through. The rows of M-004 (which edits survive which change) are one test each. Feel and speed are measured on a real card by hand, with leave.
+**Tests.** All checks on GitHub stay under 15 minutes together. What a tool does is tested through `tools` with made-up hands: moves in, scene out, no window. Every new drag is in `every_tool_gives_back_what_was_there`. Chance parts (steps, pulls, cuts, reorders, undos) run through thousands of cases for three rules: undo gives back the same file, nothing is attached by a guess, no ray goes through. The rows of M-004 (which edits survive which change) are one test each. Feel and speed are measured on a real card by hand, with leave.
 
 **Test scenes,** made by code: a cube; a bracket with a pocket, a hole, a boss and a notch; the panel of 50 cuts; a part of 500 steps; a wall between two cuts from 8 to 0.1 mm; a soft grip; a rock to sculpt; the painted window; a rack of small parts as a library.
 
