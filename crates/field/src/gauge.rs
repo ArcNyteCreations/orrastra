@@ -356,9 +356,19 @@ impl Gauge {
 
     /// Whether a part of it is a bevel: its numbers say how far the surface is only on the surface.
     pub fn has_bevels(&self) -> bool {
-        let is_one = |leaf: &Leaf| matches!(leaf, Leaf::Edge(_) | Leaf::Rim { .. } | Leaf::Bevel(_));
-        let is_bevel = |node: &Node| matches!(node, Node::Leaf(_, leaf) if is_one(leaf));
+        let is_bevel = |node: &Node| matches!(node, Node::Leaf(_, leaf) if leaf.is_bevel());
         self.nodes.iter().any(is_bevel)
+    }
+
+    /// Whether a part of it is stretched or bent: its numbers are smaller than distances all over that part.
+    pub fn is_stretched(&self) -> bool {
+        let is = |node: &Node| {
+            matches!(
+                node,
+                Node::Matrix(..) | Node::Deform(..) | Node::Relief(..) | Node::Between(..)
+            )
+        };
+        self.nodes.iter().any(is)
     }
 
     /// Whether there is anything.

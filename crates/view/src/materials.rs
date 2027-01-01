@@ -481,6 +481,7 @@ fn shaded(shader: &Shader) -> Material {
         parts: shader.parts.iter().map(much).collect(),
         open,
         glow: shader.glow.clone(),
+        bend: shader.bend.clone(),
     });
     made
 }

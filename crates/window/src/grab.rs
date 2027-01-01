@@ -185,7 +185,7 @@ impl Asked {
         let began = Instant::now();
         let grip = self.found.grip.clone();
         let anchor = &grip.as_ref().expect("only parts are asked for").anchor;
-        let reached = twins.with(&self.shape, |twin| twin.stands(&anchor.handle, anchor.on, anchor.rest));
+        let reached = twins.with(&self.shape, |twin| twin.shows(&anchor.handle, anchor.on, anchor.rest));
         let mark = |at, stands, lines| Mark {
             of: self.clone(),
             now: None,

@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The shape below the strokes, seen as it lies in the world.
 
-use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use orrastra_field::{Change, Gauge, Probe, Shape, ShapeKind, Tile};
+use orrastra_field::{Change, Gauge, Probe, Shape, ShapeKind, Tile, Tiles};
 use orrastra_scene::{Turn, lengths, sized};
 use orrastra_strokes::Dab;
 use rustc_hash::FxHashMap;
 
+use crate::blocks::{MANY, STEPS, between, number, on};
 use crate::clay::{P3, Slot, cell};
-use crate::distances::{Distances, Measured, at};
+use crate::distances::{Distances, Measured, at, toward};
 
 /// The shape that strokes lie on, as the brushes see it: an object that was scaled unevenly is as long along each axis as it is in
 /// the world. So a cube made flat takes a stroke as a plate does that was made flat, and no cell is a thousand times as fine along
@@ -23,8 +23,32 @@ pub struct Below {
     gauge: Gauge,
     /// Of a shape whose own numbers aren't good enough.
     distances: Option<Distances>,
+    /// Its own numbers at the corners of tiles.
+    bases: Mutex<FxHashMap<Slot, Base>>,
     /// Whether it has an edge in a tile.
-    edges: Mutex<HashMap<Slot, bool>>,
+    edges: Mutex<FxHashMap<Slot, bool>>,
+}
+
+/// The shape's own numbers at the corners of a tile.
+#[derive(Clone)]
+pub(crate) struct Base {
+    pub all: Arc<[f32]>,
+    /// Between them they go straight, as on a flat face.
+    is_plain: bool,
+}
+
+impl Base {
+    fn new(all: Arc<[f32]>, cell: f64) -> Base {
+        /// Of a cell.
+        const BENDS: f64 = 1e-3;
+        let bends = |i: usize, k: usize| {
+            let [a, b, c] = [i - STEPS[k], i, i + STEPS[k]].map(|i| f64::from(all[i]));
+            (a + c - 2.0 * b).abs() > BENDS * cell
+        };
+        let inner = |i: usize, k: usize| (1..Tiles::SIDE - 1).contains(&on(i)[k]);
+        let is_plain = !(0..MANY).any(|i| (0..3).any(|k| inner(i, k) && bends(i, k)));
+        Base { all, is_plain }
+    }
 }
 
 /// An object whose axes differ less than this, as a part of the longest, was scaled evenly.
@@ -32,6 +56,9 @@ const EVEN: f64 = 0.01;
 
 /// Farther from the surface than so many cells an edge makes no difference.
 const SOFT: f64 = 3.0;
+
+/// The numbers of so many tiles are kept, some 100 MB. Then it begins anew.
+const KEPT: usize = 50_000;
 
 impl Below {
     /// `world` is what a step in the shape is in the world when the first stroke begins. Later ones go by the same cells.
@@ -60,6 +87,7 @@ impl Below {
             stretch,
             gauge,
             distances,
+            bases: Mutex::default(),
             edges: Mutex::default(),
         }
     }
@@ -72,10 +100,12 @@ impl Below {
     pub(crate) fn look(&self) -> Look<'_> {
         Look {
             probe: self.probe(),
-            distances: self.distances.as_ref(),
+            below: self,
             known: FxHashMap::default(),
+            bases: FxHashMap::default(),
             last: None,
             tile: None,
+            free: None,
         }
     }
 
@@ -88,6 +118,22 @@ impl Below {
         let is = has_edge(&mut self.probe(), slot);
         all().insert(slot, is);
         is
+    }
+
+    /// Its own numbers at the corners of a tile: strokes ask for the same ones again and again.
+    pub(crate) fn base(&self, probe: &mut Probe, slot: Slot) -> Base {
+        let all = || self.bases.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = all().get(&slot) {
+            return known.clone();
+        }
+        let values = (0..MANY).map(|i| probe.value(slot.corner(i)) as f32).collect();
+        let made = Base::new(values, slot.cell());
+        let mut all = all();
+        if all.len() >= KEPT {
+            all.clear();
+        }
+        all.insert(slot, made.clone());
+        made
     }
 
     /// What a value here is multiplied with to be one of the shape's.
@@ -123,11 +169,20 @@ impl Deref for Below {
 /// same ones at once.
 pub(crate) struct Look<'a> {
     probe: Probe<'a>,
-    distances: Option<&'a Distances>,
+    below: &'a Below,
     known: FxHashMap<Slot, Measured>,
-    last: Option<(Slot, Measured)>,
+    bases: FxHashMap<Slot, Base>,
+    last: Option<Last>,
     /// What strokes before this one left there, where it was asked last.
     pub(crate) tile: Option<(Slot, Arc<Tile>)>,
+    /// The last place for a tile that was looked at, and whether they left nothing in it or beside it.
+    pub(crate) free: Option<(Slot, bool)>,
+}
+
+struct Last {
+    slot: Slot,
+    measured: Measured,
+    base: Base,
 }
 
 impl<'a> Deref for Look<'a> {
@@ -145,32 +200,80 @@ impl DerefMut for Look<'_> {
 }
 
 impl Look<'_> {
+    /// What [`Below::base`] says.
+    pub fn base(&mut self, slot: Slot) -> Base {
+        let (below, probe) = (self.below, &mut self.probe);
+        let all = self.bases.entry(slot);
+        all.or_insert_with(|| below.base(probe, slot)).clone()
+    }
+
+    /// How much distances at the corners of a tile are more than `base`, its own numbers there. Empty where those are good enough everywhere.
+    pub fn off(&mut self, slot: Slot, base: &[f32]) -> Vec<f32> {
+        if !self.below.has_distances() {
+            return vec![];
+        }
+        // the corners on a high side are the first ones of the tile there
+        const LAST: usize = Tiles::SIDE - 1;
+        let beside: [Measured; 8] = std::array::from_fn(|i| {
+            let way = std::array::from_fn(|k| (i >> k & 1) as i64);
+            self.measured(slot.beside(way))
+        });
+        let one = |(i, base): (usize, &f32)| {
+            let on = on(i);
+            let all = beside[(0..3).map(|k| usize::from(on[k] == LAST) << k).sum::<usize>()].as_ref();
+            let Some(all) = all else { return 0.0 };
+            let (far, value) = (f64::from(all[number(on.map(|x| x % LAST))]), f64::from(*base));
+            (toward(far, slot, || value) - value) as f32
+        };
+        base.iter().enumerate().map(one).collect()
+    }
+
+    fn measured(&mut self, slot: Slot) -> Measured {
+        let distances = self.below.distances.as_ref()?;
+        let (below, probe) = (self.below, &mut self.probe);
+        let all = self.known.entry(slot);
+        all.or_insert_with(|| distances.of(below, probe, slot)).clone()
+    }
+
     /// How far a place is from the surface, by cells as fine as this. What a brush brings here from elsewhere has its edges anywhere
     /// between the corners, and they would show teeth: `soft` from 0 to 1 makes them as soft as a cell.
     pub fn distance(&mut self, p: P3, fine: i32, soft: f64) -> f64 {
         let cell = cell(fine);
-        let value = self.one(p, fine);
+        let (value, is_plain) = self.one(p, fine);
         if soft == 0.0 || value.abs() > SOFT * cell {
             return value;
         }
+        let inside = |x: f64| {
+            (0.5 * soft..=Tiles::CELLS as f64 - 0.5 * soft).contains(&(x / cell).rem_euclid(Tiles::CELLS as f64))
+        };
+        if is_plain && p.into_iter().all(inside) {
+            return value; // the middle of them all
+        }
         let corner = |i: usize| std::array::from_fn(|k| p[k] + ((i >> k & 1) as f64 - 0.5) * soft * cell);
-        (0..8).map(|i| self.one(corner(i), fine)).sum::<f64>() / 8.0
+        (0..8).map(|i| self.one(corner(i), fine).0).sum::<f64>() / 8.0
     }
 
-    fn one(&mut self, p: P3, fine: i32) -> f64 {
-        let Some(distances) = self.distances else {
-            return self.probe.value(p);
-        };
+    /// And whether it goes straight everywhere in the tile there.
+    fn one(&mut self, p: P3, fine: i32) -> (f64, bool) {
         let slot = Slot::of(p, fine);
-        if self.last.as_ref().is_none_or(|(last, _)| *last != slot) {
-            let probe = &mut self.probe;
-            let all = self.known.entry(slot).or_insert_with(|| distances.of(probe, slot));
-            self.last = Some((slot, all.clone()));
+        if self.last.as_ref().is_none_or(|last| last.slot != slot) {
+            self.last = Some(Last {
+                slot,
+                measured: self.measured(slot),
+                base: self.base(slot),
+            });
         }
-        let all = self.last.as_ref().and_then(|(_, all)| all.as_ref());
-        match all {
-            Some(all) => at(&mut self.probe, p, slot, all),
-            None => self.probe.value(p),
+        let Some(last) = &self.last else {
+            return (self.probe.value(p), false);
+        };
+        match &last.measured {
+            Some(all) => (at(&mut self.probe, p, slot, all), false),
+            None if last.base.is_plain => {
+                let low = slot.low();
+                let on = std::array::from_fn(|k| (p[k] - low[k]) / slot.cell());
+                (between(on, |i| f64::from(last.base.all[i])), true)
+            }
+            None => (self.probe.value(p), false),
         }
     }
 }

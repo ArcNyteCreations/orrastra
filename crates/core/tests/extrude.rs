@@ -424,3 +424,23 @@ fn a_strip_beside_a_loop_moves_alone() {
         }
     }
 }
+
+#[test]
+fn the_face_inside_an_inset_stays_picked_when_the_click_was_where_the_rim_came_to_be() {
+    let mut edit = cube([1.0; 3], &["+z"]);
+    let mut face = edit.state.parts[0].clone();
+    (face.rest, face.at) = ([0.45, 0.0, 0.5], [0.45, 0.0, 0.5]);
+    edit.state.parts = vec![face].into();
+    go(&mut edit, "inset_faces", &[("width", 0.1.into())]).unwrap();
+    let part = edit.state.parts[0].clone();
+    let shape = shape(&edit);
+    let there = orrastra_field::Twin::new(&shape).shows(&part.handle, part.on, part.rest);
+    let orrastra_field::Standing::Here(there) = there else {
+        panic!("the new face is lost");
+    };
+    assert!(
+        there.at[0].abs() < 0.4 && (there.at[2] - 0.49).abs() < 1e-6,
+        "{:?}",
+        there.at
+    );
+}

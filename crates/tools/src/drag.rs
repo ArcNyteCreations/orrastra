@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use orrastra_core::{
-    Args, Ask, Axes, Base, Camera, Handling, Pivot, Pointer, Snapping, State, Targets, round_to, way_of,
+    Args, Ask, Axes, Base, Camera, Handling, Pivot, Pointer, Snapping, State, Target, Targets, round_to, way_of,
 };
 use orrastra_field::outline::{LinePoint, in_pieces};
 use orrastra_nodes::{Time, places};
@@ -37,6 +37,8 @@ const THROUGH: &str = "through";
 /// out, as the camera counts.
 const BESIDE: f64 = 0.25;
 const NEAR_SIDE: f64 = 0.25;
+/// Places on an edge or a face that are seen this near are the same to the hand: some ten points of a view.
+const SAME_PLACE: f64 = 0.02;
 
 /// How the held axes are told to a command.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -724,7 +726,9 @@ impl Drag {
                 let Some(landing) = self.snap.as_ref().filter(|_| self.seeks().is_some()) else {
                     return refused("There is nothing to land on under the pointer");
                 };
-                self.added.push(landing.at);
+                if !self.has_added(landing, camera) {
+                    self.added.push(landing.at);
+                }
             }
             Input::Ball => {
                 if self.follows() != Some(Follows::Turn) {
@@ -1085,10 +1089,23 @@ impl Drag {
         {
             return None; // it is where the typed number says
         }
-        let all = || self.added.iter().copied().chain(self.snap.as_ref().map(|l| l.at));
+        // the hand may still be on the last place that was added: it counts once
+        let other = self.snap.as_ref().filter(|l| !self.has_added(l, &self.seen));
+        let all = || self.added.iter().copied().chain(other.map(|l| l.at));
         let many = all().count();
         let sum = all().fold([0.0; 3], plus);
         (many > 0).then(|| if many == 1 { sum } else { sum.map(|x| x / many as f64) })
+    }
+
+    /// Whether this place was added already. On an edge or a face the pointer never finds the very same one again, so there it
+    /// is how near they are seen.
+    fn has_added(&self, landing: &Landing, camera: &Camera) -> bool {
+        let seen = |at: V3| camera.place(at);
+        let along = matches!(landing.target, Target::Edge | Target::Face | Target::Volume);
+        self.added.iter().any(|a| {
+            let [to, was] = [landing.at, *a].map(seen);
+            long(minus(*a, landing.at)) < 1e-9 || along && (to[0] - was[0]).hypot(to[1] - was[1]) < SAME_PLACE
+        })
     }
 
     /// The place of the held thing that lands there, as it stood when the tool began.
@@ -1103,6 +1120,12 @@ impl Drag {
                 let come = self.come_in_all();
                 let far = |b: &V3| long(minus(plus(*b, come), to));
                 let all = self.hold.bases.iter().copied();
+                // what is to stand on a face lands with its underside, or it would hang by a corner or sink in
+                let under = self.stands_on().map(|up| {
+                    let low = all.clone().map(|b| dot(b, up)).fold(f64::INFINITY, f64::min);
+                    (up, low)
+                });
+                let all = all.filter(|b| under.is_none_or(|(up, low)| dot(*b, up) - low < 1e-6));
                 all.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(self.hold.middle)
             }
             Some(Follows::Turn) => self.turned_base(to, self.axis(self.at, self.turns_about(self.at))),
@@ -1126,6 +1149,13 @@ impl Drag {
             }
             _ => self.hold.middle,
         }
+    }
+
+    /// The own up of what is moved, while it turns to stand on the face under the hand.
+    fn stands_on(&self) -> Option<V3> {
+        let turns = self.tool.command.inputs.iter().any(|s| *s.id == *FACING);
+        self.snap.as_ref().filter(|_| turns && self.hold.snapping.align)?.out?;
+        self.hold.stands.map(|[_, up]| up)
     }
 
     fn turned_base(&self, to: V3, about: V3) -> V3 {
@@ -1156,6 +1186,10 @@ impl Drag {
     /// The number that lands it, as [`Drag::come_in_all`] has it. Of a size, one for each of the three.
     fn landed(&self) -> Option<V3> {
         let to = self.lands_at()?;
+        // what lands back where an outline began says nothing: a small one is within reach of that
+        if self.follows() == Some(Follows::Across) && long(minus(to, self.hold.middle)) < 1e-9 {
+            return None;
+        }
         let (hold, moved) = (&self.hold, &self.moved[self.at]);
         if moved.ball.is_some() {
             return None;
@@ -1505,6 +1539,10 @@ impl Drag {
         let one = |k: usize| {
             let x = match follows {
                 Follows::Wheel | Follows::Reach => come[k],
+                // a step that would leave nothing of a small outline is too coarse for it
+                Follows::Across if rounded(come[k], step) == 0.0 && come[k].abs() > 4.0 * self.pixel() => {
+                    rounded(come[k], self.seen.least_step(self.hold.middle))
+                }
                 _ => rounded(come[k], step),
             };
             moved.typed[k].unwrap_or_else(|| self.within(number, x) + 0.0) // no minus zero
@@ -1547,7 +1585,12 @@ impl Drag {
                     Value::Real(x)
                 }
             };
-            let by: Vec<Value> = self.numbers(i).into_iter().map(one).collect();
+            let by = if self.hold.origins.len() == 1 {
+                self.went(i)
+            } else {
+                self.numbers(i)
+            };
+            let by: Vec<Value> = by.into_iter().map(one).collect();
             return match &setting.kind {
                 Kind::Numbers(_) => {
                     // the rest of them as the setting has them
@@ -1577,7 +1620,13 @@ impl Drag {
             }
             (AXES, Speaks::These(degrees)) if held() => return degrees.into(),
             (FACING, _) => return self.facing().map_or(Value::Null, |(way, _)| way.into()),
-            (BASE, _) => return self.facing().map_or(Value::Null, |(_, base)| base.into()),
+            // one object turns about its origin, so that the numbers of the step are where that goes
+            (BASE, _) => {
+                return self.facing().map_or(Value::Null, |(_, base)| match self.hold.stands {
+                    Some([origin, _]) if self.hold.origins.len() == 1 => origin.into(),
+                    _ => base.into(),
+                });
+            }
             _ => {}
         }
         let given = self.set.get(&setting.id).or_else(|| self.hold.given.get(&setting.id));

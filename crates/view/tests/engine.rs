@@ -502,6 +502,74 @@ fn a_material_output_gives_faces_their_look() {
     assert!(wrong.contains("nothing is wired into its shader"), "{wrong}");
 }
 
+/// An Energy Surface on one of our own shapes gives its light and lets what is behind it through, at each of its walls. Its lens moves what
+/// is seen through it, and nothing beside it.
+#[test]
+fn an_energy_surface_shines_and_bends_what_is_behind() {
+    let desk = Desk::open(|| {});
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
+    let mut seen = |settings: &str| {
+        let even = r#"{"pattern": "even", "rim": 0, "colour2": [0.2, 0.4, 0.8]"#;
+        let nodes = [
+            ("ball", "field_sphere", r#"{"radius": 0.5}"#),
+            ("light", "energy_surface", &*format!("{even}, {settings}}}")),
+            ("half", "box_mesh", r#"{"size": [1, 4, 0.1]}"#),
+            (
+                "bright",
+                "energy_surface",
+                &*format!("{even}, \"brightness\": 2, \"opacity\": 1}}"),
+            ),
+            ("behind", "look_output", "{}"),
+        ];
+        let wires = ["half.geometry behind.geometry", "bright.shader behind.shader"];
+        let mut scene = wired(&nodes, &wires);
+        let mut look = Material::usual().clone();
+        look.feed("surface", Some(("light", "shader")));
+        scene.set_material("light", Some(look));
+        for (id, node, at) in [("ball", "ball", [0.0; 3]), ("all", "behind", [0.6, 0.0, -2.0])] {
+            let mut object = Object::new(id, Some(node));
+            object.set("location", at.into());
+            if id == "ball" {
+                object.set("material", "light".into());
+            }
+            scene.set_object(id, object);
+        }
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let (mut subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+        assert_eq!(wrong, Vec::<String>::new());
+        subject.sky = [0.1; 3];
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let view = View::plain([0.0, 0.0, 3.0], axes, 0.5);
+        let quality = Quality {
+            samples: 4,
+            bounces: 8,
+            ..Default::default()
+        };
+        tracer.begin(&subject, false, &view, [33, 33], quality, None).unwrap();
+        while !tracer.is_finished() {
+            tracer.work().unwrap();
+        }
+        tracer.light().unwrap().pixels().to_vec()
+    };
+    let plain = seen(r#""brightness": 0"#);
+    let lit = seen(r#""brightness": 0.5, "opacity": 0.25"#);
+    let (left, middle_row) = (14, 16 * 33);
+    for (k, glow) in [0.1f32, 0.2, 0.4].into_iter().enumerate() {
+        let (before, now) = (plain[middle_row + left][k], lit[middle_row + left][k]);
+        assert!((before - 0.1).abs() < 1e-3, "clear as air: {before}");
+        let expects = glow + 0.75 * (glow + 0.75 * before);
+        assert!((now - expects).abs() < 2e-3, "{now}, by hand {expects}");
+    }
+    let bent = seen(r#""brightness": 0, "lens": 30"#);
+    let moved: Vec<usize> = (0..33 * 33)
+        .filter(|i| (bent[*i][2] - plain[*i][2]).abs() > 0.05)
+        .collect();
+    let far = |i: &usize| ((i % 33) as f64 - 16.0).hypot((i / 33) as f64 - 16.0);
+    println!("{} moved, {:?}", moved.len(), moved.iter().map(far).reduce(f64::max));
+    assert!(moved.len() > 10 && moved.iter().all(|i| far(i) < 13.0));
+}
+
 /// Lights of each type over a wide floor, held to what their numbers say. They stand in turned and sized parents, as lights do.
 #[test]
 fn lights_of_a_scene_light_as_their_numbers_say() {

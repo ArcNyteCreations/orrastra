@@ -3,16 +3,18 @@
 
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use orrastra_field::Tiles;
 use rustc_hash::FxHashMap;
 
-use crate::clay::{Ground, I3, P3, PAGE, Page, Slot, touching};
+use crate::clay::{Ground, I3, P3, PAGE, Page, Slot, near, touching};
 
 const SIDE: usize = Tiles::SIDE;
 const CELLS: i64 = Tiles::CELLS as i64;
 pub(crate) const MANY: usize = Tiles::CORNERS;
+/// So many of them lie on the outside.
+const BORDER: usize = MANY - (SIDE - 2).pow(3);
 /// From one corner to the next along X, Y and Z.
 pub(crate) const STEPS: [usize; 3] = [SIDE * SIDE, SIDE, 1];
 
@@ -20,7 +22,7 @@ pub(crate) fn on(i: usize) -> [usize; 3] {
     [i / STEPS[0], i / SIDE % SIDE, i % SIDE]
 }
 
-fn number(on: [usize; 3]) -> usize {
+pub(crate) fn number(on: [usize; 3]) -> usize {
     (0..3).map(|k| on[k] * STEPS[k]).sum()
 }
 
@@ -85,16 +87,8 @@ impl Now {
     }
 
     /// Whether strokes left something in or beside this box of tiles.
-    pub fn any(&self, fine: i32, [low, high]: [I3; 2]) -> bool {
-        let [low, high] = [low.map(|x| x - 1), high.map(|x| x + 1)];
-        let of = |other: i32| {
-            let by = (other - fine).unsigned_abs();
-            if other >= fine {
-                [low.map(|x| x << by), high.map(|x| ((x + 1) << by) - 1)]
-            } else {
-                [low.map(|x| x >> by), high.map(|x| x >> by)]
-            }
-        };
+    pub fn any(&self, fine: i32, all: [I3; 2]) -> bool {
+        let of = near(fine, all);
         let in_page = |(fine, page): &Page| {
             let [low, high] = of(*fine).map(|at| at.map(|x| x.div_euclid(PAGE)));
             (0..3).all(|k| low[k] <= page[k] && page[k] <= high[k])
@@ -222,6 +216,54 @@ pub(crate) fn between(p: P3, of: impl Fn(usize) -> f64) -> f64 {
         let at: usize = (0..3).filter(|k| near(*k)).map(|k| STEPS[k]).sum();
         if by == 0.0 { all } else { all + by * of(from + at) }
     })
+}
+
+/// How much each corner on the outside of a tile counts at each of its corners: by the square of how far they are, squared.
+fn shares() -> &'static [[f32; BORDER]] {
+    static ALL: LazyLock<Vec<[f32; BORDER]>> = LazyLock::new(|| {
+        let outside: Vec<[usize; 3]> = border().map(on).collect();
+        let one = |i: usize| {
+            let far = |j: usize| (0..3).map(|k| on(i)[k].abs_diff(outside[j][k]).pow(2)).sum::<usize>() as f32;
+            std::array::from_fn(|j| 1.0 / far(j).max(1e-6).powi(2))
+        };
+        (0..MANY).map(one).collect()
+    });
+    &ALL
+}
+
+/// What is known at some corners on the outside of a tile, in the order of [`border`], goes on into all of it: the nearest counts the
+/// most. Nothing where nothing is known.
+pub(crate) fn inward<const N: usize>(known: &[Option<[f32; N]>]) -> Option<Vec<[f32; N]>> {
+    let column =
+        |of: &dyn Fn(&[f32; N]) -> f32| -> [f32; BORDER] { std::array::from_fn(|j| known[j].as_ref().map_or(0.0, of)) };
+    let there = column(&|_| 1.0);
+    let columns: [[f32; BORDER]; N] = std::array::from_fn(|n| column(&|all| all[n]));
+    if columns.iter().flatten().all(|x| *x == 0.0) {
+        return None;
+    }
+    // side by side, or it takes as long as all else
+    let sum = |shares: &[f32; BORDER], of: &[f32; BORDER]| -> f32 {
+        let mut all = [0f32; 8];
+        for (shares, of) in shares.as_chunks::<8>().0.iter().zip(of.as_chunks::<8>().0) {
+            (0..8).for_each(|k| all[k] += shares[k] * of[k]);
+        }
+        all.iter().sum()
+    };
+    // most often several are the same, or nothing
+    let first: [usize; N] = std::array::from_fn(|n| (0..n).find(|m| columns[*m] == columns[n]).unwrap_or(n));
+    let one = |shares: &[f32; BORDER]| {
+        let whole = sum(shares, &there);
+        let mut all = [0.0; N];
+        for n in 0..N {
+            all[n] = if first[n] == n {
+                sum(shares, &columns[n]) / whole
+            } else {
+                all[first[n]]
+            };
+        }
+        all
+    };
+    Some(shares().iter().map(one).collect())
 }
 
 pub(crate) struct Around {

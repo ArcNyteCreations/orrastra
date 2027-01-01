@@ -9,7 +9,7 @@ use crate::nurbs::Smooth;
 use crate::outline::{self, LinePoint, after, before, drawn, from_side};
 use crate::shape::{Bend, Contour, Ends, Lean, Pattern, Pulled};
 use crate::solid::{both, regular};
-use crate::sweep::Swept;
+use crate::sweep::{Swept, beside};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
 type P3 = [f64; 3];
@@ -495,6 +495,22 @@ impl Leaf {
             Leaf::Bevel(bevel) => bevel.around,
         };
         [one; 2]
+    }
+
+    pub fn is_bevel(&self) -> bool {
+        matches!(self, Leaf::Edge(_) | Leaf::Rim { .. } | Leaf::Bevel(_))
+    }
+
+    /// Whether it is a bevel that may change something within `d` of a place.
+    pub fn is_bevel_near(&self, p: P3, d: f64) -> bool {
+        let [_, [low, high]] = self.bounds();
+        self.is_bevel()
+            && beside(p, low, high) <= d
+            && match self {
+                // its value is above the distance by less than the half of its size
+                Leaf::Bevel(bevel) => self.value(p) <= d + 0.5 * bevel.of.most(),
+                _ => true,
+            }
     }
 
     pub fn value(&self, p: P3) -> f64 {
