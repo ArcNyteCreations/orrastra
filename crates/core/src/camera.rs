@@ -136,14 +136,18 @@ impl Camera {
         })
     }
 
-    /// The same when it can only go along an axis of length 1: so many meters.
+    /// The same when it can only go along an axis of length 1: so many meters. Seen from its end, up is farther along.
     pub fn moved_along(&self, at: V3, axis: V3, from: [f64; 2], to: [f64; 2]) -> f64 {
         let free = self.moved(at, from, to);
+        let end_on = dot(axis, self.held_by(at).0);
+        if 1.0 - end_on * end_on < 0.01 {
+            return dot(free, self.axes()[1]);
+        }
         let (ray, ahead) = self.held_by(std::array::from_fn(|i| at[i] + free[i]));
         let slant = dot(axis, ray);
         let across = 1.0 - slant * slant;
         let far = (dot(free, axis) - dot(free, ray) * slant) / across;
-        // seen from its end, or over the horizon: as it lies in the view
+        // over the horizon: as it lies in the view
         if across > 0.01 && ahead(std::array::from_fn(|i| at[i] + axis[i] * far)) {
             far
         } else {

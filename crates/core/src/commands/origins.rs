@@ -471,7 +471,8 @@ fn place_of(twin: &Twin, part: &Anchor, world: &Matrix) -> Option<(V3, Option<Tu
         HandleKind::Face => match twin.axis(&is) {
             Some([center, axis]) => (center, stands(Some(world.way(axis)), None)),
             None => {
-                let lies = |v: &V3| (0..3).map(|i| v[i] * is.out[0][i]).sum::<f64>().abs() < 0.5;
+                let dot = orrastra_scene::dot;
+                let lies = |v: &V3| dot(*v, is.out[0]).abs() < 0.5 * dot(*v, *v).sqrt();
                 let along = is.axes.into_iter().find(lies).map(|v| world.way(v));
                 (twin.middle(&is).unwrap_or(is.at), stands(out, along))
             }

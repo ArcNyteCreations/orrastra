@@ -46,6 +46,7 @@ impl Dice {
             0 => ShapeKind::Cone {
                 at,
                 degrees,
+                off: [0.0; 3],
                 size: [a, b, c],
             },
             1 => ShapeKind::Torus {
@@ -104,6 +105,7 @@ impl Dice {
             _ => ShapeKind::Pulled(Pulled {
                 at,
                 degrees,
+                off: [0.0; 3],
                 outline: match self.of(4) {
                     0 => Contour::Circle,
                     1 => Contour::Sides(3 + self.of(5)),
@@ -282,6 +284,7 @@ pub fn block([a, b, tall]: P3) -> Pulled {
     Pulled {
         at: [0.0; 3],
         degrees: [0.0; 3],
+        off: [0.0; 3],
         outline: Contour::Box,
         half: [a, b],
         tall,

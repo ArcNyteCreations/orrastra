@@ -28,7 +28,9 @@ mod panels;
 mod pen;
 mod picking;
 mod preferences;
+mod pulling;
 mod recover;
+mod rendering;
 mod renders;
 mod rules;
 mod same;
@@ -180,6 +182,8 @@ struct Inside {
     now: Arc<State>,
     parts: Worked<Parts>,
     surfaces: Worked<Surfaces>,
+    /// For the views that are rendered.
+    rendering: rendering::Prepared,
     /// The window that is being described, and the one that shows what lies over a window: search, forms, questions.
     window: u32,
     front: u32,
@@ -552,6 +556,7 @@ impl Window {
                 wanted: Wanted::default(),
                 cameras_wanted: None,
                 surfaces,
+                rendering: Default::default(),
                 clock: time::Clock::default(),
                 told: Worked::default(),
                 counted: Worked::default(),
@@ -1118,6 +1123,7 @@ impl Inside {
                     None => Parts::of(&scene, shown, time, &results, &surfaces, old, &bench),
                 }
             });
+        self.render();
         if !Arc::ptr_eq(&self.picked, &self.now.picked) {
             self.picked = self.now.picked.clone();
             self.is_picked = self.picked.iter().cloned().collect();
@@ -1267,6 +1273,9 @@ impl Inside {
             self.ring.used(command.id);
         }
         match (command.id, command.run) {
+            ("pull", _) => self.pulls_picked(ui),
+            // with points, edges and faces in the hand its key takes those
+            ("move", _) if self.grabs().is_some() && !self.now.parts.is_empty() => self.pulls_picked(ui),
             (id, _) if orrastra_tools::tool(id).is_some() => self.begin_tool(ui, id, None),
             ("save_view", _) => self.save_view(),
             ("render_view", _) => self.render_view(),

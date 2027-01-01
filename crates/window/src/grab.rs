@@ -43,8 +43,8 @@ pub(crate) struct Found {
 #[derive(Debug)]
 pub(crate) struct Grip {
     pub anchor: Anchor,
-    /// Of a face: which way it looks, in the shape's space.
-    pub out: Option<[f64; 3]>,
+    /// Which way its sides face, in the shape's space.
+    pub outs: Vec<V3>,
     /// It is picked, so it stays where it is: of an edge that was cut apart this half.
     is_picked: bool,
     /// Of a round wall, in meters.
@@ -144,6 +144,8 @@ struct Asked {
 /// How it is drawn, in the space of the shape.
 struct Mark {
     of: Asked,
+    /// The part as it was found on this shape. None when it isn't there.
+    now: Option<Arc<Grip>>,
     at: V3,
     stands: Stands,
     lines: Vec<Vec<V3>>,
@@ -173,6 +175,7 @@ impl Asked {
         let reached = twins.with(&self.shape, |twin| twin.stands(&anchor.handle, anchor.on, anchor.rest));
         let mark = |at, stands, lines| Mark {
             of: self.clone(),
+            now: None,
             at,
             stands,
             lines,
@@ -203,10 +206,12 @@ impl Asked {
             [a, b] => cross(a, b),
             _ => reached.axes[0],
         };
+        let at = reached.at;
         Ok(Mark {
             ways: out.map(|out| [out, along]),
             behind,
-            ..mark(reached.at, Stands::Here, lines)
+            now: Some(Arc::new(grip_of(&self.found.object, reached))),
+            ..mark(at, Stands::Here, lines)
         })
     }
 }
@@ -369,26 +374,34 @@ pub(crate) fn part_of<'a>(parts: &'a Parts, object: &Name) -> Option<&'a Arc<Par
 }
 
 pub(crate) fn found_of(part: &Part, one: Reached) -> Found {
-    let (radius, out) = (one.radius, one.out.first().copied());
     Found {
         object: part.object.clone(),
-        grip: Some(Arc::new(Grip {
-            out,
-            anchor: anchor_of(part, one),
-            is_picked: false,
-            radius,
-        })),
+        grip: Some(Arc::new(grip_of(&part.object, one))),
+    }
+}
+
+fn grip_of(object: &Name, one: Reached) -> Grip {
+    Grip {
+        outs: one.out.clone(),
+        radius: one.radius,
+        is_picked: false,
+        anchor: anchor_on(object, one),
     }
 }
 
 pub(crate) fn anchor_of(part: &Part, one: Reached) -> Anchor {
+    anchor_on(&part.object, one)
+}
+
+fn anchor_on(object: &Name, one: Reached) -> Anchor {
     Anchor {
-        object: Some(part.object.clone()),
+        object: Some(object.clone()),
         handle: one.handle,
         on: one.on,
         rest: one.rest,
         at: one.at,
         axes: Some(one.axes),
+        out: (one.out.len() == 1).then(|| one.out[0]),
     }
 }
 
@@ -504,16 +517,25 @@ impl Inside {
         self.pick_parts(parts, how);
     }
 
-    /// A drag that begins on a part of what the hand is at. True when it is not for a box: with anything else behind, a box begins there.
-    pub(crate) fn pulls(&mut self, parts: &Parts) -> bool {
+    /// Takes the part a drag began on, if it is one of what the hand is at. With anything else behind, a box begins there.
+    pub(crate) fn part_under_hand(&mut self, parts: &Parts) -> Option<Found> {
         let on = self.lit_objects(parts);
         let counts = |f: &mut Found| f.grip.is_some() && on.as_ref().is_none_or(|on| on.contains(&f.object));
-        let part = self.grab.under_hand.take_if(counts);
-        if part.is_some() {
-            let not = "Pulling points, edges and faces is not here yet. A click picks one, a drag from beside the shape draws a box";
-            self.desk.note(not);
-        }
-        part.is_some()
+        self.grab.under_hand.take_if(counts)
+    }
+
+    /// A picked part as it is on the shape that is shown now: the shape may have changed since it was picked.
+    pub(crate) fn stands_of(&self, picked: &Anchor) -> Option<Found> {
+        // two halves of an edge that was cut apart have one name
+        let is = |m: &&Mark| {
+            let of = m.of.found.grip.as_ref().map(|g| (&g.anchor.handle, g.anchor.rest));
+            Some(&m.of.found.object) == picked.object.as_ref() && of == Some((&picked.handle, picked.rest))
+        };
+        let now = self.grab.marks.iter().find(is)?.now.as_ref()?;
+        Some(Found {
+            object: picked.object.clone()?,
+            grip: Some(now.clone()),
+        })
     }
 
     /// Whether the keys chose what is lit, and the mouse is still where it was then.
@@ -620,7 +642,7 @@ impl Inside {
             object: anchor.object.clone().unwrap_or_default(),
             grip: Some(Arc::new(Grip {
                 anchor: anchor.clone(),
-                out: None,
+                outs: vec![],
                 is_picked: true,
                 radius: None,
             })),
@@ -739,7 +761,7 @@ impl Inside {
         };
         let key = command("tool_shape").map_or("", |c| self.chosen.key(c));
         let keys = format!(
-            "Click: pick, again: what lies behind   Shift: add   Alt+Click: loop   B, C: box, brush   Arrows, Enter: by keys   1 2 3: only points, \
+            "Drag: pull   Click: pick, again: what lies behind   Shift: add   Alt+Click: loop   B, C: box, brush   Arrows, Enter: by keys   1 2 3: only points, \
              edges, faces   {key}: done"
         );
         Some([value, keys])

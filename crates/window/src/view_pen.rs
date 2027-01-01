@@ -6,12 +6,18 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_core::Desk;
+use orrastra_core::{Desk, LooseDesk};
 use orrastra_gpu::{Card, Image, Work};
 use orrastra_view::{Shown, Viewer};
 
+use crate::rendering::RenderPen;
+
 /// Draws the 3D views, on the thread that draws.
 pub struct ViewPen {
+    /// Once a view was to be rendered.
+    engine: Option<RenderPen>,
+    card: Arc<Card>,
+    desk: LooseDesk,
     viewer: Viewer,
     views: Vec<Kept>,
     /// Since when the window has asked for nothing new: no view moves, nobody types, nothing plays.
@@ -87,7 +93,7 @@ const MOVING: f32 = 12.0;
 /// long that takes, and leaves it at a rough picture.
 const NEVER: f32 = 2.0 * MOVING;
 /// A view that rests this long is drawn whole.
-const RESTS: Duration = Duration::from_millis(150);
+pub(crate) const RESTS: Duration = Duration::from_millis(150);
 /// While a hand goes on it gets its finer shapes only after so long: a value that is dragged soon shows the next shape.
 const FINER: Duration = Duration::from_secs(3);
 
@@ -105,6 +111,9 @@ fn strips(whole: f32) -> u32 {
 impl ViewPen {
     pub fn new(card: &Arc<Card>, desk: &Desk) -> Result<ViewPen> {
         Ok(ViewPen {
+            engine: None,
+            card: card.clone(),
+            desk: desk.loose(),
             viewer: Viewer::new(card, desk.jobs(), desk.card_memory().share())?,
             views: vec![],
             quiet: Instant::now(),
@@ -243,7 +252,11 @@ impl ViewPen {
                 kept.unsure = if moves { 0 } else { kept.unsure };
             }
             // never while anything else goes on: a hand that moves or types waits for no looks
-            let rests = self.quiet.elapsed() >= RESTS && last.fewer == 1 && !last.plain && kept.unsure == 0;
+            let rests = shown.rendering.is_none()
+                && self.quiet.elapsed() >= RESTS
+                && last.fewer == 1
+                && !last.plain
+                && kept.unsure == 0;
             if rests && !part_drawn && self.viewer.has_steps(i, SMOOTH) {
                 let (part, parts) = last.soft.unwrap_or_else(|| {
                     // the last one tells better than a guess from a rough picture
@@ -262,7 +275,30 @@ impl ViewPen {
             }
             kept.last = Some(last);
         }
+        self.render(work, views)?;
         Ok((0..views.len()).filter_map(|i| self.viewer.picture(i)).collect())
+    }
+
+    /// Puts what the picture engine has in place of the views that are to be rendered.
+    fn render(&mut self, work: &mut Work, views: &[(Shown, [u32; 2])]) -> Result<()> {
+        let needed = views.iter().any(|(shown, _)| shown.rendering.is_some());
+        if !needed && self.engine.as_ref().is_some_and(RenderPen::is_over) {
+            self.engine = None;
+        }
+        if needed
+            && self.engine.is_none()
+            && let Some(desk) = self.desk.desk()
+        {
+            self.engine = Some(RenderPen::new(&self.card, &desk)?);
+        }
+        let Some(engine) = &mut self.engine else { return Ok(()) };
+        engine.draw(views);
+        for (i, (shown, _)) in views.iter().enumerate() {
+            if let Some(picture) = engine.picture(i) {
+                self.viewer.lay(work, i, shown, picture)?;
+            }
+        }
+        Ok(())
     }
 
     /// A view as it was drawn last.
@@ -272,9 +308,13 @@ impl ViewPen {
 
     /// When a view is only drawn roughly, or with steps along its edges: how long until drawing the same again draws more of it.
     pub fn again(&self) -> Option<Duration> {
-        let steps = (0..self.views.len()).any(|i| self.viewer.has_steps(i, SMOOTH));
+        let plain = |i: &usize| self.views[*i].last.as_ref().is_none_or(|l| l.shown.rendering.is_none());
+        let steps = (0..self.views.len())
+            .filter(plain)
+            .any(|i| self.viewer.has_steps(i, SMOOTH));
         let smooth = steps.then(|| RESTS.saturating_sub(self.quiet.elapsed()));
-        self.rough().into_iter().chain(smooth).min()
+        let rendered = self.engine.as_ref().and_then(RenderPen::again);
+        self.rough().into_iter().chain(smooth).chain(rendered).min()
     }
 
     /// The same for one that is only drawn roughly.

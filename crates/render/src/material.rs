@@ -14,7 +14,7 @@ pub(crate) use formulas::at_a_surface;
 use formulas::{Constants, words};
 
 /// One material. Its look keeps the names, the units and the numbers of its own model, and is never turned into the other's.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Material {
     pub look: Look,
     /// These numbers of the look are worked out for each place: see [`Material::set`]. What a formula can read there is in [`KNOWN`].
@@ -46,7 +46,7 @@ pub enum Lobe {
 }
 
 /// Several materials in one place. At each hit one of them answers, as often as it brings light, so all together come out right.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mixture {
     pub parts: Vec<Mixed>,
     /// Light that goes straight on, by color. Nothing of it is taken from the parts.
@@ -55,7 +55,7 @@ pub struct Mixture {
     pub glow: Option<Formula>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Mixed {
     /// How much of it there is, one number or one for each color.
     pub much: Formula,
@@ -246,7 +246,7 @@ impl Material {
 
 /// Noise as a real relief of the surface. What of it is too fine to see from where the eye is becomes roughness, so brushed steel seen from
 /// afar shines as steel does from afar.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Relief {
     /// Where the noise is read, along the axes of the form: "sh_own", or something made of it that is as long.
     pub place: Formula,
