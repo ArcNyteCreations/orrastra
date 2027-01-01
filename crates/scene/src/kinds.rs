@@ -78,6 +78,8 @@ pub enum Kind {
     Strokes,
     /// The scene's materials that stand for those of a file, by their names there. The panel of materials shows them.
     Materials,
+    /// The points and faces of a free shape. Hands move them in the view, so it is shown nowhere else.
+    Cage,
     /// What a node made and the file keeps, so that it isn't made again. Shown nowhere.
     Made,
 }
@@ -179,6 +181,9 @@ impl Setting {
                     .is_some_and(|all| all.iter().all(|(_, id)| id.text().is_some()));
                 (!fits).then(|| format!("{} takes a map of names and materials", self.name))
             }
+            Kind::Cage => {
+                (!matches!(value, Value::Map(_))).then(|| format!("{} takes a map with points and faces", self.name))
+            }
             Kind::Made => {
                 (!matches!(value, Value::Map(_))).then(|| format!("{} is written by Orrastra itself", self.name))
             }
@@ -238,7 +243,7 @@ impl NodeKind {
 impl Setting {
     /// Whether a person is to see it among the others. Not what is written along with something else.
     pub fn is_shown(&self) -> bool {
-        !(matches!(self.kind, Kind::Made | Kind::Materials)
+        !(matches!(self.kind, Kind::Made | Kind::Materials | Kind::Cage)
             || matches!(self.kind, Kind::Parts) && self.default.map().is_some())
     }
 
@@ -413,6 +418,8 @@ pub fn read_setting(id: &Name, m: &Map) -> Option<Setting> {
         Kind::Strokes
     } else if yes("materials") {
         Kind::Materials
+    } else if yes("cage") {
+        Kind::Cage
     } else if yes("made") {
         Kind::Made
     } else {

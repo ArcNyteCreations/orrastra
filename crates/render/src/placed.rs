@@ -531,7 +531,7 @@ fn object_on_card(o: &Object, middle: [f64; 3]) -> ObjectOnCard {
 }
 
 /// The turn and stretch back, by rows. Not of numbers for something flat.
-fn undone(m: &Rows) -> [[f64; 3]; 3] {
+pub(crate) fn undone(m: &Rows) -> [[f64; 3]; 3] {
     let cross = |a: usize, b: usize| {
         let (a, b) = (&m[a], &m[b]);
         [

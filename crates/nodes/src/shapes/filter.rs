@@ -42,7 +42,7 @@ fn cell(call: &Call, [low, high]: [P3; 2]) -> f64 {
     }
 }
 
-/// How far around the shape the grid room on.
+/// How far around the shape the grid goes on.
 fn room(call: &Call, cell: f64) -> f64 {
     2.0 * call.number("radius") + 8.0 * cell
 }
@@ -148,7 +148,7 @@ impl Ask<'_> {
 /// A place on a surface, and which way it faces there.
 type Facing = (P3, P3);
 
-/// A place where two faces of a surface meet: which way the edge room, how the faces are turned, and whether it sticks out.
+/// A place where two faces of a surface meet: which way the edge goes, how the faces are turned, and whether it sticks out.
 #[derive(Clone, Copy)]
 pub(super) struct Crease {
     pub at: P3,
@@ -508,7 +508,7 @@ impl Work<'_> {
     }
 }
 
-/// Points on a moved surface and along its creases, each with its normal or the way the crease room.
+/// Points on a moved surface and along its creases, each with its normal or the way the crease goes.
 struct Moved {
     faces: (Vec<(P3, P3)>, Points),
     edges: (Vec<(P3, P3)>, Points),
@@ -516,7 +516,7 @@ struct Moved {
 
 impl Moved {
     /// How far a place is from the surface: to the plane of the nearest point of a face and the line of the nearest crease,
-    /// where the surface really room there, else to the points.
+    /// where the surface really goes there, else to the points.
     fn distance(&self, ask: &mut Ask, level: f64, q: P3, cell: f64) -> f64 {
         let mut best = f64::INFINITY;
         for (is_edge, (points, near)) in [(false, &self.faces), (true, &self.edges)] {

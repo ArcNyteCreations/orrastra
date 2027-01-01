@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_field::{Recipe, Shape, Spot, Step, dot, unit};
+use orrastra_field::{Gauge, Recipe, Shape, Spot, Step, Written, dot, unit};
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_jobs::{Job, Urgency};
 use orrastra_levels::Levels;
@@ -58,6 +58,7 @@ pub struct Bodies {
     pub(crate) drawn: OnceLock<Drawn>,
     /// The shapes in it that are drawn as a mesh, and that mesh, once there is one.
     surfaces: Vec<(Arc<Shape>, Option<Arc<Surface>>)>,
+    crossings: OnceLock<Vec<[V3; 2]>>,
     /// It is a geometry that takes so long to get ready that [`Surfaces`] does it.
     later: bool,
     /// See [`Surfaces::number`].
@@ -554,7 +555,7 @@ impl Parts {
                 back,
                 origin,
                 shape,
-                color: color(id),
+                color: before.map_or([0.0; 3], |b| b.color),
                 selectable,
                 frames,
                 alone: object.stands_alone().then(|| object.clone()),
@@ -579,16 +580,17 @@ impl Parts {
             return Ok(Parts { needs, ..held() });
         }
         // what is the same is the same one, so whoever has it needn't look at it again
-        let mut both = all.iter().zip(&*old.all);
         let same = all.len() == old.all.len();
-        let places = match same && both.clone().all(|(a, b)| a.object == b.object) {
+        let same = same && all.iter().zip(&*old.all).all(|(a, b)| a.object == b.object);
+        let places = match same {
             true => old.places.clone(),
             false => {
+                color_apart(&mut all);
                 let places = all.iter().enumerate().map(|(i, p)| (p.object.clone(), i as u32));
                 Arc::new(places.collect())
             }
         };
-        let same = same && both.all(|(a, b)| Arc::ptr_eq(a, b));
+        let same = same && all.iter().zip(&*old.all).all(|(a, b)| Arc::ptr_eq(a, b));
         Ok(Parts {
             places,
             all: if same { old.all.clone() } else { all.into() },
@@ -645,8 +647,12 @@ impl Parts {
                         Look::Recipe(body, _) => Some(body.clone()),
                         Look::Levels(..) => None,
                     });
-                    let made = Bodies::of(&from, &mut known.collect(), surfaces, false, bench).ok()?;
-                    if made.waits() || made.wrong || made.bodies.is_empty() {
+                    let mut made = Bodies::of(&from, &mut known.collect(), surfaces, false, bench).ok()?;
+                    if made.waits() {
+                        // the engine draws it by its steps, and only the other way to draw it still waits for a mesh
+                        made = made.by_steps(&part.shape)?;
+                    }
+                    if made.wrong || made.bodies.is_empty() {
                         return None;
                     }
                     new.insert(Arc::new(made)).clone()
@@ -1011,10 +1017,32 @@ impl Bodies {
         }
     }
 
+    /// Where its free shapes go through themselves, by lines, in its own space in meters.
+    pub fn crossings(&self) -> impl Iterator<Item = [V3; 2]> {
+        let all = || self.shape().map(|shape| shape.crossings()).unwrap_or_default();
+        self.crossings.get_or_init(all).iter().copied()
+    }
+
     /// What [`Surfaces`] has to get ready for it.
     pub(crate) fn needs(&self) -> impl Iterator<Item = Source> {
         let surfaces = self.surfaces.iter().map(|(shape, _)| Source::Shape(shape.clone()));
         surfaces.chain(self.later.then(|| self.from.clone()))
+    }
+
+    /// The same without the meshes that are not there yet, with those of the shape before in their place. None when the engine needs
+    /// a mesh of some of it.
+    fn by_steps(self, before: &Bodies) -> Option<Bodies> {
+        let gauge = Gauge::new(self.shape()?);
+        let (steps, others) = Written::all(&gauge);
+        if !others.is_empty() || steps.iter().any(|(s, _)| s.has_pieces()) || before.bodies.is_empty() {
+            return None;
+        }
+        let bounds = gauge.size();
+        let old = before.bodies.iter().map(|b| Placed { bounds, ..b.clone() });
+        Some(Bodies {
+            bodies: old.collect(),
+            ..self
+        })
     }
 
     /// Some of it is not ready yet.
@@ -1045,6 +1073,7 @@ impl Bodies {
             from: from.clone(),
             drawn: OnceLock::new(),
             surfaces: vec![],
+            crossings: OnceLock::new(),
             later: false,
             number: surfaces.number,
         }
@@ -1159,6 +1188,7 @@ impl Bodies {
             bodies: placed,
             partly,
             surfaces: meshes,
+            crossings: OnceLock::new(),
             ..Bodies::new(from, surfaces)
         })
     }
@@ -1176,15 +1206,31 @@ fn known(mut body: Body, bodies: &mut HashSet<Arc<Body>>, stop: &dyn Fn() -> Res
     Ok(body)
 }
 
-/// A color of its own for each object, always the same one.
-fn color(name: &str) -> [f32; 3] {
-    let hash = name
-        .bytes()
-        .fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
-    let hue = (hash >> 8) as f32 / (1 << 24) as f32 * 6.0;
-    let one = |shift: f32| {
-        let k = (hue + shift) % 6.0;
-        0.42 + 0.38 * (2.0 - (k - 3.0).abs()).clamp(0.0, 1.0)
-    };
-    [one(3.0), one(1.0), one(5.0)]
+/// Gives each object a color that none before it has, as long as there are any. Which one it gets first goes by its name, so it mostly
+/// keeps it when others come and go.
+fn color_apart(all: &mut [Arc<Part>]) {
+    const HUES: [f32; 9] = [0.0, 26.0, 50.0, 98.0, 160.0, 192.0, 222.0, 272.0, 322.0];
+    const TONES: [[f32; 2]; 3] = [[0.5, 0.86], [0.68, 0.64], [0.24, 0.9]]; // how much of its hue, and how bright
+    const MANY: u32 = (HUES.len() * TONES.len()) as u32;
+    let mut taken = 0u32;
+    for part in all {
+        let bytes = part.object.bytes();
+        let hash = bytes.fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+        if taken.count_ones() == MANY {
+            taken = 0;
+        }
+        // the next one to try is of another hue and of another tone
+        let tried = (0..MANY).map(|k| ((hash >> 8) + k * 10) % MANY);
+        let at = tried.into_iter().find(|i| taken & 1 << i == 0).unwrap_or(0);
+        taken |= 1 << at;
+        let (hue, [much, bright]) = (HUES[at as usize % HUES.len()], TONES[at as usize / HUES.len()]);
+        let color = [5.0, 3.0, 1.0].map(|shift| {
+            let k = (shift + hue / 60.0) % 6.0;
+            let on_screen = bright * (1.0 - much * k.min(4.0 - k).clamp(0.0, 1.0));
+            on_screen * on_screen
+        });
+        if part.color != color {
+            Arc::make_mut(part).color = color;
+        }
+    }
 }

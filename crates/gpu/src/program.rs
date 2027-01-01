@@ -21,6 +21,12 @@ impl Code {
     pub const unsafe fn new(bytes: &'static [u8]) -> Code {
         Code(bytes)
     }
+
+    /// Whether a program of this name is in there.
+    pub fn has(&self, name: &str) -> bool {
+        let ends = [name.as_bytes(), &[0]].concat();
+        self.0.windows(ends.len()).any(|bytes| *bytes == *ends)
+    }
 }
 
 /// The compiled `NAME.slang` of this crate, from its build script's [`compile`](../orrastra_slang/fn.compile.html).

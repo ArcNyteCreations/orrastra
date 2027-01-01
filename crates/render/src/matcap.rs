@@ -61,6 +61,8 @@ pub static MATCAPS: [MatCap; 9] = [
         name: "red wax",
         base: [0.45, 0.03, 0.02],
         wraps: 0.3,
+        fill: 0.3,
+        everywhere: 0.14,
         through: [0.9, 0.18, 0.08],
         shine: 0.55,
         gloss: 90.0,
@@ -131,9 +133,10 @@ fn unit(a: V3) -> V3 {
     a.map(|x| x / dot(a, a).sqrt())
 }
 
-/// What a mirror sees: a dark floor, a soft sky, a bright line between them and two lamps.
+/// What a mirror sees: a floor, a soft sky, a bright line between them and two lamps. All of it is brighter at the left, so that two sides of
+/// a box differ.
 fn studio([x, y, _]: V3) -> f32 {
-    let sky = if y > 0.0 { 0.25 + 0.35 * y } else { 0.13 + 0.08 * y };
+    let sky = if y > 0.0 { 0.55 + 0.4 * y } else { 0.36 + 0.12 * y } - 0.2 * x;
     let spot = |a: f32, b: f32| (-(a * a + b * b)).exp();
     let lamps = 2.2 * spot((x + 0.55) / 0.22, (y - 0.55) / 0.3) + 0.9 * spot((x - 0.7) / 0.12, (y - 0.1) / 0.45);
     sky + 0.35 * spot(y / 0.06, 0.0) + lamps
@@ -155,12 +158,14 @@ impl MatCap {
         let (key, fill) = (unit([-0.5, 0.55, 0.67]), unit([0.6, -0.35, 0.72]));
         let z = way[2];
         let straight = dot(way, key);
-        let wrapped = ((straight + self.wraps) / (1.0 + self.wraps)).clamp(0.0, 1.0);
+        // without a kink where the light ends, which would look like one of the surface
+        let soft_end = |x: f32| if x < 0.1 { (x + 0.1).max(0.0).powi(2) / 0.4 } else { x };
+        let wrapped = soft_end((straight + self.wraps) / (1.0 + self.wraps)).min(1.0);
         let stepped = |x: f32| (x * self.steps + 0.5).floor() / self.steps;
         let bright = if self.steps > 0.0 { stepped(wrapped) } else { wrapped };
-        let soft = dot(way, fill).max(0.0) * self.fill + z * z * 0.22 * (1.0 - self.mirrors);
+        let soft = soft_end(dot(way, fill)) * self.fill + z * z * 0.22 * (1.0 - self.mirrors);
         let light = (bright + soft + self.everywhere) * (0.725 + 0.275 * y); // its lower side is in its own shadow
-        let round = (wrapped - straight.max(0.0)).max(0.0) * 0.35;
+        let round = (wrapped - soft_end(straight)).max(0.0) * 0.35;
         let half = unit([key[0], key[1], key[2] + 1.0]);
         let mut shine = dot(way, half).max(0.0).powf(self.gloss);
         if self.steps > 0.0 {

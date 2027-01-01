@@ -14,8 +14,10 @@ use super::cut::{even_size, shown};
 use super::nodes::{STEP, insert};
 use super::step_list::{home, in_order};
 use super::steps::put_on;
-use super::{Args, Command, Run, maybe, new, nodes, one_of, plain, text, three};
-use crate::steps::main_wire;
+use super::{Args, Command, Run, maybe, new, nodes, one_of, places, plain, text, three};
+use crate::commands::command;
+use crate::picks::unit;
+use crate::steps::{Steps, main_wire};
 use crate::{Edit, State};
 
 /// The type of node that is one pattern.
@@ -33,7 +35,7 @@ pub(super) fn list() -> Vec<Command> {
         maybe(text("object", "Object", help))
     };
     let makes = Command {
-        words: "array radial linear grid circular repeat row ring holes vent rivets bolts",
+        words: "array radial linear grid circular repeat copies duplicate multiply row ring holes vent rivets bolts",
         inputs: [
             nodes(),
             object(),
@@ -48,6 +50,14 @@ pub(super) fn list() -> Vec<Command> {
                     .into(),
                 ..three("location", "Location", "m", 10.0)
             }),
+            maybe(Setting {
+                help: "How far the hand went from the first: to the next copy in a row, to the last one when a length is given, or to \
+                       the middle of a ring. It counts before spacing, length and direction"
+                    .into(),
+                ..three("by", "By", "m", 10.0)
+            }),
+            places::orientation(&["GLOBAL", "AXES"]),
+            places::axes(),
         ]
         .into_iter()
         .chain(settings)
@@ -60,7 +70,7 @@ pub(super) fn list() -> Vec<Command> {
         long: true,
         ..plain(
             PATTERN,
-            "Pattern...",
+            "Pattern",
             ("Steps", 0),
             "Do a step again in a row, a grid or a ring. It stays one step: change the first, and all change. Each goes as deep as the first",
             Run::Change(make),
@@ -211,7 +221,8 @@ fn middle(face: &Anchor) -> Option<V3> {
     }))
 }
 
-fn make(edit: &mut Edit, args: &Args) -> Result<()> {
+/// What a pattern is to repeat, first to last, and the object whose steps these are.
+fn meant_steps(edit: &Edit, args: &Args) -> Result<(Steps, Vec<Name>, Name)> {
     let (last, steps) = home(edit, args)?;
     let scene = edit.state.scene.clone();
     let mut sources = args.nodes(&edit.state)?;
@@ -254,6 +265,46 @@ fn make(edit: &mut Edit, args: &Args) -> Result<()> {
         .filter(|o| scene.objects().get(o).is_some_and(|o| o.node() == Some(&last)))
         .or_else(|| scene.objects_of(&last).next().cloned())
         .ok_or_else(|| anyhow!("No object shows {}", scene.title(first)))?;
+    Ok((steps, sources, object))
+}
+
+/// Where the hand has hold of what it repeats, in the world.
+pub struct Repeats {
+    pub object: Name,
+    pub at: V3,
+    /// By columns: two that lie flat on the face, and the way out of it.
+    pub axes: Turn,
+    /// The face it is on, as it was when the step was made.
+    pub on: Option<Anchor>,
+}
+
+/// That of the steps that are picked. Fails as the command would.
+pub fn repeats(state: &State) -> Result<Repeats> {
+    let edit = Edit::new(state.clone());
+    let args = command(PATTERN).expect("it is in the list").ready(&Args::default());
+    let (_, sources, object) = meant_steps(&edit, &args)?;
+    even_size(&edit, &object)?;
+    let stands = stands(&state.scene, &sources[0]);
+    let world = edit.world(&object);
+    let (center, turn) = stands
+        .as_ref()
+        .map_or(([0.0; 3], turned([0.0; 3])), |s| (s.center, s.turn));
+    let on = stands.filter(|s| !s.stays).and_then(|s| Anchor::read(&s.on?).ok());
+    let [x, y, _] = flipped(&turn).map(|way| unit(world.way(way)));
+    // the way out of a mirrored object is still that of its face, which is across both
+    let across: V3 = std::array::from_fn(|i| x[(i + 1) % 3] * y[(i + 2) % 3] - x[(i + 2) % 3] * y[(i + 1) % 3]);
+    Ok(Repeats {
+        object,
+        at: world.point(center),
+        axes: flipped(&[x, y, across]),
+        on,
+    })
+}
+
+fn make(edit: &mut Edit, args: &Args) -> Result<()> {
+    let (steps, sources, object) = meant_steps(edit, args)?;
+    let scene = edit.state.scene.clone();
+    let first = &sources[0];
     let size = even_size(edit, &object)?;
 
     let mut one = Map::default();
@@ -279,6 +330,26 @@ fn make(edit: &mut Edit, args: &Args) -> Result<()> {
     } else if let Some(axis) = axis {
         // the next two axes are its X and Y
         turn = std::array::from_fn(|r| std::array::from_fn(|c| f64::from(u8::from(r == (axis + 1 + c) % 3))));
+    }
+    // the hand says where the next copy goes, or the middle of a ring
+    if let Some(by) = args.0.get("by").and_then(Value::numbers::<3>) {
+        let axes = places::axes_of(args).expect("these two are the same for all");
+        let way: V3 = std::array::from_fn(|i| (0..3).map(|k| axes[i][k] * by[k]).sum());
+        let back = edit.world(&object).back();
+        let back = back.ok_or_else(|| anyhow!("The scale of {} is zero", edit.label(&object)))?;
+        let own = back.way(way);
+        let [x, y] = [0, 1].map(|k| (0..3).map(|i| turn[i][k] * own[i]).sum::<f64>());
+        let far = x.hypot(y);
+        if args.text("layout") != "ring" {
+            one.set("turn", y.atan2(x).to_degrees().into());
+            match args.text("fit") {
+                "spacing" => one.set("spacing", far.into()),
+                _ => one.set("length", far.into()),
+            }
+        } else if far > 1e-9 / size {
+            let first = first_center.unwrap_or(center);
+            center = std::array::from_fn(|i| first[i] + turn[i][0] * x + turn[i][1] * y);
+        }
     }
     if let Some(at) = args.0.get("location").and_then(Value::numbers::<3>) {
         let world = edit.world(&object);
@@ -356,9 +427,14 @@ fn written(node: &Node) -> &[Value] {
 
 /// The patterns whose copies have a face picked, and the numbers of these copies. Of a pattern of a pattern the outer one counts.
 fn copies_picked(state: &State) -> BTreeMap<Name, Vec<i64>> {
+    copies_of(&state.scene, state.parts.iter())
+}
+
+/// The copies that these parts are of, by their patterns.
+pub(super) fn copies_of<'a>(scene: &Scene, parts: impl IntoIterator<Item = &'a Anchor>) -> BTreeMap<Name, Vec<i64>> {
     let mut all: BTreeMap<Name, Vec<i64>> = BTreeMap::new();
-    let is = |id: &Arc<str>| state.scene.nodes().get(id).is_some_and(|n| *n.kind == *PATTERN);
-    for part in state.parts.iter() {
+    let is = |id: &Arc<str>| scene.nodes().get(id).is_some_and(|n| *n.kind == *PATTERN);
+    for part in parts {
         let face = &part.handle.of[part.on];
         if let Some((id, Which::Copy(copy))) = face.copies.iter().rev().find(|(id, _)| is(id)) {
             let copies = all.entry((**id).into()).or_default();
@@ -403,6 +479,15 @@ fn each_copy(edit: &mut Edit, args: &Args, change: impl Fn(&mut Map, f64)) -> Re
     if all.is_empty() {
         bail!("Pick a face of a copy first: with the Shape tool (Tab) faces light up, and a click picks one");
     }
+    change_all(edit, all, change)
+}
+
+/// These copies are gone, and the others stay.
+pub(super) fn leave_out(edit: &mut Edit, all: BTreeMap<Name, Vec<i64>>) -> Result<()> {
+    change_all(edit, all, |own, _| own.set("skip", true.into()))
+}
+
+fn change_all(edit: &mut Edit, all: BTreeMap<Name, Vec<i64>>, change: impl Fn(&mut Map, f64)) -> Result<()> {
     let scene = edit.state.scene.clone();
     for (id, copies) in &all {
         let object = shown(&scene, id.clone());

@@ -106,6 +106,10 @@ impl Bench {
     }
 
     fn pull(&mut self, parts: &[&Reached], more: (&str, Value)) -> anyhow::Result<()> {
+        self.pull_with(parts, vec![more])
+    }
+
+    fn pull_with(&mut self, parts: &[&Reached], more: Vec<(&str, Value)>) -> anyhow::Result<()> {
         let anchors = parts.iter().map(|r| {
             Anchor {
                 object: Some(self.object.clone()),
@@ -118,7 +122,8 @@ impl Bench {
             }
             .write()
         });
-        let all = args([("parts", Value::List(anchors.collect())), more]);
+        let parts = ("parts", Value::List(anchors.collect()));
+        let all = more.into_iter().chain([parts]).map(|(n, v)| (n.into(), v)).collect();
         change(&mut self.edit, "pull", &command("pull").unwrap().ready(&all))
     }
 }
@@ -786,5 +791,334 @@ fn lies(twin: &Twin, r: &Reached) -> V3 {
         Standing::Here(now) => now.at,
         Standing::Covered(at) => at,
         gone => panic!("{:?}: {gone:?}", r.handle),
+    }
+}
+
+const ALONE: (&str, Value) = ("alone", Value::Bool(true));
+
+impl Bench {
+    /// Another one as this one is now.
+    fn again(&self) -> Bench {
+        Bench {
+            works: Works::new(2, 1 << 30, &[]),
+            edit: Edit::new(self.edit.state.clone()),
+            object: self.object.clone(),
+        }
+    }
+
+    /// Pulls with the key for letting a part go alone.
+    fn give(&mut self, part: &Reached, by: V3, turn: bool) {
+        let more = [("by", by.into()), ("turn_fold", turn.into())];
+        self.pull_with(&[part], more.into_iter().chain([ALONE]).collect())
+            .unwrap_or_else(|e| panic!("{:?}: {e:#}", part.handle));
+    }
+
+    /// Which of its faces are folded, and whether out of the solid.
+    fn folds(&self) -> Vec<(String, bool)> {
+        let (points, faces) = orrastra_nodes::read_cage(&self.setting("cage")).unwrap();
+        let fold = |f: &orrastra_field::CageFace| Some((f.id.to_string(), f.folds_out(&points)?));
+        faces.iter().filter_map(fold).collect()
+    }
+}
+
+fn corners(shape: &Arc<Shape>) -> Vec<Reached> {
+    let all = handles(shape, 5).into_iter();
+    all.filter(|r| r.handle.kind == HandleKind::Point).collect()
+}
+
+/// Choices 1 and 2: one corner of a box goes alone, wherever the hand takes it, and the three faces at it fold: out when it is pulled out,
+/// in when it is pushed in, and the other way when a person turns them.
+#[test]
+fn one_corner_goes_alone_and_its_faces_fold() {
+    let settings =
+        r#"{"size": [1, 0.7, 0.4], "off": [0.1, -0.05, 0.2], "center": [0.2, 0, 0.1], "rotation": [10, 20, 30]}"#;
+    let first = Bench::new("field_box", settings, [1.0, 1.4, 0.8]);
+    let all = corners(&first.shape());
+    assert_eq!(all.len(), 8);
+    let place = first.place();
+    for held in &all {
+        for (way_out, turn) in [(1.0, false), (-1.0, false), (1.0, true), (-1.0, true)] {
+            let mut bench = first.again();
+            // along the sum of the ways its faces look: out of all three, or into all three
+            let out: V3 = std::array::from_fn(|i| held.out.iter().map(|o| 0.06 * way_out * o[i]).sum());
+            bench.give(held, place.way(out), turn);
+            assert_eq!(bench.step(), first.step());
+            let twin = Twin::new(&bench.shape());
+            for one in &all {
+                let went = minus(lies(&twin, one), one.at);
+                let asked = if one.handle == held.handle { out } else { [0.0; 3] };
+                let off = minus(went, asked);
+                assert!(dot(off, off).sqrt() < 1e-6, "{:?}: {off:?}", one.handle);
+            }
+            let folds = bench.folds();
+            assert_eq!(folds.len(), 3);
+            assert!(folds.iter().all(|f| f.1 == ((way_out > 0.0) != turn)), "{folds:?}");
+            // further the same way, or to the other side of the plane: what was turned stays turned
+            bench.give(held, place.way(out), false);
+            assert_eq!(bench.folds(), folds);
+            bench.give(held, place.way(out.map(|x| -3.0 * x)), false);
+            assert!(bench.folds().iter().all(|f| f.1 != folds[0].1), "{:?}", bench.folds());
+            // back where it was it is a box again, as far as anyone can see
+            bench.give(held, place.way(out), false);
+            let (a, b) = (Gauge::new(&first.shape()), Gauge::new(&bench.shape()));
+            let (mut a, mut b) = (a.probe(), b.probe());
+            for i in 0..200 {
+                let p = [7, 11, 13].map(|k| f64::from(i * k % 101) / 50.0 - 0.9);
+                assert!((a.value(p) - b.value(p)).abs() < 1e-9);
+            }
+        }
+    }
+}
+
+/// Choice 6: a corner goes on through the far side. Nothing stops it, the place is known, and all of it stays solid.
+#[test]
+fn a_corner_goes_through_the_other_side() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 1, 1]}"#, [1.0; 3]);
+    let held = corners(&bench.shape()).into_iter().max_by(|a, b| {
+        let sum = |r: &Reached| r.at.iter().sum::<f64>();
+        sum(a).total_cmp(&sum(b))
+    });
+    let held = held.unwrap();
+    let by = [-0.7, -0.8, -1.6];
+    bench.give(&held, bench.place().way(by), false);
+    let shape = bench.shape();
+    let orrastra_field::ShapeKind::Cage(cage) = &shape.kind else {
+        panic!("no cage")
+    };
+    assert!(!cage.crossings.is_empty());
+    let (gauge, tip) = (Gauge::new(&shape), [-0.2, -0.3, -1.1]);
+    let mut probe = gauge.probe();
+    assert!(probe.value(tip).abs() < 1e-9);
+    assert!(probe.value([-0.2, -0.3, -1.05]) < 0.0, "what came through is solid");
+    assert!(probe.value([-0.4, -0.4, -0.4]) < 0.0, "and what it came through");
+    // and it can be held again
+    let again = now(&Twin::new(&shape), &held).unwrap();
+    bench.give(&again, bench.place().way(by.map(|x| -x)), false);
+    assert_eq!(bench.folds(), []);
+}
+
+/// What hangs on a box hangs on when it is a free shape, and when it is a box again. Keys of its size sleep meanwhile, and all of it
+/// comes back from a file.
+#[test]
+fn a_free_shape_keeps_its_names_and_goes_back_to_a_box() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 0.7, 0.4]}"#, [1.0; 3]);
+    let step = bench.step();
+    let shape = bench.shape();
+    let all = handles(&shape, 5);
+    let held = corners(&shape).remove(0);
+    let key = [
+        ("node", Value::Text(step.clone())),
+        ("param", "size".into()),
+        ("value", [1.0, 0.7, 0.4].into()),
+    ];
+    go(&mut bench.edit, "set_key", key);
+    let keyed = bench.edit.state.scene.write();
+    let by = held
+        .out
+        .iter()
+        .fold([0.0; 3], |sum: V3, o| std::array::from_fn(|i| sum[i] + 0.1 * o[i]));
+    bench.give(&held, bench.place().way(by), false);
+    let twin = Twin::new(&bench.shape());
+    for one in &all {
+        lies(&twin, one);
+    }
+
+    // a face goes as a whole, and the keys have no say in it
+    let far = all
+        .iter()
+        .find(|r| r.handle.kind == HandleKind::Face && held.handle.of.iter().all(|f| f.side != r.handle.of[0].side));
+    let far = far.unwrap();
+    let was = lies(&twin, far);
+    bench.pull(&[far], ("distance", 0.2.into())).unwrap();
+    let went = minus(lies(&Twin::new(&bench.shape()), far), was);
+    assert!((dot(went, far.out[0]) - 0.2).abs() < 1e-9, "{went:?}");
+
+    let saved = bench.edit.state.scene.write();
+    let opened = orrastra_scene::Scene::read(&saved).unwrap();
+    assert_eq!(opened.write(), saved);
+    assert_ne!(keyed, saved);
+    bench.edit.state.scene = opened;
+    let wide = Gauge::new(&bench.shape()).size();
+
+    go(&mut bench.edit, "back_to_box", []);
+    assert_eq!(bench.step(), step);
+    let shape = bench.shape();
+    let now = Gauge::new(&shape).size();
+    assert!(
+        (0..2).all(|i| (0..3).all(|k| (now[i][k] - wide[i][k]).abs() < 1e-6)),
+        "{now:?} was {wide:?}"
+    );
+    let twin = Twin::new(&shape);
+    for one in &all {
+        lies(&twin, one);
+    }
+    // its size has its key again, with what is there now
+    let node = bench.edit.node(&step).unwrap();
+    assert!(bench.edit.state.scene.driven(node.all()).contains(&"size"));
+}
+
+/// An outline drawn by hand gives a corner free as a box does, its points round either way, with names and without.
+#[test]
+fn a_corner_of_an_outline_goes_alone() {
+    for (points, along) in [
+        (DRAWN, "z"),
+        ("[[-0.5, 0.5], [0.1, 0.5], [0.6, 0.1], [0.6, -0.4], [-0.5, -0.4]]", "x"),
+    ] {
+        let points = Value::from(points).write_short();
+        let settings = format!(
+            r#"{{"shape": "lasso", "size": [0.4, 1, 0.4], "off": [0, 0, 0.1], "along": "{along}", "points": {points}}}"#
+        );
+        let first = Bench::new("field_outline", &settings, [1.0; 3]);
+        let was = first.shape();
+        for held in corners(&was) {
+            let mut bench = first.again();
+            bench.give(&held, [1e-13; 3], false);
+            let (a, b) = (Gauge::new(&was), Gauge::new(&bench.shape()));
+            let (mut a, mut b) = (a.probe(), b.probe());
+            for i in 0..200 {
+                let p = [7, 11, 13].map(|k| f64::from(i * k % 101) / 50.0 - 0.9);
+                let (x, y) = (a.value(p), b.value(p));
+                assert!((x - y).abs() < 1e-9, "{:?} at {p:?}: {x} is {y}", held.handle);
+            }
+        }
+    }
+}
+
+/// What has edges of its own or no corners says so, and stays what it is.
+#[test]
+fn what_gives_no_corner_says_why() {
+    for (kind, settings) in [
+        ("field_box", r#"{"size": [1, 0.7, 0.4], "corner_radius": 0.05}"#),
+        ("field_cylinder", "{}"),
+    ] {
+        let mut bench = Bench::new(kind, settings, [1.0; 3]);
+        let all = handles(&bench.shape(), 5);
+        let edge = all.iter().find(|r| r.handle.kind == HandleKind::Edge).unwrap();
+        let before = bench.edit.state.scene.write();
+        let why = bench.pull_with(&[edge], vec![("by", [0.1; 3].into()), ALONE]);
+        assert!(why.unwrap_err().to_string().contains("alone"));
+        assert_eq!(bench.edit.state.scene.write(), before);
+    }
+}
+
+/// A bevel and a pocket on a box stay as they are when it becomes a free shape, and a bevel is as round as was typed on an edge that is
+/// slanted since.
+#[test]
+fn bevels_and_cuts_on_a_free_shape_measure_what_was_typed() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 0.7, 0.4]}"#, [1.0; 3]);
+    let base = bench.step();
+    let all = handles(&bench.shape(), 5);
+    let named = |sides: &[&str]| -> Reached {
+        let is = |r: &&Reached| {
+            r.handle.of.len() == sides.len() && r.handle.of.iter().all(|f| sides.contains(&f.side.as_str()))
+        };
+        all.iter().find(is).unwrap().clone()
+    };
+    let place = bench.place();
+    let anchor = |r: &Reached| Anchor {
+        object: Some(bench.object.clone()),
+        handle: r.handle.clone(),
+        on: r.on,
+        rest: r.rest,
+        at: r.at,
+        axes: Some(r.axes),
+        out: None,
+    };
+    let (edge, top, far, held) = (
+        named(&["+x", "+z"]),
+        anchor(&named(&["+z"])),
+        anchor(&named(&["-x", "-z"])),
+        named(&["+x", "+y", "+z"]),
+    );
+    const ROUND: f64 = 0.03;
+    let edges = Value::List(vec![anchor(&edge).write(), far.write()].into());
+    let cut = [
+        ("objects", Value::List([Value::Text(bench.object.clone())].into())),
+        ("location", place.point([-0.2, -0.1, 0.2]).into()),
+        ("rotation", orrastra_scene::Rotation::of(&place.turn).into()),
+        ("on", Value::List([top.write()].into())),
+        ("size", [0.2, 0.1].into()),
+        ("depth", 0.05.into()),
+        ("bevel", 0.0.into()),
+    ];
+    go(&mut bench.edit, "draw_cut", cut);
+    go(&mut bench.edit, "bevel", [("parts", edges), ("size", ROUND.into())]);
+    let was = bench.shape();
+    bench.give(&held, [1e-13; 3], false);
+    assert_eq!(&*bench.edit.node(&base).unwrap().kind, "cage");
+    let (a, b) = (Gauge::new(&was), Gauge::new(&bench.shape()));
+    let (mut a, mut b) = (a.probe(), b.probe());
+    for i in 0..1000 {
+        let p = [7, 11, 13].map(|k| f64::from(i * k % 101) / 80.0 - 0.63);
+        let (x, y) = (a.value(p), b.value(p));
+        assert!((x - y).abs() < 1e-9, "at {p:?}: {x} is {y}");
+    }
+
+    // the corner goes up and out: the walls at the beveled edge are planes through its moved end now
+    bench.give(&held, place.way([0.1, 0.0, 0.1]), false);
+    let gauge = Gauge::new(&bench.shape());
+    let mut probe = gauge.probe();
+    let (one, two) = ([0.5, -0.35, 0.2], [0.6, 0.35, 0.3]);
+    // each face folds from its unmoved neighbors, so beside the edge lie the pieces to the next corner of the near end
+    let normal = |p: V3, out: V3| {
+        let n = unit(cross(minus(two, one), minus(p, one))).unwrap();
+        if dot(n, out) < 0.0 { n.map(|x| -x) } else { n }
+    };
+    let (n, m) = (
+        normal([-0.5, -0.35, 0.2], [0.0, 0.0, 1.0]),
+        normal([0.5, -0.35, -0.2], [1.0, 0.0, 0.0]),
+    );
+    let out = unit(std::array::from_fn(|i| n[i] + m[i])).unwrap();
+    // it gets narrower only near the corner that was pulled, where five planes meet
+    for part in [0.1, 0.5, 0.75] {
+        let skin: V3 = std::array::from_fn(|i| {
+            let on = one[i] + part * (two[i] - one[i]);
+            on - ROUND * (n[i] + m[i]) / (1.0 + dot(n, m)) + ROUND * out[i]
+        });
+        assert!(probe.value(skin).abs() < 1e-6, "{part}: {}", probe.value(skin));
+    }
+}
+
+/// On the graphics card of a person a thin skin closed the cut: its face folds, and stands out over the plane the cut starts from.
+#[test]
+fn a_cut_stays_open_when_its_face_folds() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 1, 1]}"#, [1.0; 3]);
+    let all = handles(&bench.shape(), 5);
+    let named = |sides: &[&str]| -> Reached {
+        let is = |r: &&Reached| {
+            r.handle.of.len() == sides.len() && r.handle.of.iter().all(|f| sides.contains(&f.side.as_str()))
+        };
+        all.iter().find(is).unwrap().clone()
+    };
+    let place = bench.place();
+    let anchor = |r: &Reached| Anchor {
+        object: Some(bench.object.clone()),
+        handle: r.handle.clone(),
+        on: r.on,
+        rest: r.rest,
+        at: r.at,
+        axes: Some(r.axes),
+        out: None,
+    };
+    let (top, held) = (anchor(&named(&["+z"])), named(&["+x", "+y", "+z"]));
+    let cut = [
+        ("objects", Value::List([Value::Text(bench.object.clone())].into())),
+        ("location", place.point([0.0, 0.0, 0.5]).into()),
+        ("rotation", orrastra_scene::Rotation::of(&place.turn).into()),
+        ("on", Value::List([top.write()].into())),
+        ("shape", "circle".into()),
+        ("size", [0.3, 0.3].into()),
+        ("depth", 0.2.into()),
+        ("bevel", 0.0.into()),
+    ];
+    go(&mut bench.edit, "draw_cut", cut);
+    for up in [0.014, 0.03, 0.1, 0.3] {
+        bench.give(&held, place.way([0.195, 0.0, up]), false);
+        let gauge = Gauge::new(&bench.shape());
+        let mut probe = gauge.probe();
+        for [x, y] in [[0.0, 0.0], [0.07, 0.07], [-0.07, -0.07], [0.07, -0.07], [-0.07, 0.07]] {
+            let met = probe.crossings([x, y, 2.0], [0.0, 0.0, -1.0], 4.0, 1e-6);
+            assert!(met.len() == 2 && 2.0 - met[0] < 0.4, "{up}: {met:?} at {x} {y}");
+        }
     }
 }

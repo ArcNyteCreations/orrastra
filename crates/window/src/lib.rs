@@ -40,6 +40,7 @@ mod pulling;
 mod recover;
 mod rendering;
 mod renders;
+mod repeating;
 mod rules;
 mod same;
 mod script;
@@ -316,6 +317,8 @@ struct Inside {
     nodes_picked: std::collections::HashSet<orrastra_scene::Name>,
     /// A tool that begins once the one before it is taken back.
     next: Option<&'static str>,
+    /// A step that the hand gets to repeat.
+    repeating: Option<repeating::Begins>,
     /// The list of undo steps is on screen.
     listing: bool,
     /// That list is there to do one of its steps again.
@@ -755,6 +758,7 @@ impl Window {
                 is_picked: now.picked.iter().cloned().collect(),
                 nodes_picked: now.nodes.iter().cloned().collect(),
                 next: None,
+                repeating: None,
                 listing: false,
                 repeats: false,
                 memory: Memory::default(),
@@ -1305,8 +1309,12 @@ impl Inside {
             && Arc::ptr_eq(&self.desk.now(), &self.now)
             && let Some(tool) = self.next.take()
         {
-            self.begin_tool(ui, tool, None);
+            match tool {
+                "pattern" => self.repeats(ui),
+                _ => self.begin_tool(ui, tool, None),
+            }
         }
+        self.repeats_now(ui);
 
         self.keep_picture(ui);
         if self.window == self.front {
@@ -1448,6 +1456,7 @@ impl Inside {
         match (command.id, command.run) {
             ("pull", _) => self.pulls_picked(ui),
             ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces", _) => self.extrudes(ui, command.id),
+            ("pattern", _) => self.repeats(ui),
             // Blender has I for both: with faces in the hand it is about them
             ("insert_key", _) if self.grabs().is_some() && self.now.parts.iter().any(pulling::is_face) => {
                 self.extrudes(ui, "inset_faces");
