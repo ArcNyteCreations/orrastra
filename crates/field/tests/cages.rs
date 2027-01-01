@@ -209,6 +209,60 @@ fn a_loop_cut_gives_edges_and_changes_nothing() {
     assert_eq!((rims.all.len(), rims.all[0].points.len()), (1, 4));
 }
 
+/// The line of a loop is there only where the solid has its surface: not over a pocket, and not past a bevel. Picked by its middle, it
+/// stays picked beside the pocket.
+#[test]
+fn a_loop_ends_where_a_later_step_took_the_surface() {
+    let (points, faces) = Cage::block([0.5; 3], [0.0; 3]);
+    let mut cut = Parted::new(points, faces);
+    let belt = Belt::of(&cut.faces, [0, 1]).unwrap();
+    cut.loops(&belt, &vec![vec![0.5]; belt.edges.len()]);
+    let whole = shape(ShapeKind::Cage(Arc::new(Cage::new(cut.points, cut.faces))));
+    assert_eq!(whole.partings().len(), 4);
+    let pocket = shape(ShapeKind::Pulled(Pulled {
+        outline: Contour::Circle,
+        at: [0.0, 0.0, 0.5],
+        half: [0.2; 2],
+        tall: 0.1,
+        ..block([1.0; 3])
+    }));
+    // leaves 0.1 of each side at the edge between +y and +z
+    let bevel = shape(ShapeKind::HalfSpace {
+        normal: [0.0, -(0.5f64.sqrt()), -(0.5f64.sqrt())],
+        offset: -0.9 * 0.5f64.sqrt(),
+    });
+    let made = shape(ShapeKind::Joined {
+        a: whole.clone(),
+        b: vec![pocket, bevel],
+        how: Operation::Subtract,
+        seam: Seam::SHARP,
+    });
+    let mut ends: Vec<[f64; 2]> = made
+        .partings()
+        .into_iter()
+        .filter(|(_, out)| out[2] > 0.5)
+        .map(|(ends, _)| {
+            let [a, b] = ends.map(|p| p[1]);
+            [a.min(b), a.max(b)]
+        })
+        .collect();
+    ends.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let want = [[-0.5, -0.2], [0.2, 0.4]];
+    assert_eq!(ends.len(), 2, "{ends:?}");
+    for (is, want) in ends.iter().flatten().zip(want.iter().flatten()) {
+        assert!((is - want).abs() < 1e-4, "{ends:?}");
+    }
+    let under = Twin::new(&whole).under(&looks_at([0.0, 0.0, 0.5], [0.0, 0.0, 1.0]), [0.0; 2], 8.0, Kinds::ALL);
+    let edge = under
+        .iter()
+        .find(|u| u.handle.of.len() == 2)
+        .expect("the loop is there");
+    let Standing::Here(found) = Twin::new(&made).shows(&edge.handle, edge.on, edge.rest) else {
+        panic!("it is lost");
+    };
+    assert!((found.at[2] - 0.5).abs() < 1e-6 && found.at[1].abs() > 0.2, "{found:?}");
+}
+
 /// What takes all pieces of a face gets it as it was, and a round hole through the lines between them is one circle.
 #[test]
 fn pieces_of_a_face_go_as_one() {

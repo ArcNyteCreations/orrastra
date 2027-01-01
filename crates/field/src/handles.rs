@@ -622,11 +622,11 @@ impl Twin {
         }
     }
 
-    /// As [`Twin::stands`], for what is shown as picked: a face that is cut away or covered at its place, but shows elsewhere, is
-    /// there. An inset's new face is so, when the hand had clicked where its rim came to be.
+    /// As [`Twin::stands`], for what is shown as picked: a face or an edge that is cut away or covered at its place, but shows elsewhere,
+    /// is there. An inset's new face is so, when the hand had clicked where its rim came to be, and a loop that goes across a pocket.
     pub fn shows(&self, handle: &Handle, on: usize, rest: P3) -> Standing {
         let there = self.stands(handle, on, rest);
-        if handle.kind != HandleKind::Face || !matches!(there, Standing::Covered(_)) {
+        if handle.kind == HandleKind::Point || !matches!(there, Standing::Covered(_)) {
             return there;
         }
         // farther and farther around its place, to all sides alike
