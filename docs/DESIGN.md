@@ -831,6 +831,9 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **A dragged number is seen before the scene has it** (`window/sooner.rs`). The desk keeps what is dragged now (`core::Dragged`): the newest command and the state the drag began with. A job runs the command on a copy of that state. When it changes one node,
   and all from there to the view is quick, the job makes an `Ahead` for each shape the view shows of it, at most four. From then on each move goes straight to the view (`Parts::ahead`), and the scene, the results and the journal follow. When the hand rests for 0.1 s or lets go, the view
   goes back to what the results say, as soon as they are there; the shape is the same, so nothing jumps. The long way stays for all else: a node on show in the editor, playing, shapes that are drawn as a mesh, moved objects.
+- **What only tells about a shape waits for the hand**: weight, statistics, checks, slow marks and the fine surface ask `hand_works`
+  (`window/sooner.rs`). With the mouse they wait until the button is let go, with a key (E, I, R hold no button) until the hand rests for
+  0.3 s.
 - **Whatever else changes the scene ends the drag** (`Dragged::from` is None then), so an `Ahead` never outlives the scene it was made of.
 - *Handling* (axes, pivot, snapping) counts for all tools and is kept with the look.
 - **One part finds what can be landed on** (`tools::Search`, `window/snapping.rs`), for every tool, the 3D cursor, the work plane and the pivot. A shape is asked through its `Twin`, so middles and centers are worked out and not measured on a mesh;
@@ -918,7 +921,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Offset and tilt are one step as well** (`nodes/shapes/move_faces.rs`, node `move_faces`): a distance, two angles about the face's own axes, and the line that stays. What lies over the new plane is cut off, what lies under it is filled in, both only as far as the walls beside the face carry on, and the new planes of faces that go too. So slanted walls stay slanted and holes stay open. All of it goes by one plane, which gives the new face its name.
 - **With faces picked, keys for objects mean the faces:** *G* pulls, *R* tilts, *Alt+S* moves them out or in, *I* insets, *Delete* takes away what made them.
 - **Remove and heal needs no patching** (`core/commands/remove_parts.rs`): the name of a face says which node made it, that step goes, and the shape without it is whole. Of several pieces that one step cuts out or joins on, only the one goes. A face of the first solid itself says that no step made it.
-- **A face drawn from a round wall is made of many short sides**, each turning less than half a degree, so that no edge shows; a full circle stays one. A sliver of a round wall that only just comes through a side can be left out.
+- **A round piece of a face's outline is a cylinder again in what is made of it** (`nodes/shapes/arcs.rs`), so it stays truly round and quick: with a hundred cuts on a face, half of them over its border, it was 54 seconds for one picture of a drag, all in short sides. Where a cylinder would reach into another piece of the line, and where a round wall isn't a circle there, many short sides stay, each turning so little that no edge shows. A sliver of a round wall that only just comes through a side can be left out.
 
 ## Patterns
 

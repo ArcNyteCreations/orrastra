@@ -234,6 +234,7 @@ impl Inside {
         turns: bool,
     ) {
         let picked = self.now.parts.clone();
+        let works = self.hand_works(ui);
         let marks = &mut self.grab.many;
         if let Some((of, coming)) = marks.coming.take() {
             match coming.try_recv() {
@@ -257,8 +258,9 @@ impl Inside {
         // what was drawn stays until the new is there, or the marks would go out with each click and each change of the shape
         let known = marks.made.as_ref().is_some_and(|m| m.of.same(&of));
         if i == self.look.at && !known {
-            if turns && marks.made.as_ref().is_some_and(|m| m.of.same_parts(&of)) {
-                ui.again(0.05); // while the view turns it stays as it was
+            let of_these = |m: &Made| works || turns && m.of.same_parts(&of);
+            if marks.made.as_ref().is_some_and(of_these) {
+                ui.again(0.05); // while the view turns or the hand works it stays as it was
             } else if marks.coming.is_none() {
                 let (asks, nets) = (of.clone(), self.desk.nets().clone());
                 let coming = self.work_out(move |job| asks.work_out(&nets, job));
