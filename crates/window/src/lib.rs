@@ -59,6 +59,7 @@ mod view;
 mod view_pen;
 mod worked_out;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -285,6 +286,8 @@ struct Inside {
     units: orrastra_scene::Units,
     /// Which settings differ among what is picked. The number counts what it was worked out for.
     same: Worked<Same>,
+    /// Which numbers of an object's place a constraint puts others in the stead of, at a moment of a scene.
+    overruled: RefCell<side::Overruled>,
     same_for: (u64, Option<same::Asked>),
     /// What the picked objects weigh.
     weighed: Worked<material::Weighed>,
@@ -296,6 +299,7 @@ struct Inside {
     /// The switches the mouse was swept over, in which drag and of whom.
     swept: ((u64, orrastra_scene::Name), Vec<orrastra_scene::Name>),
     dropper: Option<Dropper>,
+    carrying: Option<list::Carrying>,
     /// Which of several numbers the open menu is about.
     menu_part: Option<usize>,
     /// What is being pasted goes to the other side.
@@ -728,6 +732,7 @@ impl Window {
                 made: Made::default(),
                 units: now.scene.units(),
                 same: Worked::default(),
+                overruled: RefCell::default(),
                 weighed: Worked::default(),
                 numbers: Worked::default(),
                 same_for: (0, None),
@@ -735,6 +740,7 @@ impl Window {
                 named_for: (0, (0, String::new())),
                 swept: ((0, "".into()), vec![]),
                 dropper: None,
+                carrying: None,
                 menu_part: None,
                 mirrors: false,
                 list: List::default(),

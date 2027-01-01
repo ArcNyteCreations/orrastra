@@ -351,6 +351,55 @@ impl<'a> Places<'a> {
         self.stand(id).map_or(Matrix::NONE, |s| s.carried)
     }
 
+    /// The numbers of its own place that say nothing at this moment, because a constraint puts something else in their stead: each
+    /// with the place of that constraint in its list.
+    pub fn overruled(&mut self, id: &str) -> Vec<(String, usize)> {
+        let Some((id, bare)) = self.scene.objects().full(id) else {
+            return vec![];
+        };
+        if bare.constraints().all(|c| c.muted()) || self.stand(id).is_none() {
+            return vec![];
+        }
+        let now = self.moment.time.frame;
+        let object = self.object_at(now, id).into_owned();
+        let held = self.held_at(now, id, &object);
+        let mut frame = |object: &Object, many: usize| {
+            let own = object.transform().frame();
+            self.constrained(now, id, object, held, &own, many).of(&own)
+        };
+        let many = object.constraints().count();
+        let usual: Vec<Matrix> = (0..=many).map(|n| frame(&object, n)).collect();
+        let turn = match object.transform().rotation {
+            Rotation::Quaternion(_) => "rotation_quaternion",
+            Rotation::AxisAngle(..) => "rotation_axis_angle",
+            Rotation::Euler(..) => "rotation",
+        };
+        let mut all = vec![];
+        for (setting, by) in [("location", 0.01), (turn, 0.01), ("scale", 0.01)] {
+            let value = object
+                .setting(setting)
+                .and_then(Value::list)
+                .unwrap_or_default()
+                .to_vec();
+            for i in 0..value.len() {
+                // one that is at a limit has a say in the other direction
+                let others = [by, -by].map(|by| {
+                    let mut value = value.clone();
+                    value[i] = (value[i].number().unwrap_or_default() + by).into();
+                    let mut other = object.clone();
+                    other.set(setting, Value::List(value.into()));
+                    other
+                });
+                let mut silent = |n: usize| others.iter().all(|other| frame(other, n).same(&usual[n], 1.0));
+                if silent(many) {
+                    let by = (1..=many).rev().find(|n| !silent(n - 1));
+                    all.extend(by.map(|n| (format!("{setting}.{}", crate::PARTS[i]), n - 1)));
+                }
+            }
+        }
+        all
+    }
+
     fn stand(&mut self, id: &str) -> Option<Stand> {
         let (id, object) = self.scene.objects().full(id)?;
         let now = self.moment.time.frame;
