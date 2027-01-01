@@ -8,7 +8,7 @@ public static const uint NONE_MADE = 0xffffffff; // in place of an image; every 
 // In the last byte of a tint.
 public static const uint PICKED = 1, ACTIVE = 2;
 // In `Look.grid`.
-public static const uint GRID = 1, AXES = 2, BEHIND = 4;
+public static const uint GRID = 1, AXES = 2, BEHIND = 4, STRIPES = 8, SIDES = 16;
 // In `Seen.step`: a line or a dot, which is brighter than any side of a surface of the same color, so that it shows on it.
 public static const uint WIRE = 0x80000000;
 // Alpha of a picture where there is nothing but the ground.
@@ -44,22 +44,36 @@ public float mark(uint flags)
 }
 
 // One light from the upper left, a soft one from the right, and sky from above.
-public float4 lit(Look* v, uint tint, float3 up)
+float4 lit(Look* v, float3 own, uint flags, float3 up)
 {
     float3 n = float3(dot(up, v.right), dot(up, v.up), dot(up, v.back));
     float light = 0.30 + 0.52 * saturate(dot(n, normalize(float3(-0.4, 0.75, 0.55)))) + 0.16 * saturate(dot(n, normalize(float3(0.8, 0.1, 0.5))))
                 + 0.10 * saturate(up.z);
-    float3 color = float3(tint & 255, (tint >> 8) & 255, (tint >> 16) & 255) / 255 * light;
-    return float4(sqrt(saturate(color)), mark(tint >> 24));
+    return float4(sqrt(saturate(own * light)), mark(flags));
 }
 
 // The color of something that faces this way. Both sides of a surface are seen, each lit as if it were the front.
 public float4 colored(Look* v, uint id, uint step, float3 up, float3 way)
 {
-    uint t = tint(v, id);
-    if ((step & WIRE) == 0) return lit(v, t, dot(up, way) > 0.0 ? -up : up);
-    float4 color = lit(v, t, normalize(v.up + v.back));
-    return float4(lerp(color.rgb, 1.0, 0.6), color.a);
+    uint t = tint(v, id), flags = t >> 24;
+    float3 own = float3(t & 255, (t >> 8) & 255, (t >> 16) & 255) / 255;
+    if ((step & WIRE) != 0)
+    {
+        float4 color = lit(v, own, flags, normalize(v.up + v.back));
+        return float4(lerp(color.rgb, 1.0, 0.6), color.a);
+    }
+    bool front = dot(up, way) <= 0.0;
+    if (!front) up = -up;
+    if ((v.grid & SIDES) != 0) own = front ? float3(0.25, 0.42, 0.85) : float3(0.85, 0.2, 0.15);
+    if ((v.grid & STRIPES) != 0)
+    {
+        // As a tunnel of lamps around the camera is mirrored in it: a kink breaks the lines, a bend that jumps gives them a corner.
+        float3 away = reflect(way, up);
+        float2 beside = float2(dot(away, v.right), dot(away, v.up));
+        float stripe = smoothstep(0.35, 0.65, 0.5 + 0.5 * sin(12 * atan2(beside.y, beside.x)));
+        own *= lerp(0.5, lerp(0.05, 1.3, stripe), saturate(length(beside) * 8)); // all of them meet in the middle
+    }
+    return lit(v, own, flags, up);
 }
 
 // Seen through: thin where it faces the eye, thicker along its outline.

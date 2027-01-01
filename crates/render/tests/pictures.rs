@@ -16,8 +16,9 @@ use orrastra_geometry::{Dots, Formula, Picture, RowMath, ValueKind, Wrap};
 use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Bend, Follows, Form, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Material, Mixed, Mixture, Order, Part,
-    Principled, Projection, Quality, Renderer, Saved, Shown, Slot, Subject, Thing, ToScreen, Tracer, View,
+    Bend, Follows, Form, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Looks, Material, Mixed, Mixture, Order,
+    Pane, Part, Plainly, Principled, Projection, Quality, Renderer, Saved, Shown, Slot, Subject, Thing, ToScreen,
+    Tracer, View,
 };
 
 use exact::Exact;
@@ -461,6 +462,49 @@ fn old_meshes_and_pictures_leave_the_card() {
         let now = has(&subject);
         assert!(now < first + first / 20, "{now} bytes instead of {first}");
     }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// A plain view of another scene that is drawn meanwhile takes nothing from the card that light still reads.
+#[test]
+fn light_keeps_its_pictures_beside_a_plain_view() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let (mut subject, view) = trials::yard();
+    let dots = Dots::Bytes {
+        all: Arc::new(
+            (0..1usize << 20)
+                .map(|i| [[200, 40, 10, 255], [10, 60, 240, 255]][i / 64 % 2])
+                .collect(),
+        ),
+        screen: false,
+    };
+    let place = Formula::attribute("P", ValueKind::Vector, [0.0; 3]);
+    let how = RowMath::picture(Arc::new(Picture::new(1 << 10, dots)), Wrap::Repeat, false);
+    for made in &mut subject.materials {
+        let color = Formula::rows(how.clone(), &[&place], ValueKind::Several(4)).sized(3);
+        made.set(Slot::BASE_COLOR, color);
+    }
+    let size = [60, 40];
+    let mut made = [false, true].map(|beside| {
+        let mut tracer = stage.tracer(SMALL);
+        tracer.begin(&subject, false, &view, size, quality(4), None).unwrap();
+        if beside {
+            let (other, view) = trials::corridor();
+            let plainly = Plainly {
+                subject: Arc::new(other),
+                view,
+                looks: Looks::default(),
+            };
+            let mut pane = Pane::new(&stage.card, size).unwrap();
+            let into = Image::new(&stage.card, size, Format::Color).unwrap();
+            tracer.plain(&mut pane, &plainly, None, &into).unwrap();
+        }
+        finish(&mut tracer);
+        light(&mut tracer)
+    });
+    let [alone, beside] = &mut made;
+    assert!(alone == beside, "the light is another");
     assert_eq!(stage.card.mistakes(), 0);
 }
 

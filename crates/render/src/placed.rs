@@ -47,6 +47,8 @@ pub(crate) struct SubjectThere {
     _held: Vec<Buffer>,
     _recipes: Vec<RecipeThere>,
     _trees: Vec<PlacedTree>,
+    /// A subject that is put there later may have no use for them.
+    _pictures: Vec<Arc<Buffer>>,
     _box: Option<BoxTree>,
 }
 
@@ -318,6 +320,7 @@ impl SubjectThere {
             _held: held,
             _recipes: there,
             _trees: trees,
+            _pictures: pictures.known.values().map(|p| p.dots.clone()).collect(),
             _box: one_box,
         })
     }
@@ -386,7 +389,7 @@ pub(crate) struct Pictures {
 
 struct PictureThere {
     told: PictureOnCard,
-    dots: Buffer,
+    dots: Arc<Buffer>,
     /// No other can lie in its place as long as it is held.
     _of: Arc<Picture>,
 }
@@ -430,7 +433,7 @@ impl PictureThere {
         };
         Ok(PictureThere {
             told,
-            dots,
+            dots: Arc::new(dots),
             _of: picture.clone(),
         })
     }

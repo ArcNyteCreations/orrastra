@@ -55,6 +55,9 @@ pub struct Looks {
     pub grid: bool,
     /// The lines of X and Y, on the grid.
     pub axes: bool,
+    /// Lines over the surfaces that show where one has a kink, and the fronts and backs of faces in two colors.
+    pub stripes: bool,
+    pub sides: bool,
     /// The grid stands behind everything instead of lying on the ground.
     pub side: bool,
     /// From one strong line of the grid to the next, in meters.
@@ -72,6 +75,7 @@ impl Looks {
     pub fn same_but_hover(&self, o: &Looks) -> bool {
         Arc::ptr_eq(&self.tints, &o.tints)
             && (self.clear, self.grid, self.axes, self.side, self.major) == (o.clear, o.grid, o.axes, o.side, o.major)
+            && (self.stripes, self.sides) == (o.stripes, o.sides)
     }
 }
 
@@ -575,7 +579,11 @@ impl Solid {
             flat: flat.into(),
             size,
             before: before as f32,
-            grid: u32::from(looks.grid) | u32::from(looks.axes) << 1 | u32::from(flat && looks.side) << 2,
+            grid: u32::from(looks.grid)
+                | u32::from(looks.axes) << 1
+                | u32::from(flat && looks.side) << 2
+                | u32::from(looks.stripes) << 3
+                | u32::from(looks.sides) << 4,
             ground: view.at.map(|x| -x as f32),
             major: looks.major,
             shift: aim.shift,

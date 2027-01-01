@@ -50,6 +50,8 @@ impl Shown {
             clear: self.xray,
             grid: self.grid,
             axes: self.axes,
+            stripes: self.stripes,
+            sides: self.sides,
             side: self.eye.side,
             major: (self.eye.grid() * 10.0) as f32,
         }

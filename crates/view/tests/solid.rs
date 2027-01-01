@@ -13,8 +13,8 @@ use orrastra_scene::{Name, Object, Scene, Wire};
 use orrastra_view::{Parts, Viewer};
 use stage::{made, pixels, seen, shape};
 
-/// Shapes, meshes, lines and dots, their colors, what is picked and under the mouse, the grid, X-ray and a view without perspective: only
-/// along edges is a pixel here and there another one.
+/// Shapes, meshes, lines and dots, their colors, what is picked and under the mouse, the grid, X-ray, stripes, fronts and backs of
+/// faces, and a view without perspective: only along edges, also those of stripes, is a pixel here and there another one.
 #[test]
 fn the_engine_draws_solid_as_before() {
     let card = Arc::new(Card::open(None).unwrap());
@@ -38,6 +38,9 @@ fn the_engine_draws_solid_as_before() {
         let mut object = Object::new(&name, Some(&name));
         let at = [(i % 3) as f64 * 1.6 - 1.6, (i / 3) as f64 * 1.8 - 1.5, 0.3];
         object.set("location", at.into());
+        if kind == "box_mesh" {
+            object.set("scale", [-1.0, 1.0, 1.0].into());
+        }
         scene.set_object(&name, object);
     }
     scene.set_node(
@@ -54,15 +57,19 @@ fn the_engine_draws_solid_as_before() {
         ("xray", false, Some(0.7), &["t1"], Some("t4")),
         ("picked", false, None, &["t0", "t4", "t6"], Some("t3")),
         ("lines", false, None, &["t3"], Some("t5")),
+        ("stripes", false, None, &[], None),
+        ("sides", false, None, &["t0"], None),
+        ("sides from inside", false, None, &[], None),
     ] {
         let camera = Camera {
             target: [0.0, 0.0, 0.3],
-            distance: 6.0,
+            distance: if name == "sides from inside" { 0.1 } else { 6.0 },
             flat,
             ..Camera::FIRST
         };
         let mut shown = seen(&parts, &camera);
         (shown.grid, shown.axes, shown.xray) = (true, true, xray);
+        (shown.stripes, shown.sides) = (name == "stripes", name.starts_with("sides"));
         shown.picked = picked.iter().map(|n| Name::from(*n)).collect();
         shown.active = picked.first().map(|n| Name::from(*n));
         shown.hover = hover.map(Name::from);
@@ -74,7 +81,7 @@ fn the_engine_draws_solid_as_before() {
         let new = into.read(&mut turns).unwrap();
         let differs = |(a, b): &(&[u8], &[u8])| (0..3).any(|k| a[k].abs_diff(b[k]) > 24);
         let other = old.chunks(4).zip(new.chunks(4)).filter(differs).count();
-        assert!(other < 300, "{name}: {other} pixels are others");
+        assert!(other < 400, "{name}: {other} pixels are others");
     }
     assert_eq!(card.mistakes(), 0);
 }

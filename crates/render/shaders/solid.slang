@@ -144,6 +144,7 @@ void blocks_begin(uint2 block : SV_DispatchThreadID)
     float share, far;
     Asked a = camera_ray(*told.view, block * SIDE + SIDE / 2, told.shift, 0.5, 0.0, share);
     far = a.far;
+    a.near = min(a.near, 0.0);               // where the near plane is, each pixel knows: along their rays it is not equally far
     float wide = 0.75 * SIDE * a.wide, grows = 0.75 * SIDE * a.grows;
     float3 over = 1.0 / select(abs(a.way) < 1.0e-9, float3(1.0e-9), a.way);
     uint n = 0, i = 0;
