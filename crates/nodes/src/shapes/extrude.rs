@@ -30,7 +30,8 @@ pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
     let of = call.shape("field")?;
     let far = call.number("distance");
     let picked = call.setting("faces").list().unwrap_or_default();
-    let picked = picked.iter().map(Anchor::read).collect::<Result<Vec<_>>>()?;
+    // one that a script or a later build wrote in another way costs only itself
+    let picked: Vec<_> = picked.iter().filter_map(|p| Anchor::read(p).ok()).collect();
     let mut all: Vec<(Arc<Rims>, &Face)> = vec![];
     for anchor in picked.iter().filter(|_| far != 0.0) {
         let Some(rims) = of.rims(&anchor.handle.of[0], anchor.rest, anchor.at) else {
