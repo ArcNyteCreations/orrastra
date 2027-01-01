@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use orrastra_field::{Bend, Contour, Ends, Gauge, Pulled, Shape, ShapeKind};
+use orrastra_field::{Bend, Contour, Ends, Gauge, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind};
 use orrastra_jobs::{Job, Jobs, Urgency};
 use orrastra_scene::Value;
 use orrastra_sculpt::{Clay, Sculpting, brushes, play};
@@ -420,4 +420,43 @@ fn clay_on_something_round_has_no_ripples() {
             );
         }
     }
+}
+
+/// Near an edge of the shape below, a tile holds whole distances, and elsewhere what was added. Where that changes, nothing shows:
+/// something round looks as it does without the edge that was cut into it.
+#[test]
+fn a_pull_near_an_edge_shows_no_line() {
+    let ball = block([0.5, 0.5], 1.0, 0.499);
+    let ground = shape(ShapeKind::HalfSpace {
+        normal: [0.0, 0.0, 1.0],
+        offset: 0.2,
+    });
+    let cut = shape(ShapeKind::Joined {
+        a: ball.clone(),
+        b: vec![ground],
+        how: Operation::Subtract,
+        seam: Seam {
+            kind: SeamKind::Sharp,
+            size: 0.0,
+            steps: 0,
+        },
+    });
+    let on = |high: f64, aside: f64| [aside.cos() * high.cos(), aside.sin() * high.cos(), high.sin()];
+    let from_middle = |way: P3, far: f64| [way[0] * far, way[1] * far, 0.5 + way[2] * far];
+    let looks = |below: &Arc<Shape>| {
+        let places = [-0.3, -0.14].map(|high| [from_middle(on(high, 0.0), 0.5), on(high, 0.0)]);
+        let now = with(below, &laid(below, vec![stroke("Grab", 0.16, &[], places.into_iter())]));
+        let mut all = vec![];
+        for aside in [-0.2, -0.1, 0.0, 0.07, 0.15] {
+            for i in 0..140 {
+                let way = on(-0.52 + 0.005 * f64::from(i), aside);
+                let found = now.probe().hit(from_middle(way, 1.0), way.map(|x| -x), 1.0).unwrap();
+                all.push(now.probe().normal(found.at, 0.002));
+            }
+        }
+        all
+    };
+    let turned = |(a, b): (&P3, &P3)| (0..3).map(|k| a[k] * b[k]).sum::<f64>().min(1.0).acos().to_degrees();
+    let most = looks(&ball).iter().zip(&looks(&cut)).map(turned).fold(0.0, f64::max);
+    assert!(most < 1.5, "it is turned by {most:.2} degrees");
 }

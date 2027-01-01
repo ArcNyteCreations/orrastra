@@ -10,7 +10,7 @@ use orrastra_field::{Tile, Tiles};
 use orrastra_jobs::Job;
 
 use crate::blocks::{Block, MANY, Now, border, on};
-use crate::clay::{Clay, P3, Slot, touching, value, ways, weight};
+use crate::clay::{Clay, I3, P3, Slot, touching, value, ways, weight};
 
 /// Less than this part of a cell is no change.
 const NOTHING: f64 = 1e-5;
@@ -32,10 +32,11 @@ pub(crate) fn settle(job: &Arc<Job>, now: &Now) -> Result<Clay> {
     let (all, of) = (slots.clone(), now.clone());
     let first = job.share(slots.len(), move |i| {
         let block = &of.blocks[&all[i]];
-        Ok((evened(&of, all[i], block), has_edge(&of, all[i], block)))
+        Ok((evened(&of, all[i], block), edges_of(&of, all[i], block)))
     })?;
-    let edges: Arc<HashMap<Slot, bool>> = Arc::new(slots.iter().copied().zip(first.iter().map(|f| f.1)).collect());
-    let first = Arc::new(first);
+    let (first, edges): (Vec<_>, Vec<_>) = first.into_iter().unzip();
+    let some = slots.iter().copied().zip(edges).filter(|(_, all)| !all.is_empty());
+    let edges: Arc<HashMap<Slot, Vec<I3>>> = Arc::new(some.collect());
     let (all, of) = (slots.clone(), now.clone());
     let made = job.share(slots.len(), move |i| {
         let slot = all[i];
@@ -43,7 +44,7 @@ pub(crate) fn settle(job: &Arc<Job>, now: &Now) -> Result<Clay> {
         if !changed(block) {
             return Ok(None);
         }
-        Ok(Some(kept(slot, block, &first[i].0, &edges)))
+        Ok(Some(kept(slot, block, &first[i], &edges)))
     })?;
 
     let mut clay = now.ground.clay.clone();
@@ -91,21 +92,55 @@ fn evened(now: &Now, slot: Slot, block: &Block) -> Vec<f32> {
     (0..MANY).map(one).collect()
 }
 
-/// Whether an edge of the shape below, or the line that goes on from one, passes through a tile or along its side.
-fn has_edge(now: &Now, slot: Slot, block: &Block) -> bool {
+/// The corners, counted from the middle of the world, where an edge of the shape below passes, or the line that goes on from one.
+fn edges_of(now: &Now, slot: Slot, block: &Block) -> Vec<I3> {
     let around = now.around(slot, &|b| &b.base);
     let most = EDGE * slot.cell();
-    (0..MANY).any(|i| {
-        let v = f64::from(block.base[i]);
+    let bends = |i: &usize| {
+        let v = f64::from(block.base[*i]);
         (0..3).any(|k| {
-            let [a, b] = around.pair(&block.base, i, k);
+            let [a, b] = around.pair(&block.base, *i, k);
             (a + b - 2.0 * v).abs() > most
         })
-    })
+    };
+    (0..MANY).filter(bends).map(|i| corner(slot, i)).collect()
+}
+
+/// A corner of a tile, counted in cells from the middle of the world.
+fn corner(slot: Slot, i: usize) -> I3 {
+    let on = on(i);
+    std::array::from_fn(|k| slot.at[k] * Tiles::CELLS as i64 + on[k] as i64)
+}
+
+/// How much whole distances are kept at each corner because of an edge nearby: all of them beside it, none farther away, and in
+/// between less and less, or a line would show where that changes. Empty where no edge is near.
+fn by_edges(slot: Slot, edges: &HashMap<Slot, Vec<I3>>) -> Vec<f64> {
+    const BESIDE: f64 = 1.5; // cells
+    const FAR: f64 = 7.0; // a tile, so those beside it know all there are
+    let none = vec![];
+    let [low, high] = [corner(slot, 0), corner(slot, MANY - 1)];
+    let near = |p: &&I3| (0..3).all(|k| ((low[k] - p[k]).max(p[k] - high[k]) as f64) <= FAR);
+    let all = ways().map(|way| slot.beside(way)).chain([slot]);
+    let all: Vec<I3> = all
+        .flat_map(|s| edges.get(&s).unwrap_or(&none))
+        .filter(near)
+        .copied()
+        .collect();
+    if all.is_empty() {
+        return vec![];
+    }
+    let one = |i: usize| {
+        let p = corner(slot, i);
+        let far = |e: &I3| (0..3).map(|k| (p[k] - e[k]).pow(2)).sum::<i64>();
+        let far = (all.iter().map(far).min().unwrap_or(i64::MAX) as f64).sqrt();
+        // evenly, as what shows of the change grows with how quick it is
+        ((FAR - far) / (FAR - BESIDE)).clamp(0.0, 1.0)
+    };
+    (0..MANY).map(one).collect()
 }
 
 /// The values and weights of a tile, or none where nothing is left to keep.
-fn kept(slot: Slot, block: &Block, now: &[f32], edges: &HashMap<Slot, bool>) -> Option<Made> {
+fn kept(slot: Slot, block: &Block, now: &[f32], edges: &HashMap<Slot, Vec<I3>>) -> Option<Made> {
     let cell = slot.cell();
     let all = || {
         now.iter()
@@ -118,26 +153,14 @@ fn kept(slot: Slot, block: &Block, now: &[f32], edges: &HashMap<Slot, bool>) -> 
     if !all().any(differs) || !near && all().all(|(v, b)| (v < 0.0) == (b < 0.0)) {
         return None;
     }
-    let edge = |slot: &Slot| edges.get(slot) == Some(&true);
-    let own = edge(&slot);
-    let beside = !own && ways().any(|way| edge(&slot.beside(way)));
+    let by_edges = by_edges(slot, edges);
     let one = |(i, (v, b)): (usize, (f64, f64))| {
         if !differs((v, b)) {
             return (0.0, 0);
         }
-        let on_side = || on(i).iter().any(|x| [0, Tiles::SIDE - 1].contains(x));
-        let near_edge = own
-            || beside
-                && on_side()
-                && touching(slot.corner(i), slot.fine)
-                    .chain([Slot::of(slot.corner(i), slot.fine)])
-                    .any(|s| edge(&s));
         // whole distances where the stroke did something, the recipe where it did nothing, and no step between them
-        let w = if near_edge {
-            weight(((v - b).abs() / (0.5 * cell)).min(1.0))
-        } else {
-            0
-        };
+        let by = by_edges.get(i).copied().unwrap_or(0.0);
+        let w = weight(by * ((v - b).abs() / (0.5 * cell)).min(1.0));
         let left = 1.0 - f64::from(w) / f64::from(Tile::ALL);
         (value(v - left * b, cell), w)
     };
