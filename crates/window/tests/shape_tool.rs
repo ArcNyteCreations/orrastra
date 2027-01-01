@@ -424,6 +424,7 @@ fn faces_are_extruded_and_inset_by_their_keys() {
     // the new face is picked: a rim around it and around the hole, and the depth by its key in the same go
     s.key("I");
     let beside = at(&mut s, [0.42, -0.35, 1.3]);
+    let away = at(&mut s, [3.0, -2.0, 1.3]);
     s.go(beside);
     s.until(|n| n.scene.write() != first);
     photo(&mut s, &mut camera, "inset");
@@ -446,6 +447,44 @@ fn faces_are_extruded_and_inset_by_their_keys() {
     }
     assert!(is_last(&s), "the depth is kept");
     photo(&mut s, &mut camera, "inset-deep");
+    let rim = s.now().scene.write();
+
+    // far past the stop of the rim the number at the mouse stays there, and a depth right through is not used again
+    for (typed, depth) in [("-5", -0.15), ("", -0.01)] {
+        s.key("I");
+        s.go(beside);
+        s.until(|n| n.scene.write() != rim);
+        let now = s.now();
+        let mut all = now.scene.nodes().iter().filter(|(_, n)| *n.kind == *"extrude_faces");
+        let starts = all.any(|(_, n)| n.setting("distance").and_then(|v| v.number()) == Some(depth));
+        assert!(starts, "{depth}");
+        if typed.is_empty() {
+            s.go(away);
+            let label = |s: &Stage, start: &str| {
+                let all = s.tree.iter().flat_map(|t| &t.nodes).filter_map(|(_, n)| n.label());
+                let mut found = all.filter_map(|l| Some(l.split(start).nth(1)?.split(" m").next()?.to_owned()));
+                found.next()
+            };
+            for _ in 0..200 {
+                if s.says("The rim stops at") {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                s.step(vec![]);
+            }
+            let (stop, shown) = (label(&s, "The rim stops at "), label(&s, "Width "));
+            let same = stop.iter().zip(&shown).any(|(stop, shown)| shown.starts_with(stop));
+            assert!(same, "{stop:?}, but {shown:?} at the mouse");
+            s.key("Escape");
+        } else {
+            s.key("D");
+            s.write(typed);
+            s.key("Return");
+            s.until(|n| n.scene.write() != rim);
+            s.key("Ctrl+Z");
+        }
+        s.until(|n| n.scene.write() == rim);
+    }
     s.key("Ctrl+Z");
     s.until(|n| n.scene.write() == first);
     s.key("Ctrl+Z");

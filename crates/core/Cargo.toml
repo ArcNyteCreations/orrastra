@@ -20,7 +20,9 @@ orrastra-geometry = { path = "../geometry" }
 orrastra-jobs = { path = "../jobs" }
 orrastra-nodes = { path = "../nodes" }
 orrastra-scene = { path = "../scene" }
+orrastra-sculpt = { path = "../sculpt" }
 orrastra-store = { path = "../store" }
+orrastra-strokes = { path = "../strokes" }
 
 [dev-dependencies]
 tempfile = "3"

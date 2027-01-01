@@ -27,6 +27,8 @@ pub enum FoundKind {
     Asset(Name),
     /// A tool people know from elsewhere that is not here yet, and what to know about that.
     Later(&'static str),
+    /// A brush for sculpting, by its name.
+    Brush(Name),
     Preference(&'static Preference),
     /// An object, by its id.
     Object(Name),
@@ -36,11 +38,10 @@ pub enum FoundKind {
 
 /// What people look for that is not here yet: its name, other words for it, and what it comes with. A tool that is built goes out
 /// of here.
-const LATER: [(&str, &str, &str); 4] = [
+const LATER: [(&str, &str, &str); 3] = [
     ("Edit Mode", "vertex edge face points polygon", EDITING),
     ("Loop Cut", "edge ring subdivide", EDITING),
     ("Knife", "cut face draw", EDITING),
-    ("Sculpt Mode", "brush clay smooth grab", "It comes with sculpting"),
 ];
 const EDITING: &str = "It comes with editing points and faces";
 
@@ -145,6 +146,15 @@ pub fn search(query: &str, chosen: &Preferences) -> Vec<(usize, Found)> {
             name: (*name).into(),
         };
         Some((search.rate(name, words)? + 150, found))
+    }));
+    all.extend(orrastra_sculpt::brushes().iter().filter_map(|brush| {
+        let name: Name = brush.get("name").text()?.into();
+        let rate = search.rate(&name, "sculpt brush")?;
+        let found = Found {
+            name: format!("Sculpt With {name}").into(),
+            what: FoundKind::Brush(name),
+        };
+        Some((rate + 30, found))
     }));
     let ready: HashSet<&str> = codes().map(|c| c.of).collect();
     // the end of a zone comes with its start

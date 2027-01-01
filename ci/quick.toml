@@ -16,10 +16,22 @@ opt-level = 0
 [profile.release.package.orrastra-nodes]
 opt-level = 0
 
+[profile.release.package.orrastra-output]
+opt-level = 0
+
 [profile.release.package.orrastra-scene]
 opt-level = 0
 
+[profile.release.package.orrastra-sculpt]
+opt-level = 0
+
 [profile.release.package.orrastra-store]
+opt-level = 0
+
+[profile.release.package.orrastra-strokes]
+opt-level = 0
+
+[profile.release.package.orrastra-tools]
 opt-level = 0
 
 [profile.release.package.orrastra-ui]

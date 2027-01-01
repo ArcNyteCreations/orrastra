@@ -196,7 +196,7 @@ fn nodes_answer_as_the_old_app() {
         _ => None,
     }));
     // cut.rs and extrude.rs beside this look at cuts and pulled faces; crates/view/tests/picture.rs, like_cycles.rs,
-    // simulations.rs, copies.rs, linked.rs and sculpt.rs look at these
+    // simulations.rs, copies.rs, linked.rs, sculpt.rs and strokes.rs look at these
     let others = [
         "cut",
         "extrude_faces",
@@ -207,6 +207,8 @@ fn nodes_answer_as_the_old_app() {
         "linked_scene",
         "sculpt_layer",
         "look_normal_map",
+        "paint_path",
+        "paint_strokes",
     ];
     seen.extend(others.map(String::from));
     here.iter()

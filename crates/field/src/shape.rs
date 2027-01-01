@@ -176,10 +176,10 @@ pub enum Change {
     Deform(Deform),
     /// Where each point goes: X, Y and Z of the shape, then where its middle is. Scale of any kind, mirrored and slanted too.
     Matrix([[f64; 3]; 4]),
-    /// Distances a filter worked out near the surface, one after the other. The shape gets no bigger than `room` on each side.
+    /// Distances a filter worked out near the surface, one after the other. What gets larger stays in `room`, in the shape's space.
     Tiles {
         all: Vec<(Within, Arc<Tiles>)>,
-        room: f64,
+        room: [[f64; 3]; 2],
     },
     /// Says what it is made of. What is inside it and says so itself keeps its own.
     Material(Arc<Material>),

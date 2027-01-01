@@ -62,10 +62,19 @@ Ray ray(float2 pixel)
     return { float3(0), normalize(side - v.back), 2 * v.spread / v.size.y };
 }
 
-// 1 at the eye, 0 infinitely far.
-float depth(float ahead)
+// Where two things have a face in the same place, as a piece has with the part it was cut from, what is picked is seen: it counts as so
+// many pixels nearer.
+static const float WINS = 1;
+
+float nearer(uint flags)
 {
-    return NEAR / (told.view.flat_ != 0 ? ahead + told.view.before : ahead);
+    return (flags & PICKED) != 0 ? WINS * 2 * told.view.spread / told.view.size.y : 0;
+}
+
+// 1 at the eye, 0 infinitely far.
+float depth(float ahead, uint flags)
+{
+    return NEAR / (told.view.flat_ != 0 ? ahead + told.view.before - nearer(flags) : ahead * (1 - nearer(flags)));
 }
 
 [shader("compute")] [numthreads(4, 4, 4)]
@@ -75,12 +84,13 @@ void sort(uint3 id: SV_DispatchThreadID)
 }
 
 // Where a point is in the picture.
-float4 on_picture(float3 p)
+float4 on_picture(float3 p, uint flags)
 {
     View* v = told.view;
     float x = dot(p, v.right), y = dot(p, v.up), ahead = -dot(p, v.back);
     // without perspective a corner can lie behind where the picture begins, and must not take its whole side with it
-    float4 at = v.flat_ != 0 ? float4(0, 0, NEAR / max(ahead + v.before, NEAR), 1) : float4(0, 0, NEAR, ahead);
+    float4 at = v.flat_ != 0 ? float4(0, 0, NEAR / max(ahead + v.before - nearer(flags), NEAR), 1)
+                             : float4(0, 0, NEAR / (1 - nearer(flags)), ahead);
     at.xy = float2(x / v.aspect, -y) / v.spread - v.shift * 2 / v.size * at.w;
     return at;
 }
@@ -106,7 +116,7 @@ Corner place(uint i, uint n, bool near)
     float3 eye = by(t.back, v.flat_ != 0 ? v.back : -t.at);
     bool faces = (v.flat_ != 0 ? eye[axis] : eye[axis] - p[axis]) * out_ > 0;
     p = t.at + by(t.turn, p);
-    return { faces != near || too_long(v) ? float4(0, 0, 0, 1) : on_picture(p), n };
+    return { faces != near || too_long(v) ? float4(0, 0, 0, 1) : on_picture(p, t.flags), n };
 }
 
 [shader("vertex")]
@@ -214,7 +224,7 @@ Seen see(Corner c)
     hit.normal = normalize(t.back[0].xyz * up.x + t.back[1].xyz * up.y + t.back[2].xyz * up.z);
     Seen s;
     s.color = surface(t, hit.normal, r.way, true);
-    s.depth = depth(-dot(r.from + r.way * hit.far, told.view.back));
+    s.depth = depth(-dot(r.from + r.way * hit.far, told.view.back), t.flags);
     s.facing = abs(dot(hit.normal, r.way));
     return s;
 }
@@ -287,7 +297,7 @@ MeshCorner mesh_corner(uint i: SV_VertexID, uint n: SV_InstanceID)
     MeshPoint* p = mesh_point(n, i);
     MeshCorner o;
     o.from = mesh_place(n, p);
-    o.at = too_long(told.view) ? float4(0, 0, 0, 1) : on_picture(o.from);
+    o.at = too_long(told.view) ? float4(0, 0, 0, 1) : on_picture(o.from, t.flags);
     float2 e = float2(int2(p.normal << 16, p.normal) >> 16) / 32767;
     float3 up = float3(e, 1 - abs(e.x) - abs(e.y));
     if (up.z < 0) up.xy = (1 - abs(up.yx)) * select(up.xy >= 0, float2(1), float2(-1));
@@ -317,7 +327,8 @@ Seen mesh_seen(MeshCorner c, bool front)
     if (dot(normal, side) < 0) normal = -normal;
     normal = normalize(normal);
     // Without perspective the card's own depth is too near inside a triangle: it goes straight from corner to corner.
-    return { surface(told.things + c.thing, normal, -normalize(eye), front != c.mirrored), depth(-dot(c.from, v.back)), abs(dot(normal, normalize(eye))) };
+    Thing* t = told.things + c.thing;
+    return { surface(t, normal, -normalize(eye), front != c.mirrored), depth(-dot(c.from, v.back), t.flags), abs(dot(normal, normalize(eye))) };
 }
 
 [shader("fragment")]
@@ -346,8 +357,9 @@ WireCorner beside(float3 p, float2 off, uint n)
     float ahead = -dot(p, v.back) + (v.flat_ != 0 ? v.before : 0);
     float wide = length(off) * 2 * v.spread / v.size.y * (v.flat_ != 0 ? 1 : ahead);
     float3 near = p + v.back * min(wide, 0.5 * max(ahead, 0));
-    float4 at = on_picture(near);
-    float4 here = on_picture(p);
+    uint flags = told.things[thing_of(n)].flags;
+    float4 at = on_picture(near, flags);
+    float4 here = on_picture(p, flags);
     // it stands where it stood
     at.xy = here.xy / here.w * at.w + off * float2(2, -2) / v.size * at.w;
     WireCorner o;
@@ -374,7 +386,7 @@ WireCorner line_corner(uint i: SV_VertexID, uint n: SV_InstanceID)
         if (y < least) b = lerp(b, a, (least - y) / (x - y));
     }
     float2 c = ENDS[i % 6];
-    float4 from = on_picture(a), to = on_picture(b);
+    float4 from = on_picture(a, 0), to = on_picture(b, 0);
     float2 way = (to.xy / to.w - from.xy / from.w) * v.size * float2(1, -1);
     way = dot(way, way) > 1.0e-12 ? normalize(way) : float2(1, 0);
     // a little over its ends, so there is no gap where a curve bends
@@ -400,7 +412,7 @@ float4 wire_lit(WireCorner c)
 }
 
 [shader("fragment")]
-float4 wire_color(WireCorner c, out float d: SV_DepthLessEqual): SV_Target { d = depth(c.ahead); return wire_lit(c); }
+float4 wire_color(WireCorner c, out float d: SV_DepthLessEqual): SV_Target { d = depth(c.ahead, told.things[c.thing].flags); return wire_lit(c); }
 
 [shader("fragment")]
 float4 wire_thin(WireCorner c): SV_Target { return thin(wire_lit(c), 0); }

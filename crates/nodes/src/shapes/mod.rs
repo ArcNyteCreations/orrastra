@@ -159,7 +159,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     quick("field_edge_bevel", edges::bevels),
     NodeCode {
         sort: Sort::Whole(filter::needs),
-        version: 9,
+        version: 10,
         ..quick("field_filter", filter::filter)
     },
     quick("field_half_space", |call| {

@@ -288,11 +288,17 @@ impl Making {
             }
             match how {
                 Operation::Union => made = seamed(made, other, seam)?,
-                Operation::Subtract => {
+                Operation::Subtract | Operation::Intersect => {
                     let cuts = other.concat();
-                    let join = Join::Cut;
-                    if !other.iter().all(|g| plain(g)) || seam.size > 0.0 && cuts.len() > 1 {
+                    let keeps = how == Operation::Intersect;
+                    let join = if keeps { Join::Keep } else { Join::Cut };
+                    // cut with one after the other, but kept only inside of one
+                    let one = keeps || seam.size > 0.0;
+                    if !other.iter().all(|g| plain(g)) || one && cuts.len() > 1 {
                         return None;
+                    }
+                    if keeps && cuts.is_empty() {
+                        made.clear();
                     }
                     for group in &mut made {
                         group.extend(cuts.iter().map(|p| Piece { join, seam, ..*p }));
@@ -301,7 +307,6 @@ impl Making {
                         }
                     }
                 }
-                Operation::Intersect => return None,
             }
         }
         Some(gather(made))
@@ -386,7 +391,8 @@ fn solid(spot: &Spot, turn: f64) -> Solid {
 pub(crate) fn shorter(step: Step) -> Vec<Step> {
     const LONG: u32 = 9; // points
     match step.solid.outline {
-        Outline::Tube { first, many } if many > LONG && step.seam.size == 0.0 => (0..many - 1)
+        Outline::Tube { first, many } if many > LONG && step.seam.size == 0.0 && step.join != Join::Keep => (0..many
+            - 1)
             .step_by(LONG as usize - 1)
             .map(|i| {
                 let (first, many) = (first + i, LONG.min(many - i));

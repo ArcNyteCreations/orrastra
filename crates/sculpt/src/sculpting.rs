@@ -8,13 +8,14 @@ use std::sync::Arc;
 use anyhow::{Result, ensure};
 use orrastra_field::{Probe, add, dot, long, scale, sub};
 use orrastra_jobs::Job;
-use orrastra_scene::way;
+use orrastra_scene::{across, unit, way};
 use orrastra_strokes::{Dab, Stroke, has_size};
 
 use crate::Below;
 use crate::blocks::{Around, Block, Blocks, MANY, Now, between, border};
 use crate::clay::{Clay, Ground, I3, P3, PAGE, Page, Slot, touching};
-use crate::rules::{Does, Plane, Press, Rule};
+use crate::grain::noise;
+use crate::rules::{Does, POSE, Plane, Press, Rule, SOLID};
 use crate::settle;
 
 /// Points of a stroke that are worked out before the next dabs are made: there can be a thousand copies of each.
@@ -109,7 +110,7 @@ impl Sculpting {
             return Ok(());
         }
         let through = stroke.brush.has("reach", "through").then_some(self.room);
-        if self.rule.does == Does::Grab {
+        if self.rule.does.whole() {
             let last = points.end.min(stroke.points.len());
             if self.copies.is_empty() && !points.is_empty() {
                 let first = self.dabs(stroke, 0..1);
@@ -179,6 +180,7 @@ impl Sculpting {
             let below = &self.now.ground.below;
             Ok(below.probe().distance(middle).abs() <= near
                 || self.rule.does.levels() && press.plane.over(middle).abs() <= near
+                || self.rule.does == Does::Boolean && press.solid(self.rule.cube, middle).abs() <= near
                 || self.now.any(fine, all))
         })
     }
@@ -189,7 +191,12 @@ impl Sculpting {
         let mut all = vec![];
         for dab in dabs {
             let before = self.copies.get(&dab.copy).map_or(dab.at, |(_, last, _)| last.at);
-            all.push(Press::new(dab.clone(), sub(dab.at, before), through));
+            let mut dab = dab.clone();
+            if self.rule.does == Does::Boolean {
+                dab.radius *= SOLID;
+            }
+            let step = sub(dab.at, before);
+            all.push(Press::new(dab, step, through));
         }
         let mut slots = vec![];
         for press in &all {
@@ -207,20 +214,28 @@ impl Sculpting {
             let copy = self.copies.entry(dab.copy);
             copy.or_insert_with(|| (dab.clone(), dab.clone(), plane)).1 = dab.clone();
         }
-        if self.rule.does == Does::Smooth {
-            return self.smooth(&slots, &all, |_, press| press.dab.strength);
+        if self.rule.does.evens() {
+            return self.smooth(&slots, &all, self.rule.does, |_, press| press.dab.strength);
         }
         let parts: Vec<f64> = all.iter().map(|press| self.rule.part(&press.dab)).collect();
         self.each(&slots, &all, &parts)?;
         if self.rule.auto_smooth > 0.0 {
-            self.smooth(&slots, &all, |rule, press| rule.auto_smooth * press.dab.strength)?;
+            self.smooth(&slots, &all, Does::Smooth, |rule, press| {
+                rule.auto_smooth * press.dab.strength
+            })?;
         }
         Ok(())
     }
 
     /// Smooths as far as a part of the brush's size, however fine the cells are. Each time spreads by about a cell, so a brush of
     /// many cells takes more times.
-    fn smooth(&mut self, slots: &[Slot], all: &Arc<Vec<Press>>, strong: fn(&Rule, &Press) -> f64) -> Result<()> {
+    fn smooth(
+        &mut self,
+        slots: &[Slot],
+        all: &Arc<Vec<Press>>,
+        does: Does,
+        strong: fn(&Rule, &Press) -> f64,
+    ) -> Result<()> {
         /// A whole pass at full strength takes out what is smaller than this part of the radius.
         const FAR: f64 = 0.5;
         /// More times cost too much where a large brush goes over fine cells.
@@ -230,7 +245,10 @@ impl Sculpting {
         let whole = most(&|press| {
             strong(&self.rule, press) * press.dab.flow * press.dab.share * 1.5 * (FAR * cells(press)).powi(2)
         });
-        let times = (whole / 0.6).ceil().min(TIMES);
+        // it gives much back, so it goes farther
+        let more = if does == Does::Relax { 1.5 } else { 1.0 };
+        let whole = more * whole;
+        let times = (whole / 0.6).ceil().min(more * TIMES);
         let each = (whole / times.max(1.0)).min(0.6);
         let strongest = most(&|press| strong(&self.rule, press));
         if whole == 0.0 {
@@ -251,6 +269,8 @@ impl Sculpting {
                 let each = all.iter().zip(&*parts).map(|(press, part)| {
                     let reach = rule.reach(press, p) * part;
                     if reach > 0.0 {
+                        let bend = || (around.middle(own, j) - f64::from(own[j])) / of[i].cell();
+                        let reach = reach * rule.left(press, p, bend);
                         reach * press.dab.faces(around.slope(own, j, of[i].cell()))
                     } else {
                         0.0
@@ -266,19 +286,59 @@ impl Sculpting {
             .zip(by)
             .filter(|(_, by)| by.iter().any(|by| *by > 0.0));
         let touched: Arc<[(Slot, Vec<f64>)]> = touched.collect();
-        for _ in 0..times as u32 {
-            let (now, of) = (self.now.clone(), touched.clone());
+        if does != Does::Relax {
+            let mut now = self.now.clone();
+            self.even(&mut now, &touched, does, times as u32)?;
+            self.now = now;
+            return Ok(());
+        }
+        // What smoothing took away is smoothed the same and given back: so what is small goes, and round things stay as large as
+        // they are.
+        let mut smooth = self.now.clone();
+        self.even(&mut smooth, &touched, Does::Smooth, times as u32)?;
+        let less = |(slot, _): &(Slot, Vec<f64>)| {
+            let mut block = Block::clone(&self.now.blocks[slot]);
+            let after = &smooth.blocks[slot].now;
+            block.now.iter_mut().zip(after).for_each(|(old, new)| *old -= new);
+            (*slot, Arc::new(block))
+        };
+        let mut lost = Now::new(&self.now.ground, &Arc::new(touched.iter().map(less).collect()));
+        self.even(&mut lost, &touched, Does::Smooth, times as u32)?;
+        let whole = touched.iter().map(|(slot, _)| {
+            let mut block = Block::clone(&smooth.blocks[slot]);
+            let back = &lost.blocks[slot].now;
+            block.now.iter_mut().zip(back).for_each(|(new, back)| *new += back);
+            (*slot, block)
+        });
+        self.now.put(whole);
+        Ok(())
+    }
+
+    /// Takes each corner of these tiles toward the middle of those beside it, by so much of the way, so many times.
+    fn even(&self, now: &mut Now, touched: &Arc<[(Slot, Vec<f64>)]>, does: Does, times: u32) -> Result<()> {
+        let sign = self.rule.sign;
+        for _ in 0..times {
+            let (from, of) = (now.clone(), touched.clone());
             let made = self.job.share(touched.len(), move |i| {
                 let (slot, by) = &of[i];
-                let mut block = Block::clone(&now.blocks[slot]);
-                let (own, around) = (&now.blocks[slot].now, now.around(*slot, &|b| &b.now));
+                let mut block = Block::clone(&from.blocks[slot]);
+                let (own, around) = (&from.blocks[slot].now, from.around(*slot, &|b| &b.now));
                 for (j, by) in by.iter().enumerate().filter(|(_, by)| **by > 0.0) {
                     let old = f64::from(own[j]);
-                    block.now[j] = (old + by * (around.middle(own, j) - old)) as f32;
+                    let to = around.middle(own, j) - old;
+                    let to = match does {
+                        // only where it is sharper than about a quarter of the brush
+                        Does::Edge => to * (24.0 * to.abs() / slot.cell() - 1.0).clamp(0.0, 1.0),
+                        // only inner corners fill, or turned round, only outer ones
+                        Does::Fillet if sign > 0.0 => to.min(0.0),
+                        Does::Fillet => to.max(0.0),
+                        _ => to,
+                    };
+                    block.now[j] = (old + by * to) as f32;
                 }
                 Ok(block)
             })?;
-            self.now.put(touched.iter().map(|(slot, _)| *slot).zip(made));
+            now.put(touched.iter().map(|(slot, _)| *slot).zip(made));
         }
         Ok(())
     }
@@ -322,11 +382,12 @@ impl Sculpting {
     fn moves(&self, press: &Press) -> f64 {
         let rule = &self.rule;
         match rule.does {
-            Does::Draw | Does::Inflate | Does::Clay | Does::Crease => {
+            Does::Draw | Does::Inflate | Does::Clay | Does::Crease | Does::Blob | Does::Thickness | Does::Randomize => {
                 rule.height * press.dab.radius * press.dab.strength * press.dab.share * press.longest()
             }
-            Does::Nudge | Does::SnakeHook | Does::Grab => long(press.step),
-            Does::Pinch | Does::Twist => 0.5 * press.dab.radius * press.dab.share * press.longest(),
+            Does::Nudge | Does::SnakeHook | Does::Grab | Does::Thumb => long(press.step),
+            Does::Rotate | Does::Pose => 2.0 * press.dab.radius * press.longest(),
+            Does::Pinch | Does::Twist | Does::Gather => 0.5 * press.dab.radius * press.dab.share * press.longest(),
             _ => 0.0,
         }
     }
@@ -346,6 +407,13 @@ impl Sculpting {
         // a brush that levels can take the surface to its plane, however far that is
         let toward = if rule.does.levels() {
             press.plane.over(middle)
+        } else if rule.does == Does::Boolean {
+            let solid = press.solid(rule.cube, middle);
+            if rule.sign > 0.0 {
+                far.min(solid)
+            } else {
+                far.max(-solid)
+            }
         } else {
             far
         };
@@ -375,10 +443,10 @@ impl Sculpting {
         if new.is_empty() {
             return Ok(());
         }
-        let (now, all, moves) = (self.now.clone(), new.clone(), self.rule.does.moves());
+        let (now, all, does) = (self.now.clone(), new.clone(), self.rule.does);
         let made = self.job.share(new.len(), move |i| {
             let mut probe = now.ground.below.probe();
-            let made = Block::new(&now, all[i], &mut probe, moves);
+            let made = Block::new(&now, all[i], &mut probe, does);
             probe.check()?;
             Ok(made)
         })?;
@@ -456,6 +524,11 @@ impl Sculpting {
                     out: scale(out, 1.0 / long(out)),
                 };
             }
+            let on = add(press.step, scale(press.plane.out, -dot(press.step, press.plane.out)));
+            if self.rule.plane_tilt != 0.0 && long(on) > 0.0 {
+                let (sin, cos) = self.rule.plane_tilt.sin_cos();
+                press.plane.out = add(scale(press.plane.out, cos), scale(on, -sin / long(on)));
+            }
             let by = self.rule.sign * self.rule.plane_offset * press.dab.radius * press.longest();
             press.plane.at = add(press.plane.at, scale(press.plane.out, by));
         }
@@ -508,7 +581,14 @@ impl Sculpting {
                 continue;
             }
             let mut press = Press::new(first, way, through);
-            for k in 0..3 {
+            if self.rule.does == Does::Pose {
+                // the pivot lies inside, under the brush
+                let mut dab = press.dab.clone();
+                dab.at = add(dab.at, press.there([0.0, 0.0, -0.5 * dab.radius]));
+                dab.radius *= POSE;
+                press = Press::new(dab, way, through);
+            }
+            for k in (0..3).filter(|_| self.rule.does == Does::Grab) {
                 press.reach[0][k] += way[k].min(0.0);
                 press.reach[1][k] += way[k].max(0.0);
             }
@@ -524,6 +604,7 @@ impl Sculpting {
         slots.sort_unstable();
         slots.dedup();
         let (now, of, pulls): (_, Arc<[Slot]>, _) = (self.now.clone(), slots.clone().into(), Arc::new(pulls));
+        let rule = self.rule.clone();
         let made = self.job.share(slots.len(), move |i| {
             let (slot, ground) = (of[i], &now.ground);
             let mut probe = ground.below.probe();
@@ -532,18 +613,21 @@ impl Sculpting {
                 // a look at some places says whether the surface went through here, or does now
                 let half = 0.5 * 3f64.sqrt() * slot.size();
                 let mut look = |p: P3| {
-                    let (was, is) = (probe.value(p), ground.value(&mut probe, pulled(&pulls, p)));
+                    let (was, is) = (probe.value(p), ground.value(&mut probe, pulled(&rule, &pulls, p)));
                     was * is <= 0.0 || was != is && was.abs().min(is.abs()) <= half
                 };
                 let corner = |i: usize| slot.corner([0, 7, 56, 63, 448, 455, 504, 511][i]);
-                if !look(slot.middle()) && !(0..8).any(|i| look(corner(i))) {
+                let seen = look(slot.middle()) || (0..8).any(|i| look(corner(i)));
+                // the brush can reach only into the middle of a side
+                let reached = |i: usize| pulled(&rule, &pulls, slot.corner(i)) != slot.corner(i);
+                if !seen && (probe.value(slot.middle()).abs() > half || !(0..MANY).any(reached)) {
                     return Ok(None);
                 }
             }
-            let (mut block, _) = Block::new(&now, slot, &mut probe, false);
+            let (mut block, _) = Block::new(&now, slot, &mut probe, rule.does);
             for (i, now) in block.now.iter_mut().enumerate() {
                 let p = slot.corner(i);
-                let from = pulled(&pulls, p);
+                let from = pulled(&rule, &pulls, p);
                 if from != p {
                     *now = ground.value(&mut probe, from) as f32;
                 }
@@ -560,10 +644,17 @@ impl Sculpting {
 
 /// Where that came from which was pulled here. A long pull is done in steps so short that nothing folds over itself: in each, a
 /// place goes along by how much of the brush reaches where it was, and the brush goes along whole.
-fn pulled(pulls: &[Press], p: P3) -> P3 {
+fn pulled(rule: &Rule, pulls: &[Press], p: P3) -> P3 {
     let mut whole = [0.0; 3];
     let (mut most, mut sum) = (0f64, 0f64);
     for press in pulls {
+        if rule.does != Does::Grab {
+            let by = turned(rule, press, p);
+            let far = long(by);
+            whole = add(whole, scale(by, far));
+            (most, sum) = (most.max(far), sum + far);
+            continue;
+        }
         let far = long(way(&press.dab.frame, press.step)) / press.dab.radius;
         let steps = (far / 0.2).ceil().max(1.0);
         let step = scale(press.step, 1.0 / steps);
@@ -593,6 +684,31 @@ fn pulled(pulls: &[Press], p: P3) -> P3 {
     if sum > 0.0 { add(p, scale(whole, 1.0 / sum)) } else { p }
 }
 
+/// The way to where that came from which *Rotate* or *Pose* turned here. A turn keeps how far a place is from the middle of the
+/// brush, and with it how much of the brush reaches it, so this is exact.
+fn turned(rule: &Rule, press: &Press, p: P3) -> P3 {
+    let dab = &press.dab;
+    let weight = dab.reaches(p) * dab.strength * rule.sign;
+    if weight == 0.0 {
+        return [0.0; 3];
+    }
+    let step = press.step_here();
+    let along = [step[0], step[1], 0.0];
+    // what is pushed to one side turns about the axis across it, which lies in the surface
+    let (axis, angle) = if rule.does == Does::Rotate {
+        ([0.0, 0.0, 1.0], long(along) / dab.radius)
+    } else {
+        let Some(along) = unit(along) else { return [0.0; 3] };
+        ([-along[1], along[0], 0.0], long(step) / dab.radius)
+    };
+    let here = way(&dab.frame, sub(p, dab.at));
+    let (sin, cos) = (-angle * weight).sin_cos();
+    let side = across(axis, here);
+    let lies = scale(axis, dot(axis, here) * (1.0 - cos));
+    let from = add(add(scale(here, cos), scale(side, sin)), lies);
+    press.there(sub(from, here))
+}
+
 /// What a rule sees of the tile it works on.
 struct Site<'a> {
     slot: Slot,
@@ -617,8 +733,10 @@ impl Site<'_> {
         for (press, weight) in self.all.iter().zip(&mut self.weights) {
             *weight = rule.reach(press, p);
             if *weight > 0.0 {
-                let slope = slope.get_or_insert_with(|| self.around.slope(&self.own.now, i, self.slot.cell()));
-                *weight *= press.dab.faces(*slope);
+                let (own, cell) = (&self.own.now, self.slot.cell());
+                let slope = slope.get_or_insert_with(|| self.around.slope(own, i, cell));
+                let bend = || (self.around.middle(own, i) - f64::from(own[i])) / cell;
+                *weight *= press.dab.faces(*slope) * rule.left(press, p, bend);
             }
             any |= *weight > 0.0;
         }
@@ -682,11 +800,51 @@ impl Rule {
                 let fills = (self.does == Does::Fill) == (self.sign > 0.0);
                 old + weight * part * if fills { to.min(0.0) } else { to.max(0.0) }
             }
+            Does::MultiplaneScrape => {
+                let (out, on) = (press.plane.out, press.step);
+                let Some(side) = unit(across(out, on)) else {
+                    return old as f32; // which way a ridge goes is known from the second dab on
+                };
+                let (sin, cos) = self.lean.sin_cos();
+                let (high, aside) = (cos * press.plane.over(p), sin * dot(sub(p, press.plane.at), side).abs());
+                // a ridge along the stroke, or turned round, a valley
+                let to = high + self.sign * aside - old;
+                old + weight * part * if self.sign > 0.0 { to.max(0.0) } else { to.min(0.0) }
+            }
+            Does::Randomize => {
+                lays(site);
+                let size = self.grain_size * dab.radius * press.longest();
+                let bump = 2.0 * noise(p.map(|x| x / size)) - 1.0;
+                old - laid * high * bump * long(up(site.slope(i)))
+            }
+            Does::Thickness => {
+                lays(site);
+                old - self
+                    .lacks(site, i, press.longest())
+                    .min(laid * high.abs() * press.longest())
+            }
+            Does::Boolean => {
+                let solid = press.solid(self.cube, p);
+                let near = solid.min(f64::from(site.own.added[i]));
+                site.block.added[i] = near as f32;
+                let start = self.sign * f64::from(site.own.start[i]);
+                let seam = 4.0 * self.seam * dab.radius / SOLID * press.longest();
+                let soft = (1.0 - (start - near).abs() / seam.max(1e-12)).max(0.0);
+                self.sign * (start.min(near) - 0.25 * seam * soft * soft)
+            }
             Does::Erase => old + weight * part * (f64::from(site.own.base[i]) - old),
-            Does::Crease | Does::Pinch | Does::Nudge | Does::SnakeHook | Does::Twist => {
+            Does::Crease
+            | Does::Pinch
+            | Does::Nudge
+            | Does::SnakeHook
+            | Does::Twist
+            | Does::Blob
+            | Does::Thumb
+            | Does::Gather => {
                 return self.moves(site, i, laid);
             }
-            Does::Smooth | Does::Grab => old, // they go another way
+            // they go another way
+            Does::Smooth | Does::Edge | Does::Relax | Does::Fillet | Does::Grab | Does::Rotate | Does::Pose => old,
         };
         new as f32
     }
@@ -702,7 +860,13 @@ impl Rule {
             let step = match self.does {
                 Does::Crease => press.there([x, y, 0.0].map(|x| x * self.pinch * share)),
                 Does::Pinch => press.there([x, y, 0.0].map(|x| x * self.sign * share)),
+                Does::Blob => press.there([x, y, 0.0].map(|x| -x * self.pinch * self.sign * share)),
+                Does::Gather => {
+                    let along = unit(press.step_here()).unwrap_or_default();
+                    press.there(scale(along, self.sign * share * (x * along[0] + y * along[1])))
+                }
                 Does::Nudge | Does::SnakeHook => scale(press.step, -weight * dab.strength),
+                Does::Thumb => scale(press.step, -0.5 * weight * dab.strength),
                 Does::Twist => press.there([y, -x, 0.0].map(|x| x * self.sign * share)),
                 _ => [0.0; 3],
             };
@@ -716,15 +880,59 @@ impl Rule {
         let way_so_far = add(by, site.now.way_at(site.slot.fine, from));
         site.block.moved[i] = way_so_far.map(|x| x as f32);
         let mut value = site.now.ground.value(&mut site.probe, add(p, way_so_far));
-        if self.does == Does::Crease {
-            let press = &{ site.all }[site.most()];
-            let high = -self.sign * self.height * press.dab.radius;
-            let added = f64::from(site.own.added[i]) - laid * high * way(&press.slope, site.slope(i))[2];
+        if matches!(self.does, Does::Crease | Does::Blob | Does::Thumb) {
+            let most = site.most();
+            let press = &{ site.all }[most];
+            let up = way(&press.slope, site.slope(i));
+            let high = laid * self.sign * self.height * press.dab.radius;
+            let adds = match self.does {
+                Does::Crease => high * up[2],
+                Does::Blob => -high * long(up),
+                // it is flattened under the thumb
+                _ => 0.5 * site.weights[most] * site.parts[most] * (press.plane.over(p) - f64::from(site.own.now[i])),
+            };
+            let added = f64::from(site.own.added[i]) + adds;
             site.block.added[i] = added as f32;
             site.block.laid[i] += laid as f32;
             value += added;
         }
         value as f32
+    }
+}
+
+impl Rule {
+    /// How much is missing on this side of the wall under a place.
+    fn lacks(&self, site: &mut Site, i: usize, longest: f64) -> f64 {
+        const STEPS: u32 = 16;
+        let (old, cell, wall) = (f64::from(site.own.now[i]), site.slot.cell(), self.wall * longest);
+        // what is far from the surface is not kept
+        let near = (3.0 - old.abs() / (2.0 * cell)).clamp(0.0, 1.0);
+        let slope = site.slope(i);
+        let steep = long(slope);
+        if near == 0.0 || steep < 0.1 {
+            return 0.0;
+        }
+        let inward = scale(slope, -1.0 / steep);
+        let on = add(site.slot.corner(i), scale(inward, old / steep));
+        // from a bit outside, as the place on the skin is only about right
+        let step = wall / f64::from(STEPS);
+        let from = -2.0 * cell.max(step);
+        let (mut before, mut into) = (0.0, None);
+        for k in 0..3 * STEPS {
+            let far = from + step * f64::from(k);
+            let p = add(on, scale(inward, far));
+            let value = site.now.over(p, &mut |p| site.probe.value(p));
+            let value = value.unwrap_or_else(|| site.probe.value(p));
+            let crosses = far - step * value / (value - before);
+            match into {
+                None if value < 0.0 => into = Some(if k > 0 { crosses } else { far }),
+                Some(into) if value >= 0.0 => return near * 0.5 * (wall - (crosses - into)).max(0.0),
+                Some(into) if far - into > wall => break,
+                _ => {}
+            }
+            before = value;
+        }
+        0.0
     }
 }
 
@@ -743,16 +951,20 @@ impl Now {
 
 impl Block {
     /// As it is when the stroke begins, or comes here. Says whether something beside it went on into it.
-    fn new(now: &Now, slot: Slot, probe: &mut Probe, moves: bool) -> (Block, bool) {
+    fn new(now: &Now, slot: Slot, probe: &mut Probe, does: Does) -> (Block, bool) {
         let base: Arc<[f32]> = (0..MANY).map(|i| probe.value(slot.corner(i)) as f32).collect();
-        let none = || vec![0f32; if moves { MANY } else { 0 }];
         let mut block = Block {
             start: base.clone(),
             now: base.to_vec(),
             base,
             laid: vec![0.0; MANY],
-            moved: vec![[0.0; 3]; if moves { MANY } else { 0 }],
-            added: none(),
+            moved: vec![[0.0; 3]; if does.moves() { MANY } else { 0 }],
+            added: match does {
+                // no ball or cube yet is one as far away as can be
+                Does::Boolean => vec![f32::MAX; MANY],
+                _ if does.moves() => vec![0.0; MANY],
+                _ => vec![],
+            },
         };
         if let Some(tile) = now.ground.clay.get(slot) {
             let weights = tile.weights();
@@ -810,6 +1022,8 @@ impl Block {
         self.laid[i] = other.laid[j];
         if !self.moved.is_empty() {
             self.moved[i] = other.moved[j];
+        }
+        if !self.added.is_empty() {
             self.added[i] = other.added[j];
         }
     }

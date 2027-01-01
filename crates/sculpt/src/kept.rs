@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the last strokes left, so that one more is played alone and undo plays none.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
@@ -67,6 +67,14 @@ impl Strokes {
         }
     }
 
+    /// Whether these are the same strokes, but for what the last of them is now.
+    fn grew_to(&self, now: &Strokes) -> bool {
+        let (Some((was, others)), Some((is, same))) = (self.each.split_last(), now.each.split_last()) else {
+            return self == now;
+        };
+        was.0 == is.0 && others == same && self.old == now.old
+    }
+
     /// Whether they begin with all of these.
     fn begin_with(&self, less: &Strokes) -> bool {
         self.old == less.old && self.each.starts_with(&less.each)
@@ -99,25 +107,42 @@ fn all() -> std::sync::MutexGuard<'static, VecDeque<Kept>> {
 
 /// Lets go of the oldest states, but not of the last one of a sculpt that is still there.
 fn let_go(all: &mut VecDeque<Kept>, is_there: impl Fn(&Name) -> bool) {
-    let mut i = 0;
     let mut tiles: usize = all.iter().map(|kept| kept.new).sum();
-    while (all.len() > KEPT || tiles > TILES) && i < all.len() {
-        let node = &all[i].node;
-        let last = !all.iter().skip(i + 1).any(|later| later.node == *node);
-        if last && is_there(node) {
-            i += 1;
-        } else {
-            tiles -= all.remove(i).map_or(0, |kept| kept.new);
-        }
+    let mut many = all.len();
+    if many <= KEPT && tiles <= TILES {
+        return;
     }
+    let mut left: HashMap<Name, usize> = HashMap::new();
+    for kept in all.iter() {
+        *left.entry(kept.node.clone()).or_default() += 1;
+    }
+    all.retain(|kept| {
+        let left = left.entry(kept.node.clone()).or_default();
+        let stays = many <= KEPT && tiles <= TILES || *left == 1 && is_there(&kept.node);
+        if !stays {
+            (*left, many, tiles) = (*left - 1, many - 1, tiles - kept.new);
+        }
+        stays
+    });
 }
 
-/// Says what these strokes of a node left on this shape, for who laid the last of them by hand.
+/// So many states of a stroke that is still being drawn are kept: the engine may be at work on one that came a little earlier.
+const UNFINISHED: usize = 3;
+
+/// Says what these strokes of a node left on this shape, for who lays the last of them by hand. It may have grown since the last
+/// time.
 pub fn keep(node: &Name, below: &Arc<Below>, strokes: &Strokes, clay: &Clay) {
     let mut all = all();
-    all.retain(|kept| {
-        !(kept.node == *node && Arc::ptr_eq(&kept.below.shape, &below.shape) && kept.strokes == *strokes)
-    });
+    let mut grown = 0;
+    for i in (0..all.len()).rev() {
+        let kept = &all[i];
+        if kept.node == *node && Arc::ptr_eq(&kept.below.shape, &below.shape) && kept.strokes.grew_to(strokes) {
+            grown += 1;
+            if grown >= UNFINISHED || kept.strokes == *strokes {
+                all.remove(i);
+            }
+        }
+    }
     let before = all.iter().rev().find(|kept| kept.node == *node);
     let new = clay.apart(before.map(|kept| &kept.clay));
     all.push_back(Kept {

@@ -93,6 +93,28 @@ pub(crate) const PAGE: i64 = 8;
 /// How fine its tiles are, and where it lies, counted in pages.
 pub(crate) type Page = (i32, I3);
 
+/// Makes the box larger by what of the shape is in this tile and outside of its old box. There the shape below is no part of it,
+/// so it is at most where the tile's own values are below zero. Between two corners they run straight: no place in a cell is past the
+/// farthest of its edges.
+fn rises(slot: Slot, tile: &Tile, room: &mut [P3; 2]) {
+    const S: usize = Tiles::SIDE;
+    // where no brush was they are zero, or next to it
+    let none = (1e-3 * slot.cell()) as f32;
+    let values = tile.corners();
+    for (i, value) in values.iter().enumerate().filter(|(_, v)| **v < -none) {
+        let at = slot.corner(i);
+        let on = [i / (S * S), i / S % S, i % S];
+        for (k, step) in [S * S, S, 1].into_iter().enumerate() {
+            // how much of the way to the next corner is in the shape
+            let goes = |next: f32| f64::from(value / (value - next.max(0.0))) * slot.cell();
+            let down = if on[k] > 0 { goes(values[i - step]) } else { 0.0 };
+            let up = if on[k] + 1 < S { goes(values[i + step]) } else { 0.0 };
+            room[0][k] = room[0][k].min(at[k] - down);
+            room[1][k] = room[1][k].max(at[k] + up);
+        }
+    }
+}
+
 /// What all strokes left. A copy costs nothing, and shares what stays the same.
 #[derive(Clone, PartialEq)]
 pub struct Clay {
@@ -153,15 +175,15 @@ impl Clay {
 
     /// What it does to the shape it was made on.
     pub fn change(&self, below: &Below) -> Change {
-        let [low, high] = below.whole();
-        let mut room = 0f64;
-        for (slot, _) in self.tiles() {
+        let was = below.tight();
+        let mut room = was;
+        for (slot, tile) in self.tiles() {
             let (from, size) = (slot.low(), slot.size());
-            for k in 0..3 {
-                let more = (low[k] - from[k]).max(from[k] + size - high[k]);
-                room = room.max(more / self.stretch[k]);
+            if (0..3).any(|k| from[k] < was[0][k] || from[k] + size > was[1][k]) {
+                rises(slot, tile, &mut room);
             }
         }
+        let room = room.map(|p| std::array::from_fn(|k| p[k] / self.stretch[k]));
         Change::Tiles {
             all: self.levels.values().map(|t| (Within::Blend, t.clone())).collect(),
             room,

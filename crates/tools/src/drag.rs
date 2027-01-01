@@ -28,6 +28,9 @@ const BASE: &str = "base";
 /// Whether what is drawn has its middle where the hand began.
 const CENTERED: &str = "centered";
 const ACROSS: &str = "across";
+/// How far a cut goes, and the word for all the way.
+const UNTIL: &str = "until";
+const THROUGH: &str = "through";
 
 /// An axis is seen from beside when so little of it points to the person, and then the near side of what turns about it is so far
 /// out, as the camera counts.
@@ -68,6 +71,8 @@ pub struct Hold {
     /// How large the part is that is drawn on, and how far it goes on below the face.
     pub wide: f64,
     pub deep: f64,
+    /// A cut goes through unless it is told otherwise, whatever the last one did.
+    pub through: bool,
     /// The places of it that can land on something. None: where it has hold of it.
     pub bases: Vec<V3>,
     /// Where the active object has its origin, and which way its own Z goes.
@@ -87,6 +92,7 @@ impl Default for Hold {
             snapping: Snapping::default(),
             wide: 1.0,
             deep: 1.0,
+            through: false,
             bases: vec![],
             stands: None,
         }
@@ -374,9 +380,19 @@ fn range(setting: &Setting) -> Option<&Range> {
 }
 
 impl Drag {
+    /// Everything is as it was then. The scene isn't, so what comes next is asked for even if it was asked for before.
+    pub fn back_to(&mut self, was: Drag) {
+        let asked = self.asked.take();
+        *self = Drag { asked, ..was };
+    }
+
     /// Begins and changes nothing yet. `kept` is what the last use remembered, `number` a new one for each drag.
     pub fn new(tool: Arc<Tool>, hold: Hold, kept: &Map, number: u64, camera: &Camera, from: Pointer) -> Drag {
         let set = kept.iter().filter(|(name, _)| tool.keeps.contains(&&***name));
+        let mut set: Map = set.map(|(name, value)| (name.clone(), value.clone())).collect();
+        if hold.through && tool.keeps.contains(&UNTIL) {
+            set.set(UNTIL, THROUGH.into());
+        }
         let begins = |n: &Number| {
             let kept = kept
                 .get(n.input)
@@ -397,7 +413,7 @@ impl Drag {
             }
         };
         let mut drag = Drag {
-            set: set.map(|(name, value)| (name.clone(), value.clone())).collect(),
+            set,
             moved: tool.numbers.iter().map(begins).collect(),
             at: 0,
             start: from.at,
@@ -781,6 +797,10 @@ impl Drag {
                     // one that was not used waits as it was
                     let used = self.tool.numbers[i].key.is_none() || value.number() != Some(0.0);
                     if used { value } else { self.kept.get(name)?.clone() }
+                }
+                // it went through for where it began
+                None if self.hold.through && *name == UNTIL && self.set.get(name)?.text() == Some(THROUGH) => {
+                    self.kept.get(name)?.clone()
                 }
                 // the face it went up to is another part's
                 None => self.set.get(name).filter(|v| v.text() != Some("face"))?.clone(),
