@@ -66,15 +66,17 @@ fn inside(shape: &Shape, by: f64) -> f64 {
 /// What cuts, longer. Moved out by `by`, the part comes up to its end by as much, and the end comes down by as much.
 fn reaching(kind: &ShapeKind, by: f64) -> Option<ShapeKind> {
     match kind {
-        ShapeKind::Pulled(pulled) if matches!(pulled.ends, Ends::Mouth | Ends::Through) => {
+        ShapeKind::Pulled(pulled) => {
+            let Ends::Open(air) = pulled.ends else {
+                return None;
+            };
+            // what stands past it comes nearer as well, so it never has to go farther than that is now
+            let [low, high] = air.map(|air| air.min(2.0 * by));
+            let (tall, up) = (0.5 * (low + high), 0.5 * (high - low));
             let mut more = pulled.clone();
-            if pulled.ends == Ends::Through {
-                more.tall += 2.0 * by;
-            } else {
-                more.tall += by;
-                more.at = add(more.at, scale(pulled.spot().axes[2], by));
-                more.off[pulled.ways()[2]] += by;
-            }
+            more.tall += tall;
+            more.at = add(more.at, scale(pulled.spot().axes[2], up));
+            more.off[pulled.ways()[2]] += up;
             Some(ShapeKind::Pulled(more))
         }
         ShapeKind::Bevel(bevel) if bevel.outside => {

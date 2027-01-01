@@ -496,14 +496,15 @@ fn what_makes_a_part_thicker_leaves_its_cuts_open() {
     let made = |steps: &[(&str, &str)]| {
         let mut scene = Scene::new();
         node(&mut scene, "plate", "field_box", [("size", [0.4, 0.26, 0.08].into())]);
-        let mut last = "plate";
-        for (kind, settings) in steps {
-            scene.set_node(kind, Node::new(kind, with(settings), [0.0; 2]));
-            wire(&mut scene, &format!("{last}.field"), &format!("{kind}.field"));
-            last = kind;
+        let mut last = "plate".to_owned();
+        for (i, (kind, settings)) in steps.iter().enumerate() {
+            let id = format!("{kind}{i}");
+            scene.set_node(&id, Node::new(kind, with(settings), [0.0; 2]));
+            wire(&mut scene, &format!("{last}.field"), &format!("{id}.field"));
+            last = id;
         }
-        let results = Works::new(2, 1 << 30, &[]).work(&scene, [last]);
-        let outcome = &results.all[&want(last)];
+        let results = Works::new(2, 1 << 30, &[]).work(&scene, [&*last]);
+        let outcome = &results.all[&want(&last)];
         assert!(outcome.wrong.is_none(), "{:?}", outcome.wrong);
         match &outcome.data.as_ref().unwrap()[0] {
             Data::Field(shape) => shape.clone(),
@@ -538,6 +539,17 @@ fn what_makes_a_part_thicker_leaves_its_cuts_open() {
         [0.01, 0.0, 0.5],
         [0.01, 0.0, 0.0],
         &[],
+    );
+
+    // one that runs on under a wall beside it takes nothing of the wall: its floor and the foot of the wall come toward each other
+    let ledge = r#"{"center": [0.1, 0, 0.04], "size": [0.2, 0.3], "depth": 0.04}"#;
+    let under_wall = r#"{"center": [0, 0, 0], "size": [0.08, 0.08], "depth": 0.03}"#;
+    let foot = 0.02 * 0.04 * 2f64.sqrt(); // it begins so much over the ledge
+    meets(
+        &[("cut", ledge), ("cut", under_wall), offset],
+        [-0.02, 0.0, 0.5],
+        [-0.02, 0.0, 0.0],
+        &[0.45, 0.51 - foot, 0.52, 0.55],
     );
 
     let face = |more: &str| {

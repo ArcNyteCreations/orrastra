@@ -38,7 +38,7 @@ curve_shape 1 277ecfd7b7bee8ef
 curve_to_points 1 c185cd40d89dca3c
 curve_trim 1 8045c1a4e1774a69
 curve_tube 1 24d5aba5e6ebef49
-cut 5 d6b5129a3ae8c2dc
+cut 5 c4c851f3d01bb110
 edge_paths 1 bcbd2a7d7c19f658
 edge_paths_curves 1 33f515d8591a5e9d
 edge_paths_on 1 e3fb6e289aad0bab

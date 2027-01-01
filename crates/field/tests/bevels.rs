@@ -779,7 +779,7 @@ fn an_offset_moves_a_bevel_out() {
     let solid = cube([0.0; 3], half, "block");
     let pocket = Pulled {
         at: [0.0, 0.0, 0.03],
-        ends: Ends::Mouth,
+        ends: Ends::Open([0.0, 1.0]),
         ..block([0.025, 0.02, 0.02])
     };
     let pocket = named(ShapeKind::Pulled(pocket), "pocket");

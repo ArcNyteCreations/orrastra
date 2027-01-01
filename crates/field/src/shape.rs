@@ -357,7 +357,7 @@ impl Pulled {
 }
 
 /// How an outline ends at its top and bottom.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ends {
     /// The edges there have what `low` and `high` say.
     Edged,
@@ -366,11 +366,10 @@ pub enum Ends {
     Block,
     /// As [`Ends::Edged`], but an offset keeps the corners there sharp: it was cut to length by two planes.
     Cut,
-    /// As [`Ends::Edged`], of what is cut out. Its high end lies in the air over the mouth of the cut, so it is no wall of it: an
-    /// offset of the part leaves the mouth open, see [`Shape::with_mouths`].
-    Mouth,
-    /// The same with both ends in the air.
-    Through,
+    /// As [`Ends::Edged`], of what is cut out. Its low and its high end have so much air past them: 0 at one that is a wall of the
+    /// cut, or is in the part anywhere. An end in the air is a mouth, and an offset of the part leaves it open, see
+    /// [`Shape::with_mouths`].
+    Open([f64; 2]),
 }
 
 #[derive(Clone, Debug)]
