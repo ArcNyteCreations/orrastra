@@ -38,7 +38,8 @@ wmctrl -c "$other"
 for _ in $(seq 50); do wmctrl -l | grep -q "$other" || break; sleep 0.2; done
 if wmctrl -l | grep "$other"; then echo "the second window did not close"; exit 1; fi
 wmctrl -c "Orrastra"
-for _ in $(seq 50); do kill -0 $app 2>/dev/null || break; sleep 0.2; done
+# closing waits for the program for the card that is just being made, which takes a busy machine without a card 14 seconds
+for _ in $(seq 300); do kill -0 $app 2>/dev/null || break; sleep 0.2; done
 if kill -0 $app 2>/dev/null; then echo "it did not close"; exit 1; fi
 wait $app  # its own exit code
 echo "opened, followed 60 sizes and closed without a mistake"

@@ -92,8 +92,8 @@ fn seen(s: &mut Stage, pictures: &mut Camera, p: V3, wants: impl Fn([f64; 3]) ->
             std::thread::sleep(Duration::from_millis(300));
             return pictures.save(s, name);
         }
-        // without a card the engine's programs alone take half a minute, the first time
-        if began.elapsed() > Duration::from_secs(120) {
+        // without a card the engine's programs alone take half a minute, the first time, and over two on a slow machine
+        if began.elapsed() > Duration::from_secs(240) {
             pictures.save(s, name);
             panic!("it stays at {now:?}");
         }

@@ -23,7 +23,8 @@ pub fn main() {
             (&["FORMULAS"], &["shaders/surfaces.slang"]),
             (&["PIECES"], &["shaders/sort.slang", "tests/meet.slang"]),
             (&["PIECES", "TURNED"], &["shaders/solid.slang"]),
-            (&["TURNED"], &["shaders/solid.slang", "shaders/wires.slang"]),
+            (&["PIECES"], &["shaders/solid.slang"]),
+            (&["TURNED"], &["shaders/wires.slang"]),
             (
                 &[],
                 &[
@@ -32,6 +33,7 @@ pub fn main() {
                     "shaders/moved.slang",
                     "shaders/queues.slang",
                     "shaders/screen.slang",
+                    "shaders/solid.slang",
                     "shaders/sort.slang",
                     "tests/there_and_back.slang",
                 ],

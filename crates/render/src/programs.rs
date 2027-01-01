@@ -19,6 +19,8 @@ pub(crate) struct Has {
     pub pieces: bool,
     /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
     pub moves: bool,
+    /// It has crowds, which only plain views have (`TURNED` in shapes.slang). The programs for that have those for pieces in them.
+    pub crowds: bool,
 }
 
 /// Of its materials, whichever asks most.
@@ -77,7 +79,7 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 8]);
+pub(crate) struct Each<T>([OnceLock<T>; 9]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -96,7 +98,11 @@ impl<T> Each<T> {
     fn of(&self, has: Has) -> &OnceLock<T> {
         let plain = has.asks as usize + 3 * usize::from(has.pieces);
         let moves = 6 + usize::from(has.asks == Asks::Probes);
-        &self.0[if has.moves { moves } else { plain }]
+        &self.0[match has {
+            Has { crowds: true, .. } => 8,
+            Has { moves: true, .. } => moves,
+            _ => plain,
+        }]
     }
 
     pub fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
@@ -163,7 +169,7 @@ impl Rest {
         let has = |asks, pieces| Has {
             asks,
             pieces,
-            moves: false,
+            ..Has::default()
         };
         let plain = Has::default();
         let mut all = vec![(by(card, own, plain), "bounce_lamps")];

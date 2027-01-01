@@ -402,10 +402,12 @@ fn on_card(turns: &mut Turns, load: &mut Load, all: &[u32]) -> Result<Buffer> {
 }
 
 fn code(has: Has) -> Code {
-    if has.pieces {
+    if has.crowds {
         orrastra_gpu::code!("solid_pieces_turned")
+    } else if has.pieces {
+        orrastra_gpu::code!("solid_pieces")
     } else {
-        orrastra_gpu::code!("solid_turned")
+        orrastra_gpu::code!("solid")
     }
 }
 

@@ -214,6 +214,7 @@ impl SubjectThere {
                     .iter()
                     .any(|f| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces())),
                 moves: !subject.moves.is_empty(),
+                crowds: !subject.crowds.is_empty(),
             },
             bytes: held.iter().map(Buffer::bytes).sum::<u64>() + forms.bytes() + pages_there.bytes(),
             wires: subject.forms.iter().any(|f| f.kind.is_wire()).then_some(wires),
