@@ -8,7 +8,7 @@ use orrastra_field::dot;
 use orrastra_scene::{Setting, Turn, V3, Value, back, flipped, lengths, minus, read_setting, way};
 use orrastra_strokes::{Brush, Dab, Stroke};
 
-use crate::grain::Grain;
+use crate::grain::{Grain, noise};
 
 static SETTINGS: LazyLock<Vec<Setting>> = LazyLock::new(|| {
     let all = Value::read(include_str!("settings.json")).expect("it is JSON");
@@ -163,13 +163,108 @@ pub(crate) struct Rule {
     /// How far each plane of a ridge leans to its side, in radians.
     pub lean: f64,
     pub wall: f64,
-    pub cube: bool,
+    pub solid: Solid,
     pub seam: f64,
     pub grain: Option<Grain>,
     pub grain_size: f64,
     pub cavity: f64,
+    pub connected: bool,
     /// How fine its cells are.
     pub fine: i32,
+}
+
+/// What *Boolean* joins to the shape or cuts out of it, by its name in `solid`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Solid {
+    Ball,
+    Cube,
+    Claws,
+    Blade,
+    Mace,
+    Knuckles,
+    Branch,
+}
+
+/// The half angles of a claw and of a blade.
+const CLAW: f64 = 0.35;
+const BLADE: f64 = 0.14;
+
+impl Solid {
+    fn read(name: &str) -> Solid {
+        match name {
+            "cube" => Solid::Cube,
+            "claws" => Solid::Claws,
+            "blade" => Solid::Blade,
+            "mace" => Solid::Mace,
+            "knuckles" => Solid::Knuckles,
+            "branch" => Solid::Branch,
+            _ => Solid::Ball,
+        }
+    }
+
+    /// Something that hits, and so leaves its print.
+    fn is_tool(self) -> bool {
+        !matches!(self, Solid::Ball | Solid::Cube)
+    }
+
+    /// Whether it is drawn along from dab to dab. What has a front and a back stands only where a dab is.
+    fn slides(self) -> bool {
+        !matches!(self, Solid::Cube | Solid::Mace | Solid::Knuckles)
+    }
+
+    /// How far a place is from it, when it is one large: X goes along the stroke, Z out of the surface. Never too much.
+    fn distance(self, p: V3) -> f64 {
+        let ball = |at: V3, radius: f64| {
+            let off = minus(p, at);
+            dot(off, off).sqrt() - radius
+        };
+        // a point that looks down and grows wider upward, as far as half above the surface
+        let point = |y: f64, deep: f64, angle: f64| {
+            let (sin, cos) = angle.sin_cos();
+            let wide = p[0].hypot(p[1] - y);
+            (wide * cos - (p[2] + deep) * sin).max(p[2] - 0.5)
+        };
+        let least = |all: &[f64]| all.iter().copied().fold(f64::INFINITY, f64::min);
+        match self {
+            Solid::Ball => ball([0.0; 3], 1.0),
+            Solid::Cube => {
+                let over = p.map(|x| x.abs() - 1.0);
+                let out = over.map(|x| x.max(0.0));
+                dot(out, out).sqrt() + over.into_iter().fold(f64::NEG_INFINITY, f64::max).min(0.0)
+            }
+            Solid::Claws => {
+                least(&[(-0.75, 0.25), (-0.25, 0.35), (0.27, 0.33), (0.73, 0.22)].map(|(y, deep)| point(y, deep, CLAW)))
+            }
+            Solid::Blade => point(0.0, 0.6, BLADE),
+            Solid::Mace => {
+                let high = [0.0, 0.0, 0.45];
+                let mut far = ball(high, 0.7);
+                for i in 0..7 {
+                    // one spike straight down, six around it
+                    let (sin, cos) = (std::f64::consts::TAU * f64::from(i) / 6.0).sin_cos();
+                    let way = if i == 6 {
+                        [0.0, 0.0, -1.0]
+                    } else {
+                        [0.64 * cos, 0.64 * sin, -0.77]
+                    };
+                    let off = minus(p, high);
+                    let on = dot(off, way);
+                    let wide = (dot(off, off) - on * on).max(0.0).sqrt();
+                    let (sin, cos) = CLAW.sin_cos();
+                    far = far.min((wide * cos - (1.0 - on) * sin).max(-on));
+                }
+                far
+            }
+            Solid::Knuckles => least(
+                &[(-0.75, 0.1), (-0.25, 0.05), (0.25, 0.05), (0.75, 0.12)].map(|(y, high)| ball([0.0, y, high], 0.27)),
+            ),
+            Solid::Branch => least(&[
+                ball([0.0, 0.0, 0.0], 0.13),
+                ball([0.0, 0.42, 0.04], 0.07),
+                ball([0.0, -0.3, 0.03], 0.06),
+            ]),
+        }
+    }
 }
 
 /// *Boolean* reaches so many times as far as its solid is large, for the corners of a cube and the seam.
@@ -200,9 +295,13 @@ impl Rule {
         // the brush is round in the world: in the shape it is as small as the object was made large
         let small = radius / lengths(world).into_iter().fold(0.0, f64::max);
         let fine = (number("detail") / small).log2().ceil();
+        let does = Does::read(brush.get("does").text().unwrap_or_default())?;
+        let solid = Solid::read(of("solid").text().unwrap_or_default());
+        let cuts = does == Does::Boolean && solid.is_tool();
         Ok(Rule {
-            does: Does::read(brush.get("does").text().unwrap_or_default())?,
-            sign: if stroke.invert { -1.0 } else { 1.0 },
+            does,
+            // a tool goes in, and only turned round it leaves the same standing out
+            sign: if stroke.invert != cuts { -1.0 } else { 1.0 },
             height: number("height"),
             build_up: brush.is("build_up"),
             plane_offset: number("plane_offset"),
@@ -212,11 +311,12 @@ impl Rule {
             plane_tilt: number("plane_tilt").to_radians(),
             lean: (90.0 - 0.5 * number("ridge")).to_radians(),
             wall: number("wall"),
-            cube: of("solid").text() == Some("cube"),
+            solid,
             seam: number("seam"),
             grain: of("grain").text().and_then(Grain::read),
             grain_size: number("grain_size"),
             cavity: number("cavity"),
+            connected: of("connected") == Value::Bool(true),
             fine: (fine as i32).clamp(FINES[0], FINES[1]),
         })
     }
@@ -379,26 +479,31 @@ impl Press {
         way(&self.dab.frame, self.step)
     }
 
-    /// How far a place is from the ball or the cube of *Boolean* on its way here from the last dab, in the shape's space.
-    pub fn solid(&self, cube: bool, p: V3) -> f64 {
+    /// How far a place is from the solid of *Boolean* on its way here from the last dab, in the shape's space.
+    pub fn solid(&self, solid: Solid, p: V3) -> f64 {
         let step = self.step_here();
         let here = way(&self.dab.frame, minus(p, self.dab.at));
         let far = dot(step, step);
-        // a cube turns with the stroke or not at all, so only a ball is drawn along
-        let before = if cube || far == 0.0 || far > self.dab.radius.powi(2) {
+        let before = if !solid.slides() || far == 0.0 || far > self.dab.radius.powi(2) {
             0.0
         } else {
             (-dot(here, step) / far).clamp(0.0, 1.0)
         };
-        let q: V3 = std::array::from_fn(|k| here[k] + before * step[k]);
         let half = self.dab.radius / SOLID;
-        let from = if cube {
-            let over = q.map(|x| x.abs() - half);
-            let out = over.map(|x| x.max(0.0));
-            dot(out, out).sqrt() + over.into_iter().fold(f64::NEG_INFINITY, f64::max).min(0.0)
-        } else {
-            dot(q, q).sqrt() - half
-        };
-        from * self.shortest()
+        let mut q: V3 = std::array::from_fn(|k| (here[k] + before * step[k]) / half);
+        if solid == Solid::Branch {
+            // crooked: how far aside it is goes by the place, so each dab begins where the last one ended
+            let size = 0.8 * half * self.longest();
+            let aside = |at: V3, n: f64| noise([at[0] / size, at[1] / size, at[2] / size + 7.0 * n]) - 0.5;
+            let at = |n: f64| {
+                let [now, was] = [self.dab.at, minus(self.dab.at, self.step)].map(|at| aside(at, n));
+                now + before * (was - now)
+            };
+            q[1] -= 0.5 * at(0.0);
+            q[2] -= 0.25 * at(1.0);
+            // and so a step along it can be this much longer than it looks
+            return 0.7 * half * solid.distance(q) * self.shortest();
+        }
+        half * solid.distance(q) * self.shortest()
     }
 }

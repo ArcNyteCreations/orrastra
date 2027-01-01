@@ -3,7 +3,10 @@
 
 mod stage;
 
-use orrastra_core::{Aim, Script, State};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+use orrastra_core::{Aim, Desk, Script, State};
 use orrastra_nodes::{Time, places};
 use orrastra_scene::{Matrix, Name, Scene, V3, Value, minus};
 use orrastra_ui::{Button, Event, Rect, rect};
@@ -490,10 +493,83 @@ fn rulers(s: &mut Stage) -> Vec<(String, f64)> {
     }
 }
 
+/// A window that says when its desk wakes it.
+fn waking() -> (Stage, Arc<AtomicBool>) {
+    let woken = Arc::new(AtomicBool::new(false));
+    let wakes = woken.clone();
+    (Stage::of(Desk::open(move || wakes.store(true, Relaxed))), woken)
+}
+
+/// Draws only when the window asks for it or is woken, as the program does when nobody touches it, until all is done. What it asks
+/// for later, such as a tip going away, is not waited for: that picture would hide that one was missing.
+fn rests(s: &mut Stage, woken: &AtomicBool) {
+    let desk = s.window.desk().clone();
+    loop {
+        let busy = desk.behind() || !desk.jobs().now().is_empty();
+        if woken.swap(false, Relaxed) || s.window.ui_of(0).asks.again.is_some_and(|wait| wait < 0.1) {
+            s.step(vec![]);
+        } else if !busy {
+            return;
+        }
+        // as long as a screen shows one picture: all that wakes it meanwhile is one more picture, not many
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+}
+
+/// The number of a picked ruler, typed and taken back: the field says what is true without the mouse being moved.
+#[test]
+fn a_rulers_field_follows_an_undo() {
+    let (mut s, woken) = waking();
+    let code = r#"
+app.add_cylinder()
+app.parts_all(kind="EDGE")
+app.add_ruler(start=next(p for p in app.get_parts() if p["of"][0]["face"] == "+z"))
+app.select(objects=[])
+"#;
+    let desk = s.window.desk().clone();
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    s.until(|n| orrastra_core::rulers(&n.scene).len() == 1);
+    s.key("Home");
+    rests(&mut s, &woken);
+    hand(&mut s, "Measure Tool");
+    // its line goes from the middle of the rim to where it was put
+    let scene = s.now().scene.clone();
+    let rim = orrastra_core::rulers(&scene)[0].1.start.at;
+    let middle = frame(&scene, "Cylinder").point([0.5 * rim[0], 0.5 * rim[1], rim[2]]);
+    let on = over(&mut s, middle);
+    s.click(on);
+    rests(&mut s, &woken);
+    let says = |s: &Stage| s.find("What the ruler says").unwrap().0.value().unwrap().to_owned();
+    assert_eq!(says(&s), "0.25 m");
+    hand(&mut s, "What the ruler says");
+    s.key("Ctrl+A");
+    s.write("40 cm");
+    s.key("Return");
+    rests(&mut s, &woken);
+    assert_eq!(says(&s), "0.4 m");
+    let undo = orrastra_ui::Stroke {
+        key: "Z".into(),
+        ctrl: true,
+        ..Default::default()
+    };
+    s.step(vec![Event::Key(undo)]);
+    rests(&mut s, &woken);
+    assert_eq!(says(&s), "0.25 m");
+    // a number alone is in the unit that stands there
+    for (typed, is) in [("6 mm", "6 mm"), ("7", "7 mm"), ("0.3 m", "0.3 m"), ("0.2", "0.2 m")] {
+        hand(&mut s, "What the ruler says");
+        s.key("Ctrl+A");
+        s.write(typed);
+        s.key("Return");
+        rests(&mut s, &woken);
+        assert_eq!(says(&s), is, "{typed}");
+    }
+}
+
 /// With the Measure tool, by hand: from corner to corner, an edge alone, through a plate, then bent, put elsewhere and taken out.
 #[test]
 fn rulers_are_drawn_changed_and_taken_out_by_hand() {
-    let mut s = Stage::new();
+    let (mut s, woken) = waking();
     let mut camera = Camera::new(&s);
     two(&mut s);
     let many = |n: &State| orrastra_core::rulers(&n.scene).len();
@@ -581,7 +657,7 @@ fn rulers_are_drawn_changed_and_taken_out_by_hand() {
     }
     is(&said[3], "length", off);
     // a third as far: the plate's corner is the start, so the cube comes nearer. Typed over what stands there
-    over(&mut s, mix(a, b, 0.2)); // until the field is where the ruler is now
+    rests(&mut s, &woken);
     hand(&mut s, "What the ruler says");
     s.key("Ctrl+A");
     s.write("20 cm");
@@ -733,10 +809,14 @@ fn a_face_is_laid_on_another_by_two_clicks() {
             assert!(began.elapsed().as_secs() < 20, "{:?}", s.window.look().aim);
         }
     };
+    // with nothing picked the first click says what moves, and the tools take that too
+    s.window.desk().run("select_none", []);
     s.window.look().aim = Some(Aim::Side);
     click(&mut s, [0.0, 0.0, 2.2], Some(Aim::Side));
     let [small, plate] = ["Cube.001", "Cube"].map(|label| top(&s, label));
     click(&mut s, small[0], Some(Aim::OtherSide));
+    let id = s.now().scene.called("Cube.001").next().unwrap().clone();
+    s.until(|n| n.picked.len() == 1 && n.picked.contains(&id));
 
     // onto what hangs on it nothing is laid
     let desk = s.window.desk().clone();
@@ -781,6 +861,67 @@ fn a_face_is_laid_on_another_by_two_clicks() {
     s.until(|n| n.last.as_ref().is_some_and(|l| l.command.id == "lay_on"));
     let now = top(&s, "Cube.001");
     assert!(far(now[0], plate[0]) < 1e-9, "{now:?} is not at {plate:?}");
+}
+
+/// One click on a face: what is picked goes along with it when the shape is changed, and undo takes that back. The origin does so
+/// when the strip is told to.
+#[test]
+fn what_is_picked_follows_the_face_that_is_clicked() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    two(&mut s);
+    let middle = |s: &Stage| -> V3 {
+        let [a, b] = [[1.0, 1.0, 1.0], [-1.0, -1.0, 1.0]].map(|c| corner(s, "Cube", c));
+        std::array::from_fn(|i| 0.5 * (a[i] + b[i]))
+    };
+    let taller = |s: &mut Stage, tall: f64| {
+        let now = s.now();
+        let id = now.scene.called("Cube").next().unwrap();
+        let node = now.scene.objects().get(id).unwrap().node().unwrap().clone();
+        let how = [
+            ("node", Value::Text(node)),
+            ("param", "size".into()),
+            ("value", [1.0, 1.0, tall].into()),
+        ];
+        does(s, "set_node_param", how);
+    };
+    let (top, was) = (middle(&s), frame(&s.now().scene, "Cube.001"));
+    s.window.look().aim = Some(Aim::Follow);
+    let on = over(&mut s, top);
+    photo(&mut s, &mut camera, "follow-click");
+    s.click(on);
+    s.until(|n| n.last.as_ref().is_some_and(|l| l.command.id == "follow_part"));
+    assert!(s.window.look().aim.is_none());
+    assert!(frame(&s.now().scene, "Cube.001").same(&was, 1.0));
+    photo(&mut s, &mut camera, "follow-done");
+    taller(&mut s, 2.0);
+    let went = minus(middle(&s), top);
+    let now = minus(frame(&s.now().scene, "Cube.001").at, was.at);
+    assert!(
+        far(went, [0.0; 3]) > 0.1 && far(now, went) < 1e-9,
+        "{now:?}, not {went:?}"
+    );
+    does(&mut s, "undo", []);
+    assert!(frame(&s.now().scene, "Cube.001").same(&was, 1.0));
+
+    // the origin of the cube itself, by the strip
+    s.window
+        .desk()
+        .run("select", [("objects", "Cube".into()), ("how", "new".into())]);
+    s.until(|n| n.picked.len() == 1);
+    s.window.look().aim = Some(Aim::Origin);
+    let on = over(&mut s, top);
+    s.click(on);
+    s.until(|n| far(frame(&n.scene, "Cube").at, top) < 1e-9);
+    photo(&mut s, &mut camera, "follow-origin");
+    hand(&mut s, "Follow"); // its tick box
+    s.until(|n| n.scene.followers().count() == 2);
+    taller(&mut s, 3.0);
+    // 2 m more on both sides of its middle, at a scale of 0.4
+    let now = frame(&s.now().scene, "Cube");
+    let up = now.way([0.0, 0.0, 1.0]);
+    let to = std::array::from_fn(|i| top[i] + up[i]);
+    assert!(far(now.at, to) < 1e-9, "{:?} is not {to:?}", now.at);
 }
 
 /// What is added by a click stands on the face under the pointer, also when the button stays down for a while.
@@ -1016,6 +1157,12 @@ fn turned_things_stand_in_line_and_spread_out() {
     }
     assert!(s.says("Along which axis"));
     assert_eq!(s.now().version, version);
+    // a choice shows before the mouse moves
+    let low = s.find("LOW").expect("the sides").1;
+    s.go(low.middle());
+    s.press();
+    s.step(vec![Event::Release(Button::Left)]);
+    assert_eq!(s.window.ui_of(0).asks.again, Some(0.0));
     let z = s.find("Z").expect("it asks again").1;
     s.click(z.middle());
     s.key("Return");
@@ -1308,7 +1455,7 @@ app.select_parts(parts=[p for p in app.get_parts() if p["of"][0]["face"][1] == "
 /// Check Shapes lists what is wrong. A click on one goes there and picks its faces, and the list says when it is out of date.
 #[test]
 fn what_a_check_finds_is_listed_and_shown() {
-    let mut s = Stage::new();
+    let (mut s, woken) = waking();
     let mut camera = Camera::new(&s);
     two(&mut s);
     let desk = s.window.desk().clone();
@@ -1344,6 +1491,15 @@ app.select(objects=["Cube", "Cube.001", "Cube.002"])
     photo(&mut s, &mut camera, "check-found");
     s.click_on("Thin wall, Cube.002, 0.5 mm");
     s.until(|n| n.parts.len() == 2);
+    let gone_to = |s: &mut Stage| {
+        rests(s, &woken);
+        let camera = s.window.look().view().camera;
+        (camera, camera.place([0.0, 6.0, 0.0]))
+    };
+    // a plate of 1 m: some of it is around the fault, not only the half millimeter
+    let (seen, [x, y, _]) = gone_to(&mut s);
+    assert!(x.abs().max(y.abs()) < 0.9, "{x} {y}");
+    assert!((0.1..1.0).contains(&seen.half()), "{} m are seen", seen.half());
     photo(&mut s, &mut camera, "check-gone-to");
     desk.run("move", [("by", [0.0, 0.0, 1.0].into())]);
     wait(&mut s, "Changed since. Check again to see what is true now");
@@ -1352,6 +1508,37 @@ app.select(objects=["Cube", "Cube.001", "Cube.002"])
     s.click_on("Close this list");
     s.step(vec![]);
     assert!(!s.says("1 thing found"));
+    // a skin of half a millimeter under a block, looked at from above: not from within the block
+    let code = r#"
+app.add_cube()
+app.scale(by=[2, 2, 2])
+app.move(by=[0, 12, 0])
+block = app.get_active()
+app.add_cube()
+app.scale(by=[1, 1, 0.1])
+app.move(by=[0, 12, -0.9495])
+app.select(objects=[app.get_active(), block])
+app.cut()
+app.select(objects=[block])
+"#;
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    rests(&mut s, &woken);
+    desk.run("check_shapes", []);
+    wait(&mut s, "things found");
+    let wall = desk.report().unwrap().faults[0].clone();
+    assert!(
+        wall.kind == orrastra_core::FaultKind::ThinWall && wall.at[2] < -0.49,
+        "{wall:?}"
+    );
+    let row = format!("Thin wall, {}, 0.5 mm", s.now().scene.label(&wall.objects[0]));
+    s.click_on(&row);
+    rests(&mut s, &woken);
+    let eye = s.window.look().view().camera.eye();
+    photo(&mut s, &mut camera, "check-below");
+    assert!(
+        eye[2] > 1.5 || (eye[1] - 12.0).abs() > 1.0 || eye[0].abs() > 1.0,
+        "{eye:?}"
+    );
 }
 
 /// Statistics say what is picked comes to, with the size an object has in the scene, and follow a change.

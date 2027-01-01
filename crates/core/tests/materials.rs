@@ -530,6 +530,7 @@ fn a_shared_layer_is_moved_and_stays() {
         if own {
             add(&["b"], "Dust");
         }
+        bench.run("select", [("objects", names(&["a"]))]);
         let (moved, place, at) = if first {
             (&ground, "over", &rust)
         } else {
@@ -551,7 +552,25 @@ fn a_shared_layer_is_moved_and_stays() {
         });
         let b = if own { "Dust Ground Rust" } else { "Ground Rust" };
         assert_eq!(told, ["Ground Rust", b], "{place}");
+        let said = bench.0.notice().unwrap().text.to_string();
+        assert!(said.contains("Ground is shared, so this changes"), "{said}");
     }
+
+    // what is set on a shared layer goes to both, and nothing says that they have none
+    let bench = Bench::new();
+    bench.run("add_paint_layer", [("objects", names(&["a", "b"]))]);
+    let ground = bench.0.now().nodes.last().cloned().unwrap();
+    bench.run(
+        "set_node_param",
+        [
+            ("node", Value::Text(ground)),
+            ("param", "opacity".into()),
+            ("value", 0.5.into()),
+            ("objects", names(&["a", "b"])),
+        ],
+    );
+    let said = bench.0.notice().map_or(String::new(), |n| n.text.to_string());
+    assert!(!said.contains("step"), "{said}");
 
     // with a shared one between, the other object can't keep it
     let bench = Bench::new();

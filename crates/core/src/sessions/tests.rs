@@ -4,6 +4,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use orrastra_field::{Shape, ShapeKind};
+use orrastra_scene::Node;
+use orrastra_sculpt::Strokes;
+use orrastra_strokes::{Brush, Point, Stroke};
+
 use super::*;
 use crate::{Desk, Folders, Start};
 
@@ -587,4 +592,63 @@ fn a_power_cut_in_a_large_drag_costs_less_than_five_seconds() {
     println!("{} places, at worst {missing:?} are missing", done.len());
     assert!(missing.iter().max().unwrap() < &Duration::from_secs(5), "{missing:?}");
     desk.close();
+}
+
+/// Sculpting for an hour would else be played again after a crash.
+#[test]
+fn a_whole_copy_has_what_strokes_left() {
+    let home = tempfile::tempdir().unwrap();
+    let desk = open(home.path());
+    go(&desk, "add_cube", []);
+    let mut stroke = Stroke::new(Brush::default());
+    stroke.points = [-0.1, 0.0, 0.1]
+        .map(|x| Point {
+            at: [x, 0.0, 0.5],
+            out: [0.0, 0.0, 1.0],
+            radius: 0.1,
+            apart: 0.02,
+            pressure: 1.0,
+            tilt: [0.0; 2],
+            turn: 0.0,
+            time: 0.0,
+        })
+        .into();
+    let text = Value::Map(stroke.write()).write_short();
+    go(&desk, "sculpt_stroke", [("stroke", text.as_str().into())]);
+    let file = home.path().join("sculpt.orrastra");
+    fs::write(&file, desk.now().scene.write()).unwrap();
+    desk.close();
+
+    let desk = open(home.path());
+    go(&desk, "load_scene", [("path", file.to_str().unwrap().into())]);
+    while desk.now().scene.nodes().is_empty() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let scene = desk.now().scene.clone();
+    let is_sculpt = |(_, node): &(&Name, &Arc<Node>)| *node.kind == *"sculpt_layer";
+    let id = scene.nodes().iter().find(is_sculpt).unwrap().0.clone();
+    // as the view has it worked out
+    let strokes = Strokes::read(scene.nodes().get(&id).unwrap().setting("strokes").unwrap()).unwrap();
+    let floor = ShapeKind::HalfSpace {
+        normal: [0.0, 0.0, 1.0],
+        offset: 0.5,
+    };
+    let (floor, node) = (Shape::new(floor, &"".into()), id.clone());
+    let (done, made) = std::sync::mpsc::channel();
+    desk.jobs().must(
+        "Sculpting",
+        move |job| orrastra_sculpt::clay(job, &node, &floor, &strokes, &Value::Null).map(drop),
+        move |is| done.send(is).unwrap(),
+    );
+    made.recv().unwrap().unwrap();
+    go(&desk, "add_cube", []);
+    let folder = copied(&desk);
+    desk.break_off().unwrap();
+    let last = numbered(&folder, "copy-").pop().unwrap();
+    let copy = read_copy(&folder.join(format!("copy-{last}"))).unwrap().0;
+    let tiles = copy.nodes().get(&id).unwrap().setting("tiles").and_then(Value::map);
+    assert!(
+        tiles.is_some_and(|all| all.get("strokes") == Some(&Value::Int(1))),
+        "{tiles:?}"
+    );
 }
