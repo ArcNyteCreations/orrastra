@@ -235,6 +235,18 @@ fn the_strip_and_the_ring_do_what_they_show() {
     let up = |n: &orrastra_core::State| place(n).and_then(|p| p.list()?[2].number()) == Some(2.5);
     s.until(up);
     photo(&mut s, &mut camera, "strip-after");
+    // a place goes slowly under the hand, also in a field as narrow as this
+    let left = |n: &orrastra_core::State| place(n).and_then(|p| p.list()?[0].number()).unwrap();
+    let before = left(&s.now());
+    let x = s.place("X");
+    s.go(x);
+    s.press();
+    s.go([x[0] + 10.0, x[1]]);
+    s.go([x[0] + 20.0, x[1]]);
+    s.release();
+    s.until(|n| left(n) != before);
+    let went = left(&s.now()) - before;
+    assert!((0.1..0.3).contains(&went), "20 pixels moved it by {went} m");
     s.click_on("Close until something else is done");
     s.step(vec![]);
     assert!(s.find(strip).is_none());

@@ -57,15 +57,21 @@ fn a_view_is_rendered_and_closing_leaves_it_going() {
     let place = home.path().join("out.png");
     s.window.desk().run("add_cube", []);
     s.until(|now| now.scene.objects().len() == 1);
+    // a picture of the window takes seconds, and it is to be at work still
+    let samples = if std::env::var_os("ORRASTRA_PICTURES").is_some() {
+        9000
+    } else {
+        600
+    };
     let settings = [
         ("width", 64.into()),
         ("height", 36.into()),
-        ("spp", 600.into()),
+        ("spp", samples.into()),
         ("output", place.to_string_lossy().as_ref().into()),
     ];
     s.window.desk().run("set_render_settings", settings);
     wait(&mut s, "the settings", |s| {
-        s.now().scene.render_setting("spp").number() == Some(600.0)
+        s.now().scene.render_setting("spp").number() == Some(samples as f64)
     });
     let is = |stage: At| move |s: &Stage| s.window.desk().finals().first().is_some_and(|f| f.now.stage == stage);
 
@@ -79,6 +85,17 @@ fn a_view_is_rendered_and_closing_leaves_it_going() {
     wait(&mut s, "the first samples", |s| {
         s.window.desk().finals().first().is_some_and(|f| f.now.samples > 0.0)
     });
+    let told = s.window.desk().notice().map(|n| n.text.to_string());
+    assert!(told.as_ref().is_some_and(|t| t.contains("out.png")), "{told:?}"); // and no longer that there is no camera
+    // with a tool in the hand too
+    s.go([500.0, 400.0]);
+    s.key("Tab");
+    s.step(vec![]);
+    assert!(s.says("Shape") && s.says("%"), "the bar says nothing of the render");
+    if std::env::var_os("ORRASTRA_PICTURES").is_some() {
+        Camera::new(&s).save(&mut s, "renders-with-a-tool");
+    }
+    s.key("Tab");
     s.click_on("Pause");
     wait(&mut s, "the pause", is(At::Paused));
     wait(&mut s, "the button to go on", |s| s.find("Go On").is_some());

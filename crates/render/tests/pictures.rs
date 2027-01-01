@@ -11,11 +11,12 @@ use std::time::{Duration, Instant};
 
 use orrastra_color::{Check, Colors, Grade, Output, looks, views};
 use orrastra_field::{Gauge, Shape};
+use orrastra_geometry::{Dots, Formula, Picture, RowMath, ValueKind, Wrap};
 use orrastra_gpu::{Buffer, Card, Format, Image, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
     Bend, Follows, Form, Given, Heard, Kind, Limits, Look, Material, Mixed, Mixture, Order, Part, Principled,
-    Projection, Quality, Renderer, Saved, Shown, Subject, Sun, Thing, ToScreen, Tracer, View,
+    Projection, Quality, Renderer, Saved, Shown, Slot, Subject, Sun, Thing, ToScreen, Tracer, View,
 };
 
 use exact::Exact;
@@ -363,9 +364,9 @@ fn at_rest_it_is_the_same_whichever_way_the_eye_came() {
     assert_eq!(stage.card.mistakes(), 0);
 }
 
-/// Large meshes that are changed again and again beside a small one leave nothing of the old ones on the card.
+/// Large meshes and pictures that are changed again and again beside what stays leave nothing of the old ones on the card.
 #[test]
-fn old_meshes_leave_the_card() {
+fn old_meshes_and_pictures_leave_the_card() {
     let mut turn = turn();
     let stage = stage(&mut turn);
     let sheet = |many: u32, high: f32| {
@@ -391,6 +392,23 @@ fn old_meshes_leave_the_card() {
         object: 0,
     });
     subject.things = things.collect();
+    let colored = |bright: u8| {
+        let dots = Dots::Bytes {
+            all: vec![[bright; 4]; 1 << 20].into(),
+            screen: false,
+        };
+        let place = Formula::attribute("P", ValueKind::Vector, [0.0; 3]);
+        let mut made = Material::plain([0.5; 3]);
+        let picture = Arc::new(Picture::new(1 << 10, dots));
+        let how = RowMath::picture(picture, Wrap::Repeat, false);
+        made.set(
+            Slot::BASE_COLOR,
+            Formula::rows(how, &[&place], ValueKind::Several(4)).sized(3),
+        );
+        made
+    };
+    let stays = colored(10);
+    subject.materials = vec![stays.clone(), colored(20)];
     let mut tracer = stage.tracer(SMALL);
     let mut has = |subject: &Subject| {
         tracer.begin(subject, false, &view, [32, 32], quality(1), None).unwrap();
@@ -399,6 +417,7 @@ fn old_meshes_leave_the_card() {
     let first = has(&subject);
     for large in [0, 1, 0] {
         subject.forms[large] = sheet(200, 3.0 + large as f32);
+        subject.materials[1] = colored(30 + large as u8);
         let now = has(&subject);
         assert!(now < first + first / 20, "{now} bytes instead of {first}");
     }

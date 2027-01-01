@@ -29,7 +29,7 @@ pub(super) fn list() -> Vec<Command> {
             _ => &[],
         }
     };
-    let rule = |id, name, line, words, help, inputs: Vec<Setting>, refuses, run: Rule| Command {
+    let rule = |id, name, line: u8, words, help, inputs: Vec<Setting>, refuses, run: Rule| Command {
         keys: keys(id),
         at: Where::View,
         words,
@@ -37,7 +37,7 @@ pub(super) fn list() -> Vec<Command> {
         refuses,
         long: true,
         unseen: Unseen::Changed,
-        ..plain(id, name, ("Select Parts", line), help, Run::Picks(run))
+        ..plain(id, name, ("Select", line + 6), help, Run::Picks(run))
     };
     let share = |id: &str, name: &str, unit: &str, help: &str, most: f64, usual: f64| Setting {
         unit: unit.into(),
@@ -377,7 +377,7 @@ pub(super) fn list() -> Vec<Command> {
             ..plain(
                 "hide_parts",
                 "Hide Parts",
-                ("Select Parts", 5),
+                ("Select", 11),
                 "Take the picked points, edges and faces out of the way: they no longer light up and nothing picks them",
                 Run::Change(hide),
             )
@@ -394,7 +394,7 @@ pub(super) fn list() -> Vec<Command> {
             ..plain(
                 "show_parts",
                 "Show Hidden Parts",
-                ("Select Parts", 5),
+                ("Select", 11),
                 "Bring back all points, edges and faces that were hidden, and pick them",
                 Run::Change(show),
             )
@@ -425,6 +425,17 @@ pub fn hidden_as_written(scene: &Scene) -> Arc<[Value]> {
 /// Without what this version doesn't know: that only stays in the file.
 pub fn read_hidden(all: &[Value]) -> Vec<Anchor> {
     all.iter().filter_map(|part| Anchor::read(part).ok()).collect()
+}
+
+/// Has them go by other ids of nodes.
+pub(super) fn rename_hidden(edit: &mut Edit, new: impl Fn(&str) -> Option<Name> + Copy) {
+    let all = hidden_as_written(&edit.state.scene);
+    let renamed = |part: &Value| Anchor::rename_written(part, new);
+    if all.iter().any(|part| renamed(part).is_some()) {
+        let all = all.iter().map(|part| renamed(part).unwrap_or_else(|| part.clone()));
+        let all = Value::List(all.collect());
+        edit.scene().set_top(HIDDEN, all);
+    }
 }
 
 fn hide(edit: &mut Edit, args: &Args) -> Result<()> {

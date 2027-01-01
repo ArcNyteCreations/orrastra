@@ -6,6 +6,6 @@ Unchanged from Blender's source, but for the four named below, `release/datafile
 - Copyright: Blender Authors. License: GPL-2.0-or-later, used here under version 3 with the rest of Orrastra.
 - Orrastra colors them when it draws.
 
-Drawn for Orrastra, under its own license, GPL-3.0-or-later: `cursor.svg`, `magnet.svg`, `shading_rendered.svg` and `transform.svg`.
+Drawn for Orrastra, under its own license, GPL-3.0-or-later: `cursor.svg`, `magnet.svg`, `measure.svg`, `shading_rendered.svg` and `transform.svg`.
 
 "Blender" and its logo are trademarks of the Blender Foundation. Orrastra is not affiliated with it.

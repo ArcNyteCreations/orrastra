@@ -13,7 +13,7 @@ use orrastra_field::{Gauge, Shape};
 use orrastra_geometry::near::{Facing, Triangles};
 use orrastra_geometry::{Bench, Column, ColumnKind, Cuts, Domain, Faces, Formula, Geometry, ValueKind};
 use orrastra_jobs::Urgency;
-use orrastra_nodes::{Call, Data, FILLING, Lobe, NodeCode, Reads, Shader, Sort, Time, codes};
+use orrastra_nodes::{Call, Data, FILLING, Lobe, NodeCode, RAYS, Reads, Shader, Sort, TOGETHER, Time, codes};
 use orrastra_scene::{Action, Map, Node, Scene, Value};
 
 use works::{Works, muted, node, want, wire};
@@ -195,7 +195,8 @@ fn nodes_answer_as_the_old_app() {
         Value::Map(node) => text(node, "type").map(str::to_string),
         _ => None,
     }));
-    // cut.rs beside this looks at cuts; crates/view/tests/picture.rs, simulations.rs, copies.rs, linked.rs and sculpt.rs look at these
+    // cut.rs beside this looks at cuts; crates/view/tests/picture.rs, like_cycles.rs, simulations.rs, copies.rs, linked.rs and
+    // sculpt.rs look at these
     let others = [
         "cut",
         "field_stretch",
@@ -204,6 +205,7 @@ fn nodes_answer_as_the_old_app() {
         "change_copy",
         "linked_scene",
         "sculpt_layer",
+        "look_normal_map",
     ];
     seen.extend(others.map(String::from));
     here.iter()
@@ -324,6 +326,10 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
             settings.set("image", (*format!("{files}{name}")).into());
         }
         let mut made = Node::new(text(one, "type").unwrap(), settings, [0.0; 2]);
+        if &*made.kind == "value_image" {
+            // it knew of no other way
+            made.set("alpha", "channel packed".into());
+        }
         if let Some(keys) = one.map("keys") {
             let mut action = Action::new("Keys");
             for (channel, keys) in keys.iter() {
@@ -378,7 +384,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
     let kind = scene.kind(scene.nodes().get(of).unwrap()).unwrap();
     for (output, made) in kind.outputs.iter().zip(made.iter()) {
         let Some(want) = result.get(&output.id) else {
-            if case.get("read").is_none() && !matches!(made, Data::Nothing) {
+            if *output.id != *"own_hit" && case.get("read").is_none() && !matches!(made, Data::Nothing) {
                 return Err(format!("the old app gives no {}", output.id));
             }
             continue;
@@ -504,6 +510,7 @@ fn same_shader(bench: &Bench, made: &Shader, want: &Map, case: &Map) -> Result<(
             }
         }
     }
+    same_drawing(made, want)?;
     let volume = want.map("volume").unwrap_or(&none);
     let named = FILLING
         .into_iter()
@@ -522,6 +529,52 @@ fn same_shader(bench: &Bench, made: &Shader, want: &Map, case: &Map) -> Result<(
     made.layers
         .iter()
         .try_for_each(|(name, f)| value(name, f, layers.get(name).ok_or("no such layer")?))
+}
+
+/// The same lines around it, and the same rays that don't see it.
+fn same_drawing(made: &Shader, want: &Map) -> Result<(), String> {
+    let lines = made.lines.as_ref().map(|l| {
+        let all: [(&str, Value); 8] = [
+            ("colour", l.color.map(|x| (x * 1e6).round() / 1e6).into()),
+            ("width", l.width.into()),
+            ("outline", l.outline.into()),
+            ("inner", l.inner.into()),
+            ("crease", l.crease.into()),
+            ("together", TOGETHER[usize::from(l.together)].into()),
+            ("number", f64::from(l.number).into()),
+            ("steady", l.steady.into()),
+        ];
+        all
+    });
+    match (&lines, want.map("lines")) {
+        (None, None) => {}
+        (Some(ours), Some(theirs)) => {
+            for (name, ours) in ours {
+                let theirs = theirs.get(name).unwrap();
+                let same = match (ours.number(), theirs.number()) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => ours == theirs,
+                };
+                if !same {
+                    return Err(format!("{name} of its lines is {ours:?}, not {theirs:?}"));
+                }
+            }
+        }
+        _ => return Err("only one of the two has lines".into()),
+    }
+    let none = Map::default();
+    let (seen, ours) = (want.map("seen").unwrap_or(&none), &made.unseen);
+    let is = |name: &str, usual: bool| seen.get(name).map_or(usual, |v| *v == true.into());
+    let by: Vec<_> = RAYS.iter().map(|(id, _)| *id).filter(|id| !is(id, true)).collect();
+    let texts = [("lit_by", &ours.lit_by), ("shadows_from", &ours.shadows_from)];
+    let same = by == ours.by
+        && is("holdout", false) == ours.holdout
+        && is("shadow_catcher", false) == ours.shadow_catcher
+        && texts
+            .iter()
+            .all(|(id, ours)| text(seen, id).unwrap_or_default() == **ours);
+    same.then_some(())
+        .ok_or_else(|| format!("other rays don't see it: {ours:?}"))
 }
 
 /// `on` names the geometry on whose points a value is worked out.

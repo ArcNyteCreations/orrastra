@@ -784,6 +784,20 @@ static SETTINGS: LazyLock<Vec<Part>> = LazyLock::new(|| {
                     "Light goes through it from behind too",
                     false,
                 ),
+                switch(
+                    "bump_correction",
+                    "Bump Map Correction",
+                    "Light comes up softly on bumps, without hard black edges between light and shade",
+                    true,
+                ),
+                choice(
+                    "displacement_method",
+                    "Displacement",
+                    "What Displacement does: only change how light falls, move the surface for real, or both. Real moving is not drawn yet, so all look like \
+                     a bump",
+                    ["bump", "displacement", "both"].map(Name::from).into(),
+                    "bump",
+                ),
                 setting(
                     "priority",
                     "Priority",
