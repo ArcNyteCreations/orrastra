@@ -36,7 +36,7 @@ const MOST: u32 = 1 << 22;
 /// A shape made ready to be measured, however many steps it has.
 #[derive(Debug)]
 pub struct Gauge {
-    shape: Arc<Shape>,
+    pub(crate) shape: Arc<Shape>,
     pub(crate) nodes: Vec<Node>,
     /// Around each node that is a shape: [`Gauge::bounds`] with what seams add past it, [`Gauge::hold`] and [`Gauge::bounds`] of it.
     pub(crate) boxes: Vec<[Box3; 3]>,
@@ -527,6 +527,7 @@ impl Gauge {
                 };
                 leaf(self, made, whole, 1.0)
             }
+            ShapeKind::Bevel(bevel) => leaf(self, Leaf::bevel(bevel), whole, 1.0),
             ShapeKind::Placed(f, a) => {
                 let (a, _) = of(a);
                 if self.is_nothing(&a) {

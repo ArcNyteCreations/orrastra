@@ -4,7 +4,7 @@
 # the longest one, so it begins without waiting for that job. Should they not come, the build makes them itself.
 set -euo pipefail
 until=$((SECONDS + 180))
-until gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name shaders --dir made-shaders 2> why.txt; do
+until gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$NAME" --dir made-shaders 2> why.txt; do
     if [ $SECONDS -gt $until ]; then
         cat why.txt
         echo "They did not come. See the job \"shaders\""

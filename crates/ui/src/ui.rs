@@ -656,6 +656,9 @@ impl Ui {
         if touch.focus && (self.key("Return") || self.key("Space")) {
             touch.clicked = true;
         }
+        if touch.clicked {
+            self.again(0.0); // what a click changed is drawn before the mouse moves
+        }
         self.ring(id, r);
         touch
     }

@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::motion;
-use crate::{Map, Name, Object, Scene};
+use crate::{Map, Name, Object, Scene, Value};
 
 impl Scene {
     /// Every object that is not the same at every frame: by its own keys and expressions, or by what it goes along with. In doubt
@@ -50,6 +50,9 @@ impl Scene {
         action.is_some_and(|a| a.moves())
             || says(all).next().is_some()
             || all.get("parent_later").is_some()
+            || object
+                .followed_part()
+                .is_some_and(|p| p.get("moves") == Some(&Value::Bool(true)))
             || object.constraints().any(|c| !c.muted() && (c.trails() || c.curve()))
     }
 

@@ -394,6 +394,36 @@ app.create_asset(name="Part")
     go("back", "", &all);
 }
 
+/// A ruler to the middle line of a round wall stays one when the wall gets another radius, as does a picked wall's own.
+#[test]
+fn a_round_wall_keeps_its_middle_when_its_radius_changes() {
+    let desk = Desk::open(|| {});
+    let code = r#"
+app.add_cube()
+app.move(by=[-1, 0, 0])
+app.parts_all(kind="EDGE")
+edge = next(p for p in app.get_parts() if sorted(f["face"] for f in p["of"]) == ["+x", "-z"])
+app.add_cylinder()
+app.scale(by=[0.5, 0.5, 0.5])
+app.move(by=[2, 0, 0])
+app.parts_all(kind="FACE")
+wall = next(p for p in app.get_parts() if p["of"][0]["face"] == "wall")
+app.add_ruler(start=edge, end=wall)
+app.add_ruler(start=wall)
+app.set_node_param(node=wall["of"][0]["shape"], param="radius", value=RADIUS)
+"#;
+    for radius in ["0.25", "0.4", "0.1", "1.5"] {
+        desk.run("new_scene", []);
+        done(&desk);
+        let own = format!("radius {:.6}", radius.parse::<f64>().unwrap() / 2.0);
+        assert_eq!(
+            says(&desk, &code.replace("RADIUS", radius)),
+            ["length 2.500000", &own],
+            "{radius}"
+        );
+    }
+}
+
 /// What a newer build wrote of a ruler stays when this one changes another end of it, and a ruler this one can't read stays whole.
 #[test]
 fn rulers_of_a_newer_build_stay_in_the_file() {
