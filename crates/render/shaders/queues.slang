@@ -77,6 +77,7 @@ void make(uint i : SV_DispatchThreadID)
     p.through = share;
     p.chance = ONLY_WAY;
     p.thing = NONE;
+    p.inside = e.inside;
     uint path = e.free[in_ring(e, c.make_from + i)];
     e.paths[path] = p;
     e.ready[in_ring(e, c.ready.to - c.make_many + i)] = path;

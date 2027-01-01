@@ -35,6 +35,8 @@ pub struct Material {
     pub bumps_as_they_are: bool,
     /// What has the same number counts as one thing where lines are drawn around things by that ([`orrastra_geometry::Rays::Line`]).
     pub group: u32,
+    /// Where clear things reach into each other, only the one with the most counts. Of those with as much it is the denser one.
+    pub priority: i32,
 }
 
 /// Which way of answering light a look is kept to.
@@ -239,6 +241,7 @@ impl Material {
             hidden_back_shadows: false,
             bumps_as_they_are: false,
             group: 0,
+            priority: 0,
         }
     }
 
@@ -642,6 +645,49 @@ impl Material {
             }))
         });
         1.0 - alpha.max(0.0).min(1.0)
+    }
+}
+
+impl Material {
+    /// Of a clear one that has an inside, else `None`: its IOR, and the color light takes on where it goes in or out. It is what the
+    /// material says itself, without what formulas change from place to place.
+    pub(crate) fn clear(&self) -> Option<(f32, V3)> {
+        if let Some(mixture) = &self.mixture {
+            return mixture.parts.iter().find_map(|p| p.of.clear());
+        }
+        let gives = |slot: Slot| self.given.iter().any(|(s, _)| *s == slot);
+        let (through, thin, ior, tint) = match &self.look {
+            Look::Principled(p) => {
+                let tint = if gives(Slot::BASE_COLOR) {
+                    [1.0; 3]
+                } else {
+                    p.base_color
+                };
+                (
+                    p.transmission_weight,
+                    p.thin_wall,
+                    p.ior,
+                    tint.map(|x| x.clamp(0.0, 1.0).sqrt()),
+                )
+            }
+            Look::OpenPbr(p) => {
+                let tint = if gives(Slot::TRANSMISSION_COLOR) {
+                    [1.0; 3]
+                } else {
+                    p.transmission_color
+                };
+                let level = f64::from(p.specular_weight.clamp(0.0, 1e3));
+                let ior = crate::surface::scaled_ior(p.specular_ior.clamp(1e-3, 100.0).into(), level) as f32;
+                (
+                    p.transmission_weight,
+                    p.geometry_thin_walled,
+                    ior,
+                    tint.map(|x| x.clamp(0.0, 1.0)),
+                )
+            }
+        };
+        let clear = !thin && (through > 0.0 || gives(Slot::TRANSMISSION));
+        clear.then_some((ior.clamp(1e-3, 100.0), tint))
     }
 }
 

@@ -589,6 +589,7 @@ impl Tracer {
             bounces_most: quality.bounces,
             seed: quality.seed,
             picture: pixels.picture.number(),
+            inside: there.around(view.at),
         };
         self.counted = Counts {
             free: [0, pool.most],

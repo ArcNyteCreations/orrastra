@@ -5,6 +5,7 @@ mod checks;
 #[path = "../../field/tests/dice/mod.rs"]
 mod dice;
 mod exact;
+mod glass;
 mod lamps;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

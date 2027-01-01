@@ -1928,6 +1928,18 @@ public Place place_at(Recipe* r, float3 p)
     return { cell.first, cell.many, cell.clear, corner, size };
 }
 
+// How far a place is from the surface, below 0 inside. Only the side it is on is sure.
+public float off_it(Recipe* r, float3 p)
+{
+    if (any(p < r.low) || any(p > r.low + r.size * float3(r.count))) return FAR;
+    Place c = place_at(r, p);
+    if (c.many == 0) return c.clear;
+    near_step = NUMBER;
+    if (THERE_ARE_PIECES) { along = 0.0; to_jump = FAR; at_least = false; }
+    uint owner;
+    return value(r, c.first, c.many, p, owner).v;
+}
+
 static const float LEAP = 0.05;
 // Less than this is as exact as the numbers are.
 public static const float OUTSIDE = 1.0e-4;

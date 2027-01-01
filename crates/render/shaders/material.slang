@@ -32,6 +32,7 @@ public struct Spot
     public float3 part;          // how much each corner counts, for what has corners
     public Met met;              // which thing, box or triangle, and step it is
     public uint material;
+    public float outside;        // the IOR of what is around it there: air, or the drink that a glass holds
 };
 
 // Where a ray starts that leaves this way: on the side it leaves on.
@@ -527,17 +528,19 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     float metallic = share(m, METALLIC), through = share(m, TRANSMISSION), under = share(m, SUBSURFACE);
     float3 under_color = open_pbr ? three(m, SUBSURFACE_COLOR, 0.0, 1.0) : color;
     float3 tint = three(m, SPECULAR_TINT, 0.0, MOST_LIGHT), edge = min(tint, 1.0);
-    float ior = number(m, IOR, 1.0e-3, 100.0), level = number(m, SPECULAR, 0.0, 1.0e3), rough = share(m, ROUGHNESS);
-    float glass_ior = ior, shine_ior;
+    float told = number(m, IOR, 1.0e-3, 100.0), outside = THERE_IS_GLASS ? spot.outside : 1.0;
+    // what nothing gets through shines less in water. In something denser than itself it has no shine, and never turns all light back
+    float ior = max(told / outside, min(told, 1.0)), level = number(m, SPECULAR, 0.0, 1.0e3), rough = share(m, ROUGHNESS);
+    float glass_ior = told / outside, shine_ior;
     float3 shine_f0;
     o.rough = rough;
     if (open_pbr)
     {
-        glass_ior = scaled_ior(ior, level);          // what goes through both bends as if there was no coat
+        glass_ior = scaled_ior(told, level) / outside; // what goes through both bends as if there was no coat
         if (coat > 0.0)
         {
             // what light meets below a coat is the step from one to the other
-            ior = lerp(ior, max(coat_ior / ior, ior / coat_ior), coat);
+            ior = lerp(ior, max(coat_ior / told, told / coat_ior), coat);
             float r2 = rough * rough, c2 = coat_rough * coat_rough;
             rough = lerp(rough, min(sqrt(sqrt(r2 * r2 + 2.0 * c2 * c2)), 1.0), coat);
         }
@@ -567,7 +570,7 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     alpha = min(sqrt(alpha * alpha + 2.0 * float2(dot(lost, along * along), dot(lost, across * across))), 1.0);
     o.facets = frame_of(o.n, tangent, alpha);
     float c = clamp(dot(o.n, eye), 1.0e-4, 1.0);
-    o.film = { share(m, THIN_FILM), number(m, THIN_FILM_THICKNESS, 0.0, 1.0e5), number(m, THIN_FILM_IOR, 1.0e-3, 100.0) };
+    o.film = { share(m, THIN_FILM), number(m, THIN_FILM_THICKNESS, 0.0, 1.0e5), number(m, THIN_FILM_IOR, 1.0e-3, 100.0) / outside };
 
     if (metallic > 0.0)
     {
@@ -580,7 +583,7 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     if (through > 0.0)
     {
         float3 much = left * through, tints = open_pbr ? three(m, TRANSMISSION_COLOR, 0.0, 1.0) : color;
-        float3 f0 = open_pbr ? shine_f0 : min(tint * f0_of(ior), 1.0);
+        float3 f0 = open_pbr ? (coat > 0.0 ? shine_f0 : f0_of(glass_ior)) : min(tint * f0_of(glass_ior), 1.0);
         if (thin)
         {
             float3 on, back = pane_of(t, o.film, c, glass_ior, f0, off, tints, on);

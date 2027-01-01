@@ -57,6 +57,9 @@ public uint after(uint history, uint was)
     return (history & COUNTS) + ((was & WAS_THROUGH) != 0 ? THROUGH_ONE : (was & WAS_DIFFUSE) != 0 ? DIFFUSE_ONE : GLOSSY_ONE) | was;
 }
 
+// What a ray met. `far` is as far as it was asked when it met nothing.
+public struct Met { public float far; public uint page, thing, box, step; };
+
 // 72 bytes.
 public struct ShadowRay
 {
@@ -67,10 +70,10 @@ public struct ShadowRay
     public float far;
     public float3 light;         // what arrives if nothing is in the way
     public uint lamp;
-    public uint group_links;
     public uint wide;
     public uint time_wave;
     public uint at; public float reached;
+    public Met met;              // what it found so far, while it waits for the next go of the slow ones
     public uint history;         // of its path
 };
 

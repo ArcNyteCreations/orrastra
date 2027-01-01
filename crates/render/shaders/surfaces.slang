@@ -11,7 +11,7 @@ struct Question
     float wide;
     uint material, inside;
     float2 u;
-    float which, pick;
+    float which, pick, outside;
 };
 
 struct Answer
@@ -40,6 +40,7 @@ void ask(uint i : SV_DispatchThreadID)
     spot.seen = true;
     spot.pick = q.pick;
     spot.material = q.material;
+    spot.outside = q.outside;
     Surface m = surface_at<false>(&s.shapes, s.materials, spot);
     Light light = gives(m, spot, q.to, 1.0);
     Way way = goes_on(m, spot, q.u, q.which);

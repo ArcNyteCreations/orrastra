@@ -17,6 +17,8 @@ pub(crate) struct Has {
     pub asks: Asks,
     /// Some of its shapes are of many pieces, or have bevels (`PIECES` in recipe.slang).
     pub pieces: bool,
+    /// Some of them are clear and have an inside. Those programs come with formulas. Only bounces ask what a path is in.
+    pub glass: bool,
 }
 
 /// Of its materials, whichever asks most.
@@ -30,14 +32,28 @@ pub(crate) enum Asks {
 }
 
 impl Has {
-    fn without_probes(self) -> Has {
-        let asks = self.asks.min(Asks::Formulas);
-        Has { asks, ..self }
+    /// As much as what follows no path any farther needs.
+    fn plainer(self) -> Has {
+        Has {
+            asks: self.asks.min(Asks::Formulas),
+            glass: false,
+            ..self
+        }
     }
 }
 
 /// How first rays are asked on this card, for pictures that have at most this.
 fn by(card: &Card, own: bool, has: Has) -> Code {
+    if has.glass {
+        return match (card.asks_rays() && !own, has.asks, has.pieces) {
+            (true, Asks::Probes, _) => orrastra_gpu::code!("by_rays_formulas_glass_pieces_probes"),
+            (true, _, true) => orrastra_gpu::code!("by_rays_formulas_glass_pieces"),
+            (true, _, false) => orrastra_gpu::code!("by_rays_formulas_glass"),
+            (false, Asks::Probes, _) => orrastra_gpu::code!("by_own_formulas_glass_pieces_probes"),
+            (false, _, true) => orrastra_gpu::code!("by_own_formulas_glass_pieces"),
+            (false, _, false) => orrastra_gpu::code!("by_own_formulas_glass"),
+        };
+    }
     match (card.asks_rays() && !own, has.asks, has.pieces) {
         (true, Asks::Numbers, false) => orrastra_gpu::code!("by_rays"),
         (true, Asks::Formulas, false) => orrastra_gpu::code!("by_rays_formulas"),
@@ -64,7 +80,7 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 6]);
+pub(crate) struct Each<T>([OnceLock<T>; 9]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -81,7 +97,12 @@ impl<T> Each<T> {
     }
 
     fn of(&self, has: Has) -> &OnceLock<T> {
-        &self.0[has.asks as usize + 3 * usize::from(has.pieces)]
+        let plain = has.asks as usize + 3 * usize::from(has.pieces);
+        let glass = match has.asks {
+            Asks::Probes => 8,
+            _ => 6 + usize::from(has.pieces),
+        };
+        &self.0[if has.glass { glass } else { plain }]
     }
 
     pub fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
@@ -129,13 +150,13 @@ impl First {
 
     /// `own`: all rays take our own walk, as on a card without ray hardware.
     pub fn glance(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
-        let has = has.without_probes();
+        let has = has.plainer();
         let make = || Compute::new(card, by(card, own, has), "glance");
         self.glance.get(has, make)
     }
 
     pub fn learn(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
-        let has = has.without_probes();
+        let has = has.plainer();
         self.learn.get(has, || Compute::new(card, by(card, own, has), "learn"))
     }
 }
@@ -165,7 +186,7 @@ impl Rest {
     /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays. `lamps`: the
     /// picture has more of them than a lone sun. That program too is made only once a picture needs it.
     pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool) -> Result<[&Compute; 3]> {
-        let plainer = has.without_probes();
+        let plainer = has.plainer();
         let name = if lamps { "bounce_lamps" } else { "bounce" };
         let bounces = &self.bounce[usize::from(lamps)];
         let bounce = || {

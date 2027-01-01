@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the card knows of the materials of all things (src/placed.rs sends it). What is done with it is in material.slang and values.slang.
 module records;
+import paths;
 import shapes;
 import formulas;
 
@@ -24,7 +25,8 @@ public struct Material
     public uint flags;           // in the top half how many parts it has
     public uint first;           // of its parts, which come after all the materials
 
-    public uint group, spare;    // which others count as one with it, for drawn lines
+    public uint group;           // which others count as one with it, for drawn lines
+    public uint rank;            // among the clear ones: see inside.slang. 0: it has no inside that light gets into
 
     public uint parts() { return flags >> 16; }
 };
@@ -52,6 +54,13 @@ public static const bool THERE_ARE_PROBES = true;
 public static const bool THERE_ARE_PROBES = false;
 #endif
 
+// Whether any is clear and has an inside, so that it matters what a path is in.
+#ifdef GLASS
+public static const bool THERE_IS_GLASS = true;
+#else
+public static const bool THERE_IS_GLASS = false;
+#endif
+
 public static const uint OPEN_PBR = 1;
 public static const uint THIN = 2;
 public static const uint HIDDEN_BACK = 4;
@@ -63,12 +72,22 @@ public static const uint TOON_SHINE = 128;           // the same around the way 
 public static const uint NO_REFLECTION = 256;        // clear, and all light goes through
 public static const uint BUMPS_AS_THEY_ARE = 1024;   // no softer edge between light and shade on them
 
+// What a path knows of a clear material that it is inside of, or comes out into.
+public struct Clear
+{
+    public uint material;
+    public float ior;
+    public float3 tint;          // of light that goes in or out
+    public uint by_list;         // 1: a place can't be asked whether it is inside, as it is on triangles or balls
+};
+
 // What all materials share.
 public struct Materials
 {
     public Material* all;
     public float* tables;        // src/tables.rs
     public Object* objects;
+    public Clear* clear;         // by rank. The first is air
 };
 
 // Whether nothing gets through it, not even a shadow ray.

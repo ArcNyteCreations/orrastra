@@ -78,6 +78,8 @@ pub struct Spot {
     pub seen: bool,
     /// Which part of a mixture answers, 0 to 1.
     pub pick: f64,
+    /// The IOR of what is around it there: 1 is air.
+    pub outside: f64,
 }
 
 /// Shine by the small facets of a surface (GGX, Smith), in a frame of its own.
@@ -700,14 +702,16 @@ impl Surface {
         };
         let tint = three(Slot::SPECULAR_TINT, MOST_LIGHT);
         let edge = each(tint, |c| c.min(1.0));
-        let ior = one(Slot::IOR, 1.0e-3, 100.0);
+        let told = one(Slot::IOR, 1.0e-3, 100.0);
+        // what nothing gets through shines less in water. In something denser than itself it has no shine, and never turns all light back
+        let ior = (told / spot.outside).max(told.min(1.0));
         let level = one(Slot::SPECULAR, 0.0, 1.0e3);
         let mut rough = share(Slot::ROUGHNESS);
         let (glass_ior, shine_ior, shine_f0) = if open_pbr {
-            let (as_told, mut ior) = (ior, ior);
+            let mut ior = ior;
             if coat > 0.0 {
                 // what light meets below a coat is the step from one to the other
-                ior = mix(ior, (coat_ior / ior).max(ior / coat_ior), coat);
+                ior = mix(ior, (coat_ior / told).max(told / coat_ior), coat);
                 rough = mix(
                     rough,
                     (rough.powi(4) + 2.0 * coat_rough.powi(4)).powf(0.25).min(1.0),
@@ -716,7 +720,7 @@ impl Surface {
             }
             let shine = scaled_ior(ior, level);
             // what goes through both bends as if there was no coat
-            (scaled_ior(as_told, level), shine, [f0_of(shine); 3])
+            (scaled_ior(told, level) / spot.outside, shine, [f0_of(shine); 3])
         } else {
             let f0 = f0_of(ior) * 2.0 * level;
             let shine = if level == 0.5 {
@@ -724,7 +728,7 @@ impl Surface {
             } else {
                 scaled_ior(ior, 2.0 * level)
             };
-            (ior, shine, each(tint, |c| (c * f0).min(1.0)))
+            (told / spot.outside, shine, each(tint, |c| (c * f0).min(1.0)))
         };
         // OpenPBR's color of the shine is that of all of it, Principled's only of what comes back straight on
         let off = if open_pbr { edge } else { [1.0; 3] };
@@ -755,7 +759,7 @@ impl Surface {
         o.film = Film {
             weight: share(Slot::THIN_FILM),
             thick: one(Slot::THIN_FILM_THICKNESS, 0.0, 1.0e5),
-            ior: one(Slot::THIN_FILM_IOR, 1.0e-3, 100.0),
+            ior: one(Slot::THIN_FILM_IOR, 1.0e-3, 100.0) / spot.outside,
         };
 
         if metallic > 0.0 {
@@ -776,10 +780,10 @@ impl Surface {
             } else {
                 color
             };
-            let f0 = if open_pbr {
-                shine_f0
-            } else {
-                each(tint, |c| (c * f0_of(ior)).min(1.0))
+            let f0 = match open_pbr {
+                true if coat > 0.0 => shine_f0,
+                true => [f0_of(glass_ior); 3],
+                false => each(tint, |c| (c * f0_of(glass_ior)).min(1.0)),
             };
             if thin {
                 let [back, on] = pane(t, &o.film, cos, glass_ior, f0, off, tints);
@@ -1135,7 +1139,7 @@ fn brushed_alpha(rough: f64, much: f64, open_pbr: bool) -> [f64; 2] {
 }
 
 /// The IOR of a thing that reflects so many times as much, seen straight on.
-fn scaled_ior(ior: f64, much: f64) -> f64 {
+pub(crate) fn scaled_ior(ior: f64, much: f64) -> f64 {
     let new = ior_of(f0_of(ior) * much);
     if ior < 1.0 { 1.0 / new } else { new }
 }
@@ -1551,6 +1555,7 @@ mod tests {
                     inside,
                     seen: true,
                     pick: 0.0,
+                    outside: 1.0,
                 };
                 let (surface, mut dice, many) = (m.at(&spot), Dice(3), 60000);
                 let light = (0..many)
@@ -1576,6 +1581,7 @@ mod tests {
         u: [f32; 2],
         which: f32,
         pick: f32,
+        outside: f32,
     });
 
     crate::paths::shared!(Answer {
@@ -1768,7 +1774,7 @@ mod tests {
     fn ask(card: &std::sync::Arc<Card>, materials: Vec<Material>, place: Rows, questions: &[Question]) -> Vec<Answer> {
         let mut turns = Turns::new(card).unwrap();
         let first = crate::programs::First::new(card).unwrap();
-        let program = Compute::new(card, orrastra_gpu::code!("surfaces_formulas"), "ask").unwrap();
+        let program = Compute::new(card, orrastra_gpu::code!("surfaces_formulas_glass"), "ask").unwrap();
         let forms = Form::all_of(&crate::trials::block([1.0; 3]));
         let subject = Subject {
             forms: forms.into_iter().map(|(form, _)| form).collect(),
@@ -1850,6 +1856,7 @@ mod tests {
                 inside: dice.number() < 0.4,
                 seen: true,
                 pick: 0.0,
+                outside: 1.0,
             };
             let m = Material::new(look);
             let (surface, many) = (m.at(&spot), 2000.0);
@@ -1894,6 +1901,7 @@ mod tests {
                 inside: false,
                 seen: true,
                 pick: 0.0,
+                outside: 1.0,
             };
             let to = unit([dice.number() - 0.5, dice.number() - 0.5, dice.number() - 0.3]);
             let told = |s: &Surface| [s.gives(to).0, s.glow, s.open];
@@ -1935,6 +1943,7 @@ mod tests {
                 inside: dice.number() < 0.4,
                 seen: true,
                 pick: dice.number(),
+                outside: 1.0,
             };
             let surface = m.at(&spot);
             let narrow = |parts: &[usize], alpha: [f64; 2]| {
@@ -2016,6 +2025,8 @@ mod tests {
                 inside: some.number() < 0.4,
                 seen: true,
                 pick: some.number(),
+                // most things stand in air, others in a drink or in glass
+                outside: [1.0, 1.0, 1.33, 1.8][(some.number() * 4.0) as usize],
             };
             let single = |v: P| v.map(|x| x as f32);
             let question = Question {
@@ -2029,6 +2040,7 @@ mod tests {
                 u: [some.number() as f32, some.number() as f32],
                 which: some.number() as f32,
                 pick: spot.pick as f32,
+                outside: spot.outside as f32,
             };
             spots.push((spot, to));
             questions.push(question);
@@ -2359,6 +2371,7 @@ mod tests {
                 inside: false,
                 seen: true,
                 pick: 0.0,
+                outside: 1.0,
             };
             let m = &materials[which];
             let wants = worked_out(&m.given, &m.reliefs, &m.packed().values, &spot)[Slot::EMISSION.0 as usize];
@@ -2470,6 +2483,7 @@ mod tests {
                     inside: u32::from(dice.number() < 0.5),
                     u: [dice.number() as f32, dice.number() as f32],
                     pick: 0.0,
+                    outside: 1.0,
                     which: dice.number() as f32,
                 }
             })
