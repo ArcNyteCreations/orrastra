@@ -340,7 +340,7 @@ pub(super) fn list() -> Vec<Command> {
             keys: &["X", "Delete"],
             words: "remove erase",
             at: Where::Nodes,
-            inputs: vec![nodes()],
+            inputs: vec![nodes(), new()],
             refuses: NODES_PICKED,
             long: true,
             ..plain(
