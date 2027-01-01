@@ -110,4 +110,28 @@ fn a_light_is_added_picked_turned_and_changed() {
     s.step(vec![]);
     assert!(s.find("Blend").is_some() && s.find("Size").is_none());
     camera.save(&mut s, "light-changed");
+
+    // typed as a data sheet says it, in the unit that is chosen and in another
+    let watts = |s: &Stage| stands(s).0.watts();
+    s.window.desk().run(
+        "set_node_param",
+        [
+            ("node", Value::Text(area.clone())),
+            ("param", "power_unit".into()),
+            ("value", "cd".into()),
+        ],
+    );
+    s.until(|_| true);
+    for (text, candela) in [
+        ("500", 500.0),
+        ("1366 W", 1366.0 * 683.0 / (4.0 * std::f64::consts::PI)),
+    ] {
+        s.click_on("Power");
+        s.write(text);
+        s.key("Return");
+        s.until(|_| true);
+        let is = watts(&s) * 683.0 / (4.0 * std::f64::consts::PI);
+        assert!((is / candela - 1.0).abs() < 1e-6, "{text}: {is} cd");
+    }
+    camera.save(&mut s, "light-candela");
 }

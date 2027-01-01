@@ -482,7 +482,7 @@ impl Gauge {
             ShapeKind::Unknown => self.nothing(),
             ShapeKind::Pulled(p) => {
                 let made = Leaf::pulled(p);
-                let mut f = frame(&p.at, &p.degrees, 1.0);
+                let mut f = p.spot();
                 if p.turn != 0.0 {
                     let (sin, cos) = libm::sincos(p.turn);
                     let [x, y, z] = f.axes;

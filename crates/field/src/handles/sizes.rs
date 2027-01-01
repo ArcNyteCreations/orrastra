@@ -25,7 +25,7 @@ fn apart(a: P3, b: P3) -> f64 {
 }
 
 /// Two ways square to this one and to each other.
-fn across(way: P3) -> [P3; 2] {
+pub(super) fn across(way: P3) -> [P3; 2] {
     let one = unit(cross(
         way,
         if way[0].abs() < 0.8 {

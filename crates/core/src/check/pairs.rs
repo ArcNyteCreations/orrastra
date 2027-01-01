@@ -342,7 +342,7 @@ pub fn pair(among: &Among, [a, b]: [usize; 2], job: &Job) -> Result<Option<Fault
             2.0 * deep,
             at,
             around([at], 8.0 * deep),
-            vec![],
+            meeting(&mut one, &mut two, at, size, fine),
         ));
     }
     if among.bodies.len() != 2 {
@@ -391,6 +391,48 @@ pub fn pair(among: &Among, [a, b]: [usize; 2], job: &Job) -> Result<Option<Fault
             vec![[p, q]],
         )
     }))
+}
+
+/// Where two solids are in each other, as a line around that: cut flat through the deepest place, as thin as the two go through each
+/// other there.
+fn meeting(one: &mut Solid, two: &mut Solid, at: V3, size: f64, fine: f64) -> Vec<[V3; 2]> {
+    const WAYS: usize = 240;
+    const STEPS: usize = 128;
+    let (a, b) = (one.depth(at, fine).1, two.depth(at, fine).1);
+    let apart = minus(a, b);
+    let through = if long(apart) > 1e-3 { unit(apart) } else { a };
+    let least = (0..3).min_by(|i, j| through[*i].abs().total_cmp(&through[*j].abs()));
+    let axis: V3 = std::array::from_fn(|k| f64::from(u8::from(Some(k) == least)));
+    let lean = dot(axis, through);
+    let x = unit(std::array::from_fn(|k| axis[k] - lean * through[k]));
+    let y: V3 = std::array::from_fn(|k| {
+        let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+        through[i] * x[j] - through[j] * x[i]
+    });
+    let mut end = |turn: f64| -> V3 {
+        let (sin, cos) = turn.sin_cos();
+        let place = |far: f64| -> V3 { std::array::from_fn(|k| at[k] + far * (cos * x[k] + sin * y[k])) };
+        let mut is_out = |far: f64| one.value(place(far)).max(two.value(place(far))) > 0.0;
+        let step = size / STEPS as f64;
+        let (mut inside, mut far) = (0.0, step);
+        // neither goes on farther than the smaller one is large
+        while !is_out(far) && far < size {
+            (inside, far) = (far, far + step);
+        }
+        while far - inside > fine {
+            let middle = 0.5 * (inside + far);
+            if is_out(middle) {
+                far = middle;
+            } else {
+                inside = middle;
+            }
+        }
+        place(inside)
+    };
+    let ends: Vec<V3> = (0..WAYS)
+        .map(|i| end(std::f64::consts::TAU * i as f64 / WAYS as f64))
+        .collect();
+    (0..WAYS).map(|i| [ends[i], ends[(i + 1) % WAYS]]).collect()
 }
 
 /// From two places that are about the nearest to those that are: takes both surfaces around them as flat sides, finds the nearest

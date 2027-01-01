@@ -13,6 +13,7 @@ mod fall;
 mod making;
 mod materials;
 mod meet;
+mod moved;
 mod paint;
 mod parts;
 mod pick;
@@ -24,7 +25,7 @@ mod surfaces;
 mod viewer;
 
 pub use camera::through;
-pub use engine::{ByRays, Left, Rendering, Subjects};
+pub use engine::{ByRays, Lag, Late, Left, Rendering, Subjects};
 pub use fall::{Fall, Faller, Rest, Toward};
 pub use meet::Facet;
 pub use orrastra_render::{Projection, View};

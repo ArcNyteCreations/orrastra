@@ -29,6 +29,7 @@ mod lines;
 mod loading;
 mod matching;
 mod materials;
+mod move_faces;
 mod naming;
 mod nodes;
 mod objects;
@@ -40,6 +41,7 @@ mod parts;
 mod places;
 mod planes;
 mod pull;
+mod remove_parts;
 pub(crate) mod renders;
 mod rulers;
 mod scripts;
@@ -694,6 +696,8 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         cut::list(),
         pull::list(),
         extrude::list(),
+        move_faces::list(),
+        remove_parts::list(),
         frames::list(),
         groups::list(),
         custom::list(),

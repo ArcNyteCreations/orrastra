@@ -15,6 +15,7 @@ use orrastra_scene::{Matrix, V3};
 fn pulled(name: &str, outline: Contour, at: V3, half: [f64; 2], tall: f64) -> Arc<Shape> {
     let none = Bend::default();
     let solid = Pulled {
+        along: 2,
         at,
         off: [0.0; 3],
         degrees: [0.0; 3],

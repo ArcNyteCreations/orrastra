@@ -54,6 +54,7 @@ fn block(half: [f64; 2], tall: f64, round: f64) -> Arc<Shape> {
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     }))
 }
 
@@ -290,6 +291,7 @@ fn grab_takes_thin_parts_whole_and_old_strokes_as_they_were() {
         wall: 0.0,
         names: vec![],
         points: vec![],
+        along: 2,
     }));
     let places = || (0..=10).map(|i| [[0.0, 0.0, 0.0035 + 0.005 * f64::from(i)], [0.0, 0.0, 1.0]]);
     let [all, one] = [false, true].map(|connected| {

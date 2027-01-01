@@ -38,12 +38,11 @@ pub enum FoundKind {
 
 /// What people look for that is not here yet: its name, other words for it, and what it comes with. A tool that is built goes out
 /// of here.
-const LATER: [(&str, &str, &str); 3] = [
-    ("Edit Mode", "vertex edge face points polygon", EDITING),
-    ("Loop Cut", "edge ring subdivide", EDITING),
-    ("Knife", "cut face draw", EDITING),
-];
-const EDITING: &str = "It comes with editing points and faces";
+const LATER: [(&str, &str, &str); 1] = [(
+    "Loop Cut",
+    "edge ring subdivide",
+    "It comes with editing points and faces",
+)];
 
 /// The kind of zone, as `create_zone` calls it, that a type of node is the start or the end of; true for the start.
 pub fn zone_of(kind: &str) -> Option<(&'static str, bool)> {
@@ -62,6 +61,12 @@ pub fn more_words(kind: &str) -> &'static str {
     match kind {
         "field_boolean" => "cut subtract difference union add join intersect carve hole",
         "field_edge_bevel" => "round chamfer fillet",
+        "field_array" | "copies_array" => "copies copy duplicate repeat row line grid pattern many",
+        "field_radial" => "copies copy duplicate repeat ring circle round pattern many",
+        "field_shell" => "hollow shell thickness wall",
+        "field_simple_deform" => "bend twist taper stretch",
+        "field_displace" => "engrave emboss",
+        "text_shape" => "letters font words",
         "foreach_begin" | "repeat_begin" => "loop zone iterate",
         "sim_begin" => "zone physics simulate loop",
         _ => "",
