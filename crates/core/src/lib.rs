@@ -85,7 +85,7 @@ pub use look::{
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};
 pub use orrastra_store::{CardMemory, CardShare, CardUse, Short, size};
-pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by, of_lights};
+pub use outliner::{Filter, Hides, Outliner, Row, RowKind, Sort, hidden_by};
 pub use performance::{Average, Load, PerformanceLog, Rendered};
 pub use picks::{Among, Body, Item, Known, Nets, On, Sizes};
 pub use practice::hall;

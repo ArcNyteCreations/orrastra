@@ -261,6 +261,23 @@ fn a_search_finds_rows_and_shows_what_they_are_in() {
 }
 
 /// Nothing in a file may be out of sight, also when something wrote it wrongly.
+/// Lights are objects like all others, in collections and under parents, and can be looked for apart.
+#[test]
+fn lights_can_be_looked_for_apart() {
+    let mut edit = hall();
+    go(&mut edit, "pick_collections", [("collections", "Shelf")]);
+    go(&mut edit, "add_point_light", []);
+    let only = |kind| Filter {
+        kinds: vec![kind],
+        ..Filter::default()
+    };
+    let scene = &edit.state.scene;
+    let lit = ["Scene", ".[Hall]", "..[Shelf]", "...Point"];
+    assert_eq!(rows(scene, &only(RowKind::Light)), lit);
+    let shapes = ["Scene", ".[Hall]", "..[Shelf]", "...Sphere", "..Cube", ".Cone"];
+    assert_eq!(rows(scene, &only(RowKind::Object)), shapes);
+}
+
 #[test]
 fn a_circle_in_a_file_hides_nothing() {
     let mut scene = Scene::default();

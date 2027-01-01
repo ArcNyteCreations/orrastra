@@ -158,7 +158,7 @@ A light is an object that shows a node of the type `light` (`nodes/light.rs`), a
 - **In the view** it is an `Empty` with its light in it. An area has its real size and a cone its real width.
 - **The picture engine gets them** in `Parts::gathered`, from the lights a view or a render shows. A scene that has no light stands in one sun. As soon as it has one of its own, hidden or not, that sun is gone; the even sky stays until the world comes.
 - **Not in assets:** nothing looks for a light or a camera there, so *Make an Asset* refuses a group with one that an object shows.
-- **Not yet:** lamps of older scenes are still read from `lighting` and only listed.
+- **Lamps of older scenes** become such objects when a scene opens (`scene/steps/lamps.rs`, from form 3 to 4), with the numbers they had, their parents and their collections. The whole old entry stays with the object, under `from.light`: shadows, factors, gels, patterns, IES and flaps are read from there once they have settings, and light links and blockers go by the name in it. A lamp that was off, or a portal, which gives no light by itself, is hidden. The sun that every old scene began with becomes no object if it was never touched: that scene stands in the sun of the program.
 
 ## Materials of objects
 

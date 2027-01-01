@@ -139,7 +139,7 @@ impl Stage {
 
     pub fn hall(&mut self) {
         self.window.desk().run("open_practice", []);
-        self.until(|s| s.scene.objects().len() == 2406);
+        self.until(|s| s.scene.objects().len() == 2442);
     }
 
     pub fn go(&mut self, to: [f32; 2]) {
