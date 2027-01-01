@@ -452,7 +452,10 @@ fn may_write(output: &Path) -> Result<()> {
     let folder = output.parent().context("Say in which folder the pictures go")?;
     let name = folder.display();
     std::fs::create_dir_all(folder).with_context(|| format!("The folder {name} can't be made"))?;
-    let probe = folder.join(format!(".orrastra-{}", std::process::id()));
+    // a name of its own each time: two renders are looked at side by side, and Windows refuses a file that the other is just deleting
+    static LOOKS: AtomicU64 = AtomicU64::new(0);
+    let look = LOOKS.fetch_add(1, Ordering::Relaxed);
+    let probe = folder.join(format!(".orrastra-{}-{look}", std::process::id()));
     let did = std::fs::write(&probe, "x");
     let _ = std::fs::remove_file(&probe);
     did.with_context(|| format!("Nothing can be written into {name}"))
@@ -874,4 +877,21 @@ pub(crate) fn to_value(one: &FinalNow) -> Value {
         ("why", now.why.as_str().into()),
     ];
     Value::Map(all.into_iter().map(|(name, value)| (name.into(), value)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_asked_for_at_once_do_not_refuse_each_other() {
+        let folder = tempfile::tempdir().unwrap();
+        let output = folder.path().join("a.png");
+        std::thread::scope(|all| {
+            for _ in 0..8 {
+                all.spawn(|| (0..100).for_each(|_| may_write(&output).unwrap()));
+            }
+        });
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    }
 }

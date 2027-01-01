@@ -16,7 +16,7 @@ use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, V3, Value, minus, unit};
 use orrastra_tools::Landing;
 use orrastra_ui::{
-    Button, Color, Cursor, Entry, Face, Id, Rect, TextField, Touch, Typed, Ui, reckon, rect, theme as t,
+    Button, Color, Cursor, Entry, Face, Id, Rect, TextField, Touch, Typed, Ui, Unit, reckon, rect, theme as t,
 };
 use orrastra_view::{Part, Parts};
 
@@ -519,7 +519,7 @@ impl Inside {
     }
 
     /// Has worked out what all rulers say of what is shown now.
-    pub(crate) fn read_rulers(&mut self, parts: &Parts) {
+    pub(crate) fn read_rulers(&mut self, ui: &mut Ui, parts: &Parts) {
         self.sum_sizes(parts);
         let has_sizes = self.look.view().sizes && self.look.view().overlays;
         let picks = self.now.parts.clone();
@@ -531,7 +531,12 @@ impl Inside {
         };
         if let Some((of, answer)) = self.measuring.finds.take() {
             match answer.try_recv() {
-                Ok(said) => self.measuring.said = Some((of, Arc::new(said))),
+                Ok(said) => {
+                    self.measuring.said = Some((of, Arc::new(said)));
+                    if self.measuring.picked.is_some() {
+                        ui.again(0.0); // its field was drawn already, with the number from before
+                    }
+                }
                 Err(TryRecvError::Empty) => self.measuring.finds = Some((of, answer)),
                 Err(TryRecvError::Disconnected) => {}
             }
@@ -559,13 +564,14 @@ impl Inside {
             return;
         };
         let Some((_, said)) = m.said.clone() else { return };
-        let Some((_, _, shown)) = said.rulers.iter().find(|(r, ..)| *r == id) else {
+        let Some(which) = said.rulers.iter().position(|(r, ..)| *r == id) else {
             return;
         };
-        let Shown::Reads(reading) = shown else { return };
+        let Shown::Reads(reading) = &said.rulers[which].2 else {
+            return;
+        };
         let camera = self.look.view().camera;
-        let text = self.ruler_text(shown);
-        let Some(r) = label_at(ui, view, &camera, shown, &text) else {
+        let Some(r) = self.labels(ui, self.look.at, view, &camera, &said)[which] else {
             return;
         };
         let number = self.ruler_number(reading.kind, reading.value);
@@ -589,6 +595,12 @@ impl Inside {
             return;
         }
         let unit = shown_unit(&self.units, if reading.kind == ReadingKind::Angle { "°" } else { "m" });
+        // a number alone is in the unit that stood there
+        let unit = if number.ends_with(" mm") {
+            Unit { shown: "mm", ..unit }
+        } else {
+            unit
+        };
         match reckon(&typed, &unit) {
             Ok(entry) => {
                 let to = match entry {
@@ -639,7 +651,16 @@ impl Inside {
             let unit = shown_unit(&self.units, "m");
             let area = sizes.area.map_or("area not known".into(), |area| {
                 let side = unit.back(1.0);
-                format!("{} {}\u{b2}", short(&format!("{:.4}", area / side / side)), unit.shown)
+                let (area, name) = match (area / side / side, unit.shown) {
+                    (x, "m") if x < 0.001 => (1e6 * x, "mm"),
+                    (x, name) => (x, name),
+                };
+                let area = if area < 1.0 {
+                    few(area)
+                } else {
+                    short(&format!("{area:.4}")).to_owned()
+                };
+                format!("{area} {name}\u{b2}")
             });
             all.push(format!("{}: {area}", counted(sizes.faces, "face")));
         }
@@ -658,7 +679,8 @@ impl Inside {
         let hidden = self.drawn_in(self.look.at, &Parts::default()).1;
         let far = |p: [f32; 2]| (p[0] - mouse[0]).hypot(p[1] - mouse[1]);
         let mut near: Option<(f32, (Name, &'static str, bool))> = None;
-        for (id, on, shown) in &said.rulers {
+        let labels = self.labels(ui, self.look.at, view, camera, said);
+        for ((id, on, shown), label) in said.rulers.iter().zip(labels) {
             if on.iter().any(|o| hidden.contains(o)) {
                 continue;
             }
@@ -667,10 +689,7 @@ impl Inside {
                     near = Some((off, (id.clone(), which, by_name)));
                 }
             };
-            let text = self.ruler_text(shown);
-            if let Some(r) = label_at(ui, view, camera, shown, &text)
-                && r.has(mouse)
-            {
+            if label.is_some_and(|r| r.has(mouse)) {
                 take(-1.0, "corner", true);
             }
             let ends = shown.held().map(|p| on_screen(camera, view, p));
@@ -708,7 +727,14 @@ impl Inside {
         };
         let has_tool = self.look.tool == Some(MEASURE);
         if let Some((_, said)) = &self.measuring.said {
-            for (id, on, shown) in &said.rulers {
+            let labels = self.labels(ui, i, view, camera, said);
+            let words = |which: usize, more, has_field| Words {
+                labels: &labels,
+                which,
+                more,
+                has_field,
+            };
+            for (k, (id, on, shown)) in said.rulers.iter().enumerate() {
                 if on.iter().any(|o| hidden.contains(o)) || moved == Some(id) {
                     continue;
                 }
@@ -722,7 +748,7 @@ impl Inside {
                     Shown::Reads(_) if has_tool => t::TEXT,
                     Shown::Reads(_) => t::TEXT_SOFT,
                 };
-                self.ruler_mark(ui, view, camera, shown, color, [is_picked, is_field]);
+                self.ruler_mark(ui, view, camera, shown, color, words(k, is_picked, is_field));
             }
             if let Some(shown) = said
                 .picks
@@ -733,13 +759,27 @@ impl Inside {
                 match shown {
                     // its line is the edge itself, and would show what the shape hides of it
                     Shown::Reads(reading) if is_edge && reading.kind == ReadingKind::Length => {
-                        self.ruler_words(ui, view, camera, shown, t::AMBER, [false, false]);
+                        self.ruler_words(ui, shown, t::AMBER, words(said.rulers.len(), false, false));
                     }
-                    _ => self.ruler_mark(ui, view, camera, shown, t::AMBER, [false, false]),
+                    _ => self.ruler_mark(
+                        ui,
+                        view,
+                        camera,
+                        shown,
+                        t::AMBER,
+                        words(said.rulers.len(), false, false),
+                    ),
                 }
             }
             if let Some(shown) = said.draft.as_ref().filter(|_| i == self.look.at) {
-                self.ruler_mark(ui, view, camera, shown, t::CYAN, [true, false]);
+                self.ruler_mark(
+                    ui,
+                    view,
+                    camera,
+                    shown,
+                    t::CYAN,
+                    words(said.rulers.len() + 1, true, false),
+                );
             }
         }
         if let Some(landing) = self.measuring.shown.as_ref().filter(|_| i == self.look.at) {
@@ -747,8 +787,24 @@ impl Inside {
         }
     }
 
-    /// `how`: with its parts along the axes, and whether a field lies where its words would be.
-    fn ruler_mark(&self, ui: &mut Ui, view: Rect, camera: &Camera, shown: &Shown, color: Color, how: [bool; 2]) {
+    /// Where the words of each ruler are, then those of what is picked and of the ruler that is being drawn. None lies over
+    /// one before it, as long as there is room.
+    fn labels(&self, ui: &mut Ui, i: usize, view: Rect, camera: &Camera, said: &Said) -> Vec<Option<Rect>> {
+        let hidden = self.drawn_in(i, &Parts::default()).1;
+        let rulers = said.rulers.iter();
+        let rulers = rulers.map(|(_, on, shown)| (!on.iter().any(|o| hidden.contains(o))).then_some(shown));
+        let here = i == self.look.at;
+        let picks = said.picks.as_ref().filter(|_| here && self.look.view().sizes);
+        let all = rulers.chain([picks, said.draft.as_ref().filter(|_| here)]);
+        let mut labels: Vec<Option<Rect>> = vec![];
+        for shown in all {
+            let own = shown.and_then(|shown| label_at(ui, view, camera, shown, &self.ruler_text(shown)));
+            labels.push(own.map(|r| beside(r, &labels)));
+        }
+        labels
+    }
+
+    fn ruler_mark(&self, ui: &mut Ui, view: Rect, camera: &Camera, shown: &Shown, color: Color, words: Words) {
         let lines = shown.lines();
         // dark below, so that it shows on anything
         for (wide, color) in [(4.0, t::APP.thin(0.6)), (1.75, color)] {
@@ -770,28 +826,20 @@ impl Inside {
             ui.fill(rect(end[0] - 4.0, end[1] - 4.0, 8.0, 8.0), t::APP.thin(0.8), 4.0);
             ui.fill(rect(end[0] - 2.5, end[1] - 2.5, 5.0, 5.0), color, 2.5);
         }
-        self.ruler_words(ui, view, camera, shown, color, how);
+        self.ruler_words(ui, shown, color, words);
     }
 
-    fn ruler_words(
-        &self,
-        ui: &mut Ui,
-        view: Rect,
-        camera: &Camera,
-        shown: &Shown,
-        color: Color,
-        [more, has_field]: [bool; 2],
-    ) {
-        let text = self.ruler_text(shown);
-        let Some(r) = label_at(ui, view, camera, shown, &text) else {
+    fn ruler_words(&self, ui: &mut Ui, shown: &Shown, color: Color, words: Words) {
+        let Some(r) = words.labels[words.which] else {
             return;
         };
-        if !has_field {
+        if !words.has_field {
+            let text = self.ruler_text(shown);
             ui.framed(r, t::APP.thin(0.88), color.thin(0.6), 4.0);
             ui.centered(r, &text, Face::Strong, t::SMALL, color);
         }
         if let Shown::Reads(reading) = shown
-            && more
+            && words.more
             && reading.kind == ReadingKind::Length
         {
             let parts = reading.parts().map(|x| self.ruler_number(ReadingKind::Length, x));
@@ -799,7 +847,13 @@ impl Inside {
             let texts: [String; 3] = std::array::from_fn(|i| format!("{} {}", ["X", "Y", "Z"][i], parts[i]));
             let wide = texts.iter().map(|text| ui.width(text, Face::Plain, t::SMALL) + 12.0);
             let wide = wide.sum::<f32>() + 4.0;
-            let r = rect(r.middle()[0] - wide / 2.0, r.bottom() + 3.0, wide, HIGH);
+            let row = |y: f32| rect(r.middle()[0] - wide / 2.0, y, wide, HIGH);
+            let (below, above) = (row(r.bottom() + 3.0), row(r.y - 3.0 - HIGH));
+            let r = if is_free(below, words.labels) || !is_free(above, words.labels) {
+                below
+            } else {
+                above
+            };
             ui.framed(r, t::APP.thin(0.88), Color::NONE, 4.0);
             let mut x = r.x + 8.0;
             for (text, color) in texts.iter().zip(axes) {
@@ -809,6 +863,11 @@ impl Inside {
     }
 
     fn ruler_number(&self, kind: ReadingKind, value: f64) -> String {
+        // where four places would leave next to nothing of it
+        let meters = shown_unit(&self.units, "m");
+        if kind != ReadingKind::Angle && meters.shown == "m" && (1e-9..0.01).contains(&meters.out(value)) {
+            return small(value, &meters);
+        }
         let (unit, places) = match kind {
             ReadingKind::Angle => ("°", 2),
             _ => ("m", 4),
@@ -967,6 +1026,44 @@ fn label_at(ui: &mut Ui, view: Rect, camera: &Camera, shown: &Shown, text: &str)
     };
     let r = rect(x - w / 2.0, y - HIGH / 2.0, w, HIGH);
     (r.right() > view.x && r.x < view.right() && r.bottom() > view.y && r.y < view.bottom()).then_some(r)
+}
+
+/// What is to be written at a ruler.
+struct Words<'a> {
+    /// Of all of them, and which one is its own.
+    labels: &'a [Option<Rect>],
+    which: usize,
+    /// With its parts along the axes.
+    more: bool,
+    /// A field lies where its words would be.
+    has_field: bool,
+}
+
+fn is_free(r: Rect, others: &[Option<Rect>]) -> bool {
+    let meets = |o: &Rect| r.x < o.right() && o.x < r.right() && r.y < o.bottom() && o.y < r.bottom();
+    !others.iter().flatten().any(meets)
+}
+
+/// The nearest place above or below where a label lies over none of the others. Its own one when they are all around.
+fn beside(r: Rect, others: &[Option<Rect>]) -> Rect {
+    let rows = (0..13).map(|k: i32| if k % 2 == 0 { k / 2 } else { -(k / 2 + 1) });
+    let mut places = rows.map(|row| rect(r.x, r.y + row as f32 * (HIGH + 3.0), r.w, r.h));
+    places.find(|p| is_free(*p, others)).unwrap_or(r)
+}
+
+/// Three digits that count.
+pub(crate) fn few(x: f64) -> String {
+    let more = (2.0 - x.abs().max(1e-12).log10().floor()).clamp(0.0, 12.0) as usize;
+    short(&format!("{x:.more$}")).to_owned()
+}
+
+/// A length that can be very small, with three digits that count. In millimeters where meters would begin with zeros.
+pub(crate) fn small(size: f64, unit: &Unit) -> String {
+    let (x, name) = match (unit.out(size), unit.shown) {
+        (x, "m") if x < 0.1 => (1000.0 * x, "mm"),
+        (x, name) => (x, name),
+    };
+    format!("{} {name}", few(x))
 }
 
 /// 1.2000 is 1.2

@@ -458,6 +458,7 @@ impl Inside {
                 self.grab.away = (written, read);
             }
             self.part_keys(ui);
+            self.bevel_waits(ui);
         }
         self.brush_keys(ui);
         self.sculpt_keys(ui);
@@ -657,6 +658,15 @@ impl Inside {
                 self.pick_all(std::slice::from_ref(&found), how);
             }
         }
+    }
+
+    /// Where a picked part is now, in the space of its shape. None until that is known.
+    pub(crate) fn part_at(&self, picked: &Anchor) -> Option<V3> {
+        let handle = |m: &&Mark| {
+            let of = m.of.found.grip.as_ref().map(|g| &g.anchor.handle);
+            Some(&m.of.found.object) == picked.object.as_ref() && of == Some(&picked.handle)
+        };
+        Some(self.grab.marks.iter().find(handle)?.at)
     }
 
     /// Where a part is in the world, as it was found.
