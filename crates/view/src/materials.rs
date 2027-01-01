@@ -15,6 +15,7 @@ use crate::coats::Coats;
 use crate::moved::Moves;
 use crate::paint;
 use crate::parts::Source;
+use crate::solid::GRAY;
 
 // What the nodes let pass, the engine takes.
 const _: () = assert!(Shader::PARTS_MOST == Mixture::PARTS_MOST);
@@ -63,14 +64,15 @@ pub(crate) struct Materials<'a> {
     /// Of each as the scene has it: what else its formulas ask for, and its number for each set of columns that forms have. The first is
     /// for none.
     made: Vec<Made>,
-    results: &'a Results,
+    /// None for a plain view, where a material is no more than its one color: see [`plain_color`].
+    results: Option<&'a Results>,
     /// What a color is multiplied by so that the exposure of the scene leaves it as it is.
     gain: f64,
 }
 
 impl<'a> Materials<'a> {
     /// `coats`: what strokes are known to leave, `old_coats` the same of the last time.
-    pub fn new(results: &'a Results, coats: Coats, old_coats: &'a Coats) -> Materials<'a> {
+    pub fn new(results: Option<&'a Results>, coats: Coats, old_coats: &'a Coats) -> Materials<'a> {
         Materials {
             all: vec![],
             wrong: BTreeSet::new(),
@@ -82,17 +84,17 @@ impl<'a> Materials<'a> {
             old_coats,
             made: vec![],
             results,
-            gain: (-f64::from(results.scene.grade().exposure)).exp2(),
+            gain: results.map_or(1.0, |r| (-f64::from(r.scene.grade().exposure)).exp2()),
         }
     }
 
     /// Gets the paint of an object ready, which all that is asked after this has on it. Fails only when the work is to stop.
     pub fn wears(&mut self, object: Option<&Object>, on: &Source, bench: &Bench) -> anyhow::Result<()> {
         self.worn = None;
-        let Some(node) = object.and_then(|o| o.paint()) else {
+        let (Some(results), Some(node)) = (self.results, object.and_then(|o| o.paint())) else {
             return Ok(());
         };
-        let layers = match layers(self.results, node) {
+        let layers = match layers(results, node) {
             Ok(Some(layers)) => layers,
             Ok(None) => return Ok(()),
             Err(why) => {
@@ -186,7 +188,7 @@ impl<'a> Materials<'a> {
                     (None, Some(of)) => (Of::Matter(of.id), Kept::new(of.name, of)),
                     _ => return None,
                 };
-                Some(self.index((of, paint.clone()), || kept))
+                Some(self.index(scene, (of, paint.clone()), || kept))
             });
             self.said.insert(key, at);
             if let Some(at) = at {
@@ -195,10 +197,10 @@ impl<'a> Materials<'a> {
         }
         let usual = || (None, Kept::usual());
         let (id, material) = object.map_or_else(usual, |o| scene.material_of(o));
-        self.index((Of::Scene(id.cloned()), paint), || material.clone())
+        self.index(scene, (Of::Scene(id.cloned()), paint), || material.clone())
     }
 
-    fn index(&mut self, of: (Of, Option<Worn>), make: impl FnOnce() -> Kept) -> usize {
+    fn index(&mut self, scene: &Scene, of: (Of, Option<Worn>), make: impl FnOnce() -> Kept) -> usize {
         if let Some(at) = self.known.get(&of) {
             return *at;
         }
@@ -218,20 +220,28 @@ impl<'a> Materials<'a> {
             told.extend(too_much.map(|why| format!("Paint: {why}")));
             made
         };
-        let all = displacement(&kept, self.results).and_then(|by| {
-            let (bumpy, later) = by_nodes(&kept, by.as_ref(), self.results, self.gain)?;
+        let mut with_nodes = |results| {
+            let by = displacement(&kept, results)?;
+            let (bumpy, later) = by_nodes(&kept, by.as_ref(), results, self.gain)?;
             let bumpy = painted(bumpy);
             let method = kept.setting("displacement_method").and_then(Value::text);
             let moves = match (by, method) {
                 (Some(by), Some(method @ ("both" | "displacement"))) => {
-                    let (smooth, _) = by_nodes(&kept, None, self.results, self.gain)?;
+                    let (smooth, _) = by_nodes(&kept, None, results, self.gain)?;
                     let and_bumps = method == "both";
                     Some((Moves { by, and_bumps }, painted(smooth)))
                 }
                 _ => None,
             };
             Ok((bumpy, moves, later))
-        });
+        };
+        let all = match self.results {
+            Some(results) => with_nodes(results),
+            None => {
+                let color = plain_color(scene, &kept).unwrap_or(GRAY);
+                Ok((painted(Material::plain(color)), None, None))
+            }
+        };
         let (mut material, moves, wrong, is_wrong) = match all {
             Ok((material, moves, later)) => (material, moves, later, false),
             Err(why) => (Material::cannot(), None, Some(why), true),
@@ -298,6 +308,28 @@ fn given<'a>(results: &'a Results, node: &str, out: &str) -> Result<Option<&'a D
         Some(why) => format!("its node {} gives nothing: {why}", scene.title(at)),
         None => format!("its node {} is not worked out yet", scene.title(id)),
     })
+}
+
+/// The color of a material without anything worked out: its own, or that of the node that gives its surface. None where each place has
+/// another one.
+fn plain_color(scene: &Scene, kept: &Kept) -> Option<[f32; 3]> {
+    let Some((id, _)) = kept.fed(SURFACE) else {
+        if kept.fed(&format!("{}.base_color", kept.model())).is_some() {
+            return None;
+        }
+        return Some(match look(kept).look {
+            Look::Principled(p) => p.base_color,
+            Look::OpenPbr(p) => p.base_color.map(|x| x * p.base_weight),
+        });
+    };
+    let node = scene.nodes().get(id)?;
+    let kind = scene.kind(node)?;
+    let is_wired = scene.wires_in(id).any(|w| *w.into == *"colour" && !w.muted());
+    if is_wired || !kind.inputs.iter().any(|i| *i.id == *"colour") {
+        return None;
+    }
+    let usual = || kind.settings.iter().find(|s| *s.id == *"colour").map(|s| &s.default);
+    <[f32; 3]>::read(node.setting("colour").or_else(usual)?)
 }
 
 /// How far its nodes want the surface to lie elsewhere, in the world.

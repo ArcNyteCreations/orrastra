@@ -29,6 +29,87 @@ void paint(uint2 at : SV_DispatchThreadID)
     pictures[v.color][at] = color;
 }
 
+// Where a pixel sees something, from the eye.
+struct Place { float3 at, up; bool there; };
+
+Place place(Look* v, int2 at)
+{
+    at = clamp(at, int2(0), int2(v.size) - 1);
+    Seen s = v.seen[at.y * int(v.size.x) + at.x];
+    Ray r = ray(v, float2(at) + 0.5 + v.shift);
+    float3 up = unpack_way16(s.facing);
+    return { r.from + r.way * s.far, dot(up, r.way) > 0.0 ? -up : up, s.id != NONE && (s.step & WIRE) == 0 };
+}
+
+// How much a surface turns from one side of a pixel to the other: above 0 along an edge that stands out, below along a corner. What lies
+// behind something else is another surface, however near it is in the picture.
+float turning(Look* v, int2 at, float pixel)
+{
+    int wide = v.size.y > 1500.0 ? 2 : 1;
+    float all_ = 0.0;
+    for (int far = 1; far <= 2; far++)
+        for (int k = 0; k < 2; k++)
+        {
+            int2 side = (k == 0 ? int2(1, 0) : int2(0, 1)) * far * wide;
+            Place a = place(v, at - side), b = place(v, at + side);
+            if (!a.there || !b.there) continue;
+            float3 from = b.at - a.at;
+            float apart = length(from), slant = max(min(abs(dot(a.up, v.back)), abs(dot(b.up, v.back))), 0.1);
+            if (apart > 4.0 * far * wide * pixel / slant || apart == 0.0) continue;
+            all_ += dot(b.up - a.up, from) / (apart * far);
+        }
+    return all_ / 3.0;
+}
+
+static const uint PLACES = 16;
+
+// How much lies higher than the surface around a place, and how much lower, within the reach. A few places by chance: the pictures of a view
+// at rest each take others.
+float2 around(Look* v, int2 at, Place here, float pixel)
+{
+    float most = clamp(v.reach / pixel, 3.0, v.size.y / 6.0), reach = most * pixel;
+    float2 chance = frac(52.9829189 * frac(float2(dot(float2(at), float2(0.06711056, 0.00583715)), dot(float2(at), float2(0.00583715, 0.06711056)))) + v.shift);
+    float2 all_ = 0.0;
+    for (uint i = 0; i < PLACES; i++)
+    {
+        float angle = 6.2831853 * chance.x + i * 2.3999632, far = most * (i + chance.y) / PLACES;
+        int2 to = at + int2(round(far * float2(cos(angle), sin(angle))));
+        if (all(to == at) || any(to < 0) || any(to >= int2(v.size))) continue;
+        Place there = place(v, to);
+        if (!there.there) continue;
+        float3 way = there.at - here.at;
+        float apart = max(length(way), 1.0e-9), up = dot(way, here.up) / apart;
+        // beside each other they count within the reach; above and below further, or the floor of a deep pocket had no walls from above
+        float beside = 1.0 - up * up, near = saturate(1.0 - apart * apart * max(beside, 1.0 / 16.0) / (reach * reach));
+        all_ += saturate(float2(up, -up) - 0.04) * near;
+    }
+    return all_ * float2(2.5, 1.6) / PLACES;
+}
+
+// Edges that stand out lighter and corners darker, over what `paint` made.
+[shader("compute")] [numthreads(8, 8, 1)]
+void cavity(uint2 id : SV_DispatchThreadID)
+{
+    Look* v = told.look;
+    if (any(id >= uint2(v.size))) return;
+    int2 at = int2(id);
+    Place here = place(v, at);
+    if (!here.there) return;
+    float pixel = 2.0 * v.spread / v.size.y * (v.flat_ != 0 ? 1.0 : max(-dot(here.at, v.back), 1.0e-6));
+    float2 deep = 0.0;                       // corners, edges
+    if ((v.cavity & WORLD) != 0) deep = around(v, at, here, pixel);
+    if ((v.cavity & SCREEN) != 0)
+    {
+        float turns = turning(v, at, pixel);
+        deep += saturate(float2(-turns, turns));
+    }
+    deep = saturate(deep * float2(v.valley, v.ridge));
+    Texture2D<float4> from = images[v.color];
+    float4 color = from[at];
+    color.rgb = (color.rgb + 0.6 * deep.y * (0.35 + 0.65 * color.rgb)) * (1.0 - 0.75 * deep.x);
+    pictures[v.color][at] = saturate(color);
+}
+
 // What of the things in `behind` is not what one sees here: 0 where there is none.
 float marked(Look* v, int2 at)
 {

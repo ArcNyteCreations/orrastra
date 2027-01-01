@@ -172,7 +172,8 @@ impl Twin {
                 // the solid of a round wall has its middle along its own Z
                 let middle = |z: f64| find.forth(&side.route, [0.0, 0.0, z], None);
                 let is_round = of.radius.is_some() && find.of.is_straight(&side.route);
-                let [x, y, z] = find.of.lies_at(&side.route, of.rest);
+                // where it is on the wall now: `rest` is from before the solid got another size
+                let [x, y, z] = find.of.back(&side.route, of.at).at;
                 let (at, on) = (middle(z), middle(z + wide));
                 let quarter = find.forth(&side.route, [-y, x, z], None);
                 match (at, on, quarter) {
