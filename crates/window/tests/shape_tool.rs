@@ -884,3 +884,32 @@ fn the_corner_of_a_pocket_goes_along_its_face() {
         "{size:?}"
     );
 }
+
+/// What lit up under the mouse was taken for what is picked, though that is another place of the same face. So a key for the picked face
+/// said that it was not in the view, for as long as the mouse stayed on it.
+#[test]
+fn a_key_takes_the_picked_face_wherever_the_mouse_is_on_it() {
+    let mut s = Stage::new();
+    plate(&mut s);
+    close(&mut s);
+    s.key("Tab");
+    let [lights, clicks] = [[0.35, -0.35, 1.0], [-0.35, -0.35, 1.0]].map(|p| at(&mut s, p));
+    s.go(lights);
+    lit(&mut s, "Face on Cube: +Z side of Cube");
+    s.click(lights);
+    s.until(|n| n.parts.len() == 1);
+    // from a little farther away all that is lit is made anew
+    s.go(clicks);
+    lit(&mut s, "Face on Cube: +Z side of Cube");
+    s.step(vec![Event::Wheel([0.0, -1.0])]);
+    for _ in 0..30 {
+        s.step(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let began = std::time::Instant::now();
+    while s.find("Settings of Extrude Faces").is_none() {
+        assert!(began.elapsed().as_secs() < 10);
+        s.key("E");
+        s.step(vec![]);
+    }
+}
