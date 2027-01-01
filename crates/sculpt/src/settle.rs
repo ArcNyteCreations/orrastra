@@ -18,6 +18,12 @@ const NOTHING: f64 = 1e-5;
 const STEEP: [f64; 2] = [0.6, 1.4];
 /// Where the shape below bends more than this within a cell, as a part of the cell, it has an edge there.
 const EDGE: f64 = 0.15;
+/// The same for how much it is off from a distance.
+const OFF: f64 = 0.02;
+/// Of a cell: where a stroke changed so much, all that is there is its own.
+const CHANGED: f64 = 0.5;
+/// The same where the shape below has no distances of its own, which would show through.
+const CHANGED_OFF: f64 = 0.1;
 /// So many cells from the surface nothing more needs to be kept.
 const NEAR: f64 = 2.5;
 
@@ -113,7 +119,6 @@ pub(crate) fn settle(job: &Arc<Job>, now: &Now, last: Option<&Settled>) -> Resul
         slots = last.anew(now, &slots);
     }
     let slots: Arc<[Slot]> = slots.into();
-    let changed = |block: &Block| block.now[..] != block.start[..];
 
     let (all, of) = (slots.clone(), now.clone());
     let first = job.share(slots.len(), move |i| Ok(evened(&of, all[i], &of.blocks[&all[i]])))?;
@@ -133,7 +138,7 @@ pub(crate) fn settle(job: &Arc<Job>, now: &Now, last: Option<&Settled>) -> Resul
     let made = job.share(slots.len(), move |i| {
         let slot = all[i];
         let block = &of.blocks[&slot];
-        if !changed(block) {
+        if block.now[..] == block.start[..] {
             return Ok(None);
         }
         Ok(Some(kept(slot, block, &first[i], &edges)))
@@ -182,6 +187,15 @@ pub(crate) fn settle(job: &Arc<Job>, now: &Now, last: Option<&Settled>) -> Resul
     })
 }
 
+/// How much of a corner is what strokes did, from 0 to 1.
+fn changed(block: &Block, i: usize, cell: f64) -> f64 {
+    let [now, start, base] = [block.now[i], block.start[i], block.base[i]].map(f64::from);
+    let off = f64::from(*block.off.get(i).unwrap_or(&0.0));
+    let whole = if block.off.is_empty() { CHANGED } else { CHANGED_OFF };
+    let did = (now - start).abs().max((start - off - base).abs()) / (whole * cell);
+    did.max(f64::from(*block.whole.get(i).unwrap_or(&0.0))).min(1.0)
+}
+
 /// What a stroke changed, brought back toward true distances where it became too steep or too flat. The surface stays where it
 /// is: there the value is 0, and it is only made larger or smaller.
 fn evened(now: &Now, slot: Slot, block: &Block) -> Vec<f32> {
@@ -191,8 +205,10 @@ fn evened(now: &Now, slot: Slot, block: &Block) -> Vec<f32> {
     let around = now.around(slot, &|b| &b.now);
     let one = |i: usize| {
         let v = block.now[i];
+        // where the stroke did little, the numbers of the shape below come back, and no step is between
+        let off = f64::from(*block.off.get(i).unwrap_or(&0.0)) * (1.0 - changed(block, i, slot.cell()));
         if v == block.start[i] {
-            return v;
+            return (f64::from(v) - off) as f32;
         }
         let steep = around
             .slope(&block.now, i, slot.cell())
@@ -205,7 +221,7 @@ fn evened(now: &Now, slot: Slot, block: &Block) -> Vec<f32> {
         } else {
             STEEP[0] / steep.clamp(0.5 * STEEP[0], STEEP[0])
         };
-        (f64::from(v) * by) as f32
+        (f64::from(v) * by - off) as f32
     };
     (0..MANY).map(one).collect()
 }
@@ -216,10 +232,15 @@ fn edges_of(now: &Now, slot: Slot, block: &Block) -> Vec<I3> {
     let most = EDGE * slot.cell();
     let bends = |i: &usize| {
         let v = f64::from(block.base[*i]);
-        (0..3).any(|k| {
-            let [a, b] = around.pair(&block.base, *i, k);
-            (a + b - 2.0 * v).abs() > most
-        })
+        // and what isn't a distance can do anything between two corners
+        block
+            .off
+            .get(*i)
+            .is_some_and(|off| f64::from(off.abs()) > OFF * slot.cell())
+            || (0..3).any(|k| {
+                let [a, b] = around.pair(&block.base, *i, k);
+                (a + b - 2.0 * v).abs() > most
+            })
     };
     (0..MANY).filter(bends).map(|i| corner(slot, i)).collect()
 }
@@ -278,7 +299,7 @@ fn kept(slot: Slot, block: &Block, now: &[f32], edges: &HashMap<Slot, Vec<I3>>) 
         }
         // whole distances where the stroke did something, the recipe where it did nothing, and no step between them
         let by = by_edges.get(i).copied().unwrap_or(0.0);
-        let w = weight(by * ((v - b).abs() / (0.5 * cell)).min(1.0));
+        let w = weight(by * changed(block, i, cell));
         let left = 1.0 - f64::from(w) / f64::from(Tile::ALL);
         (value(v - left * b, cell), w)
     };

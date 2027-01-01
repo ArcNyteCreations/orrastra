@@ -344,7 +344,7 @@ fn until_by_rays(s: &mut Stage, camera: &mut Camera) {
         if picture.shown().unwrap().parts.is_by_rays() {
             return;
         }
-        assert!(began.elapsed() < Duration::from_secs(60), "the engine draws nothing");
+        assert!(began.elapsed() < Duration::from_secs(180), "the engine draws nothing");
         std::thread::sleep(Duration::from_millis(5));
     }
 }

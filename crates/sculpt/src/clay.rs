@@ -322,12 +322,12 @@ impl Ground {
         })
     }
 
-    /// How far a place is from the surface.
-    pub fn value(&self, probe: &mut Probe, p: P3) -> f64 {
+    /// How far a place is from the surface, for a tile as fine as this.
+    pub fn value(&self, probe: &mut Probe, p: P3, fine: i32) -> f64 {
         match self.over(p) {
             Some([value, weight]) if weight >= 1.0 => value,
-            Some([value, weight]) => (1.0 - weight) * probe.value(p) + value,
-            None => probe.value(p),
+            Some([value, weight]) => (1.0 - weight) * self.below.distance(probe, p, fine) + value,
+            None => self.below.distance(probe, p, fine),
         }
     }
 

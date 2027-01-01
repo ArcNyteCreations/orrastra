@@ -56,7 +56,7 @@ impl Apart {
         let of = ground.clone();
         let rows = job.share(size[0], move |x| {
             let mut probe = of.below.probe();
-            let values = (x * row..(x + 1) * row).map(|i| of.value(&mut probe, place(i)) as f32);
+            let values = (x * row..(x + 1) * row).map(|i| of.value(&mut probe, place(i), fine) as f32);
             let values: Vec<f32> = values.collect();
             probe.check()?;
             Ok(values)

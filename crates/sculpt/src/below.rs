@@ -4,11 +4,12 @@
 use std::ops::Deref;
 use std::sync::Arc;
 
-use orrastra_field::{Change, Gauge, Shape, ShapeKind};
+use orrastra_field::{Change, Gauge, Probe, Shape, ShapeKind};
 use orrastra_scene::{Turn, lengths, sized};
 use orrastra_strokes::Dab;
 
 use crate::clay::P3;
+use crate::distances::Distances;
 
 /// The shape that strokes lie on, as the brushes see it: an object that was scaled unevenly is as long along each axis as it is in
 /// the world. So a cube made flat takes a stroke as a plate does that was made flat, and no cell is a thousand times as fine along
@@ -18,6 +19,8 @@ pub struct Below {
     /// So many times as long as the shape's own axes.
     pub(crate) stretch: P3,
     gauge: Gauge,
+    /// Of a shape whose own numbers aren't good enough.
+    distances: Option<Distances>,
 }
 
 /// An object whose axes differ less than this, as a part of the longest, was scaled evenly.
@@ -44,10 +47,25 @@ impl Below {
         } else {
             Gauge::new(shape)
         };
+        let distances = gauge.has_bevels().then(Distances::default);
         Below {
             shape: shape.clone(),
             stretch,
             gauge,
+            distances,
+        }
+    }
+
+    pub(crate) fn has_distances(&self) -> bool {
+        self.distances.is_some()
+    }
+
+    /// How far a place is from the surface, by cells as fine as these.
+    pub(crate) fn distance(&self, probe: &mut Probe, p: P3, fine: i32) -> f64 {
+        let value = probe.value(p);
+        match &self.distances {
+            Some(all) => all.at(probe, p, value, fine),
+            None => value,
         }
     }
 

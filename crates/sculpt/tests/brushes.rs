@@ -3,7 +3,10 @@
 
 use std::sync::Arc;
 
-use orrastra_field::{Bend, Contour, Ends, Gauge, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind};
+use orrastra_field::{
+    Bend, Bevel, BevelEnd, BevelStop, Contour, Corner, Ends, Gauge, Operation, Pulled, Seam, SeamKind, Shape,
+    ShapeKind, Wall,
+};
 use orrastra_jobs::{Job, Jobs, Urgency};
 use orrastra_scene::{STILL, Turn, Value, sized};
 use orrastra_sculpt::{Below, Clay, Sculpting, brushes, play};
@@ -803,4 +806,58 @@ fn a_large_stroke_lifts_what_is_small_without_tearing_it() {
     }
     // from one place to the next, 0.4 mm on
     lower(most, 0.0001);
+}
+
+/// Away from its surface a bevel says only about how far off one is. What a stroke moved there was splinters.
+#[test]
+fn a_stroke_over_a_bevel_stays_smooth() {
+    let wall = Wall::plane;
+    let stop = |x: f64| BevelStop {
+        at: [x, 0.5, 1.0],
+        size: 0.08,
+    };
+    let end = |x: f64| BevelEnd {
+        wall: wall([x, 0.5, 1.0], [x.signum(), 0.0, 0.0]),
+        corner: Corner::All,
+        beside: [[0.0; 2]; 2],
+        triangle: None,
+    };
+    let round = shape(ShapeKind::Bevel(Box::new(Bevel {
+        edge: 0,
+        asked: 0.08,
+        outside: true,
+        walls: [wall(stop(0.0).at, [0.0, 1.0, 0.0]), wall(stop(0.0).at, [0.0, 0.0, 1.0])],
+        flat: false,
+        ratio: 1.0,
+        stops: [-0.5, 0.5].map(stop).into(),
+        ends: Some([-0.5, 0.5].map(end)),
+    })));
+    let below = shape(ShapeKind::Joined {
+        a: block([0.5, 0.5], 1.0, 0.0),
+        b: vec![round],
+        how: Operation::Subtract,
+        seam: Seam {
+            kind: SeamKind::Sharp,
+            size: 0.0,
+            steps: 1,
+        },
+    });
+    // along the bevel, then across it
+    let out = [0.0, 0.5f64.sqrt(), 0.5f64.sqrt()];
+    let along = (0..=12).map(|i| [[-0.24 + 0.04 * f64::from(i), 0.48, 0.98], out]);
+    let across = (0..=12).map(|i| [[0.0, 0.3 + 0.015 * f64::from(i), 1.03], [0.0, 0.0, 1.0]]);
+    let strokes = vec![stroke("Draw", 0.19, &[], along), stroke("Draw", 0.15, &[], across)];
+    for many in [1, 2] {
+        let clay = laid(&below, strokes[..many].to_vec());
+        let gauge = with(&below, &clay);
+        for x in [-0.4, -0.33, -0.1, 0.0, 0.13, 0.36] {
+            let rays = (0..400).map(|i| {
+                let (sin, cos) = (f64::from(i) / 400.0 * std::f64::consts::FRAC_PI_2).sin_cos();
+                [[x, 0.3 + sin, 0.8 + cos], [0.0, -sin, -cos]]
+            });
+            let (_, turns) = facing(&gauge, 1e-4, rays);
+            // one cell of the tiles turns by 11 degrees on this round
+            lower(turns, 13.0);
+        }
+    }
 }

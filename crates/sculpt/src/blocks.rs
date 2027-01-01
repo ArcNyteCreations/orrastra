@@ -31,6 +31,10 @@ pub(crate) fn border() -> impl Iterator<Item = usize> {
 pub(crate) struct Block {
     /// Of the shape below all strokes.
     pub base: Arc<[f32]>,
+    /// How much its numbers are off from distances at each corner. Empty where they aren't.
+    pub off: Vec<f32>,
+    /// How much of each corner was whole distances when the stroke began, from 0 to 1. Empty where none was.
+    pub whole: Vec<f32>,
     /// When the stroke began.
     pub start: Arc<[f32]>,
     pub now: Vec<f32>,

@@ -681,7 +681,10 @@ impl Sculpting {
                 let half = 0.5 * 3f64.sqrt() * slot.size();
                 let mut look = |p: P3| {
                     let (from, most) = pulled(&rule, &pulls, p);
-                    let (was, is) = (probe.value(p), comes(ground, &mut probe, apart.get(most), p, from));
+                    let (was, is) = (
+                        probe.value(p),
+                        comes(ground, &mut probe, apart.get(most), [p, from], slot.fine),
+                    );
                     was * is <= 0.0 || was != is && was.abs().min(is.abs()) <= half
                 };
                 let corner = |i: usize| slot.corner([0, 7, 56, 63, 448, 455, 504, 511][i]);
@@ -697,7 +700,7 @@ impl Sculpting {
                 let p = slot.corner(i);
                 let (from, most) = pulled(&rule, &pulls, p);
                 if from != p {
-                    *now = comes(ground, &mut probe, apart.get(most), p, from) as f32;
+                    *now = comes(ground, &mut probe, apart.get(most), [p, from], slot.fine) as f32;
                 }
             }
             probe.check()?;
@@ -711,10 +714,10 @@ impl Sculpting {
 }
 
 /// What is at a place where something else came by a pull.
-fn comes(ground: &Ground, probe: &mut Probe, apart: Option<&Option<Apart>>, p: P3, from: P3) -> f64 {
+fn comes(ground: &Ground, probe: &mut Probe, apart: Option<&Option<Apart>>, [p, from]: [P3; 2], fine: i32) -> f64 {
     match apart {
-        Some(Some(apart)) => apart.joined(p, from, |p| ground.value(probe, p)),
-        _ => ground.value(probe, from),
+        Some(Some(apart)) => apart.joined(p, from, |p| ground.value(probe, p, fine)),
+        _ => ground.value(probe, from, fine),
     }
 }
 
@@ -987,7 +990,10 @@ impl Rule {
         if matches!(self.does, Does::Draw | Does::Crease) {
             site.block.laid[i] += laid as f32;
         }
-        let mut value = site.now.ground.value(&mut site.probe, add(p, way_so_far));
+        let mut value = site
+            .now
+            .ground
+            .value(&mut site.probe, add(p, way_so_far), site.slot.fine);
         if matches!(self.does, Does::Blob | Does::Thumb) {
             let most = site.most();
             let press = &{ site.all }[most];
@@ -1063,9 +1069,34 @@ impl Block {
     /// As it is when the stroke begins, or comes here. Says whether something beside it went on into it.
     fn new(now: &Now, slot: Slot, probe: &mut Probe, does: Does) -> (Block, bool) {
         let base: Arc<[f32]> = (0..MANY).map(|i| probe.value(slot.corner(i)) as f32).collect();
+        let tile = now.ground.clay.get(slot);
+        let part = |w: &u16| (f64::from(*w) / f64::from(orrastra_field::Tile::ALL)) as f32;
+        let whole: Vec<f32> = tile
+            .and_then(|t| t.weights())
+            .unwrap_or_default()
+            .iter()
+            .map(part)
+            .collect();
+        // what strokes left stands on the shape below, or on distances where that has none
+        let mut off = vec![];
+        if now.ground.below.has_distances() {
+            let of = |i: usize| {
+                let more = now.ground.below.distance(probe, slot.corner(i), slot.fine) - f64::from(base[i]);
+                more as f32 * (1.0 - whole.get(i).unwrap_or(&0.0))
+            };
+            off = (0..MANY).map(of).collect();
+        }
+        let value = |i: usize| {
+            let left = 1.0 - f64::from(*whole.get(i).unwrap_or(&0.0));
+            let laid = tile.map_or(0.0, |t| f64::from(t.corners()[i]));
+            (left * f64::from(base[i]) + f64::from(*off.get(i).unwrap_or(&0.0)) + laid) as f32
+        };
+        let start: Arc<[f32]> = (0..MANY).map(value).collect();
         let mut block = Block {
-            start: base.clone(),
-            now: base.to_vec(),
+            off,
+            whole,
+            now: start.to_vec(),
+            start,
             base,
             laid: vec![0.0; MANY],
             moved: vec![[0.0; 3]; if does.moves() { MANY } else { 0 }],
@@ -1076,14 +1107,7 @@ impl Block {
                 _ => vec![],
             },
         };
-        if let Some(tile) = now.ground.clay.get(slot) {
-            let weights = tile.weights();
-            let value = |i: usize| {
-                let left = weights.map_or(1.0, |w| 1.0 - f64::from(w[i]) / f64::from(orrastra_field::Tile::ALL));
-                (left * f64::from(block.base[i]) + f64::from(tile.corners()[i])) as f32
-            };
-            block.start = (0..MANY).map(value).collect();
-            block.now = block.start.to_vec();
+        if tile.is_some() {
             return (block, false);
         }
         // Beside what strokes left, the shape below says nothing of the surface that is there now. How far that is from it goes on
@@ -1092,7 +1116,7 @@ impl Block {
         let mut known = vec![];
         for i in border() {
             let p = slot.corner(i);
-            let base = f64::from(block.base[i]);
+            let base = f64::from(block.start[i]);
             if let Some(is) = now.worked(p, &|b| &b.now) {
                 let was = now.worked(p, &|b| &b.start).unwrap_or(is);
                 let laid = now.worked(p, &|b| &b.laid).unwrap_or_default();
@@ -1103,7 +1127,7 @@ impl Block {
                 };
                 known.push((i, [was - base, is - base, laid, added, way[0], way[1], way[2]]));
             } else if now.ground.over(p).is_some() {
-                let by = now.ground.value(probe, p) - base;
+                let by = now.ground.value(probe, p, slot.fine) - base;
                 known.push((i, [by, by, 0.0, 0.0, 0.0, 0.0, 0.0]));
             }
         }
@@ -1125,7 +1149,7 @@ impl Block {
             block.laid[i] = laid as f32;
             if does.moves() {
                 let from = add(slot.corner(i), way);
-                block.now[i] = (now.ground.value(probe, from) + added) as f32;
+                block.now[i] = (now.ground.value(probe, from, slot.fine) + added) as f32;
                 block.moved[i] = way.map(|x| x as f32);
                 block.added[i] = added as f32;
             } else {
