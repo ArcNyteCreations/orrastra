@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::gauge::{Face, Gauge, Gone};
+use crate::gauge::{Face, Gauge, Gone, Route};
 use crate::handles::Finder;
 use crate::shape::{Operation, Seam, Shape, ShapeKind};
 use crate::vec3::{long, sub};
@@ -28,22 +28,66 @@ pub struct Stand {
 
 /// Where a face is, at the place that its solid has at `rest`. When the name fits more than once, the one nearest to `near`.
 pub fn stand(shape: &Arc<Shape>, face: &Face, rest: P3, near: P3) -> Result<Stand, Gone> {
-    let less = only(shape, mark(&face.by)).ok_or_else(|| Gone::Solid(face.by.clone()))?;
-    let of = Gauge::new(&less);
-    let (routes, sides) = of.find(face)?;
-    let find = Finder::new(&of, 1e-6);
-    let mut best: Option<(f64, Stand)> = None;
-    for route in routes.into_iter().map(Arc::new) {
-        for side in &sides {
-            if let Some(found) = find.stand(&route, *side, rest, near) {
-                let far = long(sub(found.at, near));
-                if best.as_ref().is_none_or(|(least, _)| far < *least) {
-                    best = Some((far, found));
+    Stands::new(shape).find(face, rest, near)
+}
+
+/// The same for many that hang on the faces of one shape.
+pub struct Stands<'a> {
+    shape: &'a Arc<Shape>,
+    /// By the step that made a face: the shape with nothing but what has to do with it.
+    steps: HashMap<Arc<str>, Option<Arc<Gauge>>>,
+    faces: HashMap<Face, Result<Arc<Ways>, Gone>>,
+}
+
+/// The ways to a face, and which of its solid's sides it is.
+struct Ways {
+    of: Arc<Gauge>,
+    routes: Vec<Arc<Route>>,
+    sides: Vec<u32>,
+}
+
+impl Stands<'_> {
+    pub fn new(shape: &Arc<Shape>) -> Stands<'_> {
+        Stands {
+            shape,
+            steps: HashMap::new(),
+            faces: HashMap::new(),
+        }
+    }
+
+    /// See [`stand`].
+    pub fn find(&mut self, face: &Face, rest: P3, near: P3) -> Result<Stand, Gone> {
+        let ways = match self.faces.get(face) {
+            Some(known) => known.clone()?,
+            None => {
+                let ways = self.ways(face);
+                self.faces.insert(face.clone(), ways.clone());
+                ways?
+            }
+        };
+        let find = Finder::new(&ways.of, 1e-6);
+        let mut best: Option<(f64, Stand)> = None;
+        for route in &ways.routes {
+            for side in &ways.sides {
+                if let Some(found) = find.stand(route, *side, rest, near) {
+                    let far = long(sub(found.at, near));
+                    if best.as_ref().is_none_or(|(least, _)| far < *least) {
+                        best = Some((far, found));
+                    }
                 }
             }
         }
+        best.map(|(_, found)| found).ok_or(Gone::Apart)
     }
-    best.map(|(_, found)| found).ok_or(Gone::Apart)
+
+    fn ways(&mut self, face: &Face) -> Result<Arc<Ways>, Gone> {
+        let less = || only(self.shape, mark(&face.by)).map(|less| Arc::new(Gauge::new(&less)));
+        let of = self.steps.entry(face.by.clone()).or_insert_with(less).clone();
+        let of = of.ok_or_else(|| Gone::Solid(face.by.clone()))?;
+        let (routes, sides) = of.find(face)?;
+        let routes = routes.into_iter().map(Arc::new).collect();
+        Ok(Arc::new(Ways { of, routes, sides }))
+    }
 }
 
 /// A bit or two that the id of a step always has. Two ids can have the same: then more is looked at than is needed.

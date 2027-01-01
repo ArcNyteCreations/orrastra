@@ -51,7 +51,7 @@ pub use loose::{Loose, Pieces, Room, loose};
 pub use materials::{FILLING, Lines, Lobe, Part, RAYS, Shader, TOGETHER, Unseen, on_principled};
 pub use measure::{Measure, Portion, Weight, balance, weight};
 pub use orrastra_scene::Time;
-pub use paint::{CHANNELS, Layers, Texture};
+pub use paint::{CHANNELS, Layers, Texture, hang, hangs_on};
 pub use runs::{Bake, Frames as RunFrames, Runs};
 pub use shapes::outline::drawn_names;
 pub use shapes::sculpt::with_tiles;

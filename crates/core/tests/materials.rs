@@ -325,6 +325,44 @@ fn paint_lies_on_objects() {
     assert_eq!(nodes(), 4);
 }
 
+/// Strokes hang on faces of the steps of an object. Those of its copy hang on the copies of the steps.
+#[test]
+fn strokes_of_a_copy_hang_on_the_copy() {
+    let bench = Bench::new();
+    bench.run("add_cube", []);
+    let cube = bench.0.now().active.clone().unwrap();
+    let step = bench
+        .0
+        .now()
+        .scene
+        .objects()
+        .get(&cube)
+        .unwrap()
+        .node()
+        .unwrap()
+        .clone();
+    bench.run("add_node", [("type", "paint_strokes".into())]);
+    let layer = bench.0.now().nodes[0].clone();
+    let part = |step: &str| {
+        let on = r#"{"s1": [{"kind": "face", "of": [{"shape": "STEP", "face": "+z"}], "rest": [0, 0, 1], "from": 0}]}"#;
+        Value::read(&on.replace("STEP", step)).unwrap()
+    };
+    let set = [
+        ("node", (&*layer).into()),
+        ("param", "on".into()),
+        ("value", part(&step)),
+    ];
+    bench.run("set_node_param", set);
+    bench.run("show_paint", [("objects", names(&[&cube])), ("node", (&*layer).into())]);
+    bench.run("duplicate", [("objects", names(&[&cube]))]);
+    let now = bench.0.now();
+    let copy = now.scene.objects().get(now.active.as_ref().unwrap()).unwrap();
+    let (new, paint) = (copy.node().unwrap(), copy.paint().unwrap());
+    assert!(*new != step && *paint != layer);
+    let on = |layer: &Name| now.scene.nodes().get(layer).unwrap().setting("on").cloned();
+    assert_eq!((on(&layer), on(paint)), (Some(part(&step)), Some(part(new))));
+}
+
 /// Layers are moved among each other, into a folder and out of it, copied with their masks, and deleted without the others.
 #[test]
 fn layers_are_moved_and_copied() {
@@ -448,6 +486,27 @@ fn a_shared_layer_is_moved_and_stays() {
         let b = if own { "Dust Ground Rust" } else { "Ground Rust" };
         assert_eq!(told, ["Ground Rust", b], "{place}");
     }
+
+    // with a shared one between, the other object can't keep it
+    let bench = Bench::new();
+    let add = |on: &[&str]| {
+        bench.run("select_nodes", [("nodes", names(&[]))]);
+        bench.run("add_paint_layer", [("objects", names(on))]);
+        bench.0.now().nodes.last().cloned().unwrap()
+    };
+    let ground = add(&["a", "b"]);
+    add(&["a", "b"]);
+    let top = add(&["a"]);
+    bench.run(
+        "move_layers",
+        [
+            ("nodes", names(&[&ground])),
+            ("where", "over".into()),
+            ("at", Value::Text(top)),
+        ],
+    );
+    let said = bench.0.notice().unwrap().text.to_string();
+    assert!(said.contains("was shared and is gone from"), "{said}");
 }
 
 /// Layers that go into an asset stay on the objects that wear them: with the shape of one in it, alone, opened again and put back.

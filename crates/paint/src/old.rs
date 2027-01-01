@@ -154,7 +154,8 @@ impl Path {
             at.push(at[at.len() - 1] + distance(two[0], two[1]));
         }
         let all = at[at.len() - 1];
-        let many = (all / (self.spacing * self.radius).max(1e-9)).ceil() as usize + 1;
+        let many = (all / (self.spacing * self.radius).max(1e-9)).ceil() as usize;
+        let many = many.saturating_add(1);
         ensure!(
             many <= MOST,
             "The path needs {many} dabs, and {MOST} is the most. Use a larger spacing or radius"
