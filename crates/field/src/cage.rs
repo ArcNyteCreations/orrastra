@@ -456,6 +456,12 @@ impl Cage {
             .fold(f64::INFINITY, f64::min)
     }
 
+    /// The corners of a flat piece, one after the other.
+    pub(crate) fn corners(&self, side: u32) -> Vec<P3> {
+        let around = &self.flats[side as usize].around;
+        around.iter().map(|i| self.points[*i as usize].at).collect()
+    }
+
     /// The middle of a face that is flat.
     pub(crate) fn middle(&self, side: u32) -> Option<P3> {
         let flat = &self.flats[side as usize];
@@ -543,6 +549,9 @@ fn area(corners: &[P3]) -> P3 {
     })
 }
 
+/// Two triangles at a corner they share come closer to each other than `fine` only there: along so many times that.
+const NEAR: f64 = 64.0;
+
 /// What of closed triangles has the open on one side and the solid on the other, and the lines where they go through each other.
 fn open(all: &[([P3; 3], u32)], corners: &[[u32; 3]], fine: f64) -> (Vec<Piece>, Vec<[P3; 2]>) {
     let normals: Vec<Option<P3>> = all
@@ -577,6 +586,7 @@ fn open(all: &[([P3; 3], u32)], corners: &[[u32; 3]], fine: f64) -> (Vec<Piece>,
                 2.0
             }
         };
+        let is_tiny = (0..3).any(|k| long(sub(t[(k + 1) % 3], t[k])) < 8.0 * NEAR * fine);
         let mut pieces = vec![t.to_vec()];
         tree.search(1.0, apart, |k, most| {
             let k = k as usize;
@@ -591,8 +601,11 @@ fn open(all: &[([P3; 3], u32)], corners: &[[u32; 3]], fine: f64) -> (Vec<Piece>,
                 let Some(across) = unit_or_none(cross(n, sub(line[1], line[0]))) else {
                     continue;
                 };
-                let is_next = corners[i].iter().filter(|p| corners[k].contains(p)).count() > 1;
-                touched[i] |= !is_next && clipped(t, n, line, 2.0 * fine).is_some();
+                let shared = corners[i].iter().filter(|p| corners[k].contains(p)).count();
+                // only near the corner they share the rest of each side is free, and that is enough to go on over it
+                let room = if shared == 1 && !is_tiny { NEAR * fine } else { 0.0 };
+                let along = clipped(t, n, line, 2.0 * fine).filter(|_| shared < 2);
+                touched[i] |= along.is_some_and(|[a, b]| long(sub(b, a)) > room);
                 let mut some = Vec::with_capacity(pieces.len());
                 for piece in pieces.drain(..) {
                     if clipped(&piece, n, line, -fine).is_none() {

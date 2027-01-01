@@ -1078,3 +1078,47 @@ fn bevels_and_cuts_on_a_free_shape_measure_what_was_typed() {
         assert!(probe.value(skin).abs() < 1e-6, "{part}: {}", probe.value(skin));
     }
 }
+
+/// On the graphics card of a person a thin skin closed the cut: its face folds, and stands out over the plane the cut starts from.
+#[test]
+fn a_cut_stays_open_when_its_face_folds() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 1, 1]}"#, [1.0; 3]);
+    let all = handles(&bench.shape(), 5);
+    let named = |sides: &[&str]| -> Reached {
+        let is = |r: &&Reached| {
+            r.handle.of.len() == sides.len() && r.handle.of.iter().all(|f| sides.contains(&f.side.as_str()))
+        };
+        all.iter().find(is).unwrap().clone()
+    };
+    let place = bench.place();
+    let anchor = |r: &Reached| Anchor {
+        object: Some(bench.object.clone()),
+        handle: r.handle.clone(),
+        on: r.on,
+        rest: r.rest,
+        at: r.at,
+        axes: Some(r.axes),
+        out: None,
+    };
+    let (top, held) = (anchor(&named(&["+z"])), named(&["+x", "+y", "+z"]));
+    let cut = [
+        ("objects", Value::List([Value::Text(bench.object.clone())].into())),
+        ("location", place.point([0.0, 0.0, 0.5]).into()),
+        ("rotation", orrastra_scene::Rotation::of(&place.turn).into()),
+        ("on", Value::List([top.write()].into())),
+        ("shape", "circle".into()),
+        ("size", [0.3, 0.3].into()),
+        ("depth", 0.2.into()),
+        ("bevel", 0.0.into()),
+    ];
+    go(&mut bench.edit, "draw_cut", cut);
+    for up in [0.014, 0.03, 0.1, 0.3] {
+        bench.give(&held, place.way([0.195, 0.0, up]), false);
+        let gauge = Gauge::new(&bench.shape());
+        let mut probe = gauge.probe();
+        for [x, y] in [[0.0, 0.0], [0.07, 0.07], [-0.07, -0.07], [0.07, -0.07], [-0.07, 0.07]] {
+            let met = probe.crossings([x, y, 2.0], [0.0, 0.0, -1.0], 4.0, 1e-6);
+            assert!(met.len() == 2 && 2.0 - met[0] < 0.4, "{up}: {met:?} at {x} {y}");
+        }
+    }
+}

@@ -1158,6 +1158,11 @@ impl Desk {
         self.say(text, false, true);
     }
 
+    /// What was told last is no longer so.
+    fn unsay(&self, text: &str) {
+        lock(&self.shared.messages).pop_back_if(|last| *last.text == *text);
+    }
+
     fn say(&self, text: &str, bad: bool, note: bool) {
         {
             let mut all = lock(&self.shared.messages);
@@ -1736,7 +1741,8 @@ pub fn change(edit: &mut Edit, id: &str, args: &Args) -> Result<()> {
 
 /// The same with inputs that are complete.
 fn run_change(edit: &mut Edit, command: &Command, args: &Args) -> Result<()> {
-    if command.makes() {
+    // most that only delete never need one
+    if command.makes() && !args.text("new").is_empty() {
         edit.begin(args.text("new"))?;
     }
     edit.frame = args.frame();
@@ -2285,11 +2291,15 @@ impl Now {
             desk.note(&format!("{why:#}"));
         }
         going.refused = refused.is_some();
-        if let Some(said) = said
-            && going.said.as_ref() != Some(&said)
-        {
-            said.tell(desk); // once is enough for a drag, also of what comes up on the way
-            going.said = Some(said);
+        if going.said != said {
+            // it no longer holds, as when a key gives back what another had changed
+            if let Some(old) = &going.said {
+                desk.unsay(&old.what);
+            }
+            if let Some(said) = &said {
+                said.tell(desk); // once is enough for a drag, also of what comes up on the way
+            }
+            going.said = said;
         }
         self.drag = Some(going);
         Ok(())

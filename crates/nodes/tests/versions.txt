@@ -9,7 +9,7 @@ bundle_join 1 af6a069910cd9036
 bundle_names 1 3306bdb1acbb9f6a
 bundle_put 1 af6a069910cd9036
 bundle_take 1 562d46a787825a29
-cage 2 81f5e63300c05bd1
+cage 2 d84d3ec96abcfa5d
 camera_body 1 b621ceeaf7c6a581
 camera_focus 1 8ad9b8011d618bbd
 camera_impact 1 8dcd4c1fc5344b2a
@@ -168,6 +168,7 @@ near_ray 1 2c00a8d428d2cb8e
 near_statistics 1 5924dfc162520b48
 near_surface 1 3ee118767acd95a7
 near_uv 1 5f5a27866c37bdd0
+object_shape 1 af6a069910cd9036
 paint_fill 1 46ba3d7b30753d04
 paint_filter 1 53beeb194adc5c84
 paint_folder 1 4cbbbe86963cb3f5

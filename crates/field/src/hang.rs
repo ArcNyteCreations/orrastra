@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use crate::gauge::{Face, Gauge, Gone, Route};
 use crate::handles::{Finder, Handle, HandleKind, Reached, Standing, Twin};
-use crate::shape::{Operation, Seam, Shape, ShapeKind};
-use crate::vec3::{long, sub};
+use crate::leaf::Leaf;
+use crate::shape::{Operation, Seam, Shape, ShapeKind, Spot};
+use crate::vec3::{add, cross, dot, long, scale, sub};
 
 type P3 = [f64; 3];
 
@@ -78,6 +79,62 @@ impl Stands<'_> {
         let routes = routes.into_iter().map(Arc::new).collect();
         Ok(Arc::new(Ways { of, routes, sides }))
     }
+}
+
+/// How far a face that is folded or tilts stands out over a plane on it, beside the middle of that no farther than `wide`. 0 for one of
+/// another solid than a free shape: that is flat there, or round.
+pub fn rises(shape: &Arc<Shape>, face: &Face, now: &Stand, plane: Spot, wide: f64) -> f64 {
+    let Some(of) = only(shape, &[mark(&face.by)]).map(|less| Gauge::new(&less)) else {
+        return 0.0;
+    };
+    let Ok((routes, sides)) = of.find(face) else { return 0.0 };
+    let mut most = 0f64;
+    for route in &routes {
+        let Leaf::Cage(cage) = of.leaf(route) else { continue };
+        let sides = sides.concat();
+        let on = of.back(route, now.at).at;
+        // a copy of it elsewhere
+        if sides.iter().all(|side| cage.side(*side, on).abs() > 1e-3 * wide) {
+            continue;
+        }
+        // the plane as the solid sees it
+        let at = of.back(route, plane.at).at;
+        let axes = plane
+            .axes
+            .map(|a| scale(sub(of.back(route, add(plane.at, scale(a, wide))).at, at), 1.0 / wide));
+        let by = dot(axes[0], cross(axes[1], axes[2]));
+        if by == 0.0 {
+            continue;
+        }
+        let seen = |p: P3| -> P3 {
+            let p = sub(p, at);
+            std::array::from_fn(|k| dot(p, cross(axes[(k + 1) % 3], axes[(k + 2) % 3])) / by)
+        };
+        for side in sides {
+            let mut piece: Vec<P3> = cage.corners(side).into_iter().map(seen).collect();
+            for (k, sign) in [(0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0)] {
+                piece = cut_off(&piece, |p| wide - sign * p[k]);
+            }
+            most = piece.iter().map(|p| p[2]).fold(most, f64::max);
+        }
+    }
+    most
+}
+
+/// What of a flat piece lies where this is not below 0.
+fn cut_off(piece: &[P3], inside: impl Fn(P3) -> f64) -> Vec<P3> {
+    let mut all = vec![];
+    for (i, a) in piece.iter().enumerate() {
+        let b = piece[(i + 1) % piece.len()];
+        let (x, y) = (inside(*a), inside(b));
+        if x >= 0.0 {
+            all.push(*a);
+        }
+        if (x < 0.0) != (y < 0.0) {
+            all.push(add(*a, scale(sub(b, *a), x / (x - y))));
+        }
+    }
+    all
 }
 
 /// When the name fits more than once, the one that is the least `far`.

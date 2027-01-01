@@ -960,10 +960,18 @@ pub(super) fn put_shape(edit: &mut Edit, node: &Name, out: &Name, way: &Matrix, 
     if way.same(&Matrix::NONE, 1.0) {
         return Ok((node.clone(), out.clone()));
     }
-    let whole = edit.node(node)?;
     if edit.state.scene.wires_out(node).next().is_none() && into_solid(edit, node, way)? {
         return Ok((node.clone(), out.clone()));
     }
+    put_step(edit, node, out, way, label)
+}
+
+/// The same by one more step, for any shape: what hangs on its faces has its places in the numbers that the shape has now.
+pub(super) fn put_step(edit: &mut Edit, node: &Name, out: &Name, way: &Matrix, label: &str) -> Result<(Name, Name)> {
+    if way.same(&Matrix::NONE, 1.0) {
+        return Ok((node.clone(), out.clone()));
+    }
+    let whole = edit.node(node)?;
     let (rotation, scale, shear) = stretch_of(&way.turn).ok_or_else(|| anyhow!("{label} has a scale of zero"))?;
     let straight = shear.iter().all(|x| x.abs() < 1e-9);
     let is_solid = edit

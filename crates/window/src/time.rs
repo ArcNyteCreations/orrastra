@@ -519,6 +519,7 @@ impl Inside {
                     | Kind::Drawn(_)
                     | Kind::Switches
                     | Kind::Object
+                    | Kind::Collection
                     | Kind::Parts
                     | Kind::Strokes
                     | Kind::Cage

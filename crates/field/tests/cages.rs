@@ -4,11 +4,12 @@
 #[allow(dead_code)]
 mod dice;
 
+use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::Arc;
 
 use dice::{Dice, block, shape};
-use orrastra_field::{Cage, Gauge, ShapeKind, add, cross, dot, long, scale, sub};
+use orrastra_field::{Cage, CageFace, CagePoint, Gauge, ShapeKind, add, cross, dot, long, scale, sub};
 
 type P3 = [f64; 3];
 
@@ -108,4 +109,39 @@ fn a_fold_goes_the_way_it_should() {
         let lies_on_corner = (hit.at[2] - (0.5 + 0.5 * up)).abs() < 1e-6;
         assert_eq!(lies_on_corner, out == (up > 0.0), "{up} {out}: {:?}", hit.at);
     }
+}
+
+/// Every move of the hand makes the surface anew. It took 11 seconds when each triangle was asked about on its own.
+#[test]
+fn a_large_cage_is_quick() {
+    const N: usize = 32;
+    let mut dice = Dice(4);
+    let (mut ids, mut points, mut faces) = (HashMap::new(), vec![], vec![]);
+    for (axis, side, i, k) in (0..6 * N * N).map(|n| (n % 3, n / 3 % 2 * N, n / 6 % N, n / 6 / N)) {
+        let mut round = [(i, k), (i + 1, k), (i + 1, k + 1), (i, k + 1)].map(|(u, v)| {
+            let mut at = [side; 3];
+            (at[(axis + 1) % 3], at[(axis + 2) % 3]) = (u, v);
+            *ids.entry(at).or_insert_with(|| {
+                let off = dice.place(0.2);
+                points.push(CagePoint {
+                    id: points.len().to_string().into(),
+                    at: [0, 1, 2].map(|j| (at[j] as f64 + off[j]) / N as f64),
+                });
+                points.len() as u32 - 1
+            })
+        });
+        if side == 0 {
+            round.reverse();
+        }
+        let [a, b, c, d] = round;
+        faces.push(CageFace {
+            id: faces.len().to_string().into(),
+            around: round.into(),
+            flats: vec![vec![a, b, c], vec![a, c, d]],
+        });
+    }
+    let began = std::time::Instant::now();
+    let cage = Cage::new(points, faces);
+    assert!(began.elapsed().as_secs() < 2, "{:?}", began.elapsed()); // 0.1 on a cloud machine
+    assert!(cage.crossings.is_empty());
 }

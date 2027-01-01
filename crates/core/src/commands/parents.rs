@@ -192,6 +192,11 @@ fn follow_part(edit: &mut Edit, args: &Args) -> Result<()> {
         hold(&mut object, &frame, &before)
             .ok_or_else(|| anyhow!("{name} can't be followed while its scale is zero"))?;
         edit.put_object(id, object);
+        ensure!(
+            !super::rides_itself(&edit.state.scene, id),
+            "{} makes this part of {name} itself, so going along with it would go round in a circle",
+            edit.label(id)
+        );
     }
     Ok(())
 }
