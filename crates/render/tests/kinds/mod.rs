@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a compositor gets beside a picture.
 
+use std::sync::Mutex;
+
 use orrastra_render::Shows;
 
 use super::*;
 
 const SIZE: [u32; 2] = [96, 32];
 const SAMPLES: u32 = 24;
+
+/// One test at a time: they use the largest programs, and four pictures with them at once took more than 15 GB. Side by side they were hardly
+/// quicker.
+static ONE: Mutex<()> = Mutex::new(());
 
 /// Chalk, a mirror, glass, a lamp and a net, side by side on a table of chalk.
 fn plates() -> (Subject, View) {
@@ -52,6 +58,7 @@ fn all_of(saved: &Saved) -> std::ops::Range<usize> {
 /// The parts of the light are all of it in every pixel, and each is what its name says.
 #[test]
 fn light_comes_in_parts_that_add_up_to_it() {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut turn = turn();
     let stage = stage(&mut turn);
     let scene = plates();
@@ -162,6 +169,7 @@ fn light_comes_in_parts_that_add_up_to_it() {
 #[test]
 fn the_share_of_each_thing_in_a_pixel_is_exact() {
     use orrastra_render::{Exposure, Iris};
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut turn = turn();
     let stage = stage(&mut turn);
     let (mut subject, mut view) = plates();
@@ -207,6 +215,7 @@ fn the_share_of_each_thing_in_a_pixel_is_exact() {
 /// don't.
 #[test]
 fn patterns_of_glass_are_in_the_parts_too() {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut turn = turn();
     let stage = stage(&mut turn);
     let floor = Material::new(Look::Principled(Principled {
@@ -251,6 +260,7 @@ fn patterns_of_glass_are_in_the_parts_too() {
 /// What smoke scatters is light of its own: it has nothing of the color of the wall behind.
 #[test]
 fn smoke_has_parts_of_its_own() {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut turn = turn();
     let stage = stage(&mut turn);
     let seen = |smoke: f32, wall: f32| {
