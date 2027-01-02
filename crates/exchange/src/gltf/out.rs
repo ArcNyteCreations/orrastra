@@ -169,6 +169,14 @@ fn material(
     }
     if of.clear > 0.0 && !of.thin {
         says("volume", "thicknessFactor", THICK.into());
+        let (inside, far) = of.inside;
+        if far > 0.0 {
+            says("volume", "attenuationColor", color(inside));
+            says("volume", "attenuationDistance", far.into());
+        }
+        if of.splits > 0.0 {
+            says("dispersion", "dispersion", of.splits.into());
+        }
     }
     if of.specular != 1.0 {
         says("specular", "specularFactor", of.specular.into());
