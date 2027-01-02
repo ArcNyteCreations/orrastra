@@ -11,6 +11,7 @@ use orrastra_field::{Gauge, Recipe, Shape, Spot, Step, dot, unit};
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_jobs::{Job, Urgency};
 use orrastra_levels::Levels;
+use orrastra_nodes::fog::fog_of;
 use orrastra_nodes::light::{Light, light_of};
 use orrastra_nodes::sky::sky_of;
 use orrastra_nodes::smoke::{size_of, smoke_of};
@@ -1075,6 +1076,7 @@ impl Stand {
                 _ if light.is_some() => ("LIGHT", 1.0),
                 _ if smoke.is_some() => ("SMOKE", 1.0),
                 Some(_) if sky_of(scene, &object).is_some() => ("SKY", 1.0),
+                Some(_) if fog_of(scene, &object).is_some() => ("FOG", 1.0),
                 Some(_) => ("CAMERA", CAMERA_SIZE),
                 None => {
                     let display = object.setting("display_type").and_then(Value::text);
@@ -1094,7 +1096,7 @@ impl Stand {
     }
 }
 
-/// The node that makes an object's shape. A camera, a light and smoke have none: lines stand for them, as for an empty.
+/// The node that makes an object's shape. A camera, a light, smoke and fog have none: lines stand for them, as for an empty.
 fn shape_node<'a>(scene: &Scene, object: &'a Object) -> Option<&'a Name> {
     object.node().filter(|node| !never_a_shape(scene, node))
 }
