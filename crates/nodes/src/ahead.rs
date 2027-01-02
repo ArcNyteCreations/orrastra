@@ -9,6 +9,7 @@ use orrastra_geometry::Bench;
 use orrastra_scene::{Map, Name, Scene, Setting, User};
 
 use crate::engine::with_call;
+use crate::left_out::Came;
 use crate::plan::{How, Plan, Spec, Within};
 use crate::shapes::{self, Footprint};
 use crate::{Data, Engine, Sort, Time};
@@ -27,14 +28,14 @@ struct Step {
     spec: Arc<Spec>,
     inputs: Vec<Input>,
     /// What it gives without the move, once somebody asked and when it gives anything.
-    before: OnceLock<Option<Arc<[Data]>>>,
+    before: OnceLock<Option<Came>>,
     /// Where it looks at what comes in for that.
     looked: OnceLock<Option<Footprint>>,
 }
 
 /// What a step gives with a move, and where that differs from before the drag.
 struct Moved {
-    made: Arc<[Data]>,
+    made: Came,
     /// None: it isn't known, or there is nothing to compare it with.
     apart: Option<Apart>,
 }
@@ -50,7 +51,7 @@ struct Apart {
 
 enum Input {
     /// It stays as it is during the drag.
-    There(Arc<[Data]>),
+    There(Came),
     /// What this step of the way made.
     Step(usize),
 }
@@ -132,13 +133,13 @@ impl Ahead {
             };
             made.push(one);
         }
-        made.pop().map(|last| last.made)
+        made.pop().map(|last| last.made.data)
     }
 
     fn worked(&self, step: &Step, spec: &Spec, made: &[Moved], bench: &Bench) -> Option<Moved> {
         let inputs = step.inputs.iter().map(|input| match input {
-            Input::There(data) => data.clone(),
-            Input::Step(step) => made[*step].made.clone(),
+            Input::There(came) => Ok(came.clone()),
+            Input::Step(step) => Ok(made[*step].made.clone()),
         });
         let inputs: Vec<_> = inputs.collect();
         let new = self.engine.work_out(spec, &inputs, bench).ok()?;
@@ -163,7 +164,12 @@ impl Ahead {
             return None;
         };
         let apart = made[*on].apart.filter(|apart| apart.as_far)?;
-        let (old, new) = (field(self.before(&self.way[*on], bench)?)?, field(&made[*on].made)?);
+        let (was, own) = (self.before(&self.way[*on], bench)?, self.before(step, bench)?);
+        // what is left out can come back with the move, and other steps can go
+        if ![was, own, &made[*on].made].iter().all(|came| came.is_whole()) {
+            return None;
+        }
+        let (old, new) = (field(was)?, field(&made[*on].made)?);
         let looks = |of: &Arc<Shape>| {
             let come = [(*to, Data::Field(of.clone()))];
             with_call(&step.spec, &come, bench, None, shapes::footprint).flatten()
@@ -172,21 +178,21 @@ impl Ahead {
         if apart.within.is_some_and(|within| looked.meets(within)) || looks(new).as_ref() != Some(looked) {
             return None;
         }
-        let all = self.before(step, bench)?.iter().map(|data| match data {
+        let all = own.iter().map(|data| match data {
             Data::Field(of) => moved_onto(of, old, new).map(Data::Field),
             _ => None,
         });
         Some(Moved {
-            made: all.collect::<Option<_>>()?,
+            made: all.collect::<Option<Arc<[Data]>>>()?.into(),
             apart: Some(apart),
         })
     }
 
-    fn before<'s>(&self, step: &'s Step, bench: &Bench) -> Option<&'s Arc<[Data]>> {
+    fn before<'s>(&self, step: &'s Step, bench: &Bench) -> Option<&'s Came> {
         let work = || {
             let inputs = step.inputs.iter().map(|input| match input {
-                Input::There(data) => Some(data.clone()),
-                Input::Step(step) => self.before(&self.way[*step], bench).cloned(),
+                Input::There(came) => Some(Ok(came.clone())),
+                Input::Step(step) => self.before(&self.way[*step], bench).cloned().map(Ok),
             });
             let inputs: Vec<_> = inputs.collect::<Option<_>>()?;
             self.engine.work_out(&step.spec, &inputs, bench).ok()

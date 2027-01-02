@@ -23,7 +23,6 @@ use crate::panels::LEAD;
 use crate::{Inside, Worked, version_of};
 use find::{Finder, What};
 use hands::{Grab, Hit};
-pub use info::in_words;
 use info::{Infos, Pictures};
 use sheet::{Drawn, place};
 

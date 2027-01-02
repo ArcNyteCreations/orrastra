@@ -323,7 +323,12 @@ fn window_goes(home: &Path) {
 
 /// The list says two frames are made, but one picture was taken away and one broken since: both are made again.
 fn broken_pictures(home: &Path) {
-    let scene = scene(&[("width", 32.into()), ("height", 18.into()), ("spp", 1.into())]);
+    let mut scene = scene(&[("width", 32.into()), ("height", 18.into()), ("spp", 1.into())]);
+    // a step that can't be done: the pictures come without it, and the render says so
+    let flat: Map = [("scale".into(), [1.0, 1.0, 0.0].into())].into_iter().collect();
+    scene.set_node("flat", Node::new("field_stretch", flat, [0.0; 2]));
+    scene.add_wire(Wire::new("box", "field", "flat", "field"));
+    scene.set_object(&Name::from("object box"), Object::new("box", Some("flat")));
     let finals = ask(home, "broken", &scene, &[1, 2, 3], "a_####.png", 300.0);
     finals.has_made("broken", 1).unwrap();
     finals.has_made("broken", 2).unwrap();
@@ -334,7 +339,15 @@ fn broken_pictures(home: &Path) {
     .unwrap();
     start(&finals).wait().unwrap();
     wait(&finals, "broken");
-    assert_eq!(finals.progress("broken").unwrap().done, 3);
+    let now = finals.progress("broken").unwrap();
+    assert_eq!(now.done, 3);
+    let [(lacks, 1)] = &now.lacks[..] else {
+        panic!("{now:?}")
+    };
+    assert!(
+        lacks.starts_with("box is without ") && lacks.ends_with("A scale of zero makes it flat"),
+        "{lacks}"
+    );
     for frame in 1..=3 {
         read(home.join(format!("a_{frame:04}.png")));
     }

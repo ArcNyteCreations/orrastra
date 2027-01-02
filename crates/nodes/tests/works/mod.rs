@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use orrastra_geometry::{Bench, Geometry};
 use orrastra_jobs::{Job, Jobs, Urgency};
-use orrastra_nodes::{Data, Engine, NodeCode, Results, Time, Want, simulate};
+use orrastra_nodes::{Data, Engine, NodeCode, Results, Time, Want, Wrong, simulate};
 use orrastra_scene::{Map, Name, Node, Scene, Value, Wire};
 use orrastra_store::{Budget, Shelf, Store};
 
@@ -108,6 +108,19 @@ pub fn want(node: &str) -> Want {
         node: node.into(),
         facts: false,
     }
+}
+
+/// Why a node could not be worked out, or was left out.
+pub fn refused<'a>(results: &'a Results, node: &str) -> Option<&'a Wrong> {
+    let outcome = &results.all[&want(node)];
+    let own = || {
+        outcome
+            .without
+            .iter()
+            .find(|left| ***left == *node)
+            .or(outcome.without.first())
+    };
+    outcome.wrong.as_ref().or_else(|| results.wrong.get(own()?))
 }
 
 pub fn node<const N: usize>(scene: &mut Scene, name: &str, kind: &str, settings: [(&str, Value); N]) {

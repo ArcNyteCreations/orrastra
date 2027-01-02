@@ -14,6 +14,7 @@ mod follow;
 mod kept;
 mod key;
 mod language;
+mod left_out;
 pub mod light;
 mod linked;
 mod loose;
@@ -51,6 +52,7 @@ pub use follow::{Followed, Footing, footing, footings_before, let_go, stands_now
 pub use kept::Big;
 pub use key::Key;
 pub use language::Expression;
+pub use left_out::named_parts;
 pub use light::never_a_shape;
 pub use loose::{Loose, Pieces, Room, how_many_pieces, loose};
 pub use materials::{FILLING, Lines, Lobe, Part, RAYS, Shader, TOGETHER, Unseen, on_principled};

@@ -162,7 +162,7 @@ fn a_column_may_be_bigger_than_the_memory() {
     assert!(most < HOLD + (6 << 20), "held {most} bytes");
 }
 
-/// Each says it on its own card, and a node after them says for whom it waits.
+/// Each says it on its own card. A step is left out then, and those after it go on without it.
 #[test]
 fn what_fails_says_why() {
     let works = Works::new(4, 1 << 30, MORE);
@@ -188,20 +188,20 @@ fn what_fails_says_why() {
     let why = |name: &str| results.wrong.get(name).cloned();
     let failed = |text: &str| Some(Wrong::Failed(text.into()));
     assert_eq!(why("fails"), failed("the file is not there"));
-    assert_eq!(why("next"), Some(Wrong::Waits("fails".into())));
-    assert_eq!(why("last"), Some(Wrong::Waits("fails".into())));
+    assert_eq!((why("next"), why("last")), (None, None));
     assert_eq!(why("breaks"), failed("Something in it broke"));
     assert_eq!(why("later"), Some(Wrong::NotYet("Lightning".into())));
     assert_eq!(why("alone"), failed("Nothing is wired into geometry"));
     assert_eq!(why("ring"), failed("Its wires go in a circle"));
     assert_eq!(why("grid"), None);
-    // put right, it goes on, and the last good result stays when it goes wrong again
+    // put right, it is there again, and what comes after it never shows an old result
     node(&mut scene, "fails", "value_position_set", []);
     assert!(works.work(&scene, ["last"]).wrong.is_empty());
     node(&mut scene, "fails", "attribute_delete", []);
     let results = works.work(&scene, ["last"]);
     let last = &results.all[&works::want("last")];
-    assert!(last.old && last.data.is_some() && last.wrong == Some(Wrong::Waits("fails".into())));
+    assert!(!last.old && last.data.is_some() && last.wrong.is_none());
+    assert_eq!(*last.without, ["fails".into()]);
 }
 
 #[test]

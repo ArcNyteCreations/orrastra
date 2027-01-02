@@ -24,6 +24,7 @@ mod graph;
 mod home;
 mod journal;
 mod keyed;
+mod left_out;
 mod lines;
 mod look;
 mod memory;
@@ -81,6 +82,7 @@ pub use finals::{
 };
 pub use folders::Folders;
 pub use home::{Home, Recent};
+pub use left_out::{LeftOut, left_out, why_not};
 pub use lines::{line, lines, python as python_value};
 pub use look::{
     Aim, Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Only, Opens, Outline, Pie, Seen, Shading, Task,

@@ -180,7 +180,9 @@ fn row(ui: &mut Ui, id: Id, r: Rect, one: &FinalNow, behind: bool) -> Option<&'s
     ui.tip(me, line, hover, &place.to_string_lossy());
     let bar = rect(row.x, row.y + 2.0, row.w, 3.0);
     ui.fill(bar, t::INPUT, 1.5);
+    let lacks = one.lacks();
     let color = match stage {
+        Stage::Done if lacks.is_some() => t::ERROR,
         Stage::Done => t::GOOD,
         Stage::Failed | Stage::BrokenOff => t::WARNING,
         _ => t::FILL,
@@ -188,7 +190,9 @@ fn row(ui: &mut Ui, id: Id, r: Rect, one: &FinalNow, behind: bool) -> Option<&'s
     ui.fill(rect(bar.x, bar.y, bar.w * one.part() as f32, bar.h), color, 1.5);
     row.top(6.0);
     let text = said(one);
-    ui.label(row, &text, Face::Plain, t::SMALL, t::TEXT_FAINT);
+    let light = if lacks.is_some() { t::ERROR } else { t::TEXT_FAINT };
+    ui.label(row, &text, Face::Plain, t::SMALL, light);
+    ui.tip(id.and("text"), row, ui.over(row) && lacks.is_some(), &text);
     ui.say(
         me,
         Role::ListItem,
@@ -229,5 +233,6 @@ fn said(one: &FinalNow) -> String {
             parts.push(format!("{} failed", now.failed.len()));
         }
     }
+    parts.extend(one.lacks());
     parts.join("  ")
 }

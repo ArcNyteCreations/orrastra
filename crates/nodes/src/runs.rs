@@ -17,7 +17,7 @@ use orrastra_geometry::Geometry;
 use orrastra_scene::Name;
 use orrastra_store::{Block, PackFile, Shelf, Store, Sum};
 
-use crate::engine::{Broke, Did};
+use crate::engine::Broke;
 use crate::kept::{self, blocks};
 use crate::key::KeyMaker;
 use crate::world::{Run, Wish};
@@ -179,7 +179,7 @@ impl Runs {
         made
     }
 
-    pub(crate) fn get(&self, store: &Store, kept: &Kept) -> Did {
+    pub(crate) fn get(&self, store: &Store, kept: &Kept) -> Result<Arc<[Data]>, Broke> {
         let found = |key: Key| read_frame(store, &key);
         match kept {
             Kept::Run(wish) => {

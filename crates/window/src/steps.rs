@@ -69,6 +69,8 @@ pub(crate) struct Made {
     layers: Worked<Steps>,
     /// One of them is picked, and not the last: the settings are the object's, with this step first.
     is_step: bool,
+    /// The list is to show this one.
+    pub sought: Option<Name>,
     /// The step that made what was clicked on in the view, and one that is being found.
     hit: Option<Name>,
     finds: Option<Receiver<Option<Name>>>,
@@ -173,6 +175,17 @@ impl Inside {
         if layers {
             self.layer_ways(ui, rest.top(2.0 * t::ROW + 6.0), &made);
         }
+        let sought = self.made.sought.take_if(|id| made.has(id));
+        if let Some(id) = &sought {
+            self.steps.search.clear();
+            self.steps.at = Some(id.clone());
+            self.steps.from = Some(id.clone());
+            let mut into = made.rows.iter().find(|r| r.id == *id).and_then(|r| r.into.as_ref());
+            while let Some(id) = into {
+                self.steps.closed.remove(id);
+                into = made.rows.iter().find(|r| r.id == *id).and_then(|r| r.into.as_ref());
+            }
+        }
         let search = self.steps.search.to_lowercase();
         let units = &self.units;
         let fits = |r: &&StepRow| {
@@ -204,6 +217,9 @@ impl Inside {
                 scroll_to_step(ui, rest, i);
             }
             self.steps.went = to;
+        }
+        if let Some(i) = sought.and_then(|id| rows.iter().position(|r| r.id == id)) {
+            scroll_to_step(ui, rest, i);
         }
         let label = format!("{}, {}", if layers { "Layers" } else { "Steps" }, made.rows.len());
         ui.group(Id::of("steps group"), Role::Tree, &label, rest, |ui| {
@@ -488,14 +504,17 @@ impl Inside {
         inner.left(w + 8.0);
         let about = about_step(&scene, node, &self.units);
         if inner.w > 40.0 {
-            ui.label(inner, &about, Face::Plain, t::SMALL, t::TEXT_FAINT);
+            match wrong {
+                Some((_, why)) if !is_muted => ui.label(inner, why, Face::Plain, t::SMALL, color),
+                _ => ui.label(inner, &about, Face::Plain, t::SMALL, t::TEXT_FAINT),
+            };
         }
         ui.say(me, Role::TreeItem, &label, r, |n| {
             n.set_selected(on);
             n.set_level(row.depth + 1);
             n.set_value(&*about);
-            if lost {
-                n.set_description(LOST);
+            if let Some((_, why)) = wrong {
+                n.set_description(&**why);
             } else if self.steps.went.as_ref() == Some(&row.id) {
                 n.set_description("It made what was clicked on in the view");
             }

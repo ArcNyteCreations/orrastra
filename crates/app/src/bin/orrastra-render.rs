@@ -163,6 +163,9 @@ fn run(job: Job) -> Result<bool> {
     for (frame, why) in &now.failed {
         eprintln!("Frame {frame}: {why}");
     }
+    for (what, frame) in &now.lacks {
+        eprintln!("NOT WHOLE from frame {frame}: {what}");
+    }
     if !all || !now.why.is_empty() {
         eprintln!("{}", now.why);
     }

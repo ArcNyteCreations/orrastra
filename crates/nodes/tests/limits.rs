@@ -5,7 +5,7 @@ mod works;
 
 use orrastra_nodes::Wrong;
 use orrastra_scene::Scene;
-use works::{Works, node, want, wire};
+use works::{Works, node, refused, wire};
 
 #[test]
 fn far_too_much_is_said_in_words() {
@@ -53,7 +53,7 @@ fn far_too_much_is_said_in_words() {
         "of memory at once",
         "10000000000 points",
     ]) {
-        let wrong = &results.all[&want(name)].wrong;
+        let wrong = refused(&results, name);
         assert!(
             matches!(wrong, Some(Wrong::Failed(why)) if why.contains(words)),
             "{name}: {wrong:?}"
@@ -69,7 +69,7 @@ fn a_count_that_nobody_can_type_is_refused() {
     node(&mut scene, "least", "sphere_mesh", [("rows", i64::MIN.into())]);
     let results = works.work(&scene, ["most", "least"]);
     for (name, words) in [("most", "at most"), ("least", "at least")] {
-        let wrong = &results.all[&want(name)].wrong;
+        let wrong = refused(&results, name);
         assert!(
             matches!(wrong, Some(Wrong::Failed(why)) if why.contains(words)),
             "{name}: {wrong:?}"

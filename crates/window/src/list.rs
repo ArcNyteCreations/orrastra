@@ -907,6 +907,8 @@ impl Inside {
             let why = hidden_by(&now.scene, self.time(), &row.id);
             let why = why.first().map(|h| h.to_string()).or(left_out.map(str::to_owned));
             let why = why.or_else(|| wrong.map(|(_, why)| why.clone()));
+            let lacks = told.left_out.iter().find(|left| left.object == row.id);
+            let why = why.or_else(|| lacks.map(|left| left.said(&now.scene)));
             if let Some(why) = why {
                 ui.tip(id, r, true, &format!("{label}\n{why}"));
             }

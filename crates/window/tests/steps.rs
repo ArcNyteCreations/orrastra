@@ -428,3 +428,44 @@ fn a_lost_step_is_red_in_the_list() {
     Camera::new(&s).save(&mut s, "steps-lost");
     assert_eq!(lost(&s), 1);
 }
+
+/// A step that can't be done is left out, the rest stays in view, and a click on what the view says of it goes to that step.
+#[test]
+fn a_step_that_cannot_be_done_is_told_and_found() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 1000.0];
+    plate(&mut s);
+    let desk = s.window.desk().clone();
+    desk.run("add_step", [("type", "field_stretch".into())]);
+    s.until(|n| n.scene.nodes().iter().any(|(_, node)| *node.kind == *"field_stretch"));
+    desk.run("rename_nodes", [("label", "Squash".into())]);
+    s.until(|_| true);
+    let squash = id(&s, "Squash");
+    let scale = |to: [f64; 3]| {
+        let args = [
+            ("node", Value::Text(squash.clone())),
+            ("param", "scale".into()),
+            ("value", to.into()),
+        ];
+        desk.run("set_node_param", args);
+    };
+    scale([1.0, 1.0, 0.0]);
+    desk.run("select", [("objects", Value::List([].into()))]);
+    s.window.show(Editor::Steps, false);
+    s.until(|n| n.picked.is_empty());
+    let said = "Cube is without Squash: A scale of zero makes it flat";
+    assert!(s.says(said) && s.says("3D view, 1 object"));
+    assert!(!s.says("not shown"));
+    Camera::new(&s).save(&mut s, "left-out");
+
+    s.click_on(said);
+    s.until(|n| *n.nodes == [squash.clone()] && n.picked.len() == 1);
+    let (_, row) = rows(&s).into_iter().find(|r| r.0 == "Squash").unwrap();
+    assert_eq!(row.description(), Some("A scale of zero makes it flat"));
+    assert!(row.is_selected() == Some(true));
+    Camera::new(&s).save(&mut s, "left-out-step");
+
+    scale([1.0; 3]);
+    s.until(|_| true);
+    assert!(!s.says("is without"));
+}

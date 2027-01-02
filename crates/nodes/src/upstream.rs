@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use anyhow::{Result, anyhow};
@@ -10,11 +10,12 @@ use orrastra_scene::{Name, NodeKind, Scene};
 
 use crate::engine::Broke;
 use crate::key::KeyMaker;
+use crate::left_out::{self, Came, Left};
 use crate::plan::{Plan, Spec, Within};
-use crate::{Data, Engine, Key, Wrong};
+use crate::{Data, Engine, Key};
 
 /// What was worked out, or what could not be, and why.
-pub(crate) type Made = HashMap<Key, Result<Arc<[Data]>, (Name, Wrong)>>;
+pub(crate) type Made = HashMap<Key, Result<Came, Left>>;
 
 /// What comes out of a node, given from outside instead of worked out: the turn of a loop, one piece, the frame before.
 #[derive(Clone)]
@@ -68,6 +69,8 @@ pub struct Upstream<'a> {
     pub(crate) node: &'a Name,
     pub(crate) kind: &'static NodeKind,
     pub(crate) shot: &'a [(Arc<Spec>, usize)],
+    /// What was left out of all that it worked out.
+    pub(crate) without: Arc<Mutex<Vec<Left>>>,
 }
 
 impl Upstream<'_> {
@@ -88,7 +91,7 @@ impl Upstream<'_> {
     /// wired in.
     pub fn over(&self) -> Result<Vec<Data>> {
         let mut made = HashMap::new();
-        let one = |(from, out): &(Arc<Spec>, usize)| data(self.engine, self.bench, from, *out, &mut made);
+        let one = |(from, out): &(Arc<Spec>, usize)| self.data(from, *out, &mut made);
         self.shot.iter().map(one).collect()
     }
 
@@ -98,6 +101,7 @@ impl Upstream<'_> {
         let some = given.len().div_ceil(many.max(1));
         let (engine, bench, within) = (self.engine.clone(), self.bench.clone(), self.within.clone());
         let (from, input, to, kind) = (node.clone(), Name::from(input), self.node.clone(), self.kind);
+        let without = self.without.clone();
         let made = self.bench.job.share(many, move |i| {
             let part = Upstream {
                 engine: &engine,
@@ -107,6 +111,7 @@ impl Upstream<'_> {
                 node: &to,
                 kind,
                 shot: &[],
+                without: without.clone(),
             };
             let here = given.iter().skip(i * some).take(some);
             here.map(|given| part.work(&input, [(from.clone(), given.clone())]))
@@ -128,26 +133,40 @@ impl Upstream<'_> {
         };
         let mut made = HashMap::new();
         let here = spec.inputs.iter().filter(|(to, ..)| *to == input);
-        here.map(|(_, from, out)| data(self.engine, self.bench, from, *out, &mut made))
-            .collect()
+        here.map(|(_, from, out)| self.data(from, *out, &mut made)).collect()
+    }
+
+    fn data(&self, from: &Arc<Spec>, out: usize, made: &mut Made) -> Result<Data> {
+        let (data, without) = data(self.engine, self.bench, from, out, made)?;
+        self.lacks(&without);
+        Ok(data)
+    }
+
+    /// Notes what is missing in what this node makes.
+    pub(crate) fn lacks(&self, without: &[Left]) {
+        if !without.is_empty() {
+            left_out::add(
+                &mut self.without.lock().unwrap_or_else(PoisonError::into_inner),
+                without,
+            );
+        }
     }
 }
 
-/// The first shape or geometry of a result, worked out in this job with all it needs.
-pub(crate) fn work_out(engine: &Engine, bench: &Bench, spec: &Arc<Spec>) -> Result<Option<Data>> {
-    let made = all(engine, bench, spec, &mut HashMap::new())?;
-    let is_shown = |data: &&Data| matches!(data, Data::Geometry(_) | Data::Field(_));
-    Ok(made.iter().find(is_shown).cloned())
-}
-
 /// One output of a result, worked out with all it needs, unless they are there.
-pub(crate) fn data(engine: &Engine, bench: &Bench, spec: &Arc<Spec>, out: usize, made: &mut Made) -> Result<Data> {
-    let all = all(engine, bench, spec, made)?;
-    Ok(all.get(out).cloned().unwrap_or(Data::Nothing))
+pub(crate) fn data(
+    engine: &Engine,
+    bench: &Bench,
+    spec: &Arc<Spec>,
+    out: usize,
+    made: &mut Made,
+) -> Result<(Data, Arc<[Left]>)> {
+    let came = came(engine, bench, spec, made)?;
+    Ok((came.get(out).cloned().unwrap_or(Data::Nothing), came.without))
 }
 
-/// Works out one result and all it needs, unless they are there.
-fn all(engine: &Engine, bench: &Bench, spec: &Arc<Spec>, made: &mut Made) -> Result<Arc<[Data]>> {
+/// Works out one result in this job, with all it needs, unless they are there.
+pub(crate) fn came(engine: &Engine, bench: &Bench, spec: &Arc<Spec>, made: &mut Made) -> Result<Came> {
     let mut path = vec![spec.clone()];
     while let Some(here) = path.last().cloned() {
         bench.job.check()?;
@@ -159,48 +178,30 @@ fn all(engine: &Engine, bench: &Bench, spec: &Arc<Spec>, made: &mut Made) -> Res
             made.insert(here.key, Ok(known));
             continue;
         }
-        let needs = here.inputs.iter().filter(|_| here.waits());
-        let missing: Vec<_> = needs
-            .map(|(_, s, _)| s)
-            .filter(|s| !made.contains_key(&s.key))
-            .cloned()
-            .collect();
+        let needs = here.inputs.iter().filter(|_| here.waits()).map(|(_, s, _)| s);
+        let missing: Vec<_> = needs.clone().filter(|s| !made.contains_key(&s.key)).cloned().collect();
         if !missing.is_empty() {
             path.extend(missing);
             continue;
         }
-        let inputs: Vec<Arc<[Data]>> = match here.waits() {
-            true => {
-                let one = |(into, from, out): &(usize, Arc<Spec>, usize)| match &made[&from.key] {
-                    Ok(data) => Ok(data.clone()),
-                    Err(_) if here.keeps_places(*into) => Ok(from.lost(*out)),
-                    Err(why) => Err(why.clone()),
-                };
-                match here.inputs.iter().map(one).collect() {
-                    Ok(all) => all,
-                    Err(why) => {
-                        made.insert(here.key, Err(why));
-                        continue;
-                    }
-                }
-            }
-            false => vec![],
-        };
+        let inputs: Vec<_> = needs.map(|from| made[&from.key].clone()).collect();
         let began = Instant::now();
-        match engine.work_out(&here, &inputs, bench) {
-            Ok(did) => {
-                if !here.passing {
-                    engine.keep(here.key, &did, began.elapsed());
+        let did = match engine.work_out(&here, &inputs, bench) {
+            Ok(came) => {
+                if !here.passing && !came.is_for_now() {
+                    engine.keep(here.key, &came, began.elapsed());
                 }
-                made.insert(here.key, Ok(did));
+                Ok(came)
             }
-            Err(Broke::Here(why)) => drop(made.insert(here.key, Err((here.title.clone(), why)))),
+            Err(Broke::Here(why)) => Err(Left::of(&here, why)),
+            Err(Broke::Before(Some(left))) => Err(*left),
             // to be tried again, all of it
             Err(why) => return Err(anyhow!(why).context(here.title.to_string())),
-        }
+        };
+        made.insert(here.key, did);
     }
     match &made[&spec.key] {
-        Ok(data) => Ok(data.clone()),
-        Err((title, why)) => Err(anyhow!(Broke::Here(why.clone())).context(title.to_string())),
+        Ok(came) => Ok(came.clone()),
+        Err(left) => Err(anyhow!(Broke::Here(left.why.clone())).context(left.title.to_string())),
     }
 }

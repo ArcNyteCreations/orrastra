@@ -69,7 +69,7 @@ fn frame(works: &Works, scene: &Scene, node: &str, frame: f64) -> Result<std::sy
     };
     let results = works.ask_at(scene, time, vec![want(node)], Urgency::View);
     let outcome = &results.all[&want(node)];
-    match &outcome.wrong {
+    match works::refused(&results, node) {
         Some(why) => Err(why.clone()),
         None => match &outcome.data.as_ref().unwrap()[0] {
             Data::Geometry(geometry) => Ok(geometry.clone()),

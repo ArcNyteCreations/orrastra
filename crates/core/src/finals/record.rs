@@ -165,6 +165,8 @@ pub struct Progress {
     pub file: Option<PathBuf>,
     /// What went wrong.
     pub why: String,
+    /// What the pictures lack though they came to their end: why, and the first frame that shows it.
+    pub lacks: Vec<(String, i64)>,
 }
 
 /// What somebody wants of a final.
@@ -384,7 +386,13 @@ impl Finals {
             let [frame, why] = f.list()? else { return None };
             Some((frame.number()? as i64, why.text()?.to_owned()))
         });
+        let lacks = all.get("lacks").and_then(Value::list).unwrap_or_default();
+        let lacks = lacks.iter().filter_map(|l| {
+            let [what, frame] = l.list()? else { return None };
+            Some((what.text()?.to_owned(), frame.number()? as i64))
+        });
         Some(Progress {
+            lacks: lacks.collect(),
             stage: STAGES.iter().find(|(_, word)| *word == said("stage"))?.0,
             does: said("does"),
             frame: number("frame").map(|f| f as i64),
@@ -408,7 +416,10 @@ impl Finals {
         let short = |why: &str| Value::from(why.chars().take(500).collect::<String>().as_str());
         let failed = now.failed.iter();
         let failed = failed.map(|(frame, why)| Value::List([(*frame).into(), short(why)].into()));
+        let lacks = now.lacks.iter();
+        let lacks = lacks.map(|(what, frame)| Value::List([short(what), (*frame).into()].into()));
         let all = vec![
+            ("lacks", Value::List(lacks.collect())),
             ("stage", now.stage.word().into()),
             ("does", now.does.as_str().into()),
             ("frame", now.frame.map_or(Value::Null, Value::from)),

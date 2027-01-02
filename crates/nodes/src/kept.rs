@@ -139,15 +139,15 @@ impl State {
         let wants: Vec<Arc<Spec>> = self.wanted().cloned().collect();
         in_order(&wants, |spec| {
             let Some(made) = self.made.get(&spec.key) else { return };
-            let Ok(data) = &made.data else { return };
+            let Ok(data) = &made.data else { return }; // what lacks something is not kept: nobody would hear of it
             let before = spec.inputs.iter().filter_map(|(_, from, _)| costs.get(&from.key));
             let cost = made.took.as_secs_f64() + before.fold(0.0, |a, b| f64::max(a, *b));
             // of a linked scene the next opening reads only the parts that are seen, so its size says nothing
             let bytes = || blocks(data).map(|b| b.len() as f64).sum::<f64>();
             let reads = if spec.is_link() { 0.0 } else { bytes() / READS };
-            let worth = !made.kept && !spec.quick() && can_be_kept(data) && cost > WORTH.max(reads);
+            let worth = data.is_whole() && !made.kept && !spec.quick() && can_be_kept(data) && cost > WORTH.max(reads);
             if worth {
-                all.push((spec.key, data.clone()));
+                all.push((spec.key, data.data.clone()));
             }
             costs.insert(spec.key, if worth || made.kept { 0.0 } else { cost });
         });

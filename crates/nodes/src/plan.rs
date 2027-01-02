@@ -15,6 +15,7 @@ use orrastra_scene::{
 use crate::call::{Past, SKIPPED, film_frame, skips};
 use crate::channels::{moves, setting_at};
 use crate::key::KeyMaker;
+use crate::left_out::main_input;
 use crate::linked::{self, look};
 use crate::models;
 use crate::runs::Kept;
@@ -138,11 +139,6 @@ impl Spec {
             How::Through => into > 0, // the first output is what an object shows, whatever is wrong with the others
             _ => false,
         }
-    }
-
-    /// What stands for one of its outputs, and those before it, when it can't be made.
-    pub fn lost(&self, out: usize) -> Arc<[Data]> {
-        vec![Data::Lost((&*self.title).into()); out + 1].into()
     }
 
     /// The first node before it, or itself, that can't be worked out at all, and why. Goes through all of them.
@@ -823,6 +819,19 @@ impl Plan {
         }
     }
 
+    /// One that can't be worked out, but says what goes on without it.
+    fn cannot(&self, name: &Name, title: Name, kind: &NodeKind, before: &Before, why: Wrong) -> Spec {
+        let mut spec = cannot(name, title, why);
+        let main = main_input(kind).and_then(|main| before.all.iter().find(|(into, ..)| *into == main));
+        let Some((into, from, out)) = main else { return spec };
+        let (from, out) = self.comes(from, before.at, *out);
+        let mut key = KeyMaker::new("cannot go on");
+        key.key(&spec.key).key(&from.key).number(out as u64);
+        (spec.key, spec.frames, spec.passing) = (key.done(), from.frames, from.passing);
+        spec.inputs.push((*into, from, out));
+        spec
+    }
+
     fn make(&mut self, name: &Name, at: Option<f64>, before: Before) -> Spec {
         let title = Name::from(self.within.scene().title(name).as_str());
         let now = self.time_at(at);
@@ -901,7 +910,7 @@ impl Plan {
             Some(code) => *code,
             None if muted => &SKIPPED,
             None if skips(kind) => &SKIPPED,
-            None => return cannot(name, title, Wrong::NotYet(kind.name.clone())),
+            None => return self.cannot(name, title, kind, &before, Wrong::NotYet(kind.name.clone())),
         };
         let mut reads = vec![];
         let settings = kind
@@ -972,9 +981,9 @@ impl Plan {
                 Ok(look) => links.push(look),
                 Err((e, files)) => {
                     let files = Arc::new(files);
-                    let before = files.iter().map(|file| linked::seen(file)).collect();
-                    self.linked.insert(name.clone(), vec![(files, before)]);
-                    return cannot(name, title, Wrong::Failed(format!("{e:#}").into()));
+                    let seen = files.iter().map(|file| linked::seen(file)).collect();
+                    self.linked.insert(name.clone(), vec![(files, seen)]);
+                    return self.cannot(name, title, kind, &before, Wrong::Failed(format!("{e:#}").into()));
                 }
             }
         }
@@ -1003,7 +1012,7 @@ impl Plan {
             let found = self.readers.get(name).and_then(|all| all.get(&now.frame.to_bits()));
             match found.expect("looked for before") {
                 Ok(all) => placed = all.iter().map(|other| other.place).collect(),
-                Err(why) => return cannot(name, title, why.clone()),
+                Err(why) => return self.cannot(name, title, kind, &before, why.clone()),
             }
             if !rest(scene, kind, setting) {
                 frames = Frames::NONE;

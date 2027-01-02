@@ -118,6 +118,7 @@ impl Inside {
                 self.strip(ui, *area);
                 self.ruler_field(ui, *area);
                 self.fault_list(ui, *area, parts);
+                self.left_out_rows(ui, *area);
                 let touch = ui.touch(id, *area);
                 if self.navigate(ui, *i, *area, &touch, parts) {
                     return;

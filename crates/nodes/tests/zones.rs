@@ -64,7 +64,7 @@ fn a_zone_in_a_zone_runs_for_each_piece() {
     node(&mut scene, "lift", "shape_sort", [("on", "vertex".into())]);
     let results = works.work(&scene, ["b"]);
     println!("{:?}", results.wrong);
-    assert!(matches!(&results.wrong["b"], Wrong::Failed(why) if why.contains("Sort Elements")));
+    assert!(matches!(&results.wrong["lift"], Wrong::Failed(_)));
 }
 
 #[test]

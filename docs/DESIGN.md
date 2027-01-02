@@ -305,6 +305,13 @@ An object has one material: what it is made of, how that looks, and what lies on
 - **An object that changes together with its shape** (joined, cut, applied, made its own) is shown as it was until the new shape is there, and all others with it, for a tenth of a second at most. After that everything else goes on, and that object keeps the shape it had.
 - **A node that fails** says why, on its card, in the sidebar and in the view's corner; what comes after it says which node it waits for. A mistake in our code fails the node, not the app. A type that is not here yet lets the first shape that comes in through unchanged where that is
   possible, and the view marks it.
+- **A step that can't be done is left out**, and its object goes on as the others make it (`nodes/left_out.rs`). One rule for every type of node, so its code only says why not, in plain words (`bail!`):
+  - It gives on what came into its main input: the first one that carries the same as its first output. One without such an input (a first solid, a lost picture) has nothing to give: what it goes into is left out in its place, and an object
+    that begins with it doesn't show, as before. Of several shapes that go into one input, only the broken one is missing.
+  - A step whose faces or edges are all of a step that was left out is left out with it: a hole in a boss that isn't there would go into what lies under it. The ids in the anchors say whose they are. So do its cuts, paint and bevels, and they all come back together.
+  - Nothing is kept of it in the scene or on the disk, so it comes back by itself. What ran out of memory is tried again at each version. What waits for a disk, a stopped job or a frame of a simulation is not left out: it shows as it was.
+  - **Nobody takes the rest for the whole.** `Outcome::without` names all steps that are missing, also those before an input from beside, in an asset or in a linked scene, and `core::left_out` says them in words. The view has a line for each, and a click goes to the step; the step list has the reason in the row.
+    A render that lacks one says NOT WHOLE in the list of renders, at its end and in `orrastra-render`. Scripts that read a shape, *Separate* and the center of mass refuse it, and so does a simulation, whose frames are kept.
 - **Rows keep an id for life,** from the number they were born with. A join mixes in which input a row came from. Sorting and moving carry it along.
 
 ## Values and expressions

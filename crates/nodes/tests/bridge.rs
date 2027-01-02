@@ -9,7 +9,7 @@ use orrastra_field::{Gauge, Shape};
 use orrastra_nodes::Data;
 use orrastra_scene::{Map, Node, Scene, Value};
 
-use works::{Works, want, wire};
+use works::{Works, refused, want, wire};
 
 type P3 = [f64; 3];
 type Step<'a> = (&'a str, &'a str, &'a str);
@@ -45,7 +45,7 @@ fn made(steps: &[Step], faces: [(&str, &str, P3); 2], settings: &str) -> Result<
     let results = Works::new(2, 1 << 30, &[]).work(&scene, [before, "out"]);
     let shape = |id: &str| {
         let outcome = &results.all[&want(id)];
-        match (&outcome.wrong, outcome.data.as_deref()) {
+        match (refused(&results, id), outcome.data.as_deref()) {
             (None, Some([Data::Field(shape), ..])) => Ok(shape.clone()),
             (wrong, _) => Err(format!("{wrong:?}")),
         }
