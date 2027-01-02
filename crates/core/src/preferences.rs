@@ -105,6 +105,20 @@ static ALL: LazyLock<Vec<Preference>> = LazyLock::new(|| {
         },
         Preference {
             part: "Interface",
+            words: "image editor display type f12 slots picture",
+            setting: Setting {
+                kind: Kind::Choice(["Window", "Panel", "Nothing"].map(Into::into).into()),
+                default: "Window".into(),
+                ..switch(
+                    "render_opens",
+                    "A Render Opens",
+                    "Where its picture is shown while it comes. F11 shows and hides it at any time",
+                    true,
+                )
+            },
+        },
+        Preference {
+            part: "Interface",
             words: "help hover hints popup",
             setting: switch(
                 "tooltips",
@@ -949,7 +963,9 @@ impl Keys {
 
 /// Whether two commands can be asked for with the mouse in one place.
 fn meet(a: Where, b: Where) -> bool {
-    a == b || a == Where::Anywhere || b == Where::Anywhere
+    // in the render window its own keys go before those of everywhere
+    let here = a == Where::Render || b == Where::Render;
+    a == b || !here && (a == Where::Anywhere || b == Where::Anywhere)
 }
 
 /// The name of a command in a sentence.

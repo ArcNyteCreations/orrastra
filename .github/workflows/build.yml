@@ -28,8 +28,10 @@ env:
 # What outside code builds to is saved once for each set of it, without our own crates, which every run builds anew. Saving
 # everything on top of what was there before once grew to 2 GB and minutes a run. So main starts from nothing when the outside
 # code changes. When we only ask for other parts of the same code (features in a Cargo.toml), main adds what is new and saves again:
-# without that every run built it anew, up to three minutes. A pull request takes the nearest there is, and saves only when it brings
-# outside code of its own, also when a test fails: GitHub keeps 10 GB in all and then throws out what was used longest ago.
+# without that every run built it anew, up to three minutes. Only main saves it, also when a test fails. GitHub keeps 10 GB in all
+# and then throws out what was used longest ago, and one run's share is some 7 GB: pull requests that saved their own threw out
+# main's within minutes, and every job then built all of it anew, six minutes more on Windows. A pull request takes the nearest
+# there is and builds what is missing, also on each push when it brings outside code of its own.
 jobs:
   # A pull request that changes nothing but docs builds nothing. Main always runs everything: a run there can stand for
   # several merges.
@@ -61,18 +63,26 @@ jobs:
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
       - id: sum
         run: |
-          echo "shaders=shaders-${{ hashFiles('crates/**/*.slang', 'crates/*/build.rs', 'crates/slang/**') }}" >> "$GITHUB_OUTPUT"
+          echo "shaders=${{ hashFiles('crates/**/*.slang', 'crates/*/build.rs', 'crates/slang/**') }}" >> "$GITHUB_OUTPUT"
           echo "outside=$( (grep -E '^(source|checksum) ' Cargo.lock; cat rust-toolchain.toml) | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
           # which parts of it each crate asks for, and how it is built: every line with a value but those about our own crates
           echo "asked=$(grep -E '^[A-Za-z0-9_.-]+ *= ' Cargo.toml crates/*/Cargo.toml | grep -vE ':(orrastra|name |description |path )' | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
-  # Makes the programs for the card, for all other jobs, Windows too. They take five minutes of one processor, and nearly every job needs
+  # Makes the programs for the card, for all other jobs, Windows too. They take many minutes of a processor, and nearly every job needs
   # them. Most often nobody changed them and they lie in GitHub's cache. Without them a job makes its own.
+  # Made anew, the engine's take one machine nearly all of the 10 minutes, so two make half each (crates/slang).
   shaders:
+    name: shaders (${{ matrix.half }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
+    env:
+      ORRASTRA_SHADERS_HALF: ${{ matrix.half }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -81,8 +91,8 @@ jobs:
           path: |  # the first is how crates/slang knows the folder
             target/CACHEDIR.TAG
             target/shaders
-          key: ${{ needs.changes.outputs.shaders }}
-          restore-keys: shaders-
+          key: shaders-${{ matrix.half }}-${{ needs.changes.outputs.shaders }}
+          restore-keys: shaders-${{ matrix.half }}-
           enableCrossOsArchive: true
       # Main can't read the cache of a pull request, but it can take what that left for its own jobs.
       - name: Take what another run made of the same files
@@ -90,7 +100,7 @@ jobs:
         if: steps.shaders.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          NAME: ${{ needs.changes.outputs.shaders }}
+          NAME: shaders-${{ matrix.half }}-${{ needs.changes.outputs.shaders }}
         run: |
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=20" --jq "[.artifacts[]
             | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id)][0].id // empty") || run=
@@ -106,7 +116,7 @@ jobs:
         run: cargo run --locked -p orrastra-slang --example all
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: ${{ needs.changes.outputs.shaders }}  # for the job "windows", which doesn't wait for this one to begin
+          name: shaders-${{ matrix.half }}-${{ needs.changes.outputs.shaders }}  # for the job "windows", which doesn't wait for this one to begin
           path: target/shaders
           if-no-files-found: error
           overwrite: true  # when the job runs again
@@ -266,7 +276,7 @@ jobs:
           if-no-files-found: ignore
       - name: Leave only the outside code to save
         id: tidy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || !contains(steps.cache.outputs.cache-matched-key, needs.changes.outputs.outside)) }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         run: cargo clean --workspace --release
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -326,10 +336,18 @@ jobs:
           # from being two minutes). A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip groups::'
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip groups::'
           - part: render glass
             crates: -p orrastra-render --test pictures
-            later: '-- glass::'
+            later: '-- glass:: --skip patterns'
+            pack: render
+          - part: render patterns  # the bright ones that glass throws
+            crates: -p orrastra-render --test pictures
+            later: '-- patterns'
+            pack: render
+          - part: render lamps
+            crates: -p orrastra-render --test pictures
+            later: '-- lamps::'
             pack: render
           - part: render groups  # lamps in layers have programs of their own, the longest there are
             crates: -p orrastra-render --test pictures
@@ -389,7 +407,14 @@ jobs:
           path: |
             target/CACHEDIR.TAG
             target/shaders
-          key: ${{ needs.changes.outputs.shaders }}
+          key: shaders-1-${{ needs.changes.outputs.shaders }}
+          enableCrossOsArchive: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            target/CACHEDIR.TAG
+            target/shaders
+          key: shaders-2-${{ needs.changes.outputs.shaders }}
           enableCrossOsArchive: true
       - name: Software graphics driver
         run: ci/software-vulkan.ps1
@@ -410,7 +435,7 @@ jobs:
           cargo test --locked --no-fail-fast ${{ matrix.crates }} ${{ matrix.later }}  # so one run says all that Windows does otherwise
       - name: Leave only the outside code to save
         id: tidy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || !contains(steps.cache.outputs.cache-matched-key, needs.changes.outputs.outside)) }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         run: cargo clean --workspace
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -456,10 +481,18 @@ jobs:
             crates: -p orrastra-output
           - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip groups::'
+            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip groups::'
           - part: render glass
             crates: -p orrastra-render --test pictures
-            later: '-- glass::'
+            later: '-- glass:: --skip patterns'
+            pack: render
+          - part: render patterns  # the bright ones that glass throws
+            crates: -p orrastra-render --test pictures
+            later: '-- patterns'
+            pack: render
+          - part: render lamps
+            crates: -p orrastra-render --test pictures
+            later: '-- lamps::'
             pack: render
           - part: render groups  # lamps in layers have programs of their own, the longest there are
             crates: -p orrastra-render --test pictures
@@ -502,7 +535,14 @@ jobs:
           path: |
             target/CACHEDIR.TAG
             target/shaders
-          key: ${{ needs.changes.outputs.shaders }}
+          key: shaders-1-${{ needs.changes.outputs.shaders }}
+          enableCrossOsArchive: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            target/CACHEDIR.TAG
+            target/shaders
+          key: shaders-2-${{ needs.changes.outputs.shaders }}
           enableCrossOsArchive: true
       - name: Which Linux packages
         id: packages
@@ -547,7 +587,7 @@ jobs:
           wait $first
       - name: Leave only the outside code to save
         id: tidy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || !contains(steps.cache.outputs.cache-matched-key, needs.changes.outputs.outside)) }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         run: cargo clean --workspace
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0

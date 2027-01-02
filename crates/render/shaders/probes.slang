@@ -215,8 +215,8 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
         Touched t = {};
         if (there && which != OPEN && which != LIT) t = touched(s, a, met);
         float3 up = dot(t.up, a.way) > 0.0 ? -t.up : t.up;
-        Thing* thing = s.things + (there ? met.thing : 0);
-        bool solid = there && is_solid(all, thing.material);
+        uint material = there ? material_of(s, met.thing) : 0;
+        bool solid = there && is_solid(all, material);
         switch (which)
         {
         case OPEN: free += !there || (a.any && !solid) ? 1 : 0; break;
@@ -231,12 +231,12 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
             break;
         }
         case AHEAD:
-            if (there) answer = other ? float4(thing.object == h.number ? 1.0 : 0.0) : float4(up, met.far);
+            if (there) answer = other ? float4(object_of(s, met.thing) == h.number ? 1.0 : 0.0) : float4(up, met.far);
             break;
         case LIT: if (!solid) answer.xyz += to; break;
         default:
         {
-            bool same = there && (many == 0 ? thing.object == h.number : many == 1 ? thing.material == h.material : all.all[thing.material].group == all.all[h.material].group);
+            bool same = there && (many == 0 ? object_of(s, met.thing) == h.number : many == 1 ? material == h.material : all.all[material].group == all.all[h.material].group);
             if (!same)
             {
                 // whatever is nearer has the line, and so has what stands on something: the ground right before it doesn't hide it

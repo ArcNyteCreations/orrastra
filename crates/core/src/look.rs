@@ -24,6 +24,48 @@ pub enum Editor {
     Python,
     Addons,
     Ai,
+    /// The pictures of renders: the render window.
+    Render,
+}
+
+/// What the render window shows of a picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Channel {
+    #[default]
+    Colors,
+    Red,
+    Green,
+    Blue,
+    Depth,
+}
+
+/// How it shows two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compare {
+    Wipe,
+    Side,
+    Difference,
+}
+
+/// What is asked of the render window that the mouse was in last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderAsk {
+    Fit,
+    /// A pixel for each of the screen's.
+    Exact,
+    /// The same again shows all colors.
+    Channel(Channel),
+    /// The same again shows one alone.
+    Compare(Compare),
+    Flip,
+    /// How it was made.
+    Made,
+    /// A slot, by its place.
+    Show(usize),
+    /// The next slot with a picture, or the one before.
+    Along(bool),
+    Newest,
+    Save,
 }
 
 /// The colors of the window.
@@ -124,17 +166,17 @@ impl Only {
             return ("mask", "Mask");
         };
         let names = [
-            "Color",
+            "Base Color",
             "Roughness",
-            "Metal",
+            "Metallic",
             "Specular",
             "Normal",
             "Height",
             "Emission",
-            "Opacity",
+            "Transparency",
             "Coat",
-            "Anisotropy",
-            "Tangent",
+            "Anisotropic",
+            "Anisotropy Direction",
         ];
         (CHANNELS[channel], names[channel])
     }
@@ -181,6 +223,8 @@ pub struct Look {
     pub cuts: &'static str,
     /// What it cuts with again, when that is not what was cut with last.
     pub cutter: Option<Map>,
+    /// The kit piece that goes on a face with the next click: its name, and what is in its file.
+    pub kit: Option<(Name, Name)>,
     /// While an outline is drawn, the walls and the floor of what it cuts are shown too.
     pub cut_body: bool,
     /// With Shape only these light up. None: points, edges and faces.
@@ -213,10 +257,12 @@ pub struct Look {
     pub brush: f32,
     /// Pressed keys are shown in the view.
     pub keys: bool,
+    /// What the render window is to do; the window does it and clears it.
+    pub render: Vec<RenderAsk>,
     /// Set when a view is to do this; the window does it and clears it.
     pub task: Option<Task>,
     pub search: bool,
-    /// Set when a box about files is to open: "recent", "older", "files", "unused". The window does it and clears it.
+    /// Set when a box about files is to open: "recent", "older", "files", "unused", "kit". The window does it and clears it.
     pub boxed: Option<&'static str>,
     /// The list of steps to undo is open.
     pub history: bool,
@@ -730,6 +776,7 @@ impl Default for Look {
     fn default() -> Look {
         Look {
             arrange: vec![],
+            render: vec![],
             tools: true,
             still: false,
             views: vec![View::default()],
@@ -738,6 +785,7 @@ impl Default for Look {
             tool: None,
             cuts: "cut_box",
             cutter: None,
+            kit: None,
             cut_body: true,
             only: None,
             handling: Handling::default(),

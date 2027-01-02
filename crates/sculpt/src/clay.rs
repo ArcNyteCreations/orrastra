@@ -2,12 +2,14 @@
 //! What strokes left on a shape, and what the shape is with it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use orrastra_field::{Change, Probe, Tile, Tiles, Within, add, long};
+use orrastra_field::{Change, Probe, Shape, ShapeKind, Tile, Tiles, Within, add, long};
+use orrastra_scene::Name;
 
 use crate::Below;
 use crate::below::Look;
+use crate::mask::{Mask, nearest};
 
 pub(crate) type P3 = [f64; 3];
 pub(crate) type I3 = [i64; 3];
@@ -144,6 +146,22 @@ pub struct Clay {
     levels: BTreeMap<i32, Arc<Tiles>>,
     /// Where brushes were, also where they met nothing.
     reached: Arc<BTreeSet<Page>>,
+    /// What the next strokes may not touch.
+    pub(crate) mask: Mask,
+    made: Made,
+}
+
+/// The shape that a sculpt became last, and with how much of it showing. What only changes the mask leaves it the same one.
+#[derive(Clone, Default)]
+struct Made(Arc<Mutex<Option<Shown>>>);
+
+/// How much of a sculpt shows, and the shape that is.
+type Shown = (f64, Arc<Shape>);
+
+impl PartialEq for Made {
+    fn eq(&self, _: &Made) -> bool {
+        true // it follows from the rest
+    }
 }
 
 impl Clay {
@@ -154,6 +172,8 @@ impl Clay {
             times: below.times(),
             levels: BTreeMap::new(),
             reached: Arc::default(),
+            mask: Mask::default(),
+            made: Made::default(),
         }
     }
 
@@ -192,6 +212,18 @@ impl Clay {
         faded
     }
 
+    /// The shape below with this part of it showing, from 0 to 1, by the node of this name.
+    pub fn shape(&self, below: &Below, by: f64, name: &Name) -> Arc<Shape> {
+        let mut made = self.made.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, known)) = made.as_ref().filter(|(of, known)| *of == by && *known.by == **name) {
+            return known.clone();
+        }
+        let (of, change) = (below.shape.clone(), self.faded(by).change(below));
+        let new = Shape::new(ShapeKind::Changed { of, change }, name);
+        *made = Some((by, new.clone()));
+        new
+    }
+
     /// What it does to the shape it was made on.
     pub fn change(&self, below: &Below) -> Change {
         let was = below.tight();
@@ -228,6 +260,10 @@ impl Clay {
         }
     }
 
+    pub fn mask(&self) -> &Mask {
+        &self.mask
+    }
+
     /// Whether there are some in these boxes, one for each kind.
     pub(crate) fn any(&self, boxes: &impl Fn(i32) -> [I3; 2]) -> bool {
         self.levels.iter().any(|(fine, tiles)| {
@@ -245,6 +281,7 @@ impl Clay {
     }
 
     pub(crate) fn put(&mut self, slot: Slot, tile: Option<Arc<Tile>>) {
+        self.made = Made::default();
         let (stretch, times) = (self.stretch, self.times);
         let new = || {
             let mut tiles = Tiles::new(slot.cell());
@@ -391,6 +428,48 @@ impl Ground {
 }
 
 impl Ground {
+    /// How much brushes may do at each corner of a tile, by the mask at the nearest place of the surface. `start`: how far the corners are from
+    /// that. None where nothing is masked.
+    pub fn free(&self, look: &mut Look, slot: Slot, start: &[f32]) -> Option<Vec<f32>> {
+        let mask = &self.clay.mask;
+        if mask.is_empty() {
+            return None;
+        }
+        let stretch = self.clay.stretch;
+        let there = |p: P3| std::array::from_fn(|k| p[k] / stretch[k]);
+        let most = start.iter().fold(0f32, |most, v| most.max(v.abs()));
+        let least = stretch.into_iter().fold(f64::INFINITY, f64::min);
+        let across = 3f64.sqrt() * slot.cell();
+        let near = mask.near(
+            there(slot.middle()),
+            (0.87 * slot.size() + 1.5 * f64::from(most) + across) / least,
+        );
+        if let Some(same) = near.same() {
+            return (same < 1.0).then(|| vec![same as f32; Tiles::CORNERS]);
+        }
+        let cell = slot.cell();
+        let one = |i: usize| {
+            // the same from each tile that has this corner
+            let (p, on) = (slot.corner(i), crate::blocks::on(i));
+            let slope = std::array::from_fn(|k| {
+                let step = crate::blocks::STEPS[k];
+                let mut beside = |high: bool| {
+                    let inside = if high { on[k] + 1 < Tiles::SIDE } else { on[k] > 0 };
+                    if inside {
+                        return f64::from(start[if high { i + step } else { i - step }]);
+                    }
+                    let mut p = p;
+                    p[k] += if high { cell } else { -cell };
+                    self.value(look, p, slot.fine, 0.0)
+                };
+                (beside(true) - beside(false)) / (2.0 * cell)
+            });
+            let [at, out] = nearest(p, f64::from(start[i]), slope);
+            near.free(there(at), std::array::from_fn(|k| out[k] * stretch[k]), across / least) as f32
+        };
+        Some((0..Tiles::CORNERS).map(one).collect())
+    }
+
     /// As [`Clay::found`]: most often in the tile that the last place was in.
     fn under(&self, look: &mut Look, p: P3, fine: i32) -> Option<(i32, [f64; 2])> {
         if let Some((slot, tile)) = &look.tile {

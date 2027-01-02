@@ -100,7 +100,8 @@ impl Moved {
             });
             *known.get(&chance?)?
         };
-        let mut still = true;
+        // how a crowd moved nobody asks yet: only plain views have them
+        let mut still = now.crowds == then.crowds;
         let mut all = vec![];
         for group in here.chunk_by(|a, b| a.id == b.id) {
             let id = group[0].id;
@@ -126,6 +127,9 @@ impl Moved {
                 all.resize(at + 1, None);
             }
             all[at] = to;
+        }
+        if all.is_empty() && !still {
+            all.push(None); // empty would say that nothing moved
         }
         Moved {
             all: if still { vec![] } else { all },
@@ -184,6 +188,7 @@ impl Subject {
                 .map(|(i, form)| known((i, form)).unwrap_or_else(|| form.clone()))
                 .collect(),
             things: self.things.clone(),
+            crowds: self.crowds.clone(),
             objects: self.objects.clone(),
             ..Subject::default()
         }

@@ -7,6 +7,7 @@ use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Memory, Turns};
 
 use super::*;
+use crate::pages::Crowds;
 use crate::placed::{Pictures, SubjectThere, sent};
 use crate::plain::{Plains, Wires};
 use crate::programs::side_by_side;
@@ -75,6 +76,7 @@ impl Bench {
             &mut self.recipes,
             &mut plains,
             &mut pictures,
+            &mut Crowds::default(),
             &subject,
             [0.0; 3],
             1 << 20,

@@ -89,6 +89,8 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("add_cube", args([])),
         ("paint_stroke", args([("stroke", stroke.as_str().into())])),
         ("sculpt_stroke", args([("stroke", stroke.as_str().into())])),
+        ("sculpt_mask_invert", args([])),
+        ("sculpt_mask_clear", args([])),
         ("sculpt_take_off", args([])),
         ("delete", args([])),
         ("select", args([("objects", "Cube".into())])),
@@ -507,6 +509,20 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             ]),
         ),
         (
+            "add_model_objects",
+            args([
+                ("objects", "rock".into()),
+                (
+                    "trees",
+                    Value::read(
+                        r#"{"rock": [{"name": "Pile", "part": ""}, {"name": "Stone", "part": "Stone", "parent": 0, "materials": ["Moss"],
+                            "place": {"location": [1, 2, 3]}, "keys": {"location.x": [[1, 1, "linear"], [9, 4, "linear"]]}}]}"#,
+                    )
+                    .unwrap(),
+                ),
+            ]),
+        ),
+        (
             "change_copy",
             args([("object", "district".into()), ("copy", "5/7".into())]),
         ),
@@ -747,6 +763,14 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ),
         ("put_hardware", args([("location", [0.0, 0.0, 50.0].into())])),
         ("move_on_face", args([("by", [0.0, 0.2, 0.0].into())])),
+        (
+            "put_kit_piece",
+            args([("location", [0.0, 0.0, 50.0].into()), ("piece", PIECE.into())]),
+        ),
+        (
+            "swap_kit_piece",
+            args([("piece", PIECE.into()), ("called", "Lid".into())]),
+        ),
         (
             "pattern",
             args([("nodes", HOLE.into()), ("count", 4.into()), ("new", ROW.into())]),
@@ -2985,7 +3009,7 @@ fn every_tool_can_be_found_on_screen() {
             // Unload does once it knows the boxes, and a drop once it knows where things land, and Separate its pieces; and how every type of node is added, which are found as nodes. Scripts of
             // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool, strokes with the Sculpt and the Paint
             // tool, whose brushes search finds by their names. What set_solid sets is in the box of Solid Options. Import Model ends with
-            // add_model, Import Materials of Models with add_materials.
+            // add_model, Import Materials of Models with add_materials, Separate Model into Its Objects with add_model_objects.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
@@ -2998,6 +3022,7 @@ fn every_tool_can_be_found_on_screen() {
                     "add_object",
                     "add_model",
                     "add_materials",
+                    "add_model_objects",
                     "render_final",
                     "add_ruler",
                     "change_ruler",
@@ -3026,8 +3051,9 @@ fn every_tool_can_be_found_on_screen() {
             );
         }
         for key in c.keys {
-            // over the nodes a key can mean the same thing for nodes, and that goes first
-            let both = |a: Where, b: Where| a == b || a == Where::Anywhere && b != Where::Nodes;
+            // over the nodes and in the render window a key can mean something for those, and that goes first
+            let own = [Where::Nodes, Where::Render];
+            let both = |a: Where, b: Where| a == b || a == Where::Anywhere && !own.contains(&b);
             let clash = keys
                 .iter()
                 .find(|(k, at, _)| k == key && (both(*at, c.at) || both(c.at, *at)));

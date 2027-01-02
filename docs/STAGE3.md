@@ -519,6 +519,8 @@ Loading by hits; many pages and our walk between them, pages made and dropped as
 
 *Passes if* with 256 MB on the card the picture at rest is the same as without a limit; a final never ends with a coarse hit, and says so when it can't end; a hidden or far thing still throws its shadow and shows in a mirror; editing something not loaded, and editing while a final runs, both work; another program that fills the card costs detail, not the session; a ray through 64 pages ends in its works like any other; no shadow or dark line where two levels meet. On the owner's PC, with leave, test 9's numbers.
 
+It comes in steps, plain views first. **Built:** pages that stand in a space of their own, and crowds of copies that are made ready once ([DESIGN.md](DESIGN.md), *The views and the engine*). **Next:** patches of large geometry, picked by the eye, made ready beside the pictures and swapped in, so that a plain view needs stage 2's `Viewer` no longer for them. Then the same for what follows light.
+
 ### 11. Meshes, points, scans, stand-ins
 
 *A person can* render what was brought in or sculpted beside recipes, cut into it, and never see a stand-in.
@@ -555,9 +557,19 @@ Ranks and the list of what a path is inside; shadows through glass; the bright p
 
 *Passes if* the glass of water matches a reference; the old app's absorption keeps its color; a camera inside water starts right without a ray.
 
-**Built: glass in glass.** A glass of water with ice, as three things that reach into each other, looks as in Cycles, where each surface between two of them had to be made by hand (`tests/glass`): squares of 4 by 4 pixels differ by 0.03 of white at most, and by 0.06 where light goes round in the glass for more than 60 bounces. That holds from outside and from in the water, and for an empty glass. 20 stacks of plates let through what the formulas say. *Priority* on a material chooses which one counts. A path that is in more than four clear things at once forgets the lowest, and nobody is told yet. A mesh with several materials comes in one part for each, and a part has open sides, so it has no inside. And with a camera without perspective, or a near clip, what the rays begin in is asked at the camera itself for meshes and balls (our own shapes are asked ray by ray).
+**Built: glass in glass.** A glass of water with ice, as three things that reach into each other, looks as in Cycles, where each surface between two of them had to be made by hand (`tests/glass`): squares of 4 by 4 pixels differ by 0.03 of white at most, and by 0.06 where light goes round in the glass for more than 60 bounces. That holds from outside and from in the water, and for an empty glass. 20 stacks of plates let through what the formulas say. *Priority* on a material chooses which one counts. A path that is in more than four clear things at once forgets the lowest, and the render says so. A mesh with several materials comes in one part for each, and a part has open sides, so it has no inside. And with a camera without perspective, or a near clip, what the rays begin in is asked at the camera itself for meshes and balls (our own shapes are asked ray by ray).
 
-**Still to come here:** color by depth; shadows through glass; bright patterns; splitting of colors; clear film. What it costs on a real card is not measured.
+**Built: color by depth.** *Depth*, *Scatter* and *Scatter Anisotropy* under Transmission, in both models: tea, milk glass, ice with air in it. What is left after so many meters is as the formula says it, which is the old app's as well (K-003). Light that is only scattered keeps within 1.5 % of its strength. The nodes of Principled don't have the three settings yet, and a lamp inside of a drink shines through it as if it was clear.
+
+**Built: shadows through glass.** *Glass Shadow* on a material: bent light as in the world, light that goes straight through without grain, or none. Under a flat pane bent and straight light agree with the formula within 1.5 %, with and without color by depth.
+
+**Built: bright patterns.** *Caustics* on a light and *Cast Caustics* on an object: glass, water and mirrors gather the light of chosen lights into sharp patterns with little grain, for small lamps and the sun too, also with a lens that blurs. They are as bright as what ordinary paths find in a much longer time: within 1 % in all for a ball, a round sheet and a sun. Patterns that are seen in a mirror or through glass still come the slow way.
+
+**Built: rainbows.** *Dispersion Scale* and *Dispersion Abbe Number* under Transmission, in both models, off at first. Behind a prism each channel ends where light of its color does by the law of Snell, and what is not split is white within 1 %. It works in bright patterns too. The nodes of Principled don't have the two settings yet.
+
+**Built: deep glass says when it is too dark.** A render whose light ran out of bounces inside of glass or water says so when it is done, and so does one with more than four clear things in one place. Holes and surfaces with nothing behind them never counted as bounces.
+
+**Left for later:** clear film, glass that shows what is put behind a picture. No render can leave its background out yet (R-127), and that comes first: every file format, taking out grain and the view need to know of it. What moves in mirrors and behind glass is not told apart when grain is taken out over frames (N-032). What it costs on a real card is not measured.
 
 ### 14. Smoke, fire and fog
 
@@ -654,6 +666,8 @@ How it is built is in [DESIGN.md](DESIGN.md), *Renders into files*. The old app'
 *A person can* see a render come, keep earlier ones in slots, compare two, and get the passes a compositor needs.
 
 *Passes if* the passes add up to the picture; a saved picture looks like the view, and looking through a camera shows what a final of it shows; ids are exact at edges; a holdout and a shadow catcher match references; a slot says how it was made.
+
+*First half:* the window, the slots and comparing ([DESIGN.md](DESIGN.md), *Renders into files*). *Second half:* the passes, holdout and shadow catcher, and the check that looking through a camera shows what a final of it shows.
 
 ### 25. Materials in and out of files
 

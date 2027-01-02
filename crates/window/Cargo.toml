@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bytemuck.workspace = true
 orrastra-color = { path = "../color" }
 orrastra-core = { path = "../core" }
 orrastra-exchange = { path = "../exchange" }
@@ -15,6 +16,7 @@ orrastra-field = { path = "../field" }
 orrastra-geometry = { path = "../geometry" }
 orrastra-gpu = { path = "../gpu" }
 orrastra-nodes = { path = "../nodes" }
+orrastra-output = { path = "../output" }
 orrastra-paint = { path = "../paint" }
 orrastra-render = { path = "../render" }
 orrastra-scene = { path = "../scene" }
@@ -25,12 +27,15 @@ orrastra-ui = { path = "../ui" }
 orrastra-view = { path = "../view" }
 png = "0.18"
 
+[build-dependencies]
+orrastra-slang = { path = "../slang" }
+
 [lints]
 workspace = true
 
 [dev-dependencies]
+half.workspace = true
 accesskit_consumer = "0.39"
-orrastra-output = { path = "../output" }
 tempfile = "3"
 
 [[test]]

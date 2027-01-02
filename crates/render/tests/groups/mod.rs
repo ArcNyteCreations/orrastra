@@ -220,6 +220,61 @@ fn mixing_is_the_picture_of_a_new_render_and_begins_none() {
     assert!(mix_for(&scene.0, &new.0, 1).is_none(), "groups without a layer");
 }
 
+/// The bright pattern under a glass ball, which the lamp sends there itself, goes with its group like all else the lamp does.
+#[test]
+fn what_a_lamp_throws_through_glass_is_in_its_layer() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let places = [(0, upright([0.0, 0.0, -0.5], 1.0)), (1, upright([0.0, 0.0, 0.8], 1.0))];
+    let noon = sun([0.0, 0.0, 1.0], [0.0; 3], 1.0);
+    let mut scene = trials::subject(&[block([4.0, 4.0, 0.5]), trials::round(0.5)], &places, noon);
+    let glass = Look::Principled(Principled {
+        transmission_weight: 1.0,
+        roughness: 0.0,
+        ..Default::default()
+    });
+    scene.materials = vec![Material::plain([0.6; 3]), Material::new(glass)];
+    scene.objects = vec![Object::default(); 2];
+    scene.objects[1].throws = true;
+    for thing in &mut scene.things {
+        thing.object = thing.id;
+    }
+    scene.sky = [0.0; 3];
+    let eye = look([0.0, -4.0, 2.5], [0.0, 0.0, 0.0], 0.5);
+    let with = |watts: f32| {
+        let mut scene = scene.clone();
+        let kind = LampKind::Point {
+            at: [0.0, 0.0, 3.0],
+            radius: 0.01,
+        };
+        scene.lamps = vec![Lamp {
+            throws: true,
+            group: Some(0),
+            ..Lamp::new([watts; 3], kind)
+        }];
+        (Arc::new(scene), eye)
+    };
+    let (off, on) = (with(0.0), with(AS_IF));
+    let mut tracer = with_layers(stage, &on, 8, 16);
+    let lit = light(&mut tracer);
+    let most = lit.iter().fold(0.0, |most: f32, c| most.max(c[1]));
+    let mean = lit.iter().map(|c| c[1]).sum::<f32>() / PIXELS as f32;
+    assert!(most > 5.0 * mean, "the lamp makes a pattern: {most} {mean}");
+
+    // all of it goes out with the lamp
+    tracer.mix(mix_for(&on.0, &off.0, 8));
+    tracer.show().unwrap();
+    assert!(light(&mut tracer).iter().all(|c| *c == [0.0; 3]));
+
+    // and comes with one that was off
+    let mut tracer = with_layers(stage, &off, 8, 16);
+    assert!(light(&mut tracer).iter().all(|c| *c == [0.0; 3]));
+    tracer.mix(mix_for(&off.0, &on.0, 8));
+    tracer.show().unwrap();
+    assert!(light(&mut tracer) == lit);
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
 /// Only what was asked for is there, and it goes with the picture.
 #[test]
 fn layers_take_the_memory_they_say() {

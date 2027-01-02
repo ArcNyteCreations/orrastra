@@ -13,6 +13,7 @@ exr = { version = "1", default-features = false }
 fancy-regex = "0.20" # the one Python uses for its re
 zip = { version = "9", default-features = false, features = ["deflate"] }
 getrandom = "0.4"
+half.workspace = true
 icu_normalizer = "2.1"
 libm = "0.2" # the same digits on every system
 mimalloc = { version = "3.7.3", features = ["no_thp"] } # large pages would hold more than was asked for
@@ -26,9 +27,12 @@ orrastra-scene = { path = "../scene" }
 orrastra-sculpt = { path = "../sculpt" }
 orrastra-store = { path = "../store" }
 orrastra-strokes = { path = "../strokes" }
+png = "0.18"
 usvg = { version = "0.51", default-features = false } # the one the icons are drawn with
+zstd = { version = "0.13", default-features = false }
 
 [dev-dependencies]
+serde_json = "1"
 tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
