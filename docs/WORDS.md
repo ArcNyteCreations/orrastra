@@ -63,6 +63,7 @@ wrong way costs a reader more than no name at all.
 | band | A cut only along its outline, so wide | |
 | pattern, copy | A step that does others again in a row, a grid or a ring: the node `pattern`; one place where it does so. Copy 0 is the step itself | A copy of an object |
 | piece | What a cut took out, as an object of its own | A kit piece |
+| loft, section, `field::Loft` | A solid through outlines one over the other; one of these, with its place, size and turn | A section of a document or a file |
 | cutter | What was cut with, without its place: outline, size, depth, edges | |
 | hardware, `hardware` | Holes, screws, rivets, vents, panels and handles by standard sizes: one step on a face | The graphics card and other parts of a computer |
 | kit piece, `kit_piece`, `core::KitPiece` | A part a person kept, to put it on faces: the step on a face; the file of it | `core::Kit` |
@@ -329,6 +330,7 @@ wrong way costs a reader more than no name at all.
 | `view::Parts`, `Bodies`, `Body`, `Shown`, `Viewer` | Everything to see in a scene; what one node makes; one solid piece of it, shared by all that are alike; what one picture of the view shows; what draws it |
 | `render::Subject`, `Form`, `Kind`, `Thing` | What a picture shows, in plain numbers; one shape in a space of its own; what sort of shape, with what that sort needs; a form in its place |
 | in `render/shaders`: `Met`, `Touched`, `Spot`, `Surface` | Which thing a ray met and how far; the place there and how it faces; that place as a material is asked about it; the material there, read once |
+| `render::Crowd`, `CrowdPlaced`, page | Many things that stay as they are to each other, ready on the card once; one in its place, with what its things are made of. Things lie on the card in pages, each with a tree of its own | A page of preferences or of a script |
 | `render::Material`, `Look`, `Principled`, `OpenPbr` | What a thing is made of, as the engine knows it; how it takes light, in Blender's model or in OpenPBR's |
 | `render::Lamp`, `LampKind` | Something that only gives light, as the engine knows it; a sun, a point, a spot or an area, as in Blender, or a sky with a picture. Its `shares` say how much of it counts for what scatters, shines and lets light through |
 | `geometry::LightPicture` | The light from everywhere as a picture, with how likely each part of it is asked for |

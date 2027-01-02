@@ -2810,6 +2810,7 @@ dependencies = [
  "orrastra-store",
  "orrastra-strokes",
  "png",
+ "serde_json",
  "tempfile",
  "usvg",
  "windows-sys 0.61.2",

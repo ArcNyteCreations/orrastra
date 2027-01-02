@@ -134,7 +134,7 @@ void give_out(Engine* e, Given* given, Spot spot, Looks looks_, Chance chance)
     uint2 shift = uint2(chance.two(0, IN_PIXEL) * 255.0 + 0.5);
     given.rough_shift = uint(looks_.rough * 255.0) | (shift.x << 16) | (shift.y << 24);
     given.moved = 0;
-    given.thing = e.subject.shapes.things[spot.met.thing].id;
+    given.thing = id_of(&e.subject.shapes, spot.met.thing);
     given.material = spot.material;
 }
 

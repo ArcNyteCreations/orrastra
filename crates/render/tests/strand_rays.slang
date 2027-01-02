@@ -20,7 +20,7 @@ void meet_strands(uint i : SV_DispatchThreadID)
     a.far = ENDLESS;
     Met met = nothing(a.far);
     uint at = 0;
-    for (uint k = 0; k < 1000 && !meet_plain(told.subject, 0, 0, a, met, at, 256); k++) {}
+    for (uint k = 0; k < 1000 && !meet_plain(told.subject, 0, a, met, at, 256); k++) {}
     Hit h = { -1.0, 0.0, 0.0, 0 };
     if (met.thing != NONE)
     {

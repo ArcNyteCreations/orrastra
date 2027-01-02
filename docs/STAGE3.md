@@ -519,6 +519,8 @@ Loading by hits; many pages and our walk between them, pages made and dropped as
 
 *Passes if* with 256 MB on the card the picture at rest is the same as without a limit; a final never ends with a coarse hit, and says so when it can't end; a hidden or far thing still throws its shadow and shows in a mirror; editing something not loaded, and editing while a final runs, both work; another program that fills the card costs detail, not the session; a ray through 64 pages ends in its works like any other; no shadow or dark line where two levels meet. On the owner's PC, with leave, test 9's numbers.
 
+It comes in steps, plain views first. **Built:** pages that stand in a space of their own, and crowds of copies that are made ready once ([DESIGN.md](DESIGN.md), *The views and the engine*). **Next:** patches of large geometry, picked by the eye, made ready beside the pictures and swapped in, so that a plain view needs stage 2's `Viewer` no longer for them. Then the same for what follows light.
+
 ### 11. Meshes, points, scans, stand-ins
 
 *A person can* render what was brought in or sculpted beside recipes, cut into it, and never see a stand-in.

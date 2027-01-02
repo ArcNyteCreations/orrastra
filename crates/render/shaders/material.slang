@@ -400,7 +400,7 @@ Here here_of(Shapes* s, Thing thing, Axes a, Spot spot, Materials* all)
 {
     uint number = thing.object, many = 0;
     float* columns = nullptr;
-    if (THERE_ARE_FORMULAS) columns = columns_at(s, thing.form, spot.met.box, many);
+    if (THERE_ARE_FORMULAS) columns = columns_at(thing.form, spot.met.box, many);
     return { spot.own / a.longs, a.inward(spot.up), a.inward(spot.eye), spot.wide, spot.at, spot.up, spot.eye, spot.met.far, spot.inside, spot.shadow, spot.bounce, spot.history, all.objects + number, number, spot.material, spot.off, spot.time, spot.pick, columns, many, spot.met.thing, spot.part };
 }
 

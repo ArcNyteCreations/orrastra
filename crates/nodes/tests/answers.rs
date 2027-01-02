@@ -225,6 +225,7 @@ fn nodes_answer_as_the_old_app() {
         "energy_surface",
         "field_look",
         "hanging_cable",
+        "loft", // loft.rs
         "paint_path",
         "paint_strokes",
     ];
