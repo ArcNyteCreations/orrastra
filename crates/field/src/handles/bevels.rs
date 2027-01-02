@@ -6,8 +6,8 @@
 //! be is asked at places along the edge: a ball that touches both walls must not touch another face across from the edge, and where it
 //! touches them they must still be there.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use super::{Finder, Handle, LEVEL, Reached, Side, Standing, Twin, meet};
 use crate::bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall, on_around, triangle};
@@ -45,6 +45,8 @@ pub struct Bevels {
     pub ratio: f64,
     /// It gets smaller where a wall is too thin for it.
     pub held: bool,
+    /// Where the corner at its end is round already, it goes around that and along the next edge.
+    pub follow: bool,
 }
 
 /// Why an edge has no bevel.
@@ -74,10 +76,87 @@ pub struct Made {
     pub limited: usize,
 }
 
+/// The edges of a step, found on the shape. What is left depends on the size.
+#[derive(Clone, Debug)]
+struct Begun {
+    many: usize,
+    pieces: Vec<Piece>,
+    without: Vec<(usize, Unbeveled)>,
+}
+
+type Names = Vec<(Handle, usize, P3)>;
+/// Who asks second for a size that is being worked out waits for the first.
+type Sized = (Bevels, Arc<OnceLock<Arc<Made>>>);
+
+/// The bevels that a shape was asked for last, see [`Shape::bevels`].
+#[derive(Debug, Default)]
+pub(crate) struct Asked {
+    edges: Names,
+    follow: bool,
+    begun: OnceLock<Begun>,
+    made: Mutex<Vec<Sized>>,
+}
+
+impl Shape {
+    /// As [`Twin::bevels`]. While a size is dragged, the view, the scene and the panel ask the same edges for each picture, so the last
+    /// answers are kept.
+    pub fn bevels(self: &Arc<Shape>, edges: &[(&Handle, usize, P3)], want: Bevels) -> Arc<Made> {
+        const KEPT: usize = 4;
+        fn lock<T>(all: &Mutex<T>) -> MutexGuard<'_, T> {
+            all.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+        let asked = {
+            let mut all = lock(&self.bevels);
+            let is = |(a, b): (&(Handle, usize, P3), &(&Handle, usize, P3))| a.0 == *b.0 && (a.1, a.2) == (b.1, b.2);
+            let same = |o: &&Arc<Asked>| {
+                o.follow == want.follow && o.edges.len() == edges.len() && o.edges.iter().zip(edges).all(is)
+            };
+            match all.iter().find(same) {
+                Some(asked) => asked.clone(),
+                None => {
+                    let edges = edges.iter().map(|(handle, on, rest)| ((*handle).clone(), *on, *rest));
+                    let asked = Arc::new(Asked {
+                        edges: edges.collect(),
+                        follow: want.follow,
+                        ..Asked::default()
+                    });
+                    if all.len() == KEPT {
+                        all.remove(0);
+                    }
+                    all.push(asked.clone());
+                    asked
+                }
+            }
+        };
+        let made = {
+            let mut all = lock(&asked.made);
+            match all.iter().find(|(size, _)| *size == want) {
+                Some((_, made)) => made.clone(),
+                None => {
+                    if all.len() == KEPT {
+                        all.remove(0);
+                    }
+                    let made = Arc::default();
+                    all.push((want, Arc::clone(&made)));
+                    made
+                }
+            }
+        };
+        let work = || {
+            let twin = Twin::new(self);
+            Arc::new(twin.fit(asked.begun.get_or_init(|| twin.begin(edges, want.follow)), want))
+        };
+        made.get_or_init(work).clone()
+    }
+}
+
 /// A piece of an edge from one end to the other, with its walls as seen from what is taken off or filled in.
+#[derive(Clone, Debug)]
 struct Piece {
     edge: usize,
     sides: [Side; 2],
+    /// Those its walls go on in, where other solids lie flush with the two.
+    more: Vec<Side>,
     walls: [Wall; 2],
     outside: bool,
     line: Vec<P3>,
@@ -96,7 +175,7 @@ struct Piece {
 }
 
 /// What an edge ends at.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum Third {
     /// As seen from what is taken off or filled in, and how the three stand to each other.
     Wall(Side, Wall, Corner),
@@ -148,44 +227,140 @@ impl Bevel {
 impl Twin {
     /// The bevels for edges, each given by its name and a place on it as [`Twin::stands`] takes them.
     pub fn bevels(&self, edges: &[(&Handle, usize, P3)], want: Bevels) -> Made {
-        let mut made = Made::default();
-        let mut pieces: Vec<Piece> = vec![];
-        let mut find = self.finder(1e-6 * self.real.long());
+        self.fit(&self.begin(edges, want.follow), want)
+    }
+
+    /// What looks along edges: pieces of a flat face that a loop cut parted are one wall there.
+    fn along(&self, fine: f64) -> Finder<'_> {
+        let mut find = self.finder(fine);
         find.whole = true;
-        for (i, (handle, on, rest)) in edges.iter().enumerate() {
-            let found = match self.edges(handle, *on, *rest) {
+        find
+    }
+
+    /// What is the same for bevels of any size.
+    fn begin(&self, edges: &[(&Handle, usize, P3)], follow: bool) -> Begun {
+        let (mut pieces, mut without): (Vec<Piece>, Vec<(usize, Unbeveled)>) = (vec![], vec![]);
+        let fine = 1e-6 * self.real.long();
+        let found = shared(edges.len(), &|| self.along(fine), &|find, i| {
+            let (handle, on, rest) = edges[i];
+            let all = self.edges(handle, on, rest)?;
+            let each = all.iter().map(|edge| match &edge.out[..] {
+                [a, b] if long(cross(*a, *b)) <= LEVEL => Some(vec![]),
+                _ => self.whole(find, i, edge),
+            });
+            Ok(each.collect::<Vec<_>>())
+        });
+        for (i, found) in found.into_iter().enumerate() {
+            let found = match found {
                 Ok(found) => found,
                 Err(why) => {
-                    made.without.push((i, why));
+                    without.push((i, why));
                     continue;
                 }
             };
-            for edge in found {
-                if matches!(&edge.out[..], [a, b] if long(cross(*a, *b)) <= LEVEL) {
-                    made.without.push((i, Unbeveled::Smooth));
+            for more in found {
+                let Some(more) = more else {
+                    without.push((i, Unbeveled::Bent));
                     continue;
+                };
+                if more.is_empty() {
+                    without.push((i, Unbeveled::Smooth));
                 }
-                match find.pieces(i, &edge) {
-                    Some(more) => {
-                        if more.is_empty() {
-                            made.without.push((i, Unbeveled::Smooth));
-                        }
-                        for piece in more {
-                            if !pieces.iter().any(|p| p.is_same(&piece, find.fine)) {
-                                pieces.push(piece);
-                            }
-                        }
+                for piece in more {
+                    if !pieces.iter().any(|p| p.is_same(&piece, fine)) {
+                        pieces.push(piece);
                     }
-                    None => made.without.push((i, Unbeveled::Bent)),
                 }
             }
         }
+        joined(&mut pieces, fine);
+        if follow {
+            self.follow(&mut pieces, fine);
+        }
+        Begun {
+            many: edges.len(),
+            pieces,
+            without,
+        }
+    }
+
+    /// Adds the edges that the others go on in, around corners that are round already.
+    fn follow(&self, pieces: &mut Vec<Piece>, fine: f64) {
+        let mut endings = vec![];
+        before(&self.real.shape, &mut endings);
+        let mut find = self.finder(fine);
+        let mut at = 0;
+        while at < pieces.len() && pieces.len() < PLACES {
+            for which in [0, 1] {
+                if !pieces[at].is_straight() {
+                    continue;
+                }
+                let mut piece = pieces[at].clone();
+                piece.third[which] = find.third(&piece, which);
+                let Third::Wall(_, third, _) = piece.third[which] else {
+                    continue;
+                };
+                // one of its walls goes around there into the third, and the other one is beside both
+                let round = self
+                    .beside(&find, &piece, which, &endings)
+                    .map(|on| on[0] > 10.0 * fine);
+                let flat = match round {
+                    [true, false] => 1,
+                    [false, true] => 0,
+                    _ => continue,
+                };
+                let more = find.around(&piece, which, flat, &third).and_then(|next| {
+                    let all = self.whole(&mut find, piece.edge, &next)?;
+                    let end = piece.tip(which).0;
+                    let begins = |p: &Piece| !p.closed && (0..2).any(|i| long(sub(p.tip(i).0, end)) <= 100.0 * fine);
+                    all.into_iter().find(begins)
+                });
+                if let Some(more) = more.filter(|p| !pieces.iter().any(|known| known.is_same(p, fine))) {
+                    pieces.push(more);
+                }
+            }
+            at += 1;
+        }
+    }
+
+    /// The pieces of an edge. One that goes on along other solids is one edge for whoever picked it. None when it has no plain walls.
+    fn whole(&self, find: &mut Finder, i: usize, edge: &Reached) -> Option<Vec<Piece>> {
+        let all = |find: &mut Finder, edge: &Reached| {
+            let mut pieces = find.pieces(i, edge)?;
+            for piece in &mut pieces {
+                piece.own = bend(&self.real.shape, find, &piece.sides[0], &piece.sides[1]);
+            }
+            Some(pieces)
+        };
+        let fine = find.fine;
+        let mut pieces = all(find, edge)?;
+        for piece in &mut pieces {
+            for which in [0, 1] {
+                for _ in 0..STOPS {
+                    let more = find.past(piece, which).and_then(|next| all(find, &next));
+                    let was = piece.length();
+                    let longer = more.iter().flatten().find_map(|next| piece.with(next, fine));
+                    match longer.filter(|one| one.length() > was + 10.0 * fine) {
+                        Some(one) => *piece = one,
+                        None => break,
+                    }
+                }
+            }
+        }
+        Some(pieces)
+    }
+
+    fn fit(&self, begun: &Begun, want: Bevels) -> Made {
+        let mut made = Made {
+            without: begun.without.clone(),
+            ..Made::default()
+        };
         if want.size <= 0.0 {
             return made;
         }
-        for piece in &mut pieces {
-            piece.own = bend(&self.real.shape, &find, &piece.sides[0], &piece.sides[1]);
-        }
+        let mut pieces = begun.pieces.clone();
+        let fine = 1e-6 * self.real.long();
+        let mut find = self.along(fine);
         let mut already = vec![];
         pieces.retain(|p| {
             let stop = BevelStop {
@@ -218,26 +393,28 @@ impl Twin {
                 wanted.push(ending(&piece.walls, &stop, want.flat, want.ratio));
             }
         }
-        for piece in &mut pieces {
+        let all: Vec<Mutex<&mut Piece>> = pieces.iter_mut().map(Mutex::new).collect();
+        shared(all.len(), &|| self.along(fine), &|find, i| {
+            let piece = &mut **all[i].lock().expect("each is done by one thread");
             if !piece.closed {
                 piece.third = [0, 1].map(|i| find.third(piece, i));
-                piece.beside = [0, 1].map(|i| self.beside(&find, piece, i, &wanted));
+                piece.beside = [0, 1].map(|i| self.beside(find, piece, i, &wanted));
                 let used = [0, 1].map(|i| {
-                    let [[a, _], [b, _]] = self.beside(&find, piece, i, &endings);
+                    let [[a, _], [b, _]] = self.beside(find, piece, i, &endings);
                     a.abs().max(b.abs())
                 });
                 // the rounds its two ends have already meet, or would if the edge were longer: nothing of it is left to bevel
-                let whole: f64 = piece.line.windows(2).map(|w| long(sub(w[1], w[0]))).sum();
+                let whole = piece.length();
                 if used[0] + used[1] > 1.02 * whole {
-                    continue;
+                    return;
                 }
             }
             find.stops(piece, want, &others, &self.real.shape);
-        }
+        });
         let mut left: Vec<usize> = pieces.iter().map(|p| p.edge).collect();
         pieces.retain(|p| p.stops.iter().any(|s| s.size > 0.0 && p.adds(s, want)));
         made.all = self.fitting(&mut find, &mut pieces, want, &endings);
-        let mut held = vec![false; edges.len()];
+        let mut held = vec![false; begun.many];
         for bevel in &made.all {
             let least = bevel.stops.iter().min_by(|a, b| a.size.total_cmp(&b.size));
             let Some(least) = least.filter(|s| is_held(s.size, want.size)) else {
@@ -273,6 +450,7 @@ impl Twin {
                 outside: piece.outside,
                 edge: piece.edge,
                 asked: want.size,
+                held: want.held,
                 walls: piece.walls,
                 flat: want.flat,
                 ratio: want.ratio,
@@ -469,7 +647,7 @@ impl Twin {
         let mut level = find.near(at, 10.0 * find.fine);
         level.retain(|s| {
             let (v, g) = find.slope(s, at);
-            v.abs() <= 10.0 * find.fine && dot(unit(g), c).abs() > 1.0 - 1e-6 && !piece.sides.contains(s)
+            v.abs() <= 10.0 * find.fine && dot(unit(g), c).abs() > 1.0 - 1e-6 && !piece.has(s)
         });
         [0, 1].map(|i| {
             let way = piece.walls[i].look(at).1;
@@ -489,6 +667,21 @@ impl Twin {
                 bend(&self.real.shape, find, &piece.sides[i], own.unwrap_or(side))
             })
         })
+    }
+}
+
+/// What was filled in lies flush with what was there, but its faces have names of their own. Two picked edges that are one line there get one
+/// bevel: each alone would end in the open, in the middle of a wall.
+fn joined(pieces: &mut Vec<Piece>, fine: f64) {
+    let mut i = 0;
+    while i < pieces.len() {
+        match (i + 1..pieces.len()).find_map(|k| Some((k, pieces[i].with(&pieces[k], fine)?))) {
+            Some((k, one)) => {
+                pieces[i] = one;
+                pieces.remove(k);
+            }
+            None => i += 1,
+        }
     }
 }
 
@@ -618,6 +811,54 @@ impl Piece {
         (at, unit(sub(at, self.line[next])))
     }
 
+    fn is_straight(&self) -> bool {
+        !self.closed && self.line.len() == 2 && self.walls.iter().all(Wall::is_flat)
+    }
+
+    fn length(&self) -> f64 {
+        self.line.windows(2).map(|w| long(sub(w[1], w[0]))).sum()
+    }
+
+    /// Whether a side is a part of its two walls.
+    fn has(&self, side: &Side) -> bool {
+        self.sides.contains(side) || self.more.contains(side)
+    }
+
+    /// The two in one, where they lie on one straight line, between the same planes.
+    fn with(&self, o: &Piece, fine: f64) -> Option<Piece> {
+        if !self.is_straight() || !o.is_straight() || self.outside != o.outside || self.own != o.own {
+            return None;
+        }
+        let near = 100.0 * fine;
+        let [from, to] = [self.line[0], self.line[1]];
+        let (whole, along) = (long(sub(to, from)), unit(sub(to, from)));
+        // they may lie over each other for a part: what was filled in goes down into the rest
+        let on = [0, 1].map(|i| dot(sub(o.line[i], from), along));
+        let (low, high) = (on[0].min(on[1]), on[0].max(on[1]));
+        if low > whole + near || high < -near {
+            return None;
+        }
+        let same = |a: &Wall, b: &Wall| {
+            let is_on = |p: &P3| a.look(*p).0.abs() <= near;
+            o.line.iter().all(is_on) && dot(a.look(from).1, b.look(from).1) > 1.0 - 1e-9
+        };
+        let [a, b] = &self.walls;
+        let [c, d] = &o.walls;
+        if !(same(a, c) && same(b, d) || same(a, d) && same(b, c)) {
+            return None;
+        }
+        let mut one = self.clone();
+        for i in 0..2 {
+            if on[i] < 0.0 && on[i] == low {
+                one.line[0] = o.line[i];
+            } else if on[i] > whole && on[i] == high {
+                one.line[1] = o.line[i];
+            }
+        }
+        one.more.extend(o.sides.iter().chain(&o.more).cloned());
+        Some(one)
+    }
+
     fn is_same(&self, o: &Piece, fine: f64) -> bool {
         let is = |a: P3, b: P3| long(sub(a, b)) <= 100.0 * fine;
         let [a, b] = [self, o].map(|p| (p.line[0], p.line[p.line.len() - 1], p.line[p.line.len() / 2]));
@@ -671,31 +912,48 @@ type Rows = ([P3; 2], Vec<[f64; 4]>);
 /// A bevel and one of its ends, or all along it.
 type Of = (usize, Option<usize>);
 
-/// Which of these stand in the open, see [`stands_open`]. It looks at thousands of places, so several threads share them.
+/// Which of these stand in the open, see [`stands_open`]. It looks at thousands of places.
 fn all_open(real: &Gauge, all: &[Bevel], of: &[Of], much: f64, fine: f64) -> Vec<bool> {
     let rows: Vec<Rows> = all.iter().map(|b| (b.bounds(), b.rows([0.0; 3], 1.0))).collect();
+    shared(of.len(), &|| real.probe(), &|probe, i| {
+        stands_open(probe, all, &rows, of[i], much, fine)
+    })
+}
+
+/// Answers from 0 up to `many`, which several threads work out. Each begins with a helper of its own.
+fn shared<H, T: Send>(
+    many: usize,
+    begin: &(dyn Fn() -> H + Sync),
+    work: &(dyn Fn(&mut H, usize) -> T + Sync),
+) -> Vec<T> {
     let next = AtomicUsize::new(0);
-    let open: Vec<AtomicBool> = of.iter().map(|_| AtomicBool::new(false)).collect();
-    let work = || {
-        let mut probe = real.probe();
-        while let Some(at) = of.get(next.fetch_add(1, Ordering::Relaxed)) {
-            if stands_open(&mut probe, all, &rows, *at, much, fine) {
-                let i = of.iter().position(|o| o == at).expect("it came from there");
-                open[i].store(true, Ordering::Relaxed);
+    let some = || {
+        let (mut helper, mut done) = (None, vec![]);
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= many {
+                return done;
             }
+            done.push((i, work(helper.get_or_insert_with(begin), i)));
         }
     };
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get().div_ceil(2)) // the others are for the window and the other workers
-        .min(of.len())
+        .min(many)
         .min(8);
-    std::thread::scope(|scope| {
-        for _ in 1..threads {
-            scope.spawn(work);
+    let mut all = std::thread::scope(|scope| {
+        let others: Vec<_> = (1..threads).map(|_| scope.spawn(some)).collect();
+        let mut all = some();
+        for other in others {
+            match other.join() {
+                Ok(done) => all.extend(done),
+                Err(why) => std::panic::resume_unwind(why),
+            }
         }
-        work();
+        all
     });
-    open.into_iter().map(AtomicBool::into_inner).collect()
+    all.sort_by_key(|(i, _)| *i);
+    all.into_iter().map(|(_, done)| done).collect()
 }
 
 /// Whether a bevel shows more than its round or flat: a wall where it was only stopped. Looks at one end of it, or all along.
@@ -801,6 +1059,25 @@ impl Finder<'_> {
             && self.only(&walls, at, at, near)
     }
 
+    /// The edge that a straight piece goes on in past one of its ends, between the same planes.
+    fn past(&mut self, piece: &Piece, which: usize) -> Option<Reached> {
+        let (at, ahead) = piece.tip(which);
+        let sign = if piece.outside { 1.0 } else { -1.0 };
+        let out = piece.walls.map(|w| scale(w.way, sign));
+        piece.is_straight().then(|| self.goes_on(out, at, ahead))?
+    }
+
+    /// The edge between one wall of a straight piece and the third, where it ends.
+    fn around(&mut self, piece: &Piece, which: usize, flat: usize, third: &Wall) -> Option<Reached> {
+        let (at, _) = piece.tip(which);
+        let sign = if piece.outside { 1.0 } else { -1.0 };
+        let own = scale(piece.walls[flat].way, sign);
+        let along = unit(cross(own, third.way));
+        let ways = [[1.0, 1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, -1.0]];
+        let mut ways = ways.into_iter().filter(|_| third.is_flat());
+        ways.find_map(|[out, way]| self.goes_on([own, scale(third.way, out)], at, scale(along, way)))
+    }
+
     /// The other pieces that end where this one does.
     fn meets<'p>(&self, pieces: &'p [Piece], i: usize, which: usize) -> impl Iterator<Item = &'p Piece> {
         let (at, _) = pieces[i].tip(which);
@@ -851,7 +1128,7 @@ impl Finder<'_> {
         let mut near: Vec<(Side, P3)> = self
             .near(at, 10.0 * self.fine)
             .into_iter()
-            .filter(|s| !piece.sides.contains(s) && self.value(s, at).abs() <= 10.0 * self.fine)
+            .filter(|s| !piece.has(s) && self.value(s, at).abs() <= 10.0 * self.fine)
             .map(|s| {
                 let g = unit(self.slope(&s, at).1);
                 (s, g)
@@ -1086,6 +1363,7 @@ impl Finder<'_> {
             all.push(Piece {
                 edge,
                 sides: two.map(Side::clone),
+                more: vec![],
                 walls: [turn(a, odd & 1 == 1), turn(b, odd & 2 == 2)],
                 outside,
                 line,
@@ -1304,7 +1582,7 @@ impl Finder<'_> {
             if want.held {
                 let reach = 0.5 * (to - from) + r * (1.0 + (1.0 + far * far).sqrt());
                 for s in self.near(middle, 1.01 * reach) {
-                    if straight && piece.sides.contains(&s) {
+                    if straight && piece.has(&s) {
                         continue;
                     }
                     let known = walls.iter().position(|(t, _)| *t == s);
@@ -1342,7 +1620,20 @@ impl Finder<'_> {
                 let far = along(ways);
                 let r = ball(far);
                 let mut least = r.min(tube);
+                // the edge goes on through it, as through the old top of what was filled up over it: nothing of it is there. Were it a
+                // wall, the edge would end there
+                let crossed = |one: &Across, find: &Finder| {
+                    let (v, n) = match one {
+                        Across::Wall(_, wall) => wall.look(p),
+                        Across::Any(s) => find.slope(s, p),
+                    };
+                    let way = unit(cross(ways[0], ways[1]));
+                    t > 0.0 && t < whole && v.abs() <= 2e-5 * piece.far && dot(way, n).abs() > 1e-6
+                };
                 for one in &across {
+                    if crossed(one, find) {
+                        continue;
+                    }
                     let (s, found) = match one {
                         Across::Wall(s, wall) => (s, room(piece, &|p| wall.look(p), p, ways, least)),
                         Across::Any(s) => {
@@ -1369,7 +1660,7 @@ impl Finder<'_> {
                 // where the ball touches a wall, that wall has to go on: past a foot nothing holds it
                 for one in &across {
                     let (Across::Wall(s, _) | Across::Any(s)) = one;
-                    if at_ends.contains(s) || piece.sides.contains(s) {
+                    if at_ends.contains(s) || piece.has(s) {
                         continue;
                     }
                     for i in 0..2 {

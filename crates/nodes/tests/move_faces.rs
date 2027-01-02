@@ -9,8 +9,8 @@ mod works;
 use std::sync::Arc;
 
 use dice::Dice;
-use orrastra_field::{Gauge, Shape, Twin};
-use orrastra_nodes::Data;
+use orrastra_field::{Gauge, NetMaker, Shape, Twin};
+use orrastra_nodes::{Anchor, Data};
 use orrastra_scene::{Map, Node, Scene, Value};
 
 use works::{Works, want, wire};
@@ -250,5 +250,330 @@ fn a_face_that_is_covered_by_now_is_left_out() {
         ];
         let shape = made(&steps);
         assert!(Gauge::new(&shape).probe().value([0.0, 0.0, 0.1]) < -0.05, "{far}");
+    }
+}
+
+/// The bevel at the rim of a cut, and the bevels around a face, once stayed behind where the face had been. It is the shape that comes of
+/// cutting and beveling a block whose top was there from the start.
+#[test]
+fn bevels_go_along_with_a_face() {
+    let cut = |more: &str| {
+        let cut = r#"{"mode": "cut", "center": [0.1, 0, 0.04], "size": [0.08, 0.06], "depth": 0.05, "bevel": 0.006"#;
+        format!("{cut}{more}}}")
+    };
+    let post = r#"{"mode": "add", "shape": "circle", "center": [-0.1, 0, 0.04], "size": [0.06, 0.06], "depth": 0.08, "bevel": 0.006}"#;
+    let edge = |a: &str, b: &str, at: P3, middle: f64| {
+        let rest = [at[0], at[1], at[2] - middle];
+        let of = [a, b].map(|face| {
+            let (by, side) = face.split_once(' ').unwrap();
+            format!(r#"{{"shape": "{by}", "face": "{side}"}}"#)
+        });
+        format!(
+            r#"{{"kind": "edge", "of": [{}, {}], "rest": {rest:?}, "at": {at:?}}}"#,
+            of[0], of[1]
+        )
+    };
+    // `middle` is how high the middle of the block is
+    let bevels = |top: &str, far: f64, middle: f64| {
+        let all = [
+            edge(top, "block +x", [0.2, 0.03, 0.04 + far], middle),
+            edge(top, "block -y", [0.02, -0.13, 0.04 + far], middle),
+            edge("block +x", "block -y", [0.2, -0.13, 0.0], middle),
+        ];
+        format!(r#"{{"edges": [{}], "size": 0.01}}"#, all.join(", "))
+    };
+    let top = face("block", "+z", [0.0, 0.1, 0.04]);
+    for (far, tilt) in [(0.01, 0.0), (-0.01, 0.0), (0.03, 5.0), (0.0, 5.0), (-0.005, -5.0)] {
+        // as long that it goes through the face wherever that is
+        let (long, tall) = (r#", "lift": 0.06"#, post.replace("0.08,", r#"0.08, "lift": 0.04,"#));
+        let lid = format!(
+            r#"{{"mode": "cut", "center": [0, 0, {}], "rotation": [0, {tilt}, 0], "size": [2, 2], "depth": 0, "lift": 0.5}}"#,
+            0.04 + far
+        );
+        let want = made(&[
+            (
+                "block",
+                "field_box",
+                r#"{"size": [0.4, 0.26, 0.28], "center": [0, 0, 0.1]}"#.into(),
+            ),
+            ("lid", "cut", lid),
+            ("cut", "cut", cut(long)),
+            ("post", "cut", tall),
+            ("bevel", "field_edge_bevel", bevels("lid -z", far, 0.1)),
+        ]);
+        let is = made(&[
+            ("block", "field_box", r#"{"size": [0.4, 0.26, 0.08]}"#.into()),
+            ("cut", "cut", cut("")),
+            ("post", "cut", post.into()),
+            ("bevel", "field_edge_bevel", bevels("block +z", 0.0, 0.0)),
+            (
+                "go",
+                "move_faces",
+                format!(r#"{{"distance": {far}, "tilt_y": {tilt}, "faces": [{top}]}}"#),
+            ),
+        ]);
+        let [is, want] = [is, want].map(|shape| Gauge::new(&shape));
+        let (mut is, mut want, mut dice) = (is.probe(), want.probe(), Dice(5));
+        for _ in 0..20_000 {
+            let p = [dice.roll(-0.21, 0.21), dice.roll(-0.14, 0.14), dice.roll(-0.05, 0.13)];
+            let (a, b) = (is.value(p), want.value(p));
+            assert!(
+                (a < 0.0) == (b < 0.0) || a.abs().min(b.abs()) < 1e-6,
+                "{far} {tilt}: {a}, not {b}, at {p:?}"
+            );
+        }
+    }
+}
+
+/// A face pushed out or in beside a beveled edge once left a square corner. It is the block that had that size from the start, beveled.
+#[test]
+fn a_bevel_beside_an_extruded_face_stays_round() {
+    // the upright edge and two at the top, of a block whose far side and top are there
+    let bevels = |x: f64, top: f64, half: P3| {
+        let edge = |a: &str, b: &str, at: P3, rest: P3| {
+            let of = [a, b].map(|side| format!(r#"{{"shape": "block", "face": "{side}"}}"#));
+            let of = of.join(", ");
+            format!(r#"{{"kind": "edge", "of": [{of}], "rest": {rest:?}, "at": {at:?}}}"#)
+        };
+        let [u, v, w] = half;
+        let all = [
+            edge("+x", "-y", [x, -0.13, top - w], [u, -v, 0.0]),
+            edge("+z", "-y", [x - u, -0.13, top], [0.0, -v, w]),
+            edge("+z", "+x", [x, 0.0, top], [u, 0.0, w]),
+        ];
+        format!(r#"{{"edges": [{}], "size": 0.02}}"#, all.join(", "))
+    };
+    let side = face("block", "+x", [0.2, 0.05, 0.0]);
+    let top = face("block", "+z", [0.0, 0.1, 0.04]);
+    for (far, up) in [
+        (0.05, 0.0),
+        (-0.05, 0.0),
+        (0.0, 0.05),
+        (0.0, -0.03),
+        (0.005, 0.0),
+        (0.03, 0.03),
+    ] {
+        let (wide, tall) = (0.4 + far, 0.08 + up);
+        let size = format!(
+            r#"{{"size": [{wide}, 0.26, {tall}], "center": [{}, 0, {}]}}"#,
+            0.5 * far,
+            0.5 * up
+        );
+        let want = bevels(0.2 + far, 0.04 + up, [0.5 * wide, 0.13, 0.5 * tall]);
+        let want = made(&[("block", "field_box", size), ("bevel", "field_edge_bevel", want)]);
+        let (faces, out) = match (far == 0.0, up == 0.0) {
+            (false, true) => (side.clone(), far),
+            (true, _) => (top.clone(), up),
+            _ => (format!("{side}, {top}"), up),
+        };
+        let is = made(&[
+            ("block", "field_box", r#"{"size": [0.4, 0.26, 0.08]}"#.into()),
+            ("bevel", "field_edge_bevel", bevels(0.2, 0.04, [0.2, 0.13, 0.04])),
+            (
+                "go",
+                "extrude_faces",
+                format!(r#"{{"distance": {out}, "faces": [{faces}], "together": true}}"#),
+            ),
+        ]);
+        let [is, want] = [is, want].map(|shape| Gauge::new(&shape));
+        let (mut is, mut want, mut dice) = (is.probe(), want.probe(), Dice(5));
+        for i in 0..20_000 {
+            // half of them around the edge
+            let x = if i % 2 == 0 {
+                dice.roll(-0.21, 0.26)
+            } else {
+                dice.roll(0.12, 0.26)
+            };
+            let y = if i % 2 == 0 {
+                dice.roll(-0.14, 0.14)
+            } else {
+                dice.roll(-0.14, -0.1)
+            };
+            let p = [x, y, dice.roll(-0.05, 0.1)];
+            let (a, b) = (is.value(p), want.value(p));
+            assert!(
+                (a < 0.0) == (b < 0.0) || a.abs().min(b.abs()) < 1e-6,
+                "{far} {up}: {a}, not {b}, at {p:?}"
+            );
+        }
+    }
+}
+
+/// Where a face tilts about its middle, one half of it is new and the other cut off, and a bevel over both was torn there.
+#[test]
+fn bevels_go_on_from_one_half_of_a_tilted_face_to_the_other() {
+    let bevels = |top: &str, tilt: f64, middle: f64| {
+        let (by, side) = top.split_once(' ').unwrap();
+        let (ways, steep) = (["+x", "-x", "+y", "-y"], libm::tan(tilt.to_radians()));
+        let edge = |(of, far): (&str, f64), i: usize| {
+            let far = [far, -far][i % 2];
+            let [x, y] = if i < 2 { [far, 0.0] } else { [0.0, far] };
+            let (z, way) = (0.5 - steep * x, ways[i]);
+            format!(
+                r#"{{"kind": "edge", "of": [{{"shape": "{by}", "face": "{side}"}}, {{"shape": "{of}", "face": "{way}"}}],
+                    "rest": [{x}, {y}, {}], "at": [{x}, {y}, {z}]}}"#,
+                z - middle
+            )
+        };
+        let all = [("cut", 0.2), ("block", 0.5)].map(|of| [0, 1, 2, 3].map(|i| edge(of, i)));
+        format!(r#"{{"edges": [{}], "size": 0.05}}"#, all.as_flattened().join(", "))
+    };
+    // as a hand picks them afterwards, each edge by one click
+    let clicked = |shape: &Arc<Shape>| {
+        let twin = Arc::new(Twin::new(shape));
+        let maker = NetMaker::new(&twin);
+        let net = maker.join((0..maker.many()).map(|i| maker.piece(i)).collect());
+        let places = [0.2, 0.5].map(|far| [[far, 0.0], [-far, 0.0], [0.5 * far, far], [-0.5 * far, -far]]);
+        let all = places.as_flattened().iter().map(|[x, y]| {
+            let near = |p: &P3| (p[0] - x).hypot(p[1] - y) < 1e-6;
+            let on = |line: &[P3]| {
+                let (a, b) = (line[0], line[line.len() - 1]);
+                let part = ((x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1]))
+                    / ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).max(1e-12);
+                let p = [0, 1, 2].map(|k| a[k] + part * (b[k] - a[k]));
+                (0.0..=1.0).contains(&part) && near(&p) && p[2] > 0.31
+            };
+            let edge = &net.edges.iter().find(|e| on(&e.line)).expect("an edge is there").is;
+            let anchor = Anchor {
+                object: None,
+                handle: edge.handle.clone(),
+                on: edge.on,
+                rest: edge.rest,
+                at: edge.at,
+                axes: None,
+                out: None,
+            };
+            anchor.write().write_short()
+        });
+        format!(r#"{{"edges": [{}], "size": 0.05}}"#, all.collect::<Vec<_>>().join(", "))
+    };
+    let top = face("block", "+z", [0.0, 0.4, 0.5]);
+    for tilt in [5.0, 15.0] {
+        let cut = |lift: f64| format!(r#"{{"center": [0, 0, 0.5], "size": [0.4, 0.4], "depth": 0.2, "lift": {lift}}}"#);
+        let lid = format!(
+            r#"{{"center": [0, 0, 0.5], "rotation": [0, {tilt}, 0], "size": [4, 4], "depth": 0, "lift": 0.5}}"#
+        );
+        let want = made(&[
+            (
+                "block",
+                "field_box",
+                r#"{"size": [1, 1, 1.5], "center": [0, 0, 0.25]}"#.into(),
+            ),
+            ("lid", "cut", lid),
+            ("cut", "cut", cut(0.3)),
+            ("bevel", "field_edge_bevel", bevels("lid -z", tilt, 0.25)),
+        ]);
+        // beveled after it, each edge by the name of one of its halves
+        let tilted = [
+            ("block", "field_box", r#"{"size": [1, 1, 1]}"#.into()),
+            ("cut", "cut", cut(0.01)),
+            ("go", "move_faces", format!(r#"{{"tilt_y": {tilt}, "faces": [{top}]}}"#)),
+        ];
+        let edges = clicked(&made(&tilted));
+        let after = made(&[&tilted[..], &[("bevel", "field_edge_bevel", edges)]].concat());
+        let is = made(&[
+            ("block", "field_box", r#"{"size": [1, 1, 1]}"#.into()),
+            ("cut", "cut", cut(0.01)),
+            ("bevel", "field_edge_bevel", bevels("block +z", 0.0, 0.0)),
+            ("go", "move_faces", format!(r#"{{"tilt_y": {tilt}, "faces": [{top}]}}"#)),
+        ]);
+        let [is, after, want] = [is, after, want].map(|shape| Gauge::new(&shape));
+        let (mut is, mut after, mut want, mut dice) = (is.probe(), after.probe(), want.probe(), Dice(5));
+        for _ in 0..20_000 {
+            let p = [dice.roll(-0.51, 0.51), dice.roll(-0.51, 0.51), dice.roll(0.25, 0.65)];
+            let b = want.value(p);
+            for (what, a) in [("before", is.value(p)), ("after", after.value(p))] {
+                assert!(
+                    (a < 0.0) == (b < 0.0) || a.abs().min(b.abs()) < 1e-6,
+                    "beveled {what} {tilt}: {a}, not {b}, at {p:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Two blocks side by side, with a slot over where they meet, and the top of one goes. Beneath the slot and the bevel they have one top.
+#[test]
+fn the_top_past_a_slot_stays() {
+    let edge = r#"{"kind": "edge", "of": [{"shape": "block", "face": "+z"}, {"shape": "block", "face": "-x"}],
+        "rest": [-0.2, 0, 0.04], "at": [-0.2, 0, 0.04]}"#;
+    let left = face("block", "+z", [-0.1, 0.0, 0.04]);
+    for (kind, far) in [
+        ("move_faces", 0.02),
+        ("move_faces", -0.02),
+        ("extrude_faces", 0.02),
+        ("extrude_faces", -0.02),
+    ] {
+        let shape = made(&[
+            ("block", "field_box", r#"{"size": [0.4, 0.26, 0.08]}"#.into()),
+            (
+                "more",
+                "cut",
+                r#"{"mode": "add", "center": [0.3, 0, -0.04], "size": [0.2, 0.26], "depth": 0.08}"#.into(),
+            ),
+            (
+                "slot",
+                "cut",
+                r#"{"center": [0.2, 0, 0.04], "size": [0.02, 0.4], "depth": 0.01}"#.into(),
+            ),
+            (
+                "bevel",
+                "field_edge_bevel",
+                format!(r#"{{"edges": [{edge}], "size": 0.005}}"#),
+            ),
+            ("go", kind, format!(r#"{{"distance": {far}, "faces": [{left}]}}"#)),
+        ]);
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        for (x, top) in [(0.3, 0.04), (-0.1, 0.04 + far)] {
+            let [over, under] = [0.001, -0.001].map(|by| probe.value([x, 0.0, top + by]));
+            assert!(over > 0.0 && under < 0.0, "{kind} {far}: at {x} {over} and {under}");
+        }
+    }
+}
+
+/// The end of a side that was pushed out and the side of it that goes on from the top once had one name, so no edge between them could be beveled.
+#[test]
+fn the_end_of_an_extruded_face_gets_bevels() {
+    for (side, at) in [
+        ("+x", [0.5, 0.0, 0.0]),
+        ("-y", [0.0, -0.5, 0.0]),
+        ("+z", [0.0, 0.0, 0.5]),
+    ] {
+        let face = face("block", side, at);
+        let shape = made(&[
+            ("block", "field_box", r#"{"size": [1, 1, 1]}"#.into()),
+            (
+                "go",
+                "extrude_faces",
+                format!(r#"{{"distance": 0.2, "faces": [{face}], "together": true}}"#),
+            ),
+        ]);
+        let twin = Arc::new(Twin::new(&shape));
+        let maker = NetMaker::new(&twin);
+        let net = maker.join((0..maker.many()).map(|i| maker.piece(i)).collect());
+        let end = |p: &P3| dot(*p, at) > 0.34;
+        let edges: Vec<_> = net.edges.iter().filter(|e| e.line.iter().all(end)).collect();
+        assert_eq!(edges.len(), 4, "{side}");
+        for edge in edges {
+            let anchor = Anchor {
+                object: None,
+                handle: edge.is.handle.clone(),
+                on: edge.is.on,
+                rest: edge.is.rest,
+                at: edge.is.at,
+                axes: None,
+                out: None,
+            };
+            let read = Anchor::read(&anchor.write()).unwrap_or_else(|e| panic!("{side}: {e}"));
+            let want = orrastra_field::Bevels {
+                size: 0.05,
+                flat: false,
+                ratio: 1.0,
+                held: true,
+                follow: true,
+            };
+            assert_eq!(shape.bevels(&[read.place()], want).without, [], "{side}");
+        }
     }
 }

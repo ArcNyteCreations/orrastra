@@ -306,13 +306,19 @@ jobs:
           - part: window
             crates: -p orrastra-window --lib --test '[lw]*'
             pack: panels
-          - part: hand  # brushes, pulling, cutting and snapping in the view, and the files that begin with the same letters
-            crates: -p orrastra-window --test '[bcd]*' --test 's[!cot]*'
+          - part: render brushes  # brushes, paint and pulling in the view, much of it drawn by the picture engine
+            crates: -p orrastra-window --test 'b*'
+            pack: panels
+          - part: hand  # cutting, drawing and snapping in the view, and the files that begin with the same letters
+            crates: -p orrastra-window --test '[cd]*' --test 's[!cot]*'
             pack: panels
           - part: panels  # every other file of the window's tests
             crates: -p orrastra-window --test '[!bcdlrsw]*' --test 's[ct]*'
-          - part: render window  # the engine in a view, renders into a file, and what is seen sooner than it is worked out
-            crates: -p orrastra-window --test 'r*' --test 'so*'
+          - part: render window  # the engine in a view, and renders into a file
+            crates: -p orrastra-window --test 'r*'
+            pack: panels
+          - part: render sooner  # what is seen sooner than it is worked out
+            crates: -p orrastra-window --test 'so*'
             pack: panels
           - part: programs  # started, used from outside and by an AI, and killed
             crates: -p orrastra -p orrastra-mcp
@@ -356,8 +362,8 @@ jobs:
     env:
       # The software driver makes the picture engine's programs as they are, without improving them: that took over a minute here, and
       # then the card counts as lost. They run slower, but the tests as a whole take half the time. Not so in "render parts": its
-      # programs are small and run long.
-      GALLIVM_PERF: ${{ startsWith(matrix.part, 'render') && matrix.part != 'render parts' && 'nopt' || '' }}
+      # programs are small and run long. Nor in "render sooner": what is seen there while the hand drags took more than twice as long.
+      GALLIVM_PERF: ${{ startsWith(matrix.part, 'render') && matrix.part != 'render parts' && matrix.part != 'render sooner' && 'nopt' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0

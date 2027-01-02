@@ -13,6 +13,7 @@ mod formula;
 mod geometry;
 mod grain;
 mod held;
+mod light_picture;
 mod lines;
 mod look;
 pub mod near;
@@ -43,6 +44,7 @@ pub use formula::{Compare, Formula, Math, MathTwo, Shared, ValueKind, angles_of,
 pub use geometry::{Build, Domain, Faces, Geometry, Take};
 pub use grain::SpotPart;
 pub use held::{Edges, Held};
+pub use light_picture::{LightPicture, height_of};
 pub use lines::{Between, Lines};
 pub use look::{First, Here, Loaded, Look};
 pub use one_copy::CopyChange;

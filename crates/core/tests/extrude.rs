@@ -355,11 +355,7 @@ fn a_loop_cut_keeps_what_steps_made_of_the_face() {
             vec![("tilt_x", 10.0.into()), ("tilt_y", 5.0.into())],
         ),
     ];
-    for (sides, id, args) in &list {
-        let mut edit = cube([1.0; 3], sides);
-        let base = edit.state.parts[0].clone();
-        go(&mut edit, id, args).unwrap();
-        // a pocket in the end that was made last: it stays there
+    let pocket = |edit: &mut Edit, bevel: f64| {
         let on = edit.state.parts.last().unwrap().clone();
         let cut = [
             ("objects", Value::List([Value::Text(on.object.clone().unwrap())].into())),
@@ -367,9 +363,23 @@ fn a_loop_cut_keeps_what_steps_made_of_the_face() {
             ("on", Value::List([on.write()].into())),
             ("size", [0.3, 0.3].into()),
             ("depth", 0.1.into()),
-            ("bevel", 0.0.into()),
+            ("bevel", bevel.into()),
         ];
-        go(&mut edit, "draw_cut", &cut).unwrap();
+        go(edit, "draw_cut", &cut).unwrap();
+    };
+    for ((sides, id, args), is_first) in list.iter().flat_map(|step| [(step, false), (step, true)]) {
+        let mut edit = cube([1.0; 3], sides);
+        let parts = edit.state.parts.clone();
+        let base = parts[0].clone();
+        // one with a bevel, which the face goes beneath, or one in the end that was made last: it stays there
+        if is_first {
+            pocket(&mut edit, 0.02);
+            edit.state.parts = parts;
+        }
+        go(&mut edit, id, args).unwrap();
+        if !is_first {
+            pocket(&mut edit, 0.0);
+        }
         let was = Gauge::new(&shape(&edit));
         loops(&mut edit, &base, 2);
         let now = Gauge::new(&shape(&edit));
@@ -378,7 +388,10 @@ fn a_loop_cut_keeps_what_steps_made_of_the_face() {
             let p = [7, 11, 13].map(|k| f64::from(i * k % 1009) / 504.0 - 1.0);
             let (x, y) = (a.value(p), b.value(p));
             let same = (x > 0.0) == (y > 0.0) || x.abs().max(y.abs()) < 1e-6;
-            assert!(same, "{sides:?} {id} {args:?} at {p:?}: {x} is {y}");
+            assert!(
+                same,
+                "{sides:?} {id} {args:?}, pocket first {is_first}, at {p:?}: {x} is {y}"
+            );
         }
     }
 }
@@ -443,4 +456,43 @@ fn the_face_inside_an_inset_stays_picked_when_the_click_was_where_the_rim_came_t
         "{:?}",
         there.at
     );
+}
+
+#[test]
+fn dimensions_follow_a_side_that_is_pushed_or_pulled_as_a_whole() {
+    let dimensions = |edit: &Edit| {
+        let scene = &edit.state.scene;
+        let object = scene.objects().iter().next().unwrap().1;
+        scene.dimensions(object).unwrap().map(|x| (x * 1e5).round() / 1e5)
+    };
+    let mut edit = cube([2.0; 3], &["+z"]);
+    for (distance, tall) in [(-0.4, 1.6), (0.6, 2.2), (-0.2, 2.0)] {
+        go(&mut edit, "extrude", &[("distance", distance.into())]).unwrap();
+        assert_eq!(dimensions(&edit), [2.0, 2.0, tall]);
+    }
+    // a pocket leaves the box as big as it was
+    let mut edit = cube([1.0; 3], &["+z"]);
+    go(
+        &mut edit,
+        "inset_faces",
+        &[("width", 0.2.into()), ("depth", (-0.2).into())],
+    )
+    .unwrap();
+    assert_eq!(dimensions(&edit), [1.0; 3]);
+}
+
+/// A wall that stands on the top side of a box was called as the end of what was pulled. So the next pull of that end took the wall for
+/// one that is pulled too, and left a lip there.
+#[test]
+fn a_side_that_is_extruded_twice_stays_as_wide() {
+    for side in ["+x", "-y", "+z"] {
+        let mut edit = cube([1.0; 3], &[side]);
+        for _ in 0..2 {
+            go(&mut edit, "extrude", &[("distance", 0.5.into())]).unwrap();
+        }
+        let [low, high] = size(&edit);
+        let mut wide: [f64; 3] = std::array::from_fn(|i| high[i] - low[i]);
+        wide.sort_by(f64::total_cmp);
+        assert_eq!(wide, [1.0, 1.0, 2.0], "{side}");
+    }
 }

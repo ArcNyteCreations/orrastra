@@ -6,7 +6,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use orrastra_core::{BEVEL, bevel_of, beveled_by, command};
-use orrastra_field::{Bevels, HandleKind, Shape, ShapeKind, Twin, Unbeveled};
+use orrastra_field::{Bevels, HandleKind, Shape, ShapeKind, Unbeveled};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, Scene, Value};
 use orrastra_tools::Hold;
@@ -75,14 +75,15 @@ impl Asked {
             left.extend(at.from());
         }
         let limited = held.iter().filter(|h| **h).count();
-        let missing: Vec<usize> = (0..has.len()).filter(|i| !has[*i]).collect();
-        let some = !missing.is_empty() && self.want.size > 0.0;
+        let some = has.contains(&false) && self.want.size > 0.0;
         let without = some.then(|| {
-            let edges: Vec<_> = missing.iter().map(|i| self.edges[*i].place()).collect();
-            let made = Twin::new(before.unwrap_or(&self.shape)).bevels(&edges, self.want);
+            // as the step asked, so the answer is there already
+            let edges: Vec<_> = self.edges.iter().map(Anchor::place).collect();
+            let made = before.unwrap_or(&self.shape).bevels(&edges, self.want);
             // of two names for one edge the second has none of its own, and nothing is wrong with it
-            let many = made.without.len();
-            made.without.into_iter().next().map(|(_, why)| (many, why))
+            let mut without = made.without.iter().filter(|(i, _)| !has[*i]);
+            let (_, why) = without.next()?;
+            Some((1 + without.count(), why.clone()))
         });
         let without = without.flatten();
         Short {
@@ -147,7 +148,7 @@ impl Inside {
         let mut looks = self.chosen.of_tool("bevel");
         // one that is there already goes on from how it is
         if let Some(node) = beveled_by(scene, last).and_then(|step| scene.nodes().get(&step).cloned()) {
-            for id in ["size", "style", "ratio", "held"] {
+            for id in ["size", "style", "ratio", "held", "follow"] {
                 if let Some(value) = node.setting(id) {
                     let to = if id == "size" { &mut given } else { &mut looks };
                     to.set(id, value.clone());
@@ -247,6 +248,7 @@ impl Inside {
                     .is_some_and(|s| *s == *"flat"),
                 ratio: number(node.all(), "ratio"),
                 held: node.setting("held") != Some(&Value::Bool(false)),
+                follow: node.setting("follow") == Some(&Value::Bool(true)),
             },
         })
     }

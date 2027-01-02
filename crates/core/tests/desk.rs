@@ -320,6 +320,8 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("add_empty", args([])),
         ("add_light", args([])),
         ("add_point_light", args([])),
+        ("add_sky", args([])),
+        ("add_sky_picture", args([("path", "day.hdr".into())])),
         (
             "add_sun_light",
             args([("looks_at", [0.0, 1.0, 2.0].into()), ("looks_wide", 3.0.into())]),

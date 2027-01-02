@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use orrastra_field::{
-    Bend, Bevel, BevelEnd, BevelStop, Contour, Corner, Ends, Gauge, Lean, Operation, Pulled, Seam, SeamKind, Shape,
-    ShapeKind, Wall, long,
+    Bend, Bevel, BevelEnd, BevelStop, Change, Contour, Corner, Ends, Gauge, Lean, Operation, Pulled, Seam, SeamKind,
+    Shape, ShapeKind, Wall, long,
 };
 use orrastra_jobs::{Job, Jobs, Urgency};
 use orrastra_scene::{STILL, Turn, Value, sized};
@@ -858,6 +858,7 @@ fn beveled() -> Arc<Shape> {
     let round = shape(ShapeKind::Bevel(Box::new(Bevel {
         edge: 0,
         asked: 0.08,
+        held: false,
         outside: true,
         walls: [wall(stop(0.0).at, [0.0, 1.0, 0.0]), wall(stop(0.0).at, [0.0, 0.0, 1.0])],
         flat: false,
@@ -992,4 +993,27 @@ fn a_stroke_where_the_pointer_was_begins_at_once() {
     println!("{long:?}, and {short:?} where the pointer was");
     assert!(cold == warm, "another shape");
     assert!(3 * short < 2 * long, "{short:?} of {long:?}");
+}
+
+/// Measured distances were taken for the place of the surface itself. They are off by a part of a cell, so on a stretched shape
+/// whole tiles of the plain wall below a bevel lay deeper, with sharp sides.
+#[test]
+fn a_stroke_over_a_stretched_bevel_leaves_no_dent_beside_it() {
+    let large = [[1.0, 0.0, 0.0], [0.0, 1.6, 0.0], [0.0, 0.0, 0.7], [0.0; 3]];
+    let below = shape(ShapeKind::Changed {
+        of: beveled(),
+        change: Change::Matrix(large),
+    });
+    for name in ["Draw", "Gather"] {
+        let over = stroke(name, 0.4, &[no_pen()], along(0.4, -0.1, 0.07, 0.76, 0.69));
+        let gauge = with(&below, &laid(&below, vec![over]));
+        for x in [-0.35, -0.2, 0.0, 0.317] {
+            let far = |i: i32| gauge.probe().hit([x, 2.0, 0.005 * f64::from(i)], [0.0, -1.0, 0.0], 4.0);
+            let far: Vec<f64> = (80..125).map(|i| far(i).unwrap().far).collect();
+            for (i, w) in far.windows(4).enumerate() {
+                let step = w[2] - w[1] - 0.5 * (w[1] - w[0] + w[3] - w[2]);
+                assert!(step.abs() < 6e-4, "{name}: {step} at {x}, row {i}");
+            }
+        }
+    }
 }

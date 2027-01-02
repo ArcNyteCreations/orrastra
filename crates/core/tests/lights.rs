@@ -282,3 +282,32 @@ fn a_light_stays_out_of_assets() {
     );
     desk.close();
 }
+
+/// A scene has one sky, and a wall under a new one is about as white in any exposure.
+#[test]
+fn adding_a_sky_again_changes_the_one_there() {
+    let desk = Desk::open(|| {});
+    let setting = |id: &str| {
+        let state = now(&desk);
+        let all: Vec<Value> = state
+            .scene
+            .nodes_typed("sky")
+            .filter_map(|n| state.scene.nodes().get(n)?.setting(id).cloned())
+            .collect();
+        assert_eq!(all.len(), 1, "one sky");
+        all[0].clone()
+    };
+    desk.run("set_colors", [("exposure", 2.0.into())]);
+    desk.run("add_sky", []);
+    assert_eq!(setting("strength"), 0.005.into());
+    let sky = now(&desk).active.clone();
+    desk.run("select_none", []);
+    desk.run("add_sky_picture", [("path", "day.hdr".into())]);
+    assert_eq!(
+        (setting("kind"), setting("image")),
+        ("picture".into(), "day.hdr".into())
+    );
+    assert_eq!(setting("strength"), 0.25.into());
+    assert!(now(&desk).active == sky && now(&desk).scene.objects().len() == 1);
+    desk.close();
+}

@@ -76,6 +76,7 @@ fn falls(kind: &LampKind, at: V, fine: u32) -> f64 {
         pieces.clone().map(one).sum::<f64>() / (4.0 * PI * PI * radius * radius)
     };
     match *kind {
+        LampKind::Sky { .. } => unreachable!("skies have a test of their own"),
         LampKind::Sun { to, .. } => unit(to)[2].max(0.0),
         LampKind::Point { at: middle, radius } => ball(middle, radius.max(1e-3), &|_| 1.0),
         LampKind::Spot {
@@ -417,5 +418,131 @@ fn a_lamp_is_seen_and_throws_shadows_if_it_is_told_to() {
     assert_eq!(mean(over, true), 0.0);
     let through = mean(Lamp { shadow: false, ..over }, true) / mean(over, false);
     assert!((through - 1.0).abs() < 1e-3, "{through}");
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// Brighter to one side and up, with a sun of a few dots in it.
+fn sky(fine: bool) -> Arc<LightPicture> {
+    let [wide, high] = [256, 128];
+    let dot = |i: usize, j: usize| {
+        let sun = (200..203).contains(&i) && (if fine { 108..111 } else { 92..95 }).contains(&j);
+        let [x, y] = [i as f32 / wide as f32, j as f32 / high as f32];
+        match sun {
+            true => [5000.0, 4000.0, 3000.0, 1.0],
+            false => [x, 0.5 * y, 1.0 - 0.5 * x, 1.0],
+        }
+    };
+    let dots = (0..wide * high).map(|i| dot(i % wide, i / wide)).collect();
+    Arc::new(LightPicture::new(&Picture::new(wide, Dots::Reals(dots)), fine, 1.0))
+}
+
+/// A sky picture with a small sun in it lights a floor as its dots add up to, is seen where its dots are, however it is turned, and a path
+/// that comes to it by itself finds the same as one that asks for it.
+#[test]
+fn a_sky_shines_as_its_picture_says() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let mut tracer = stage.tracer(SMALL);
+    // turned about a slant
+    let x = unit([0.8, 0.5, 0.2]);
+    let z = unit(cross(x, [0.1, 1.0, -0.4]));
+    let axes = [x, cross(z, x), z];
+    let mut wrong = vec![];
+    for fine in [false, true] {
+        let picture = sky(fine);
+        let lamp = Lamp::new([2.0, 1.0, 0.5], LampKind::Sky { picture: 0, axes });
+        let from = |way: V| {
+            let light = picture.at(axes.map(|axis| dot(axis, way)));
+            [0, 1, 2].map(|k| f64::from(light[k] * lamp.light[k]))
+        };
+        let (many, mut falls) = (1500, [0.0; 3]);
+        for i in 0..4 * many * many {
+            let up = (f64::from(i / (4 * many)) + 0.5) / f64::from(many);
+            let round = (f64::from(i % (4 * many)) + 0.5) / f64::from(4 * many) * 2.0 * PI;
+            let level = (1.0 - up * up).sqrt();
+            let light = from([level * round.cos(), level * round.sin(), up]);
+            (0..3).for_each(|k| falls[k] += light[k] * up * 2.0 * PI / f64::from(4 * many * many));
+        }
+        let (view, size) = (down(), [16, 16]);
+        let mut shown = |lamps: &[Lamp], material: Option<Material>, view: &View, samples| {
+            let mut subject = floor(lamps.to_vec());
+            subject.skies = vec![picture.clone()];
+            match material {
+                Some(material) => subject.materials = vec![material],
+                None => subject.things.clear(),
+            }
+            let quality = quality(samples);
+            tracer.begin(&subject, false, view, size, quality, None).unwrap();
+            light(&mut tracer)
+        };
+        let mean = |light: &[[f32; 3]]| -> V {
+            let sum = |k: usize| light.iter().map(|p| f64::from(p[k])).sum::<f64>();
+            [0, 1, 2].map(|k| sum(k) / light.len() as f64)
+        };
+        let mut same = |name: &str, got: V, wants: V, near: f64| {
+            println!("{name}, {fine}: {got:.4?} {wants:.4?}");
+            if (0..3).any(|k| (got[k] - wants[k]).abs() > near * wants[k] + 1e-6) {
+                wrong.push(format!("{name}, {fine}: {got:?} {wants:?}"));
+            }
+        };
+        let paper = Material::plain([COLOR; 3]);
+        let lit = mean(&shown(&[lamp], Some(paper.clone()), &view, 64));
+        same("floor", lit, falls.map(|x| x * f64::from(COLOR) / PI), 0.01);
+
+        // what the camera sees of it, past the sun and right at it
+        for to in [[1.0, 0.2, 0.3], [-0.2, -1.0, -0.6]] {
+            let view = look([0.0; 3], to, 0.1);
+            let got = shown(&[lamp], None, &view, 64);
+            let wants: Vec<[f32; 3]> = (0..256u32)
+                .map(|i| {
+                    let middle = [f64::from(i % 16) + 0.5, f64::from(i / 16) + 0.5];
+                    from(view.ray(size, middle).unwrap().way).map(|x| x as f32)
+                })
+                .collect();
+            same("seen", mean(&got), mean(&wants), 0.01);
+        }
+
+        // on metal as rough as this a path comes to it both ways
+        let metal = |roughness| {
+            Material::new(Look::Principled(Principled {
+                base_color: [0.9; 3],
+                metallic: 1.0,
+                roughness,
+                ..Default::default()
+            }))
+        };
+        let slant = look([0.0, -3.0, 2.5], [0.0, -0.1, FLOOR], 0.12);
+        let asked = Lamp {
+            shares: [1.0, 1.0, 1.001],
+            ..lamp
+        };
+        for roughness in [0.3, 0.5] {
+            // asked alone it needs many more to get there
+            let [both, one] = [(lamp, 256), (asked, 4096)]
+                .map(|(l, samples)| mean(&shown(&[l], Some(metal(roughness)), &slant, samples)));
+            same("metal", both, one, 0.02);
+        }
+
+        // one to light by and another one behind it all
+        let hidden = Lamp { seen: false, ..lamp };
+        let behind = Lamp {
+            shares: [0.0; 3],
+            light: [3.0; 3],
+            ..lamp
+        };
+        let both = [hidden, behind];
+        let other = mean(&shown(&both, Some(paper), &view, 64));
+        same("floor before another sky", other, lit, 0.01);
+        let way = look([0.0; 3], [1.0, 0.2, 0.3], 0.1);
+        let alone = Lamp {
+            light: [3.0; 3],
+            ..lamp
+        };
+        let wants = mean(&shown(&[alone], None, &way, 16));
+        same("the other sky", mean(&shown(&both, None, &way, 16)), wants, 1e-3);
+        let none = shown(&[hidden], None, &way, 4);
+        assert!(none.iter().all(|p| *p == [0.0; 3]));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!(stage.card.mistakes(), 0);
 }
