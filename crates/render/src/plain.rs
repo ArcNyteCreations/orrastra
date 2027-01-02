@@ -55,6 +55,10 @@ impl Point {
             up: radius.to_bits(),
         }
     }
+
+    pub(crate) fn radius(&self) -> f32 {
+        f32::from_bits(self.up)
+    }
 }
 
 /// `Inside` in shaders/plain.slang.
@@ -80,6 +84,8 @@ pub struct Plain {
     pub(crate) boxes: Arc<[Inside]>,
     /// Three numbers of each column for each of `corners`, one corner after the other: what its material can read there.
     pub(crate) columns: Arc<[V3]>,
+    /// How many of those corners there are.
+    pub(crate) told: u32,
     /// Something can be inside of it: it is balls, or triangles without an open side.
     pub(crate) closed: bool,
 }
@@ -96,7 +102,7 @@ impl Kind {
     /// What it is made of, unless it is marched.
     fn plain(&self) -> Option<&Plain> {
         match self {
-            Kind::Triangles(p) | Kind::Lines(p) | Kind::Dots(p) | Kind::Balls(p) => Some(p),
+            Kind::Triangles(p) | Kind::Lines(p) | Kind::Dots(p) | Kind::Balls(p) | Kind::Strands(p) => Some(p),
             _ => None,
         }
     }
@@ -108,6 +114,11 @@ impl Kind {
 
     pub(crate) fn is_wire(&self) -> bool {
         matches!(self, Kind::Lines(_) | Kind::Dots(_))
+    }
+
+    /// Whether it may be drawn thicker than it is, by where the eye is. No [`crate::Crowd`] has such.
+    pub fn is_thickened(&self) -> bool {
+        self.is_wire() || matches!(self, Kind::Strands(_))
     }
 }
 
@@ -143,6 +154,7 @@ impl Form {
             corners: Arc::default(),
             boxes: Arc::default(),
             columns: Arc::default(),
+            told: 0,
             closed: false,
         };
         let are_balls = matches!(kind(nothing), Kind::Balls(_));
@@ -157,71 +169,16 @@ impl Form {
             })
         });
         let tree = Tree::new(&around.collect::<Vec<_>>(), &|| Ok(()))?;
-        let boxes: Vec<_> = tree.steps().collect();
-        let Some(all) = boxes.first() else {
+        let Some((mut inside, [low, high])) = boxes_of(&tree) else {
             return Ok(None);
         };
-        let long = (0..3).map(|k| all.high[k] - all.low[k]).fold(0.0, f32::max);
-        if !long.is_finite() {
-            return Ok(None);
-        }
-        // a flat one still has an inside for a ray to come into
-        let more = long * 1e-4 + 1e-3;
-        let mut inside: Vec<_> = boxes
-            .iter()
-            .map(|b| Inside {
-                low: b.low,
-                outer: 0,
-                high: b.high,
-                items: b.first << 3 | b.many,
-                one: b.first,
-                apart: f32::MAX,
-            })
-            .collect();
-        for (i, b) in boxes.iter().enumerate().filter(|(_, b)| b.many == 0) {
-            let two = [i + 1, b.first as usize];
-            let middle = |i: usize, k: usize| boxes[i].low[k] + boxes[i].high[k];
-            // the next one is the lower one along the side they were parted by
-            let apart = |k: &usize| middle(two[1], *k) - middle(two[0], *k);
-            let side = (0..3)
-                .max_by(|a, b| apart(a).total_cmp(&apart(b)))
-                .expect("three sides");
-            inside[i].outer |= side as u32;
-            two.iter().for_each(|two| inside[*two].outer |= (i as u32) << 2);
-        }
         let sorted: Vec<u32> = tree.items().iter().flat_map(|i| corners[*i as usize]).collect();
         // a ball stands for no other, as it has a size that is its own
         if EACH < 3 && !are_balls {
-            let place = |i: u32| {
+            stand_ins(&tree, &mut inside, |i| {
                 let all = &sorted[i as usize * EACH..][..EACH];
-                [points[all[0] as usize].at, points[all[EACH - 1] as usize].at]
-            };
-            // no part of a line is farther from another one than its ends are
-            let far = |from: u32, to: u32| {
-                place(from)
-                    .map(|p| off_line(p, place(to)))
-                    .into_iter()
-                    .fold(0.0, f32::max)
-            };
-            for (i, b) in boxes.iter().enumerate().rev() {
-                // what stands for each part of it, and how far that is from the part
-                let parts: Vec<(u32, f32)> = match b.many {
-                    0 => [i + 1, b.first as usize]
-                        .map(|k| (inside[k].one, inside[k].apart))
-                        .into(),
-                    many => (b.first..b.first + many).map(|k| (k, 0.0)).collect(),
-                };
-                // nor is anything in the box farther than its corners are
-                let corner = |i: u32| std::array::from_fn(|k| if i >> k & 1 == 0 { b.low[k] } else { b.high[k] });
-                let apart = |one: u32| {
-                    let to_parts = parts.iter().map(|(k, more)| far(*k, one) + more).fold(0.0, f32::max);
-                    let to_corners = (0..8).map(|i| off_line(corner(i), place(one))).fold(0.0, f32::max);
-                    to_parts.min(to_corners)
-                };
-                let all = parts.iter().map(|(one, _)| (*one, apart(*one)));
-                let best = all.min_by(|a, b| a.1.total_cmp(&b.1)).expect("no box is empty");
-                (inside[i].one, inside[i].apart) = best;
-            }
+                ([points[all[0] as usize].at, points[all[EACH - 1] as usize].at], 0.0)
+            });
         }
         let order = tree
             .items()
@@ -233,6 +190,7 @@ impl Form {
             corners: sorted.into(),
             boxes: inside.into(),
             columns: columns_there.collect(),
+            told: (EACH * corners.len()) as u32,
             closed: are_balls || EACH == 3 && is_closed(points, corners),
         });
         let right = match kind {
@@ -242,11 +200,72 @@ impl Form {
             _ => 0,
         };
         ensure!(EACH == right, "one of this kind has {right} corners, not {EACH}");
-        Ok(Some(Form {
-            kind,
-            low: all.low.map(|x| x - more),
-            high: all.high.map(|x| x + more),
-        }))
+        Ok(Some(Form { kind, low, high }))
+    }
+}
+
+/// The boxes of a tree as the card reads them, and a box around all of them with a little room. None when there is nothing in it.
+pub(crate) fn boxes_of(tree: &Tree) -> Option<(Vec<Inside>, [V3; 2])> {
+    let boxes: Vec<_> = tree.steps().collect();
+    let all = boxes.first()?;
+    let long = (0..3).map(|k| all.high[k] - all.low[k]).fold(0.0, f32::max);
+    if !long.is_finite() {
+        return None;
+    }
+    // a flat one still has an inside for a ray to come into
+    let more = long * 1e-4 + 1e-3;
+    let mut inside: Vec<_> = boxes
+        .iter()
+        .map(|b| Inside {
+            low: b.low,
+            outer: 0,
+            high: b.high,
+            items: b.first << 3 | b.many,
+            one: b.first,
+            apart: f32::MAX,
+        })
+        .collect();
+    for (i, b) in boxes.iter().enumerate().filter(|(_, b)| b.many == 0) {
+        let two = [i + 1, b.first as usize];
+        let middle = |i: usize, k: usize| boxes[i].low[k] + boxes[i].high[k];
+        // the next one is the lower one along the side they were parted by
+        let apart = |k: &usize| middle(two[1], *k) - middle(two[0], *k);
+        let side = (0..3)
+            .max_by(|a, b| apart(a).total_cmp(&apart(b)))
+            .expect("three sides");
+        inside[i].outer |= side as u32;
+        two.iter().for_each(|two| inside[*two].outer |= (i as u32) << 2);
+    }
+    Some((inside, [all.low.map(|x| x - more), all.high.map(|x| x + more)]))
+}
+
+/// Which of all in a box stands for the others, seen from so far away that it is thicker than they lie apart. `line`: the ends of each, and how far
+/// any part of it is from the line between them.
+pub(crate) fn stand_ins(tree: &Tree, inside: &mut [Inside], line: impl Fn(u32) -> ([V3; 2], f32)) {
+    let boxes: Vec<_> = tree.steps().collect();
+    // no part of a line is farther from another one than its ends are
+    let far = |from: u32, to: u32| {
+        let to = line(to).0;
+        line(from).0.map(|p| off_line(p, to)).into_iter().fold(0.0, f32::max)
+    };
+    for (i, b) in boxes.iter().enumerate().rev() {
+        // what stands for each part of it, and how far that is from the part
+        let parts: Vec<(u32, f32)> = match b.many {
+            0 => [i + 1, b.first as usize]
+                .map(|k| (inside[k].one, inside[k].apart))
+                .into(),
+            many => (b.first..b.first + many).map(|k| (k, line(k).1)).collect(),
+        };
+        // nor is anything in the box farther than its corners are
+        let corner = |i: u32| std::array::from_fn(|k| if i >> k & 1 == 0 { b.low[k] } else { b.high[k] });
+        let apart = |one: u32| {
+            let to_parts = parts.iter().map(|(k, more)| far(*k, one) + more).fold(0.0, f32::max);
+            let to_corners = (0..8).map(|i| off_line(corner(i), line(one).0)).fold(0.0, f32::max);
+            to_parts.min(to_corners)
+        };
+        let all = parts.iter().map(|(one, _)| (*one, apart(*one)));
+        let best = all.min_by(|a, b| a.1.total_cmp(&b.1)).expect("no box is empty");
+        (inside[i].one, inside[i].apart) = best;
     }
 }
 
@@ -296,7 +315,7 @@ impl Plain {
 }
 
 /// How far a place is from the line between two others.
-fn off_line(p: V3, [a, b]: [V3; 2]) -> f32 {
+pub(crate) fn off_line(p: V3, [a, b]: [V3; 2]) -> f32 {
     let (along, to) = (sub(b, a), sub(p, a));
     let share = (dot(along, to) / dot(along, along).max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
     long(sub(to, scale(along, share)))
@@ -402,7 +421,7 @@ fn sent_there(card: &Arc<Card>, turns: &mut Turns, forms: &[&Arc<Form>]) -> Resu
             boxes: next[2],
             columns: next[3],
             boxes_many: p.boxes.len() as u32,
-            columns_many: (p.columns.len() / p.corners.len().max(1)) as u32,
+            columns_many: p.columns.len() as u32 / p.told.max(1),
         });
         next[0] += size_of_val(&*p.points) as u64;
         next[1] += size_of_val(&*p.corners) as u64;

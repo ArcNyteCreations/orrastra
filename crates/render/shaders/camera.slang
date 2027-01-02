@@ -273,6 +273,22 @@ public Asked camera_ray(View v, uint2 pixel, float2 inside, float2 lens, float t
     return a;
 }
 
+// The same, as seen from one place in the opening: `lens` as for `camera_ray`, and only for an `EYE` where it blurs.
+public float3 where_on(View v, float3 at, float2 lens)
+{
+    if (any(v.iris > 0.0) && any(lens != 0.5))
+    {
+        // the ray of that pixel comes by where this one meets the plane that is sharp
+        float3 to = at - v.at, from = float3(v.iris * in_opening(v.sides, v.turn, v.curved, lens), 0.0);
+        float3 way = float3(dot(to, v.right), dot(to, v.up), -dot(to, v.back)) - from;
+        float far = (v.focus + dot(v.lean, from.xy)) / (way.z - dot(v.lean, way.xy));
+        if (!(way.z > 0.0) || !(far > 0.0)) return 0.0;
+        float3 p = from + way * far;
+        at = v.at + v.right * p.x + v.up * p.y - v.back * p.z;
+    }
+    return on_picture(v, at);
+}
+
 // Where on the picture a point is, in pixels from its upper left corner, and how deep: along the axis, or, for a camera that looks around,
 // how far away. 0 or less: it is not shown.
 public float3 on_picture(View v, float3 at)

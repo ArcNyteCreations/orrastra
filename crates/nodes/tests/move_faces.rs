@@ -186,6 +186,124 @@ fn what_is_in_a_tilted_face_stays() {
     }
 }
 
+/// The end of a drum with holes, some over its border. Where nothing of a hole would be taken or filled it is left out of the steps, and a
+/// notch at the border is round as it was. A pin that stands in a hole stays. Places right beside the walls find a skin
+/// that was left there.
+#[test]
+fn an_end_with_holes_over_its_border_goes_as_a_whole() {
+    let holes: Vec<[f64; 2]> = (0..25)
+        .map(|i| [0.08 * f64::from(i % 5) - 0.16, 0.08 * f64::from(i / 5) - 0.16])
+        .collect();
+    let names: Vec<String> = (0..25).map(|i| format!("h{i:02}")).collect();
+    let mut drum = vec![("drum", "field_cylinder", r#"{"radius": 0.25, "height": 1}"#.to_owned())];
+    for ([x, y], name) in holes.iter().zip(&names) {
+        let hole = r#""mode": "cut", "shape": "circle", "size": [0.05, 0.05], "depth": 0.05"#;
+        drum.push((name, "cut", format!(r#"{{{hole}, "center": [{x}, {y}, 0.5]}}"#)));
+    }
+    let pin = r#"{"mode": "add", "shape": "circle", "size": [0.02, 0.02], "depth": 0.03, "center": [0, 0, 0.45]}"#;
+    let steps_of = |shape: &Arc<Shape>| {
+        let gauge = Gauge::new(shape);
+        orrastra_field::Written::all(&gauge)
+            .0
+            .iter()
+            .map(|w| w.0.steps.len())
+            .sum::<usize>()
+    };
+    for (has_pin, far, tilt) in [
+        (false, 0.0, 2.0),
+        (false, 0.0, 14.0),
+        (false, 0.0, -14.0),
+        (false, -0.02, 0.0),
+        (false, 0.03, 5.0),
+        (true, 0.0, 2.0),
+        (true, 0.0, 14.0),
+        (true, -0.04, 0.0),
+    ] {
+        let mut steps = drum.clone();
+        steps.extend(has_pin.then(|| ("pin", "cut", pin.to_owned())));
+        let top = face("drum", "+z", [0.04, 0.04, 0.5]);
+        let out = format!(r#"{{"distance": {far}, "tilt_x": {tilt}, "faces": [{top}]}}"#);
+        steps.push(("out", "move_faces", out));
+        let shape = made(&steps);
+        let many = steps_of(&shape);
+        assert!(many <= 40, "{far} {tilt}: {many} steps");
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        let mut dice = Dice(5);
+        for i in 0..30_000 {
+            // beside a wall, or anywhere
+            let off = dice.roll(-1.0, 1.0) * [1e-5, 1e-3, 1e-2][dice.of(3) as usize];
+            let (middle, radius) = match i % 4 {
+                0 => ([0.0; 2], 0.25 + off),
+                1 => ([0.0; 2], 0.27 * dice.roll(0.0, 1.0).sqrt()),
+                _ => (holes[dice.of(25) as usize], 0.025 + off),
+            };
+            let (sin, cos) = dice.roll(0.0, std::f64::consts::TAU).sin_cos();
+            let [x, y] = [middle[0] + radius * cos, middle[1] + radius * sin];
+            let p = [x, y, dice.roll(0.4, 0.62)];
+            let over = 0.5 + far + f64::to_radians(tilt).tan() * y;
+            let round = x.hypot(y) - 0.25;
+            let nearest = holes
+                .iter()
+                .map(|h| (x - h[0]).hypot(y - h[1]))
+                .fold(f64::MAX, f64::min);
+            let hole = (0.025 - nearest).min(p[2] - 0.45);
+            let mut value = (p[2] - over).max(round).max(hole);
+            if has_pin {
+                value = value.min((x.hypot(y) - 0.01).max(p[2] - 0.48).max(0.4 - p[2]));
+            }
+            if value.abs() > 1e-6 {
+                let is = probe.value(p);
+                assert!(
+                    (is < 0.0) == (value < 0.0),
+                    "{has_pin} {far} {tilt}: {is} at {p:?}, not {value}"
+                );
+            }
+        }
+    }
+}
+
+/// A box with rows of holes, those outside over its border.
+#[test]
+fn a_box_with_holes_over_its_border_is_clean_along_it() {
+    let holes: Vec<[f64; 2]> = (0..100)
+        .map(|i| [f64::from(i % 10) / 9.0 - 0.5, f64::from(i / 10) / 9.0 - 0.5])
+        .collect();
+    let names: Vec<String> = (0..100).map(|i| format!("h{i:02}")).collect();
+    let mut steps = vec![("box", "field_box", r#"{"size": [1, 1, 1]}"#.to_owned())];
+    for ([x, y], name) in holes.iter().zip(&names) {
+        let hole = r#""mode": "cut", "shape": "circle", "size": [0.065, 0.065], "depth": 0.05"#;
+        steps.push((name, "cut", format!(r#"{{{hole}, "center": [{x}, {y}, 0.5]}}"#)));
+    }
+    for (far, tilt) in [(0.0, 3.0), (0.0, 15.0), (0.0, -15.0), (-0.03, 0.0), (-0.1, 0.0)] {
+        let mut steps = steps.clone();
+        let top = face("box", "+z", [0.0, 0.0, 0.5]);
+        let out = format!(r#"{{"distance": {far}, "tilt_x": {tilt}, "faces": [{top}]}}"#);
+        steps.push(("out", "move_faces", out));
+        let shape = made(&steps);
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        let mut dice = Dice(5);
+        for _ in 0..30_000 {
+            let edge = 0.5 + dice.roll(-1.0, 1.0) * [1e-5, 1e-3, 1e-1][dice.of(3) as usize];
+            let along = dice.roll(-0.52, 0.52);
+            let [x, y] = [[edge, along], [-edge, along], [along, edge], [along, -edge]][dice.of(4) as usize];
+            let p = [x, y, dice.roll(0.3, 0.6)];
+            let over = 0.5 + far + f64::to_radians(tilt).tan() * y;
+            let wall = x.abs().max(y.abs()) - 0.5;
+            let nearest = holes
+                .iter()
+                .map(|h| (x - h[0]).hypot(y - h[1]))
+                .fold(f64::MAX, f64::min);
+            let value = (p[2] - over).max(wall).max((0.0325 - nearest).min(p[2] - 0.45));
+            if value.abs() > 1e-6 {
+                let is = probe.value(p);
+                assert!((is < 0.0) == (value < 0.0), "{far} {tilt}: {is} at {p:?}, not {value}");
+            }
+        }
+    }
+}
+
 /// The ids of nodes are made by chance, so a copy has them in another order. The same steps made one shape in one order and another
 /// one in the other: the line around the front was not found where it ends beside a side that had come to lie inside.
 #[test]

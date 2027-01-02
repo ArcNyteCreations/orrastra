@@ -12,8 +12,9 @@ pub fn main() {
     let paths = ["shaders/by_rays.slang", "shaders/by_own.slang", "shaders/slow.slang"];
     orrastra_slang::compile_all(
         &[
-            (&["FORMULAS", "GLASS", "MOVES", "PIECES", "PROBES"], &paths[..2]),
-            (&["FORMULAS", "GLASS", "MOVES", "PIECES"], &paths),
+            (&["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "PROBES"], &paths[..2]),
+            (&["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES"], &paths),
+            (&["FORMULAS", "HAIR", "PIECES"], &paths),
             (&["FORMULAS", "GLASS"], &paths[..2]),
             (&["FORMULAS", "PIECES", "PROBES"], &paths[..2]),
             (&["FORMULAS", "PROBES"], &paths[..2]),
@@ -22,10 +23,15 @@ pub fn main() {
             (&["PIECES"], &paths),
             (&[], &paths),
             (&["FORMULAS", "GLASS"], &["shaders/surfaces.slang"]),
+            (&["HAIR"], &["tests/strand_rays.slang"]),
+            (&["HAIR", "PIECES"], &["shaders/solid.slang"]),
             (
                 &["PIECES"],
                 &["shaders/solid.slang", "shaders/sort.slang", "tests/meet.slang"],
             ),
+            (&["HAIR", "PIECES", "TURNED"], &["shaders/solid.slang"]),
+            (&["PIECES", "TURNED"], &["shaders/solid.slang"]),
+            (&["TURNED"], &["shaders/wires.slang"]),
             (
                 &[],
                 &[
@@ -36,7 +42,6 @@ pub fn main() {
                     "shaders/screen.slang",
                     "shaders/solid.slang",
                     "shaders/sort.slang",
-                    "shaders/wires.slang",
                     "tests/there_and_back.slang",
                 ],
             ),

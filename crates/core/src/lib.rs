@@ -24,6 +24,7 @@ mod graph;
 mod home;
 mod journal;
 mod keyed;
+mod kit;
 mod lines;
 mod look;
 mod memory;
@@ -63,10 +64,11 @@ pub use check::{Checked, Fault, FaultKind, Limits, Report, check};
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
 pub use commands::drops::{Falling, FinishedShapes, GivenUp};
 pub use commands::{
-    Adding, Args, BEVEL, Command, EXAMPLES, LoopLines, MOST_CUTS, Repeats, Run, STEPS, Unseen, Where, WhichStep,
-    adding, bevel_of, beveled_by, chance, command, commands, copies_now, count_pattern, custom_values, help,
-    hidden_as_written, hidden_parts, is_left_over, is_off, kept_planes, layers_stay, link, loop_lines, names_things,
-    nearby, painted_by, read_hidden, repeats, saved, sculpted_by, unused, with_ids, with_labels,
+    Adding, Args, BEVEL, Command, EXAMPLES, LoopLines, MOST_CUTS, MirrorPlane, Repeats, Run, STEPS, Unseen, Where,
+    WhichStep, adding, bevel_of, beveled_by, chance, command, commands, copies_now, count_pattern, custom_values,
+    has_mirrors, help, hidden_as_written, hidden_parts, is_left_over, is_off, kept_planes, layers_stay, link,
+    loop_lines, mirror_plane, names_things, nearby, painted_by, read_hidden, repeats, saved, sculpted_by, unused,
+    with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
 pub use cutters::{cutter_of, cutter_says, way_of};
@@ -76,15 +78,17 @@ pub use desk::{
 pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
-    Codec, Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, VideoOf, Wanted, Wish, apart,
-    encoder, file_of, frames_in, is_full, is_whole, long, now_in_words, sound_of_video, step, unfinished,
+    Codec, Eye, Final, FinalNow, Finals, Format, HAND_RESTS, KeptPicture, Progress, RENDER, SLOTS, Slot, Slots, Stage,
+    VideoOf, Wanted, Wish, apart, encoder, file_of, frames_in, how_made, is_full, is_whole, long, made_apart,
+    now_in_words, sound_of_video, step, unfinished,
 };
 pub use folders::Folders;
 pub use home::{Home, Recent};
+pub use kit::KitPiece;
 pub use lines::{line, lines, python as python_value};
 pub use look::{
-    Aim, Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Only, Opens, Outline, Pie, Seen, Shading, Task,
-    Through, View, Ways, shown_mask,
+    Aim, Alone, Arrange, Channel, Colors, Compare, Editor, Go, Kinds, Look, Navigation, Only, Opens, Outline, Pie,
+    RenderAsk, Seen, Shading, Task, Through, View, Ways, shown_mask,
 };
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};

@@ -2,6 +2,7 @@
 // How a plain view looks: each thing in one color by the light of a studio that goes with the eye, the lines on the ground, and how what one
 // looks through is laid over another (src/look.rs is the other half).
 module studio;
+import masked;
 import paths;
 import shapes;
 
@@ -52,6 +53,7 @@ public struct Look
     public uint2* deep;                          // for `WORLD`: how much lies higher and lower around a pixel, and how far it is
     public float focus, blurs;                   // where a lens is sharp, and by how many pixels it blurs what is a meter from the eye
     public float2 lean;                          // when its focus is there. 0: nothing is marked. `lean`: as in camera.slang
+    public Masked masked;
 };
 
 public uint tint(Look* v, uint id) { return id < v.tints_many ? v.tints[id] : 0x009f9e9e; }
@@ -95,8 +97,8 @@ float4 lit(Look* v, float3 own, uint flags, float3 up, float3 way)
     return float4(sqrt(saturate(own * light)), mark(flags));
 }
 
-// The color of something that faces this way. Both sides of a surface are seen, each lit as if it were the front.
-public float4 colored(Look* v, uint id, uint step, float3 up, float3 way)
+// The color of something at a place from the eye that faces this way. Both sides of a surface are seen, each lit as if it were the front.
+public float4 colored(Look* v, uint id, uint step, float3 at, float3 up, float3 way)
 {
     uint t = tint(v, id), flags = t >> 24;
     uint made_of = (step >> MADE_OF) & MADE_OF_MOST;
@@ -118,7 +120,7 @@ public float4 colored(Look* v, uint id, uint step, float3 up, float3 way)
         float stripe = smoothstep(0.35, 0.65, 0.5 + 0.5 * sin(12 * atan2(beside.y, beside.x)));
         own *= lerp(0.5, lerp(0.05, 1.3, stripe), saturate(length(beside) * 8)); // all of them meet in the middle
     }
-    return lit(v, own, flags, up, way);
+    return lit(v, darker(&v.masked, id, own, at, front ? up : -up), flags, up, way);
 }
 
 // Seen through: thin where it faces the eye, thicker along its outline.

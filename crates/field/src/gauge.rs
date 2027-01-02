@@ -14,6 +14,7 @@ use anyhow::{Result, ensure};
 
 use crate::deform::{Deform, Deformed};
 use crate::leaf::{HIGH, Leaf};
+use crate::loft::Lofted;
 use crate::nurbs::Smooth;
 use crate::outline::straight_line;
 use crate::shape::{Change, Inside, Material, Operation, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind, Spot};
@@ -528,6 +529,11 @@ impl Gauge {
                 let grows = 1.0 / made.grows;
                 leaf(self, Leaf::Sweep(made), whole, grows)
             }
+            ShapeKind::Loft(loft) => {
+                let made = Lofted::new(loft);
+                let grows = made.grows;
+                leaf(self, Leaf::Loft(made), whole, grows)
+            }
             ShapeKind::Surface(surface) => leaf(self, Leaf::Surface(Smooth::new(surface)), whole, 1.0),
             ShapeKind::Thread(thread) => leaf(self, Leaf::Thread(*thread), whole, 1.0),
             ShapeKind::Lattice {
@@ -859,10 +865,14 @@ impl Gauge {
             Change::Copies(spots) => {
                 let [low, high] = a.said;
                 let (middle, r) = (scale(add(low, high), 0.5), 0.5 * long(sub(high, low)));
-                let said = spots.iter().fold(EMPTY, |all, (_, f)| {
-                    let c = f.outside(middle);
-                    round_both(all, grown([c, c], f.size * r))
-                });
+                let said = match &spots[..] {
+                    // it is where it was, and only has other names
+                    [(_, here)] if *here == Spot::HERE => a.said,
+                    _ => spots.iter().fold(EMPTY, |all, (_, f)| {
+                        let c = f.outside(middle);
+                        round_both(all, grown([c, c], f.size * r))
+                    }),
+                };
                 self.copies(a, spots.clone(), true, said, by)
             }
             Change::Deform(deform) => {

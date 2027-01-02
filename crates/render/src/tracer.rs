@@ -13,8 +13,9 @@ use orrastra_color::Colors;
 use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::calm::{self, Calm, Grainy};
-use crate::camera::View;
+use crate::camera::{Projection, View};
 use crate::pace::Pace;
+use crate::pages::Crowds;
 use crate::paths::{
     Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, ShutterOnCard, SubjectOnCard, Told, USED,
     ViewOnCard,
@@ -160,6 +161,10 @@ pub struct Done {
     /// Light that was no number, and light too strong for a sum.
     pub bad: u64,
     pub capped: u64,
+    /// Paths that came to their last surface inside of glass or water, which is then darker than it should be.
+    pub cut: u64,
+    /// Times that a path was inside of more clear things than it can keep.
+    pub crowded: u64,
 }
 
 /// The place for paths under way. Kept from one picture to the next.
@@ -430,6 +435,7 @@ pub struct Tracer {
     recipes: Recipes,
     plain: Plains,
     pictures: Pictures,
+    crowds: Crowds,
     subject: Option<SubjectThere>,
     /// For plain views, made when one is asked for first.
     solid: Option<Solid>,
@@ -452,10 +458,14 @@ pub struct Tracer {
     load: Load,
     saving: Option<Saving>,
     saved: Option<Saved>,
+    /// The picture on its way to main memory, and with which work.
+    peeked: Option<(Buffer, u64)>,
     /// No path begins any more, and none is under way, as far as the newest counts go.
     stopped: bool,
     still: bool,
     moves: bool,
+    /// Chosen lamps send light out in this picture.
+    throws: bool,
     /// Only the first sample of each pixel, until this is off.
     once: bool,
     /// Of the pictures that begin from now on.
@@ -496,6 +506,7 @@ impl Tracer {
             recipes: Recipes::new(first.sorting.clone()),
             plain: Plains::default(),
             pictures: Pictures::default(),
+            crowds: Crowds::default(),
             first,
             to_screen,
             rest,
@@ -519,8 +530,10 @@ impl Tracer {
             load: Load::default(),
             saving: None,
             saved: None,
+            peeked: None,
             stopped: false,
             moves: false,
+            throws: false,
             once: false,
             still: false,
             exposure: Exposure::default(),
@@ -569,10 +582,12 @@ impl Tracer {
         );
         ensure!((1..1 << 18).contains(&quality.samples), "1 to 262,143 samples a pixel");
         ensure!((1..=63).contains(&quality.bounces), "1 to 63 bounces");
+        ensure!(subject.crowds.is_empty(), "crowds are for plain views");
         self.engine = None;
         self.exposed.clear();
         self.saving = None;
         self.saved = None;
+        self.peeked = None;
         (self.stopped, self.still, self.once) = (false, false, false);
         self.picture += 1;
         let (known, wires) = self.placed(subject, same, view, size)?;
@@ -621,6 +636,12 @@ impl Tracer {
             line: self.exposure.rolling.map_or(1.0, |r| r.line.clamp(0.0, 1.0)),
             apart: apart.into(),
         };
+        // Light that lamps send out looks for its pixel: that is not worked out where each line of the picture has its own time, nor for a
+        // lens that blurs in a camera of another kind.
+        let throws = there.aims.1 > 0
+            && self.exposure.rolling.is_none()
+            && (view.iris.is_none() || matches!(view.kind, Projection::Eye { .. }));
+        self.throws = throws;
         let engine = Engine {
             subject: SubjectOnCard {
                 shapes: ShapesOnCard {
@@ -653,6 +674,9 @@ impl Tracer {
             most_bounced: quality.clamp_indirect.max(0.0),
             least_alpha: least_alpha(quality.filter_glossy),
             shutter,
+            aims: there.aims.0,
+            aims_many: if throws { there.aims.1 } else { 0 },
+            spare: 0,
         };
         self.counted = Counts {
             free: [0, pool.most],
@@ -676,6 +700,15 @@ impl Tracer {
                 let from = Buffer::of(&self.card, piece)?;
                 let mut work = begun_beside(&mut self.turns, &mut self.load)?;
                 work.copy(&from, 0, to, (k * STRIP) as u64, piece.len() as u64);
+                work.send()?;
+            }
+        }
+        if throws && saved.is_none() {
+            let (to, bytes) = pixels.all().nth(1).expect("for what came over other surfaces");
+            let (all, nothing) = (pixels.many() * bytes, Buffer::of(&self.card, &vec![0u8; STRIP])?);
+            for from in (0..all).step_by(STRIP) {
+                let mut work = begun_beside(&mut self.turns, &mut self.load)?;
+                work.copy(&nothing, 0, to, from, (all - from).min(STRIP as u64));
                 work.send()?;
             }
         }
@@ -867,6 +900,7 @@ impl Tracer {
             &mut self.recipes,
             &mut self.plain,
             &mut self.pictures,
+            &mut self.crowds,
             subject,
             view.middle(),
             self.limits.page,
@@ -891,11 +925,11 @@ impl Tracer {
             same && view.counts_from(p.there.middle) && p.there.holds(&aim.wires)
         };
         pane.marked.take_if(|p| !fits(p));
-        let all = pane.there.as_ref().map(|p| (&p.of.things, &p.of.moves));
+        let all = pane.there.as_ref().map(|p| (&p.of.things, &p.of.crowds, &p.of.moves));
         pane.all_marked = looks
             .marked
             .as_ref()
-            .is_some_and(|m| all == Some((&m.things, &m.moves)));
+            .is_some_and(|m| all == Some((&m.things, &m.crowds, &m.moves)));
         if pane.all_marked {
             pane.marked = None;
             return Ok(());
@@ -955,6 +989,10 @@ impl Tracer {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
         let (has, lamps) = (self.has(), self.subject.as_ref().is_some_and(|s| s.lamps));
         let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, has, lamps)?;
+        let throws = match self.throws {
+            true => Some(rest.throws(&self.card, self.limits.own_walk, has)?),
+            false => None,
+        };
         let mut told = told(&self.engine)?;
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
         // after a rest the card is slow at first, and a work as large as the last one would hold it for long
@@ -1050,6 +1088,9 @@ impl Tracer {
         // The slow rays beside the bounces: a single one of them can take as long as thousands of quick ones, and nothing should wait for it.
         // The two have no path in common, and what both write is only ever added to.
         work.compute_beside(&[(bounce, GROUPS + 12), (slow, GROUPS + 24)], &told, counts);
+        if let Some(throws) = throws {
+            work.compute_by(throws, &told, counts, GROUPS + 36);
+        }
         work.part("shadows");
         work.compute_by(shadows, &told, counts, GROUPS + 12);
         work.part("counts");
@@ -1122,6 +1163,7 @@ impl Tracer {
             self.recipes.bytes()
                 + self.plain.bytes()
                 + self.pictures.bytes()
+                + self.crowds.bytes()
                 + self.subject.as_ref().map_or(0, |s| s.bytes),
         ]
     }
@@ -1168,6 +1210,31 @@ impl Tracer {
     /// The light of the picture, as it was last shown: [`Format::Light`].
     pub fn picture(&self) -> Option<&Image> {
         Some(&self.pixels.as_ref()?.picture)
+    }
+
+    /// Has the picture come to main memory as far as it is, while paths go on. [`Tracer::peeked`] has it once it is there.
+    pub fn peek(&mut self) -> Result<()> {
+        if self.peeked.is_some() {
+            return Ok(());
+        }
+        self.show()?;
+        let pixels = self.pixels.as_ref().context("no picture was begun")?;
+        let to = Buffer::new(&self.card, pixels.picture.bytes(), Memory::Read)?;
+        let mut work = begun_beside(&mut self.turns, &mut self.load)?;
+        work.take(&pixels.picture, [0, 0], pixels.size, &to);
+        let number = work.number();
+        work.send()?;
+        self.peeked = Some((to, number));
+        Ok(())
+    }
+
+    /// The light of each pixel in 16 bits a number, row by row, from the last [`Tracer::peek`]. Waits for nothing.
+    pub fn peeked(&mut self) -> Result<Option<Vec<[u16; 4]>>> {
+        match &self.peeked {
+            Some((_, number)) if self.card.wait(*number, Duration::ZERO)? => {}
+            _ => return Ok(None),
+        }
+        Ok(self.peeked.take().map(|(there, _)| there.read()))
     }
 
     /// The same as it looks on a screen, into an image of the same size and of the format [`ToScreen::format`] says.
@@ -1404,6 +1471,8 @@ impl Done {
             goes: self.goes - before.goes,
             bad: self.bad - before.bad,
             capped: self.capped - before.capped,
+            cut: self.cut - before.cut,
+            crowded: self.crowded - before.crowded,
         }
     }
 
@@ -1416,6 +1485,8 @@ impl Done {
             goes: self.goes + more.goes,
             bad: self.bad + more.bad,
             capped: self.capped + more.capped,
+            cut: self.cut + more.cut,
+            crowded: self.crowded + more.crowded,
         }
     }
 
@@ -1429,6 +1500,8 @@ impl Done {
         self.goes += more(old.goes, new.goes);
         self.bad += more(old.bad, new.bad);
         self.capped += more(old.capped, new.capped);
+        self.cut += more(old.cut, new.cut);
+        self.crowded += more(old.crowded, new.crowded);
     }
 }
 

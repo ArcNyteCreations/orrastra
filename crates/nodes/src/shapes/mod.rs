@@ -7,7 +7,7 @@ mod between;
 pub(crate) mod bridge;
 pub(crate) mod cage;
 mod curves;
-mod cut;
+pub(crate) mod cut;
 mod deforms;
 mod edges;
 pub(crate) mod extrude;
@@ -17,16 +17,20 @@ pub(crate) mod hanging;
 mod hardware;
 mod hull;
 mod interior;
+mod kit;
+mod loft;
 pub(crate) mod meshes;
 pub(crate) mod move_faces;
 pub(crate) mod outline;
 mod parts;
+mod path;
 pub(crate) mod pattern;
 mod plates;
 pub(crate) mod sculpt;
 mod sizes;
 pub(crate) mod text;
 pub(crate) mod to_mesh;
+mod wire;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -35,7 +39,7 @@ use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::nurbs::Surface;
 use orrastra_field::{
     Bend, Change, Contour, Ends, Gauge, Lean, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,
-    ShapeKind, Spot, dot, scale,
+    ShapeKind, Spot, Stand, add, dot, long as length, scale, sub,
 };
 use orrastra_geometry::Bench;
 use orrastra_scene::{Matrix, Value, flipped, lengths, stretched, volume};
@@ -90,13 +94,14 @@ pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
     NodeCode {
-        version: 8,
+        version: 9,
         ..quick("cut", cut::cut)
     },
     NodeCode {
-        version: 3,
+        version: 4,
         ..quick("hardware", hardware::hardware)
     },
+    quick("kit_piece", kit::piece),
     NodeCode {
         version: 5,
         ..quick("extrude_faces", extrude::extrude)
@@ -106,11 +111,11 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("bridge_faces", bridge::bridge)
     },
     NodeCode {
-        version: 4,
+        version: 5,
         ..quick("move_faces", move_faces::moved)
     },
     NodeCode {
-        version: 1,
+        version: 2,
         ..quick("pattern", pattern::pattern)
     },
     NodeCode {
@@ -147,6 +152,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         reads: &[Reads::Id, Reads::Not("shader")],
         ..quick("field_look", look)
     },
+    quick("loft", loft::loft),
     quick("field_array", array),
     quick("field_boolean", boolean),
     quick("field_box", |call| {
@@ -178,6 +184,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     },
     NodeCode {
         sort: Sort::Whole(curves::lines_need),
+        version: 3,
         ..quick("field_curve", curves::tube)
     },
     quick("field_curve_deform", deforms::along_curve),
@@ -228,7 +235,10 @@ pub(crate) const CODES: &[NodeCode] = &[
     long("field_inside", interior::interior),
     long("field_lattice_deform", deforms::cage),
     quick("field_material", material),
-    long("field_mirror", mirror),
+    NodeCode {
+        version: 3,
+        ..quick("field_mirror", mirror)
+    },
     NodeCode {
         sort: Sort::Whole(between::needs),
         ..quick("field_morph", between::morph)
@@ -283,7 +293,10 @@ pub(crate) const CODES: &[NodeCode] = &[
         let size = call.number("radius");
         pulled(call, Contour::Circle, [size, size], size, Bend { size, flat: false })
     }),
-    quick("field_spline", curves::spline),
+    NodeCode {
+        version: 3,
+        ..quick("field_spline", curves::spline)
+    },
     NodeCode {
         reads: &[Reads::Id, Reads::File("image")],
         ..long("field_texture_displace", deforms::texture)
@@ -319,6 +332,43 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("sculpt_layer", sculpt::layer)
     },
 ];
+
+/// Where a step looks at the shape it is laid on: along lines out of a face and into it, inside of these rectangles on it, and how far
+/// the shape goes in all. With the same of both, what it adds is the same.
+#[derive(PartialEq)]
+pub(crate) struct Footprint {
+    /// The face it hangs on, if any, and the place its rectangles are counted from, by their lowest and highest corners.
+    face: Option<Stand>,
+    there: Spot,
+    within: Vec<[[f64; 2]; 2]>,
+}
+
+impl Footprint {
+    /// Whether it looks at anything in this box.
+    pub fn meets(&self, [low, high]: [[f64; 3]; 2]) -> bool {
+        let middle = scale(add(low, high), 0.5);
+        let half = scale(sub(high, low), 0.5);
+        let side = |k: usize| {
+            let (axis, size) = (self.there.axes[k], self.there.size);
+            let at = dot(sub(middle, self.there.at), axis);
+            let far = (0..3).map(|i| half[i] * axis[i].abs()).sum::<f64>();
+            [(at - far) / size, (at + far) / size]
+        };
+        let sides = [side(0), side(1)];
+        // a box that goes on forever has no middle, and then it meets all
+        let apart = |r: &[[f64; 2]; 2]| (0..2).any(|k| sides[k][0] > r[1][k] || sides[k][1] < r[0][k]);
+        !self.within.iter().all(apart)
+    }
+}
+
+/// None for a step that looks at more than that.
+pub(crate) fn footprint(call: &Call) -> Option<Footprint> {
+    match &*call.kind.id {
+        "cut" => cut::footprint(call),
+        "hardware" => hardware::footprint(call),
+        _ => None,
+    }
+}
 
 fn shape(call: &Call, kind: ShapeKind) -> Arc<Shape> {
     Shape::new(kind, call.id())
@@ -591,20 +641,69 @@ fn framed(call: &Call, axes: [P3; 3], at: P3, change: Change) -> Result<Vec<Data
 }
 
 fn mirror(call: &Call) -> Result<Vec<Data>> {
-    let mut at: P3 = call.numbers("center");
+    let of = call.shape("field")?;
+    let on = match call.on("stays") {
+        true => None,
+        false => cut::face(call, &of, "on")?,
+    };
+    let Spot { mut at, mut axes, .. } = cut::place(call, on.as_ref().map(|(anchor, now)| (anchor, now)));
     if let Some(other) = call.shapes("across").next() {
         let [low, high] = Gauge::new(other).bounds();
         at = std::array::from_fn(|i| at[i] + 0.5 * (low[i] + high[i]));
     }
     let axis = axis(call, "axis");
-    let mut axes = orrastra_field::turned(call.numbers("rotation"));
     if call.on("flip") {
         // half a turn about an axis in the plane
         for k in (0..3).filter(|k| *k != (axis + 1) % 3) {
             axes[k] = axes[k].map(|x| -x);
         }
     }
-    framed(call, axes, at, Change::Mirror(axis))
+    at = overlapping(&of, at, axes[axis]);
+    if !call.on("whole") {
+        return framed(call, axes, at, Change::Mirror(axis));
+    }
+    let image = reflection(call, of.clone(), at, axes[axis], 1);
+    let size = call.number("blend");
+    let kind = if size > 0.0 { SeamKind::Round } else { SeamKind::Sharp };
+    let seam = Seam { kind, size, steps: 0 };
+    let (a, b, how) = (of, vec![image], Operation::Union);
+    Ok(vec![Data::Field(shape(call, ShapeKind::Joined { a, b, how, seam }))])
+}
+
+/// The image of a shape across a plane. Its faces are those of copy `number` of this step.
+pub(super) fn reflection(call: &Call, of: Arc<Shape>, at: P3, out: P3, number: i64) -> Arc<Shape> {
+    let turns = std::array::from_fn(|k| std::array::from_fn(|i| f64::from(u8::from(i == k)) - 2.0 * out[i] * out[k]));
+    let [x, y, z] = turns;
+    let image = changed(call, of, Change::Matrix([x, y, z, scale(out, 2.0 * dot(at, out))]));
+    changed(call, image, Change::Copies(vec![(number, Spot::HERE)]))
+}
+
+/// Where a part only comes up to the plane, the two halves would touch without being one: a line to be seen, and edges there to bevel.
+/// So the plane lies a little inside of the part, a millionth of its size.
+fn overlapping(of: &Arc<Shape>, at: P3, out: P3) -> P3 {
+    const LITTLE: f64 = 1e-6;
+    let mut of = of;
+    // what is cut out makes it no larger, and there can be hundreds of cuts
+    while let ShapeKind::Joined { a, how, .. } = &of.kind
+        && *how == Operation::Subtract
+    {
+        of = a;
+    }
+    let [low, high] = Gauge::new(of).size();
+    let size = length(sub(high, low));
+    if !size.is_finite() {
+        return at;
+    }
+    let ends = (0..8).map(|i| {
+        let p: P3 = std::array::from_fn(|k| if i >> k & 1 == 0 { low[k] } else { high[k] });
+        dot(sub(p, at), out)
+    });
+    let [near, far] = ends.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)]);
+    let by = LITTLE * size;
+    match near.abs() < by && far > by {
+        true => add(at, scale(out, near + by)),
+        false => at,
+    }
 }
 
 fn radial(call: &Call) -> Result<Vec<Data>> {

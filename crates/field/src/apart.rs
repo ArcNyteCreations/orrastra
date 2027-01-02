@@ -87,6 +87,36 @@ pub fn changed(old: &Arc<Shape>, new: &Arc<Shape>) -> Option<Box3> {
     all
 }
 
+/// The same steps on another shape: `of` stands on `old`, and then on `new`. None when it isn't made of `old` step by step.
+pub fn moved_onto(of: &Arc<Shape>, old: &Arc<Shape>, new: &Arc<Shape>) -> Option<Arc<Shape>> {
+    let (mut of, mut steps) = (of, vec![]);
+    while !Arc::ptr_eq(of, old) {
+        steps.push(of);
+        of = match &of.kind {
+            _ if of.partly => return None,
+            ShapeKind::Joined { a, .. } => a,
+            ShapeKind::Changed { of, .. } => of,
+            _ => return None,
+        };
+    }
+    Some(steps.into_iter().rev().fold(new.clone(), |on, step| {
+        let kind = match &step.kind {
+            ShapeKind::Joined { b, how, seam, .. } => ShapeKind::Joined {
+                a: on,
+                b: b.clone(),
+                how: *how,
+                seam: *seam,
+            },
+            ShapeKind::Changed { change, .. } => ShapeKind::Changed {
+                of: on,
+                change: change.clone(),
+            },
+            _ => unreachable!("only these two were gone through"),
+        };
+        Shape::new(kind, &step.by)
+    }))
+}
+
 struct Joined<'a> {
     a: &'a Arc<Shape>,
     b: &'a [Arc<Shape>],

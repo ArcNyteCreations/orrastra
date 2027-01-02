@@ -39,6 +39,8 @@ pub enum Kind {
     Dots(Plain),
     /// Points with a size: see [`crate::Point::ball`].
     Balls(Plain),
+    /// Hair and tubes, from [`Form::strands`].
+    Strands(Plain),
 }
 
 impl Form {
@@ -51,6 +53,7 @@ impl Form {
                     (Kind::Triangles(a), Kind::Triangles(b)) => a.same(b),
                     (Kind::Lines(a), Kind::Lines(b)) => a.same(b),
                     (Kind::Dots(a), Kind::Dots(b)) | (Kind::Balls(a), Kind::Balls(b)) => a.same(b),
+                    (Kind::Strands(a), Kind::Strands(b)) => a.same(b),
                     _ => false,
                 }
     }
@@ -97,6 +100,35 @@ pub struct Thing {
     pub object: u32,
 }
 
+/// Many things that stay as they are to each other, such as the copies in one geometry. They are made ready on the card once, and stay so
+/// wherever the crowd stands, whoever it belongs to and whatever changes beside it. Lines and dots can't be in one.
+#[derive(Clone, Debug, Default)]
+pub struct Crowd {
+    pub forms: Vec<Arc<Form>>,
+    /// In the crowd's own space. `form` is one of its own forms, `material` a place in [`CrowdPlaced::materials`], and the other numbers come
+    /// on top of the crowd's.
+    pub things: Vec<Thing>,
+}
+
+/// A crowd in its place. A ray goes through each alone, so a subject should have only a few, of thousands of things.
+#[derive(Clone, Debug)]
+pub struct CrowdPlaced {
+    pub crowd: Arc<Crowd>,
+    pub place: Rows,
+    pub materials: Vec<u32>,
+    pub id: u32,
+    pub object: u32,
+}
+
+impl PartialEq for CrowdPlaced {
+    /// By where the crowd is kept.
+    fn eq(&self, o: &CrowdPlaced) -> bool {
+        Arc::ptr_eq(&self.crowd, &o.crowd)
+            && (self.place, self.id, self.object) == (o.place, o.id, o.object)
+            && self.materials == o.materials
+    }
+}
+
 /// What the formulas of a material can ask of an object: see [`crate::KNOWN`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Object {
@@ -110,6 +142,8 @@ pub struct Object {
     pub index: f32,
     /// 0 to 1, another one for each object.
     pub random: f32,
+    /// Lamps that are chosen for it send light by way of this one: see [`crate::Lamp::throws`].
+    pub throws: bool,
 }
 
 impl Default for Object {
@@ -121,6 +155,7 @@ impl Default for Object {
             color: [1.0; 4],
             index: 0.0,
             random: 0.0,
+            throws: false,
         }
     }
 }
@@ -129,6 +164,7 @@ impl Default for Object {
 pub struct Subject {
     pub forms: Vec<Arc<Form>>,
     pub things: Vec<Thing>,
+    pub crowds: Vec<CrowdPlaced>,
     /// Those that aren't here are as [`Object::default`] says.
     pub objects: Vec<Object>,
     pub materials: Vec<Material>,
@@ -139,6 +175,30 @@ pub struct Subject {
     pub sky: V3,
     /// What of it moves while the shutter is open.
     pub moves: Moves,
+    pub strands: Strands,
+}
+
+/// How strands are drawn: the three curve shapes of Blender.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Strands {
+    /// Round, and a smooth curve through their points.
+    #[default]
+    Round,
+    /// Round, and straight from point to point.
+    Straight,
+    /// Flat, always turned to who looks, and shaded as if they were round. Quicker.
+    Ribbons,
+}
+
+impl Strands {
+    /// As shaders/strands.slang has it.
+    pub(crate) fn on_card(self) -> u32 {
+        match self {
+            Strands::Round => 0,
+            Strands::Straight => 1,
+            Strands::Ribbons => 2,
+        }
+    }
 }
 
 impl Subject {
@@ -146,6 +206,10 @@ impl Subject {
     pub(crate) fn has_pieces(&self) -> bool {
         let has = |f: &Arc<Form>| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces());
         self.forms.iter().any(has)
+    }
+
+    pub(crate) fn has_strands(&self) -> bool {
+        self.forms.iter().any(|f| matches!(f.kind, Kind::Strands(_)))
     }
 
     pub(crate) fn has_glass(&self) -> bool {
@@ -156,6 +220,7 @@ impl Subject {
 /// Where things, objects and lamps are while the shutter is open, each by its number in the subject: at moments that are evenly apart, two
 /// at least, the first as it opens and the last as it closes. In between it goes straight from one to the next, so what turns needs a moment
 /// every few degrees. What isn't here stands still. One that is flat at some moment, or turned inside out on the way, counts as standing still.
+/// Crowds stand still: they are for plain views, which have no shutter.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Moves {
     pub things: Vec<(u32, Vec<Rows>)>,
@@ -188,8 +253,10 @@ impl Subject {
                         .zip(&other.light_pictures)
                         .all(|(a, b)| Arc::ptr_eq(a, b)))
             && self.things == other.things
+            && self.crowds == other.crowds
             && self.objects == other.objects
             && self.materials == other.materials
             && self.moves == other.moves
+            && self.strands == other.strands
     }
 }

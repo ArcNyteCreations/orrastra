@@ -18,6 +18,7 @@ use crate::below::Look;
 use crate::blocks::{Around, Block, Blocks, MANY, Now, between, border, inward, on_border};
 use crate::clay::{Clay, Ground, I3, P3, PAGE, Page, Slot, touching};
 use crate::grain::noise;
+use crate::mask::{Mask, masks};
 use crate::reach::Reach;
 use crate::rules::{Does, POSE, Plane, Press, Rule, SOLID};
 use crate::settle;
@@ -78,6 +79,8 @@ pub struct Sculpting {
     reached: BTreeSet<Page>,
     /// The first and the last dab of each copy so far, and the plane of the first.
     copies: HashMap<usize, (Dab, Dab, Option<Plane>)>,
+    /// What a stroke that only masks left.
+    masks: Option<Mask>,
     /// What [`Sculpting::clay`] last said.
     settled: Option<settle::Settled>,
 }
@@ -111,12 +114,21 @@ impl Sculpting {
             beside: HashMap::new(),
             reached: BTreeSet::new(),
             copies: HashMap::new(),
+            masks: masks(&stroke.brush).then(|| clay.mask.clone()),
             settled: None,
         })
     }
 
     /// Lays the dabs of these points, which come after those before. A brush that grabs takes only the first and the last there is.
     pub fn lay(&mut self, stroke: &Stroke, points: Range<usize>) -> Result<()> {
+        if self.masks.is_some() {
+            let stroke = Stroke {
+                points: stroke.points[..points.end].to_vec(),
+                ..stroke.clone()
+            };
+            self.masks = Some(self.began.clay.mask.with(&stroke)?);
+            return Ok(());
+        }
         if self.now.ground.below.is_empty() {
             return Ok(());
         }
@@ -151,6 +163,11 @@ impl Sculpting {
 
     /// What is there now.
     pub fn clay(&mut self) -> Result<Clay> {
+        if let Some(mask) = &self.masks {
+            let mut clay = self.began.clay.clone();
+            clay.mask = mask.clone();
+            return Ok(clay);
+        }
         self.read()?;
         let settled = settle::settle(&self.job, &self.now, self.settled.as_ref())?;
         let mut clay = settled.clay.clone();
@@ -277,6 +294,9 @@ impl Sculpting {
         if self.now.ground.below.is_empty() {
             return Ok(());
         }
+        if self.masks.is_some() {
+            return Ok(());
+        }
         let dabs = self.dabs(stroke, 0..1);
         let through = self.through(stroke);
         let (_, slots) = self.reaches(&dabs, through)?;
@@ -392,7 +412,7 @@ impl Sculpting {
                 }
                 let p = of[i].corner(j);
                 let each = all.iter().zip(&*parts).map(|(press, part)| {
-                    let reach = rule.reach(press, p) * part;
+                    let reach = rule.reach(press, p) * part * now.blocks[&of[i]].free(j);
                     if reach > 0.0 {
                         let bend = || (around.middle(own, j) - f64::from(own[j])) / of[i].cell();
                         let reach = reach * rule.left(press, p, bend);
@@ -725,6 +745,12 @@ impl Sculpting {
             for (i, now) in block.now.iter_mut().enumerate() {
                 let p = slot.corner(i);
                 let (from, most) = pulled(&rule, &pulls, p);
+                let free = block.free.get(i).map_or(1.0, |free| f64::from(*free));
+                let from = if free < 1.0 {
+                    add(p, scale(sub(from, p), free))
+                } else {
+                    from
+                };
                 if from != p {
                     *now = comes(ground, &mut probe, apart.get(most), [p, from], slot.fine) as f32;
                 }
@@ -913,7 +939,8 @@ impl Rule {
                 continue;
             }
             let p = slot.corner(i);
-            weights.extend(all.iter().map(|press| self.reach(press, p)));
+            let free = own.free(i);
+            weights.extend(all.iter().map(|press| free * self.reach(press, p)));
             let here = weights.len() - all.len()..;
             let lacks = |(press, weight): (&Press, &f64)| press.dab.strength * weight > f64::from(*laid);
             if ends && !all.iter().zip(&weights[here.clone()]).any(lacks) {
@@ -995,7 +1022,9 @@ impl Rule {
                 let start = self.sign * f64::from(site.own.start[i]);
                 let seam = 4.0 * self.seam * dab.radius / SOLID * press.longest();
                 let soft = (1.0 - (start - near).abs() / seam.max(1e-12)).max(0.0);
-                self.sign * (start.min(near) - 0.25 * seam * soft * soft)
+                let new = self.sign * (start.min(near) - 0.25 * seam * soft * soft);
+                let (free, start) = (site.own.free(i), f64::from(site.own.start[i]));
+                if free < 1.0 { start + free * (new - start) } else { new }
             }
             Does::Erase => old + weight * part * (f64::from(site.own.base[i]) - old),
             Does::Draw
@@ -1156,6 +1185,7 @@ impl Block {
             (left * f64::from(base[i]) + f64::from(*off.get(i).unwrap_or(&0.0)) + laid) as f32
         };
         let start: Arc<[f32]> = (0..MANY).map(value).collect();
+        let free = now.ground.free(probe, slot, &start).unwrap_or_default();
         let mut block = Block {
             off,
             whole,
@@ -1171,6 +1201,7 @@ impl Block {
                 _ if does.moves() => vec![0.0; MANY],
                 _ => vec![],
             },
+            free,
         };
         if tile.is_some() || !now.any(slot.fine, [slot.at; 2]) {
             return (block, false);
@@ -1206,6 +1237,9 @@ impl Block {
         }
         let mut start = block.start.to_vec();
         for (i, [was, is, laid, added, way @ ..]) in all.into_iter().enumerate() {
+            // none of it goes on into what is masked
+            let free = block.free(i) as f32;
+            let (is, added, way) = (was + free * (is - was), free * added, way.map(|x| free * x));
             block.laid[i] = laid;
             if does.moves() {
                 // it reads what was there, and only its way goes on

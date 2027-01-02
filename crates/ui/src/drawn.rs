@@ -118,6 +118,7 @@ fn numeric<'a>(low: f64, high: f64, off: Option<&'a str>) -> Numeric<'a> {
         decimals: 4,
         whole: false,
         unit: Unit::plain(""),
+        zero: "",
         mixed: false,
         off,
         says: None,

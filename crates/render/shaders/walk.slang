@@ -22,53 +22,56 @@ public interface IWalk
     public static bool meet(Subject* s, Asked a, out Met met, out Stand stand);
 }
 
-public uint page_of(Shapes* s, uint thing)
-{
-    uint page = 0;
-    while (page + 1 < s.pages_many && s.pages[page + 1].first_thing <= thing) page++;
-    return page;
-}
+// After a node and all in it, which may be the last of its page.
+Stand past(Page* p, uint page, uint node) { return { node < p.nodes_many ? page << IN_PAGE | node : (page + 1) << IN_PAGE, 0.0 }; }
 
 // Goes on with a walk, past so many boxes at most and until it cost so much (`spent`). True once it is done.
 public bool walk(Subject* subject, Asked a, inout Met met, inout Stand stand, uint boxes_most, uint solids_most)
 {
     Shapes* s = &subject.shapes;
-    float3 over = 1.0 / select(abs(a.way) < 1.0e-9, float3(1.0e-9), a.way);
-    uint before = spent();
+    // read once and here: after the loop Mesa's driver for no card reads it even when no ray is left, from nowhere
+    uint pages_many = s.pages_many;
+    Asked own = a;
+    float3 by = 0.0;
+    uint before = spent(), here = NONE;
     for (uint i = 0; i < boxes_most && spent() - before < solids_most; i++)
     {
-        if (stand.at >= s.nodes_many) return true;
+        uint page = stand.at >> IN_PAGE;
+        if (page >= pages_many) return true;
+        Page* p = s.pages + page;
+        if (page != here) { here = page; own = within(p, a); by = over(own.way); }
         looks++;
-        Node* node = s.nodes + stand.at;
-        float3 one = (node.low - a.from) * over, two = (node.high - a.from) * over, n = min(one, two), x = max(one, two);
+        Node* node = p.nodes + (stand.at & IN_PAGE_MOST);
+        uint thing = page << IN_PAGE | node.thing;
+        float3 one = (node.low - own.from) * by, two = (node.high - own.from) * by, n = min(one, two), x = max(one, two);
         float enter = max(max(n.x, max(n.y, n.z)), a.near), leave = min(min(x.x, min(x.y, x.z)), looks_to(a, met));
         bool outside = enter > leave + 1.0e-6 * abs(leave);
-        if (THERE_ARE_PROBES && a.only != 0 && node.thing != NONE && s.things[node.thing].object + 1 != a.only) outside = true;
+        if (THERE_ARE_PROBES && a.only != 0 && node.thing != NONE && object_of(s, thing) + 1 != a.only) outside = true;
         if (!outside && node.thing == NONE) { stand.at++; continue; }
-        if (!outside && !is_there(s, node.thing, a.time)) outside = true;
-        if (!outside && is_plain(s.forms[thing_at(s, node.thing, a.time).form].kind))
+        if (!outside && !is_there(s, thing, a.time)) outside = true;
+        if (!outside && is_plain(p.things[node.thing].form.kind))
         {
             // where it stands in there is a number of a box, kept as the bits of a plain number above 0
             uint at = stand.reached == 0.0 ? 0 : asuint(stand.reached) - LEAST_NUMBER;
-            bool done = meet_plain(subject, page_of(s, node.thing), node.thing, a, met, at, PLAIN_BOXES);
+            bool done = meet_plain(subject, thing, a, met, at, PLAIN_BOXES);
             if (ends_at(subject, a, met)) return true;
             if (!done) { stand.reached = asfloat(at + LEAST_NUMBER); continue; }
         }
         else if (!outside)
         {
-            Marched m = meet_thing(s, node.thing, a, looks_to(a, met), stand.reached, MARCH_LOOKS, MARCH_SOLIDS);
+            Marched m = meet_thing(s, thing, a, looks_to(a, met), stand.reached, MARCH_LOOKS, MARCH_SOLIDS);
             if (m.how == MET)
             {
-                Met now = { m.far, page_of(s, node.thing), node.thing, 0, m.step };
+                Met now = { m.far, page, thing, 0, m.step };
                 bool ends = a.any && is_solid(subject.materials, material_of(s, now));
-                if (ends || is_nearer(m.far, node.thing, met)) met = now;
+                if (ends || is_nearer(m.far, thing, met)) met = now;
                 if (ends) return true;
             }
             if (m.how == PAUSED && m.far < looks_to(a, met)) continue;
         }
-        stand = { node.past, 0.0 };
+        stand = past(p, page, node.past);
     }
-    return stand.at >= s.nodes_many;
+    return stand.at >> IN_PAGE >= pages_many;
 }
 
 // One go is enough for most rays, if not for all.

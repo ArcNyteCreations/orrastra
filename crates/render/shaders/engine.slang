@@ -6,6 +6,7 @@ import random;
 import shapes;
 import subject;
 import camera;
+import light;
 
 // A queue is a ring of path numbers. What is put in counts up `to`, what is taken `from`; both only grow. A ring has room for twice all
 // paths, so that what one step takes out is not written over by what it puts in.
@@ -20,7 +21,9 @@ public struct Counts
     public uint make_many, bounce_many, slow_many;
     public uint make_from, bounce_from, slow_from;
     public uint64_t make_first;
-    public uint make_groups[3], bounce_groups[3], slow_groups[3];
+    public uint make_groups[3], bounce_groups[3], slow_groups[3], throw_groups[3];
+    public uint64_t throw_first;                 // and the light that lamps send out: see thrown.slang
+    public uint throw_many;
     // Since the render began.
     public uint ended;                           // samples
     public uint bounces;                         // surfaces that paths came to
@@ -28,6 +31,8 @@ public struct Counts
     public uint slowed, slowed_shadows;          // rays that one go was not enough for
     public uint goes;                            // works those took, one ray each
     public uint bad, capped;                     // light that was no number, or more than a sum takes at once
+    public uint cut;                             // paths that came to their last surface inside of glass or water: that looks darker than it is
+    public uint crowded;                         // times that a path was inside of more clear things than it can keep
     public uint spent, slow_spent, shadow_spent;  // what the bounces, the slow rays and the shadow rays of this work cost: `spent` in cost.slang
 };
 
@@ -48,6 +53,8 @@ public struct Engine
     public float most_bounced;       // light that one path finds by chance after its first surface, at once. 0: as much as there is
     public float least_alpha;        // of the facets that a path meets once it came off something dull
     public Shutter shutter;
+    public Aim* aims;                // where chosen lamps send their light by themselves: see thrown.slang
+    public uint aims_many; public uint spare;
 };
 
 public struct Told
@@ -100,14 +107,17 @@ public Chance chance_at(Engine* e, uint2 pixel, uint sample) { return chance_of(
 // of them never stands out, a quick picture is calm, and a long one keeps the light.
 static const float ASKED_MOST = 30.0;
 static const float ASKED_RISES = 1.0 / 32.0; // with each sample
+public float asked_most(uint sample) { return clamp(float(sample) * ASKED_RISES, 1.0, ASKED_MOST); }
+// What a lamp sends out by itself is no speck at all: many small parts make one pattern.
+public static const float SENT_MOST = 1.0e30;
 
 // Adds light to a pixel, in whole numbers: they come out the same in any order. What is left below 1 counts as 1 as often as it is large,
-// by the path's own random number.
-public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, float3 light, bool asked = false)
+// by the path's own random number. `limits`: how many times the limit on bounced light it may be.
+public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, float3 light, float limits = 1.0)
 {
     if (!all(light >= 0.0) || any(isinf(light))) { InterlockedAdd(e.counts.bad, 1); return; }
     if (all(light == 0.0)) return;
-    float much = max(light.x, max(light.y, light.z)), most = e.most_bounced * (asked ? clamp(float(sample) * ASKED_RISES, 1.0, ASKED_MOST) : 1.0);
+    float much = max(light.x, max(light.y, light.z)), most = e.most_bounced * limits;
     if (sum == BOUNCED && most > 0.0 && much > most) light *= most / much;
     if (any(light > MOST)) { InterlockedAdd(e.counts.capped, 1); light = min(light, MOST); }
     float3 v = floor(light * ONE + chance_at(e, pixel_of(pixel), sample).two(bounce, ROUNDING).x);
@@ -131,4 +141,12 @@ public void end(Engine* e, uint path, uint pixel)
     uint at;
     InterlockedAdd(e.counts.free.to, 1, at);
     e.free[in_ring(e, at)] = path;
+}
+
+// How many paths chosen lamps send out for each sample of all pixels, and by when so many samples of pixels are begun.
+public uint throws_of(Engine* e) { return max(e.pixels.size.x * e.pixels.size.y / 4, 1); }
+public uint64_t thrown_by(Engine* e, uint64_t begun)
+{
+    uint64_t all_ = uint64_t(e.pixels.size.x) * e.pixels.size.y, many = throws_of(e);
+    return begun / all_ * many + begun % all_ * many / all_;
 }

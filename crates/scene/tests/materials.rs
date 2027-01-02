@@ -528,3 +528,19 @@ fn an_id_wins_over_a_name() {
     let said = into.material_said(node.setting("text").unwrap().text().unwrap());
     assert_eq!(said.unwrap().1.label().unwrap().as_ref(), "Steel");
 }
+
+/// A Spline and a Curve to Tube that were saved when they went from point to point go on doing so. New ones are smooth.
+#[test]
+fn old_curves_look_as_they_did() {
+    let old = r#"{"format": {"name": "orrastra-scene", "version": 5}, "graph": {
+        "nodes": {"a": {"type": "field_spline", "params": {"radius": 0.2}}, "b": {"type": "field_curve"}, "c": {"type": "field_box"}},
+        "links": []}}"#;
+    let scene = Scene::read(old).unwrap();
+    let setting = |scene: &Scene, node: &str, id: &str| scene.nodes().get(node).unwrap().setting(id).cloned();
+    assert_eq!(setting(&scene, "a", "smooth"), Some(false.into()));
+    assert_eq!(setting(&scene, "a", "radius"), Some(0.2.into()));
+    assert_eq!(setting(&scene, "b", "corner_angle"), Some(0.0.into()));
+    let new = Scene::read(&old.replace("\"version\": 5", "\"version\": 6")).unwrap();
+    assert_eq!(setting(&new, "a", "smooth"), None);
+    assert_eq!(setting(&new, "b", "corner_angle"), None);
+}

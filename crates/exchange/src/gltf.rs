@@ -10,13 +10,14 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine;
 use serde_json::Value;
 
-use crate::place::{NONE, Place, UPRIGHT, V3, for_normals, placed, stands, turned, unit, volume, within};
+use crate::place::{NONE, Place, UPRIGHT, V3, back, for_normals, placed, stands, turned, unit, volume, within};
 use crate::track::{How, Track};
-use crate::{Form, Material, Model, Outside, Piece, SeeThrough, Shown, Size, Thing, in_folder};
+use crate::{
+    Channel, Form, MOST_FRAMES, Material, Model, Names, Outside, Piece, SeeThrough, Shown, Size, Thing, in_folder,
+    stands_as,
+};
 
 const MAGIC: [u8; 4] = *b"glTF";
-/// Longer ones are a mistake in the file.
-const MOST_FRAMES: f64 = 100_000.0;
 /// A list of numbers that the file only says the length of.
 const MOST_NOTHING: u64 = 50_000_000;
 /// Without these a file can't be read at all.
@@ -172,14 +173,17 @@ pub(crate) fn open(path: &Path, fps: f64) -> Result<Model> {
     }
     let materials = materials(path, &file.json, &mut left_out)?;
     let (things, frames) = file.tree(&mut left_out)?;
-    Ok(Model {
+    let first = file.places(&things, file.seconds(frames[0]));
+    let model = Model {
         things,
         materials,
         left_out: left_out.said(),
         files,
         frames,
-        file,
-    })
+        file: crate::File::Gltf(file),
+        own_names: HashMap::new(),
+    };
+    Ok(model.settle(&first, &UPRIGHT))
 }
 
 /// Where the numbers of a file are, and the files: itself, and those beside it.
@@ -239,11 +243,10 @@ pub(crate) fn picture(path: &Path, name: &str) -> Result<Vec<u8>> {
 
 /// What its pictures are called: each otherwise.
 fn pictures(json: &Value) -> Vec<Arc<str>> {
-    let mut known = BTreeSet::new();
+    let mut known = Names::default();
     let all = list(json, "images").iter();
     all.map(|image| {
-        free(
-            &mut known,
+        known.free(
             called(image)
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
@@ -251,18 +254,6 @@ fn pictures(json: &Value) -> Vec<Arc<str>> {
         )
     })
     .collect()
-}
-
-/// The name, or one with a number behind it when it is taken.
-fn free(known: &mut BTreeSet<Arc<str>>, name: &str) -> Arc<str> {
-    let numbered = (1..).map(|i| format!("{name}.{i:03}"));
-    let mut names = std::iter::once(name.to_owned()).chain(numbered);
-    let name: Arc<str> = names
-        .find(|n| !known.contains(&**n))
-        .expect("there is always one more")
-        .into();
-    known.insert(name.clone());
-    name
 }
 
 pub(crate) fn beside(path: &Path) -> Result<Vec<PathBuf>> {
@@ -352,9 +343,9 @@ fn plain(uri: &str) -> String {
 }
 
 fn materials(path: &Path, json: &Value, left: &mut Left) -> Result<Vec<Material>> {
-    let mut known = BTreeSet::new();
+    let mut known = Names::default();
     let names = pictures(json);
-    let mut shown = |of: Option<&Value>| -> Result<Option<Shown>> {
+    let mut shown = |of: Option<&Value>, channel: Channel| -> Result<Option<Shown>> {
         let Some(texture) = of.and_then(|of| list(json, "textures").get(index(of, "index")?)) else {
             return Ok(None);
         };
@@ -382,6 +373,7 @@ fn materials(path: &Path, json: &Value, left: &mut Left) -> Result<Vec<Material>
                 Some(33648) => Outside::Mirror,
                 _ => Outside::Repeat,
             },
+            channel,
         }))
     };
     let mut all = vec![];
@@ -394,7 +386,7 @@ fn materials(path: &Path, json: &Value, left: &mut Left) -> Result<Vec<Material>
         let brighter = glow.into_iter().fold(1.0, f64::max); // what a color can't hold
         let [r, g, b, opacity] = numbers(surface, "baseColorFactor", [1.0; 4]);
         all.push(Material {
-            name: free(&mut known, called(m).unwrap_or("material")),
+            name: known.free(called(m).unwrap_or("material")),
             color: [r, g, b].map(|x| x as f32),
             opacity,
             see_through: match m.get("alphaMode").and_then(Value::as_str) {
@@ -414,10 +406,14 @@ fn materials(path: &Path, json: &Value, left: &mut Left) -> Result<Vec<Material>
             glow: glow.map(|x| (x / brighter) as f32),
             glow_strength: brighter * number(more("KHR_materials_emissive_strength"), "emissiveStrength", 1.0),
             bump: m.get("normalTexture").map_or(1.0, |n| number(n, "scale", 1.0)),
-            color_picture: shown(surface.get("baseColorTexture"))?,
-            rough_picture: shown(surface.get("metallicRoughnessTexture"))?,
-            normal_picture: shown(m.get("normalTexture"))?,
-            glow_picture: shown(m.get("emissiveTexture"))?,
+            color_picture: shown(surface.get("baseColorTexture"), Channel::All)?,
+            rough_picture: shown(surface.get("metallicRoughnessTexture"), Channel::Green)?,
+            upside_down: false,
+            metal_picture: shown(surface.get("metallicRoughnessTexture"), Channel::Blue)?,
+            opacity_picture: None,
+            normal_picture: shown(m.get("normalTexture"), Channel::All)?,
+            height_picture: None,
+            glow_picture: shown(m.get("emissiveTexture"), Channel::All)?,
         });
     }
     Ok(all)
@@ -465,7 +461,7 @@ impl File {
         let form = match mode {
             0 => Form::Dots,
             1..=3 => Form::Curves,
-            4..=6 => Form::Triangles,
+            4..=6 => Form::Faces,
             _ => bail!("it is damaged: a part of a mesh is neither triangles nor lines nor points"),
         };
         if has.get("COLOR_0").is_some() {
@@ -555,6 +551,7 @@ impl File {
         );
 
         let (mut tracks, frames) = self.tracks(left)?;
+        let mut known = Names::default();
         let (mut things, mut made, mut place_of) = (Vec::<Thing>::new(), vec![], HashMap::new());
         let mut left: Vec<usize> = roots.into_iter().rev().collect();
         while let Some(i) = left.pop() {
@@ -578,8 +575,13 @@ impl File {
             let own = ["translation", "rotation", "scale"].map(|what| tracks.remove(&(i, what)));
             let weighs = tracks.remove(&(i, "weights"));
             let before = parent[i].and_then(|p| place_of.get(&p)).copied();
+            let name = called(node).map_or_else(|| format!("node_{i}"), str::to_owned);
             things.push(Thing {
-                name: called(node).map_or_else(|| format!("node_{i}"), str::to_owned).into(),
+                own_name: known.free(&name),
+                spare: false,
+                bends: false,
+                plain: false,
+                name: name.into(),
                 parent: before,
                 moves: own.iter().any(Option::is_some) || before.is_some_and(|p| things[p].moves),
                 size,
@@ -641,11 +643,16 @@ impl File {
         for (i, node) in made.iter().enumerate() {
             if let Some(skin) = node.skin {
                 let skin = skins.get(skin).context("it is damaged: a skeleton is missing")?;
+                // seen from itself it changes with its own place too: bones take it to where they are in the world
+                let own = things[i].moves;
                 things[i].moves = skin.joints.iter().any(|(joint, _)| things[*joint].moves);
+                things[i].bends = own || things[i].moves;
             }
         }
         for (thing, node) in things.iter_mut().zip(&made) {
-            thing.moves |= node.weighs.is_some() && node.mesh.is_some();
+            let shaped = node.weighs.is_some() && node.mesh.is_some();
+            thing.moves |= shaped;
+            thing.bends |= shaped;
         }
         (self.nodes, self.skins) = (made, skins);
         Ok((things, frames))
@@ -847,7 +854,7 @@ impl File {
     // What it looks like
 
     /// Where each thing stands.
-    fn places(&self, things: &[Thing], seconds: f64) -> Vec<Place> {
+    pub fn places(&self, things: &[Thing], seconds: f64) -> Vec<Place> {
         let mut all = Vec::with_capacity(things.len());
         for (thing, node) in things.iter().zip(&self.nodes) {
             let now = |i: usize| node.tracks[i].as_ref().map(|track: &Track| track.at(seconds));
@@ -859,34 +866,55 @@ impl File {
         all
     }
 
+    pub fn seconds(&self, frame: f64) -> f64 {
+        (frame - self.start) / self.fps
+    }
+
     pub fn read(
         &self,
         model: &Model,
         frame: f64,
         chosen: &[bool],
+        own: Option<bool>,
         each: &mut dyn FnMut(Piece) -> Result<()>,
     ) -> Result<()> {
-        let seconds = (frame - self.start) / self.fps;
-        let places = self.places(&model.things, seconds);
+        let seconds = self.seconds(frame);
+        // what is seen from itself and hangs on no bones looks the same wherever it stands
+        let has_bones = self
+            .nodes
+            .iter()
+            .zip(chosen)
+            .any(|(node, is)| *is && node.skin.is_some());
+        let places = match own.is_some() && !has_bones {
+            true => vec![NONE; self.nodes.len()],
+            false => self.places(&model.things, seconds),
+        };
         // what has no place in the first mesh of a thing comes behind all others
         for first in [true, false] {
             for (i, node) in self.nodes.iter().enumerate().filter(|(i, _)| chosen[*i]) {
                 let Some(parts) = node.mesh.map(|m| &self.meshes[m]) else {
                     continue;
                 };
-                let solid = parts.iter().any(|p| p.form == Form::Triangles);
+                // seen from itself, or from the world
+                let (place, from) = match own {
+                    Some(true) => (NONE, places[i]),
+                    Some(false) => (UPRIGHT, stands_as(&places[i], false, &UPRIGHT)),
+                    None => (places[i], NONE),
+                };
+                let way = back(&from).unwrap_or(NONE);
+                let solid = parts.iter().any(|p| p.form == Form::Faces);
                 let bones = node.skin.map(|skin| {
                     let joints = self.skins[skin].joints.iter();
                     joints
-                        .map(|(joint, way)| within(&places[*joint], way))
+                        .map(|(joint, rest)| within(&way, &within(&places[*joint], rest)))
                         .collect::<Vec<_>>()
                 });
                 let weights = node.weighs.as_ref().map(|track| track.at(seconds));
                 let weights = weights.as_ref().unwrap_or(&node.weights);
                 for (k, part) in parts.iter().enumerate() {
-                    let is_first = if solid { part.form == Form::Triangles } else { k == 0 };
+                    let is_first = if solid { part.form == Form::Faces } else { k == 0 };
                     if is_first == first {
-                        let piece = self.piece(part, i, &places[i], bones.as_deref(), weights);
+                        let piece = self.piece(part, i, [&place, &way], bones.as_deref(), weights);
                         each(piece.with_context(|| format!("{}", model.things[i].name))?)?;
                     }
                 }
@@ -899,14 +927,14 @@ impl File {
         &self,
         part: &Part,
         thing: usize,
-        place: &Place,
+        [place, way]: [&Place; 2],
         bones: Option<&[Place]>,
         weights: &[f64],
     ) -> Result<Piece> {
         let many = self.many(part.points) as usize;
         ensure!(many < u32::MAX as usize, "it is cut short"); // no file is that long
         let mut points = self.threes(part.points, many)?;
-        let mut normals = match part.normals.filter(|_| part.form == Form::Triangles) {
+        let mut normals = match part.normals.filter(|_| part.form == Form::Faces) {
             Some(normals) => self.threes(normals, many)?,
             None => vec![],
         };
@@ -924,7 +952,7 @@ impl File {
         let mirrored = match bones.filter(|_| !part.joints.is_empty()) {
             Some(bones) => {
                 self.bend(part, bones, &mut points, &mut normals)?;
-                false
+                volume(way) < 0.0
             }
             None => {
                 let upright = for_normals(place);
@@ -966,15 +994,35 @@ impl File {
             }
             None => vec![],
         };
+        if part.form != Form::Faces {
+            return Ok(Piece {
+                thing,
+                form: part.form,
+                points,
+                corners: if part.form == Form::Dots { vec![] } else { corners },
+                materials: vec![(curves.len(), part.material)],
+                many: curves,
+                ..Piece::default()
+            });
+        }
+        let each = || corners.iter().map(|c| *c as usize);
         Ok(Piece {
             thing,
-            material: part.material,
             form: part.form,
             points,
-            corners: if part.form == Form::Dots { vec![] } else { corners },
-            curves,
-            normals,
-            uv: if part.form == Form::Triangles { uv } else { vec![] },
+            many: vec![],
+            materials: vec![(corners.len() / 3, part.material)],
+            normals: if normals.is_empty() {
+                vec![]
+            } else {
+                each().map(|c| normals[c]).collect()
+            },
+            uv: if uv.is_empty() {
+                vec![]
+            } else {
+                each().map(|c| uv[c]).collect()
+            },
+            corners,
         })
     }
 

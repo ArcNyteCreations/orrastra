@@ -6,8 +6,8 @@ use std::sync::Arc;
 use orrastra_core::{Args, Edit, State, change, command};
 use orrastra_field::{Eye, Gauge, HandleKind, Kinds, Reached, Shape, Standing, Twin};
 use orrastra_jobs::Urgency;
-use orrastra_nodes::{Anchor, Data};
-use orrastra_scene::{Map, Matrix, Name, Scene, V3, Value, back, flipped, minus, unit, way};
+use orrastra_nodes::{Anchor, Data, stands_now};
+use orrastra_scene::{Map, Matrix, Name, Rotation, Scene, V3, Value, back, flipped, minus, unit, way};
 
 #[path = "../../nodes/tests/works/mod.rs"]
 mod works;
@@ -1309,6 +1309,109 @@ fn a_line_is_pulled_point_by_point() {
                 let far = (p.at[0] + middle[0] - was[0]).hypot(p.at[1] + middle[1] - was[1]);
                 assert!((far - 0.02 * goes).abs() < 1e-6, "held at {x}: {now:?}");
             }
+        }
+    }
+}
+
+/// A screw goes as far as told in the world: on a face that was tilted after it was put there, and around a round wall, facing out of it
+/// all the way.
+#[test]
+fn a_screw_goes_along_its_face() {
+    let near = |a: V3, b: V3| assert!(dot(minus(a, b), minus(a, b)).sqrt() < 1e-3, "{a:?}, not {b:?}");
+    for (kind, settings, side, scale) in [
+        ("field_box", r#"{"size": [1, 1, 0.4]}"#, "+z", [-2.0, 2.0, 2.0]),
+        ("field_cylinder", r#"{"radius": 0.5, "height": 2}"#, "wall", [2.0; 3]),
+    ] {
+        let mut bench = Bench::new(kind, settings, scale);
+        let all = handles(&bench.shape(), 5);
+        let is = |r: &&Reached| r.handle.kind == HandleKind::Face && r.handle.of[0].side == side;
+        let face = all.iter().find(is).unwrap();
+        let place = bench.place();
+        let out = unit(place.way(face.out[0])).unwrap();
+        let along = unit(place.way(face.axes[if side == "wall" { 2 } else { 0 }])).unwrap();
+        let round: V3 = std::array::from_fn(|i| {
+            let (a, b) = ((i + 1) % 3, (i + 2) % 3);
+            along[a] * out[b] - along[b] * out[a]
+        });
+        let turn = flipped(&[round, along, out]);
+        let anchor = Anchor {
+            object: Some(bench.object.clone()),
+            handle: face.handle.clone(),
+            on: face.on,
+            rest: face.rest,
+            at: face.at,
+            axes: Some(face.axes),
+            out: Some(face.out[0]),
+        };
+        let solid = bench.step();
+        let put = [
+            ("location", place.point(face.at).into()),
+            ("rotation", Rotation::of(&turn).into()),
+            ("on", Value::List([anchor.write()].into())),
+            ("what", "screw".into()),
+        ];
+        go(&mut bench.edit, "put_hardware", put);
+        let screw = bench.edit.state.nodes[0].clone();
+        let stands = |bench: &Bench| {
+            let (now, _) = stands_now(&bench.edit.state.scene, &screw, bench.edit.time()).unwrap();
+            let z = [0, 1, 2].map(|i| now.turn[i][2]);
+            (place.point(now.at), unit(place.way(z)).unwrap())
+        };
+        near(stands(&bench).0, place.point(face.at));
+        near(stands(&bench).1, out);
+        let by = |v: V3| {
+            [
+                ("by", v.into()),
+                ("orientation", "AXES".into()),
+                ("axes", Rotation::of(&turn).into()),
+            ]
+        };
+        if side == "wall" {
+            // a quarter of the way round, and up: the wall has a radius of a meter in the world
+            go(
+                &mut bench.edit,
+                "move_on_face",
+                by([std::f64::consts::FRAC_PI_2, 0.3, 0.2]),
+            );
+            let (at, faces) = stands(&bench);
+            near(faces, round);
+            let want = std::array::from_fn(|i| place.point(face.at)[i] - out[i] + round[i] + 0.3 * along[i]);
+            near(at, want);
+            // a wall that got twice as wide takes it along, and a quarter of that is twice as far
+            let wider = [
+                ("node", Value::Text(solid)),
+                ("param", "radius".into()),
+                ("value", 1.0.into()),
+            ];
+            go(&mut bench.edit, "set_node_param", wider);
+            let middle: V3 = std::array::from_fn(|i| place.point(face.at)[i] - out[i] + 0.3 * along[i]);
+            near(stands(&bench).0, std::array::from_fn(|i| middle[i] + 2.0 * round[i]));
+            let turn = flipped(&[out.map(|x| -x), along, round]);
+            let goes = [
+                ("by", [std::f64::consts::PI, 0.0, 0.0].into()),
+                ("orientation", "AXES".into()),
+                ("axes", Rotation::of(&turn).into()),
+            ];
+            go(&mut bench.edit, "move_on_face", goes);
+            let (at, faces) = stands(&bench);
+            near(faces, out.map(|x| -x));
+            near(at, std::array::from_fn(|i| middle[i] - 2.0 * out[i]));
+        } else {
+            let tilt = [
+                ("node", Value::Text(solid)),
+                ("param", "rotation".into()),
+                ("value", [30.0, 0.0, 20.0].into()),
+            ];
+            go(&mut bench.edit, "set_node_param", tilt);
+            let (was, faces) = stands(&bench);
+            assert!(dot(faces, out) < 0.9, "the face didn't tilt");
+            let goes = unit([faces[1], -faces[0], 0.0]).unwrap().map(|x| 0.1 * x);
+            // what leads out of the face doesn't count
+            let by: V3 = std::array::from_fn(|i| goes[i] + 0.2 * faces[i]);
+            go(&mut bench.edit, "move_on_face", [("by", by.into())]);
+            let (at, still) = stands(&bench);
+            near(at, std::array::from_fn(|i| was[i] + goes[i]));
+            near(still, faces);
         }
     }
 }

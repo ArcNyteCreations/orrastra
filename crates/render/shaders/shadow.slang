@@ -21,8 +21,10 @@ public Asked asked(ShadowRay* r)
 }
 
 // Keeps what is left of a ray that got through a surface: `a`, with so much light.
-public void keep(ShadowRay* r, Asked a, float3 light)
+public void keep(ShadowRay* r, Asked a, float3 light, Glassy glassy)
 {
+    r.inside = glassy.inside;
+    r.times = glassy.times;
     r.light = light;
     r.from = a.from;
     r.far = a.far;
@@ -45,7 +47,8 @@ public void arrives(Engine* e, uint path, float3 light)
 {
     ShadowRay* r = e.shadows + path;
     Path* p = e.paths + path;
-    give(e, r.pixel, sample_of(r.sample_sum), bounce_of(r.sample_sum), sum_of(r.sample_sum), light, true);
+    uint sample = sample_of(r.sample_sum);
+    give(e, r.pixel, sample, bounce_of(r.sample_sum), sum_of(r.sample_sum), light, asked_most(sample));
     bool last = (p.sample_state & LAST) != 0;
     p.sample_state &= ~(SHADOW | LAST);
     if (last) end(e, path, p.pixel);
@@ -69,20 +72,21 @@ public void one_shadow<W : IWalk>(Told told, uint i)
     ShadowRay* r = e.shadows + path;
     Asked a = asked(r);
     float3 light = r.light;
+    Glassy glassy = { r.inside, r.times };
     Met met;
     Stand stand;
     bool waits = true;
     for (uint k = 0; k < PANES && waits; k++)
     {
         if (!W.meet(s, a, met, stand)) break;
-        if (met.thing == NONE) { waits = false; break; }
-        waits = goes_through(s, a, met, bounce_of(r.sample_sum), r.history, light);
+        if (met.thing == NONE) { light *= arrives_by(s, glassy, a.far); waits = false; break; }
+        waits = goes_through(s, a, met, bounce_of(r.sample_sum), r.history, light, glassy);
         met = nothing(a.far);
         stand = START;
     }
     InterlockedAdd(e.counts.shadow_spent, spent());
     if (!waits) { arrives(e, path, light); return; }
     InterlockedAdd(e.counts.slowed_shadows, 1);
-    keep(r, a, light);
+    keep(r, a, light, glassy);
     wait_slow(e, path, met, stand);
 }

@@ -110,17 +110,7 @@ pub(super) fn list() -> Vec<Command> {
                 ("Object", 4),
                 "Keep the shape as it is, and go on apart from the objects it was cut or joined with",
                 Run::Change(|e, a| {
-                    let mut many = 0;
-                    for id in a.objects(&e.state)? {
-                        let node = e.object(&id)?.node().cloned();
-                        let steps = node.map(|n| e.state.scene.steps(&n, usize::MAX)).unwrap_or_default();
-                        for step in steps {
-                            if is_reader(&e.state.scene, &step) {
-                                loosen(e, &step)?;
-                                many += 1;
-                            }
-                        }
-                    }
+                    let many = untie(e, &a.objects(&e.state)?)?;
                     ensure!(many > 0, "Nothing of this follows other objects");
                     Ok(())
                 }),
@@ -128,6 +118,22 @@ pub(super) fn list() -> Vec<Command> {
         },
     ];
     all.into_iter().map(one).chain(more).collect()
+}
+
+/// Keeps these as they are now, apart from the objects they were cut or joined with. Gives how many of those steps there were.
+pub(super) fn untie(edit: &mut Edit, objects: &[Name]) -> Result<usize> {
+    let mut many = 0;
+    for id in objects {
+        let node = edit.object(id)?.node().cloned();
+        let steps = node.map(|n| edit.state.scene.steps(&n, usize::MAX)).unwrap_or_default();
+        for step in steps {
+            if is_reader(&edit.state.scene, &step) {
+                loosen(edit, &step)?;
+                many += 1;
+            }
+        }
+    }
+    Ok(many)
 }
 
 fn is_reader(scene: &Scene, node: &str) -> bool {
@@ -378,7 +384,7 @@ fn tie_to(edit: &mut Edit, main: &Name, others: &[Name], collection: Option<&Nam
     edit.connect(&shape, &out, &step, "a")?;
     let mut given: Vec<(Name, Name)> = made.iter().map(|r| (r.clone(), "field".into())).collect();
     if mode == "intersect" {
-        given = as_one(edit, &made[0], given)?; // what lies in any of them stays, as with a collection
+        given = as_one(edit, given)?; // what lies in any of them stays, as with a collection
     }
     for (node, out) in &given {
         edit.connect(node, out, &step, "b")?;
@@ -495,7 +501,7 @@ fn loosen(edit: &mut Edit, reader: &Name) -> Result<()> {
         take_out(edit, reader);
         return Ok(());
     }
-    let made = as_one(edit, reader, made)?;
+    let made = as_one(edit, made)?;
     let users = shown_by(&edit.state.scene, reader);
     let goes: Vec<Wire> = edit.state.scene.wires_out(reader).map(|w| Wire::clone(w)).collect();
     for wire in &goes {
@@ -568,11 +574,11 @@ fn take_out(edit: &mut Edit, step: &Name) {
 }
 
 /// Several as the one shape a step gave, for a step that keeps what lies in all it is given.
-fn as_one(edit: &mut Edit, reader: &Name, all: Vec<(Name, Name)>) -> Result<Vec<(Name, Name)>> {
+pub(super) fn as_one(edit: &mut Edit, all: Vec<(Name, Name)>) -> Result<Vec<(Name, Name)>> {
     if all.len() < 2 {
         return Ok(all);
     }
-    let one = edit.add_node("field_boolean", edit.place(reader))?;
+    let one = edit.add_node("field_boolean", edit.place(&all[0].0))?;
     edit.set(&one, "mode", "union".into())?;
     for (i, (node, out)) in all.iter().enumerate() {
         edit.connect(node, out, &one, if i == 0 { "a" } else { "b" })?;
@@ -695,7 +701,7 @@ pub(super) fn each_apart(edit: &mut Edit, goes: impl Fn(&Name) -> bool) -> Resul
             made.push((one, Name::from("field")));
         }
         if made.len() > 1 {
-            let (one, out) = as_one(edit, &reader, made)?.remove(0);
+            let (one, out) = as_one(edit, made)?.remove(0);
             for wire in &to {
                 edit.wires_into(&wire.to, |all| {
                     let here = all.iter_mut().filter(|w| *w == wire);

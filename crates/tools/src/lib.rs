@@ -28,7 +28,7 @@ pub use keys::as_in_boxcutter;
 pub use pick::PART_KEYS;
 pub use ring::Ring;
 pub use snap::{Found, Landing, Plane, Search, eye_in};
-pub use strip::{Control, Of, Strip, Turned};
+pub use strip::{Control, Of, Strip, Turned, counts};
 pub use vectors::{column, dot, long};
 
 /// A command that is used with the hand.
@@ -106,6 +106,8 @@ pub enum Follows {
     Wheel,
     /// Meters around the held places, by the mouse wheel too: each notch makes it a tenth larger or smaller.
     Reach,
+    /// How many times as large, by the mouse wheel: each notch makes it a tenth larger or smaller.
+    Larger,
 }
 
 impl Follows {
@@ -116,7 +118,7 @@ impl Follows {
 
     /// Whether the mouse wheel moves it, not the pointer.
     fn by_wheel(self) -> bool {
-        matches!(self, Follows::Wheel | Follows::Reach)
+        matches!(self, Follows::Wheel | Follows::Reach | Follows::Larger)
     }
 
     /// How many numbers the setting has.
@@ -131,6 +133,8 @@ impl Follows {
 }
 
 const ROUND: &[&str] = &["round", "flat"];
+/// Across one plane of the part, then across more at once.
+const MIRRORS: &[&str] = &["x", "y", "z", "xy", "xz", "yz", "xyz", "none"];
 /// Of a line with two ends, also where the other keys are BoxCutter's.
 const LINE_KEYS: &[(&str, &str, &[&str])] = &[
     ("E", "ends", ROUND),
@@ -261,6 +265,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             ("Shift+Q", "corner_style", ROUND),
             ("Shift+I", "band_side", &["inside", "middle", "outside"]),
             ("Shift+W", "wedge_side", &["+x", "+y", "-x", "-y"]),
+            ("M", "mirror", MIRRORS),
         ];
         keys.extend(LINE_KEYS.iter().filter(|_| is_line));
         Tool {
@@ -406,8 +411,15 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         ],
         ..of_objects("pattern", Follows::Place, 0.0)
     };
+    let mirror = Tool {
+        id: "move_mirror",
+        command: command("move_mirror").expect("it is in the list"),
+        numbers: drawn("by", Follows::Along(2)),
+        ..of_objects("move", Follows::Along(2), 0.0)
+    };
     let all = [
         pattern,
+        mirror,
         of_faces(
             "extrude",
             &[
@@ -521,9 +533,35 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             ],
             vec![],
         ),
+        Tool {
+            numbers: [
+                ("scale", Follows::Larger, 1.0, None),
+                ("turn", Follows::Around(2), 0.0, Some("R")),
+                ("lift", Follows::Out, 0.0, Some("O")),
+                ("bevel", Follows::Away, 0.0, Some("B")),
+            ]
+            .map(|(input, follows, from, key)| Number {
+                input,
+                follows,
+                from,
+                key,
+            })
+            .into(),
+            command: command("put_kit_piece").expect("it is in the list"),
+            always: vec![],
+            keys: vec![
+                ("C", "mode", &["as kept", "join", "cut"]),
+                ("F", "mirror", SWITCH),
+                ("H", "wrap", SWITCH),
+                ("Shift+B", "bevel_style", ROUND),
+            ],
+            keeps: vec!["scale", "mode", "wrap", "bevel", "bevel_style"],
+            ..hardware("cut_kit", "", &[])
+        },
         with_near("move", Follows::Place, 0.0),
         with_near("rotate", Follows::Turn, 0.0),
         with_near("scale", Follows::Times, 1.0),
+        of_objects("move_on_face", Follows::Place, 0.0),
         of_objects("move_origin", Follows::Place, 0.0),
         of_objects("rotate_origin", Follows::Turn, 0.0),
         copies("duplicate"),

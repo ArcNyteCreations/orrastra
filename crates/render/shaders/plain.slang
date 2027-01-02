@@ -12,6 +12,7 @@ import records;
 import paths;
 import shapes;
 import subject;
+import strands;
 
 struct Point { float3 at; uint up; };               // up: see `pack_way16`; NO_UP: its triangles look flat. Of a ball how wide it is, from its middle
 // `one`: the line or dot that may stand for all in it, and no part of any other is farther than `apart` from that.
@@ -21,7 +22,7 @@ struct Inside { float3 low; uint outer; float3 high; uint items; uint one; float
 struct Plain { Point* points; uint* corners; Inside* boxes; float* columns; uint boxes_many, columns_many; };
 static const uint NO_UP = 0x80008000;
 
-public bool is_plain(uint kind) { return kind >= TRIANGLES && kind <= BALLS; }
+public bool is_plain(uint kind) { return kind >= TRIANGLES && kind <= STRANDS; }
 
 public bool is_wire(uint kind) { return kind == LINES || kind == DOTS; }
 
@@ -161,6 +162,41 @@ bool meet_wire(Shapes* s, Wire w, float3 from, float3 way, out float far, out fl
     return false;
 }
 
+// A stretch of a strand as a ray meets it, in the form's space. Its `corners` are four points of the strand, and which part it is of how many
+// between the two in the middle.
+struct Rest_on { float3 x, y; float first; };      // what lies across the ray, and how far along it the stretch is
+
+Stretch stretch_at(Shapes* s, Thing t, Plain* m, uint i, float3 from, float3 way, out Rest_on on)
+{
+    uint* c = m.corners + 5 * i;
+    Point p[4] = { m.points[c[0]], m.points[c[1]], m.points[c[2]], m.points[c[3]] };
+    float side = way.z < 0.0 ? -1.0 : 1.0, one = -1.0 / (side + way.z), two = way.x * way.y * one;
+    on.x = { 1.0 + side * way.x * way.x * one, side * two, -side * way.x };
+    on.y = { two, side + way.y * way.y * one, -way.y };
+    // from beside it on, where numbers are fine
+    on.first = dot(0.5 * (p[1].at + p[2].at) - from, way);
+    from += way * on.first;
+    float4 q[4];
+    for (uint k = 0; k < 4; k++)
+    {
+        float3 to = p[k].at - from;
+        q[k] = { dot(to, on.x), dot(to, on.y), dot(to, way), asfloat(p[k].up) };
+    }
+    float least = 0.0;
+    if ((s.strands & NEVER_THIN) != 0) least = t.least * thick(s, 1.0, length(p[1].at - inward(t, s.eye - t.at)) / t.least);
+    return stretch(q, bool2(c[0] == c[1], c[2] == c[3]), uint2(c[4] & 0xffff, c[4] >> 16), s.strands, least);
+}
+
+bool meet_strand(Shapes* s, Thing t, Plain* m, uint i, Entered e, out On_strand met)
+{
+    Rest_on on;
+    Stretch one = stretch_at(s, t, m, i, e.from, e.way, on);
+    bool is_met = meet_stretch(one, -on.first, -on.first - e.enter, met);
+    met.far += on.first;
+    met.up = on.x * met.up.x + on.y * met.up.y + e.way * met.up.z;
+    return is_met;
+}
+
 float3 wider_by(Thing t, float r) { return r * float3(length(t.back[0]), length(t.back[1]), length(t.back[2])); }
 
 // Whether what a shadow's ray met is the end of it.
@@ -192,14 +228,14 @@ uint after(Plain* m, uint at, float3 way)
 }
 
 // Goes through a form from its box `at` on, past `most` boxes at the most, and puts what is nearer into `met`. True once it is done.
-public bool meet_plain(Subject* subject, uint page, uint thing, Asked a, inout Met met, inout uint at, uint most)
+public bool meet_plain(Subject* subject, uint thing, Asked a, inout Met met, inout uint at, uint most)
 {
     Shapes* s = &subject.shapes;
     Thing t = thing_at(s, thing, a.time);
-    Form* f = s.forms + t.form;
+    Form* f = t.form;
     Plain* m = (Plain*)f.data;
     uint kind = f.kind;
-    bool round_ = is_wire(kind);
+    bool strand = THERE_ARE_STRANDS && kind == STRANDS, wire_ = is_wire(kind), round_ = wire_ || strand && (s.strands & NEVER_THIN) != 0;
     float times = kind == DOTS ? DOT : 1.0;
     // no place in the form is farther from the eye, in the world
     float3 eye = inward(t, s.eye - t.at);
@@ -236,13 +272,20 @@ public bool meet_plain(Subject* subject, uint page, uint thing, Asked a, inout M
         {
             float far;
             float3 unused;
-            bool is_met = round_ ? meet_wire(s, wire(m, kind, first + k, o, t.at), start, a.way, far, unused)
+            bool is_met;
+            if (strand)
+            {
+                On_strand on;
+                is_met = meet_strand(s, t, m, first + k, e, on);
+                far = on.far;
+            }
+            else is_met = wire_ ? meet_wire(s, wire(m, kind, first + k, o, t.at), start, a.way, far, unused)
                          : kind == BALLS ? meet_ball(m, first + k, e.from, e.way, far)
                                  : meet_triangle(m, first + k, e.from, slant, far, unused);
             if (!is_met || !(far >= 0.0)) continue;
-            far = round_ ? e.enter / e.scale + far : (e.enter + far) / e.scale;
+            far = wire_ ? e.enter / e.scale + far : (e.enter + far) / e.scale;
             if (!(far < looks_to(a, met)) && !is_nearer(far, thing, met)) continue;
-            Met now = { far, page, thing, first + k, 0 };
+            Met now = { far, page_of(thing), thing, first + k, 0 };
             bool ends = ends_at(subject, a, now);
             if (ends || is_nearer(far, thing, met)) met = now;
             if (ends) return true;
@@ -257,7 +300,7 @@ public bool meet_plain(Subject* subject, uint page, uint thing, Asked a, inout M
 public float triangle_far(Shapes* s, uint thing, uint triangle, Asked a, float found)
 {
     Thing t = thing_at(s, thing, a.time);
-    Form* f = s.forms + t.form;
+    Form* f = t.form;
     Entered e = entered(t, f, a, 0.0);
     float far;
     float3 part;
@@ -269,8 +312,8 @@ public float triangle_far(Shapes* s, uint thing, uint triangle, Asked a, float f
 // Where the corners of a triangle are in the world, from the middle of its thing.
 public void corners_of(Shapes* s, uint thing, uint triangle, out float3 p[3])
 {
-    Thing t = s.things[thing];
-    Plain* m = (Plain*)s.forms[t.form].data;
+    Thing t = thing_of(s, thing);
+    Plain* m = (Plain*)t.form.data;
     Out o = outward(t);
     for (uint k = 0; k < 3; k++) p[k] = by(o, m.points[m.corners[3 * triangle + k]].at);
 }
@@ -280,7 +323,7 @@ public void corners_of(Shapes* s, uint thing, uint triangle, out float3 p[3])
 public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 own, out float3 up, out float off, out float3 part)
 {
     Thing t = thing_at(s, met.thing, a.time);
-    Form* f = s.forms + t.form;
+    Form* f = t.form;
     Plain* m = (Plain*)f.data;
     at = a.from + a.way * met.far;
     // where it is is as exact as the numbers around here
@@ -305,6 +348,16 @@ public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 o
     }
     Entered e = entered(t, f, a, 0.0);
     float far;
+    if (THERE_ARE_STRANDS && f.kind == STRANDS)
+    {
+        On_strand on;
+        bool is_met = meet_strand(s, t, m, met.box, e, on);
+        own = e.from + e.way * on.far;
+        up = is_met ? normalize(t.back[0] * on.up.x + t.back[1] * on.up.y + t.back[2] * on.up.z) : -a.way;
+        off = min(4.0e-3, 0.05 * on.wide) / t.least + rough;
+        part = { 1.0 - on.t, on.t, 0.0 };
+        return;
+    }
     if (f.kind == BALLS)
     {
         Point ball = m.points[m.corners[met.box]];
@@ -359,12 +412,11 @@ public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 o
 }
 
 // What the corners say that a ray met there: `many` columns of three numbers at the first of them, and then at the next.
-public float* columns_at(Shapes* s, uint form, uint box, out uint many)
+public float* columns_at(Form* f, uint box, out uint many)
 {
-    Form* f = s.forms + form;
     many = 0;
     if (!is_plain(f.kind)) return nullptr;
     Plain* m = (Plain*)f.data;
     many = m.columns_many;
-    return m.columns + uint64_t((f.kind == TRIANGLES ? 3 : f.kind == LINES ? 2 : 1) * 3 * many) * box;
+    return m.columns + uint64_t((f.kind == TRIANGLES ? 3 : f.kind == LINES || f.kind == STRANDS ? 2 : 1) * 3 * many) * box;
 }

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
-use orrastra_render::{Form, Kind, Lamp, LampKind, Limits, Projection, Quality, Tracer, View};
+use orrastra_render::{Form, Kind, Lamp, LampKind, Limits, Pane, Projection, Quality, Strands, Tracer, View};
 use orrastra_scene::{Material, Name, Object, Scene, Value, Wire};
 use orrastra_view::{Parts, Shutter, Subjects, Tells};
 
@@ -255,6 +255,54 @@ fn what_stays_the_same_is_the_same_for_the_engine() {
     );
 }
 
+/// Thousands of copies are one crowd in a plain view, with all that a view of light has as single things. It stays the same one while it is
+/// moved as a whole or something beside it is, else each step of a drag would send all of it to the card.
+#[test]
+fn copies_are_a_crowd_that_stays() {
+    let desk = Desk::open(|| {});
+    let mut scene = crowd();
+    scene.set_node(
+        "ground",
+        shape("grid", r#"{"size": [90, 90, 0], "rows": 60, "columns": 60}"#),
+    );
+    scene.set_node("bar", shape("field_box", "{}"));
+    let (plain, lit) = ((Arc::default(), Tells::Plain), (Arc::default(), Tells::Lit));
+    let views = [plain.clone(), lit.clone()];
+    let (mut parts, mut made_before, mut all) = (Parts::default(), Subjects::default(), vec![]);
+    for (bar, copies) in [(0.0, 0.0), (1.0, 0.0), (1.0, 2.0)] {
+        for (name, high) in [("bar", bar), ("all", copies)] {
+            let mut object = Object::new(name, Some(if name == "all" { "many" } else { name }));
+            object.set("location", [0.0, 0.0, high].into());
+            object.set("rotation", [0.0, 30.0, 0.0].into());
+            scene.set_object(name, object);
+        }
+        parts = made(&desk, &scene, &parts).0;
+        let next = stage::next(&desk, &made_before, &parts, &scene, &Arc::default(), &views);
+        let [crowded, alone] = [&plain, &lit].map(|view| next.get(view).unwrap().clone());
+        let ([crowd], [_]) = (&*crowded.crowds, &*crowded.things) else {
+            panic!("{} crowds, {} things", crowded.crowds.len(), crowded.things.len())
+        };
+        let single: Vec<_> = alone.things.iter().filter(|t| t.id == crowd.id).collect();
+        assert_eq!((single.len(), crowd.crowd.things.len()), (60 * 60 * 4, 60 * 60 * 4));
+        assert!(alone.crowds.is_empty(), "light knows nothing of crowds yet");
+        for (one, inside) in single.iter().zip(&crowd.crowd.things) {
+            let form = &crowd.crowd.forms[inside.form as usize];
+            assert!(Arc::ptr_eq(form, &alone.forms[one.form as usize]));
+            let place = orrastra_render::trials::within(&crowd.place, &inside.place);
+            let off = place.as_flattened().iter().zip(one.place.as_flattened());
+            assert!(
+                off.clone().all(|(a, b)| (a - b).abs() < 1e-9),
+                "{place:?}, not {:?}",
+                one.place
+            );
+        }
+        all.push(crowd.clone());
+        made_before = next;
+    }
+    assert!(all[0] == all[1] && Arc::ptr_eq(&all[1].crowd, &all[2].crowd));
+    assert!(all[1].place != all[2].place);
+}
+
 /// Points that say how wide they are come as balls of that size, and the others as dots.
 #[test]
 fn points_with_a_radius_are_balls() {
@@ -280,6 +328,141 @@ fn points_with_a_radius_are_balls() {
         // they lie on a box of a meter, and its sides are in millimeters
         let reach = form.high[0] - form.low[0];
         assert!((reach > 1050.0) == is_wide && reach < 1101.0, "{reach}");
+    }
+}
+
+/// A curve that says how thick it is is a strand of that size, in the shape the render settings choose, and a copy of it as well. Set Curve
+/// Radius says so, from the start to the tip.
+#[test]
+fn a_curve_with_a_radius_is_a_strand() {
+    let desk = Desk::open(|| {});
+    for (tip, shape) in [(0.0, Strands::Ribbons), (1.0, Strands::Round)] {
+        let wide = format!(r#"{{"radius": 0.05, "tip": {tip}}}"#);
+        let nodes = [
+            ("line", "line", r#"{"direction": [0, 0, 1], "length": 1, "points": 5}"#),
+            ("wide", "curve_radius", &*wide),
+            ("ground", "grid", r#"{"size": [6, 6, 0], "rows": 2, "columns": 2}"#),
+            ("all", "instance_on_points", "{}"),
+        ];
+        let wires = [
+            "line.geometry wide.geometry",
+            "ground.geometry all.points",
+            "wide.geometry all.things",
+        ];
+        let mut scene = wired(&nodes, &wires);
+        if shape == Strands::Ribbons {
+            scene.set_render("curve_shape", "ribbons".into());
+        }
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
+        assert_eq!((subject.strands, subject.things.len()), (shape, 4));
+        let [form] = &subject.forms[..] else {
+            panic!("{} forms", subject.forms.len())
+        };
+        assert!(matches!(form.kind, Kind::Strands(_)));
+        // in millimeters: round at the start, and at the tip too unless it is a point
+        let long = form.high[2] - form.low[2];
+        assert!((long - (1050.0 + 50.0 * tip as f32)).abs() < 1.0, "{long}");
+        assert!((form.high[0] - form.low[0] - 100.0).abs() < 1.0);
+    }
+}
+
+/// Thousands of them are seen in a plain view as well, where thousands of other things are a crowd.
+#[test]
+fn thousands_of_strands_are_seen() {
+    let desk = Desk::open(|| {});
+    let nodes = [
+        ("line", "line", r#"{"direction": [0, 0, 1], "length": 1, "points": 2}"#),
+        ("wide", "curve_radius", r#"{"radius": 0.05}"#),
+        ("ground", "grid", r#"{"size": [7, 7, 0], "rows": 70, "columns": 70}"#),
+        ("all", "instance_on_points", "{}"),
+    ];
+    let wires = [
+        "line.geometry wide.geometry",
+        "ground.geometry all.points",
+        "wide.geometry all.things",
+    ];
+    let scene = wired(&nodes, &wires);
+    let plain = (Arc::default(), Tells::Plain);
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    let all = stage::next(
+        &desk,
+        &Subjects::default(),
+        &parts,
+        &scene,
+        &Arc::default(),
+        std::slice::from_ref(&plain),
+    );
+    let subject = all.get(&plain).unwrap();
+    assert_eq!(subject.things.len(), 70 * 70);
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut view = View::plain([0.0, 0.0, 3.0], axes, 0.5);
+    view.kind = Projection::Flat { half: 3.0, before: 0.0 };
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
+    let mut pane = Pane::new(tracer.card(), [160, 160]).unwrap();
+    tracer.see(&mut pane, subject, &view, None).unwrap();
+    let seen = tracer.seen(&pane).unwrap();
+    let many = 100 * seen.iter().filter(|s| s.id != u32::MAX).count() / seen.len();
+    // round ones of this size a tenth of a meter apart cover 76 of 100
+    assert!((70..85).contains(&many), "{many} of 100");
+}
+
+/// What the points of a strand say, such as their color, goes from one to the next along it.
+#[test]
+fn a_strand_says_what_its_points_say() {
+    let desk = Desk::open(|| {});
+    let color = |of: &str, rgb: &str| format!(r#"{{"name": "Cd", "type": "vector", "group": "{of}", "value": {rgb}}}"#);
+    let (red, blue) = (color("", "[0.8, 0, 0]"), color("1", "[0, 0, 0.8]"));
+    let nodes = [
+        (
+            "line",
+            "line",
+            r#"{"origin": [-1, 0, 0], "direction": [1, 0, 0], "length": 2, "points": 2}"#,
+        ),
+        ("wide", "curve_radius", r#"{"radius": 0.3}"#),
+        ("red", "attribute_create", &*red),
+        ("blue", "attribute_create", &*blue),
+        ("said", "value_attribute", "{}"),
+        ("look", "look_surface", "{}"),
+        ("all", "look_output", "{}"),
+    ];
+    let wires = [
+        "line.geometry wide.geometry",
+        "wide.geometry red.geometry",
+        "red.geometry blue.geometry",
+        "blue.geometry all.geometry",
+        "said.colour look.colour",
+        "look.shader all.shader",
+    ];
+    let scene = wired(&nodes, &wires);
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    let (mut subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+    assert_eq!(wrong, Vec::<String>::new());
+    (subject.sky, subject.lamps) = ([1.0; 3], vec![]);
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut view = View::plain([0.0, 0.0, 3.0], axes, 0.5);
+    view.kind = Projection::Flat { half: 1.0, before: 0.0 };
+    let quality = Quality {
+        samples: 16,
+        bounces: 2,
+        ..Default::default()
+    };
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
+    tracer.begin(&subject, false, &view, [32, 32], quality, None).unwrap();
+    while !tracer.is_finished() {
+        tracer.work().unwrap();
+    }
+    let light = tracer.light().unwrap();
+    for x in [4, 12, 20, 28] {
+        let [r, g, b] = light.pixels()[16 * 32 + x];
+        // what is white of it is the sky in its skin
+        let share = (b - g) / (r + b - 2.0 * g);
+        // the curve through two points is slower at its ends, as Blender's is
+        let (t, along) = (share, (x as f32 + 0.5) / 32.0);
+        let at = ((1.5 - t) * t + 0.5) * t;
+        assert!((at - along).abs() < 0.02, "{share} at {along}");
     }
 }
 
@@ -676,6 +859,22 @@ fn lights_of_a_scene_light_as_their_numbers_say() {
         seen(&with(&[("sun", r#"{"kind": "sun"}"#, r#"{"viewport": false}"#)])),
         [0.0; 3]
     );
+    // what is chosen for bright patterns gets there
+    for chosen in [false, true] {
+        let mut scene = with(&[("lamp", &format!(r#"{{"caustics": {chosen}}}"#), "{}")]);
+        let all: Vec<_> = scene
+            .objects()
+            .iter()
+            .map(|(id, o)| (id.clone(), Object::clone(o)))
+            .collect();
+        for (id, mut object) in all {
+            object.set("caustics", chosen.into());
+            scene.set_object(&id, object);
+        }
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
+        assert_eq!([subject.lamps[0].throws, subject.objects[0].throws], [chosen; 2]);
+    }
     assert_eq!(tracer.card().mistakes(), 0);
 }
 
