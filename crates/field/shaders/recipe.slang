@@ -2088,9 +2088,10 @@ public float3 facing(Recipe* r, float3 p, float3 way)
         if ((c.many & SIMPLE) != 0) v = beside_it<1, 1>(r, c.first, c.many & ~SIMPLE, at, i == 0, picks, sides);
         else v = beside_it<ASIDE, FOLDS>(r, c.first, c.many, at, i == 0, picks, sides);
         if (THERE_ARE_PIECES && is_smooth && any(near_up != 0.0)) return near_up;
+        if (THERE_ARE_PIECES && i == 0) { goes_by_one = true; to_sides += 2.0 * abs(v); } // a ray ends a little before what it meets
         all_ += beside * v;
     }
-    if (THERE_ARE_PIECES) to_sides = 0.0;
+    if (THERE_ARE_PIECES) { to_sides = 0.0; goes_by_one = false; }
     return upward(all_, way);
 }
 

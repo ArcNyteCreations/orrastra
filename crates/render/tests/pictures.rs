@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_color::{Check, Colors, Grade, Output, looks, views};
 use orrastra_field::{Bevels, Gauge, NetMaker, Operation, Pulled, Seam, Shape, ShapeKind, Twin};
-use orrastra_geometry::{Dots, Formula, Picture, RowMath, ValueKind, Wrap};
+use orrastra_geometry::{Dots, Formula, LightPicture, Picture, RowMath, ValueKind, Wrap};
 use orrastra_gpu::{Buffer, Card, Format, Image, Memory, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
@@ -1139,6 +1139,7 @@ fn the_same_picture_whatever_made_a_round() {
         flat: false,
         ratio: 1.0,
         held: true,
+        follow: false,
     };
     let bevels = twin.bevels(&edges, want).all.into_iter();
     let b: Vec<_> = bevels
