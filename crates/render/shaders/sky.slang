@@ -44,6 +44,17 @@ public float3 shines_from(LightPicture* p, float3 way)
     return lerp(lerp(dot_of(p, i.x, i.y), dot_of(p, i.x + 1, i.y), t.x), lerp(dot_of(p, i.x, i.y + 1), dot_of(p, i.x + 1, i.y + 1), t.x), t.y);
 }
 
+// The same of a flat picture, by a place on it from 0 to 1.
+public float3 on_picture(LightPicture* p, float2 on, bool repeats)
+{
+    int2 size = int2(p.size);
+    float2 at = on * float2(size) - 0.5, low = floor(at), t = at - low;
+    int2 a = int2(low), b = a + 1;
+    if (repeats) { a = (a + size) % size; b = b % size; }
+    else { a = clamp(a, 0, size - 1); b = clamp(b, 0, size - 1); }
+    return lerp(lerp(dot_of(p, a.x, a.y), dot_of(p, b.x, a.y), t.x), lerp(dot_of(p, a.x, b.y), dot_of(p, b.x, b.y), t.x), t.y);
+}
+
 // How likely this way is chosen, for each unit of angle, given its cell.
 float chance_in(LightPicture* p, uint2 cell, out float2 heights)
 {

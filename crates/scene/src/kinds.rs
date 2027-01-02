@@ -18,6 +18,48 @@ pub struct NodeKind {
     pub settings: Vec<Setting>,
 }
 
+/// Whether a hole, a screw, a vent, a panel or a handle with these settings reads one of them.
+pub fn hardware_reads(setting: &str, now: impl Fn(&str) -> Option<Value>) -> bool {
+    let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
+    let (hole, screw, rivet) = (is("what", "hole"), is("what", "screw"), is("what", "rivet"));
+    let (vent, panel, handle) = (is("what", "vent"), is("what", "panel"), is("what", "handle"));
+    let plate = vent || panel || handle;
+    let blind = is("until", "depth");
+    // a panel has screws or holes of its own in the corners
+    let (screws, holes) = (panel && is("held", "screws"), panel && is("held", "holes"));
+    let tapped = hole && is("fit", "tapped");
+    match setting {
+        "span" | "high" => plate,
+        "corner" => vent || panel,
+        "slots" | "slot" | "slant" => vent,
+        "held" => panel,
+        "bar" => handle,
+        "size" => !plate || screws || holes,
+        "diameter" => (!plate || screws || holes) && is("size", "own"),
+        "head" => screw || rivet || screws,
+        "sunk" => (screw || screws) && !is("head", "countersunk"),
+        "mouth" => hole || holes,
+        "fit" => hole || screw,
+        "until" => !plate || vent,
+        "depth" => blind && (!plate || vent),
+        "tip" => blind && (hole || screw),
+        "thread" => screw || tapped,
+        "pitch" | "left" => is("thread", "real") && (screw || tapped),
+        "length" => screw,
+        "nut" => screw && !blind,
+        "turn" | "by_chance" => !hole,
+        _ => true,
+    }
+}
+
+impl Setting {
+    /// What 0 says on screen, where it leaves the size to the step: its help says as what then.
+    pub fn at_zero(&self) -> &'static str {
+        let leaves = ["length", "pitch", "high", "slot", "bar"].contains(&&*self.id) && self.help.contains(" 0: ");
+        if leaves { "auto" } else { "" }
+    }
+}
+
 impl NodeKind {
     /// What an object gets that names a node of this type as its paint.
     pub fn paint(&self) -> Option<&Socket> {
@@ -195,10 +237,19 @@ impl Scene {
     /// Whether anything reads a setting of a node while the others are as they are. Where one that decides over others can change by
     /// itself, all that it may decide on are read.
     pub fn reads(&self, node: &Node, setting: &str) -> bool {
-        if !["light", "pattern", "sky"].contains(&&*node.kind) {
+        if !["light", "pattern", "hardware", "sky"].contains(&&*node.kind) {
             return true;
         }
         let driven = self.driven(node.all());
+        if *node.kind == *"hardware" {
+            let own = kind("hardware");
+            let now = |id: &str| {
+                let usual = || Some(own?.setting(id)?.default.clone());
+                node.setting(id).cloned().or_else(usual)
+            };
+            let decides = ["what", "size", "held", "head", "until", "fit", "thread"];
+            return driven.iter().any(|id| decides.contains(id)) || hardware_reads(setting, now);
+        }
         // whether it is one of these, or may be at another frame
         let is = |id: &str, usual: &str, which: &[&str]| {
             let now = node.setting(id).and_then(Value::text).unwrap_or(usual);
@@ -241,7 +292,23 @@ impl Scene {
             };
         }
         let of = |which: &[&str]| is("kind", "point", which);
+        let on = |id: &str| driven.contains(&id) || node.setting(id) == Some(&Value::Bool(true));
+        let no_sun = of(&["point", "spot", "area"]);
+        let has = |id: &str| {
+            node.setting(id)
+                .and_then(Value::text)
+                .is_some_and(|t| !t.trim().is_empty())
+        };
+        let pattern = driven.contains(&"pattern") || !is("pattern", "none", &["none"]);
         match setting {
+            "gel_color" => is("gel", "none", &["color"]),
+            "gel_strength" => driven.contains(&"gel") || !is("gel", "none", &["none"]),
+            "pattern_image" => is("pattern", "none", &["picture"]),
+            "pattern_distance" => pattern && no_sun,
+            "ies_file" | "barn_doors" => no_sun,
+            "ies_strength" => no_sun && (driven.contains(&"ies_file") || has("ies_file")),
+            _ if setting.starts_with("pattern_") => pattern,
+            _ if setting.starts_with("door_") => no_sun && on("barn_doors"),
             "temperature" => {
                 driven.contains(&"use_temperature") || node.setting("use_temperature") == Some(&Value::Bool(true))
             }

@@ -7,6 +7,7 @@ use orrastra_nodes::camera::{self, Around, CAMERA, Lens, READY_SHOTS, ReadyShot}
 use orrastra_nodes::{Data, Time, Want, places};
 use orrastra_scene::{Kind, Map, Name, Object, Range, Scene, Setting, V3, Value};
 
+use super::lights::is_card;
 use super::nodes::STEP;
 use super::places::{degrees, set_origin};
 use super::{Args, Command, Run, find_object, maybe, new, number, one_of, plain, switch, text, three};
@@ -380,7 +381,7 @@ fn put_after(edit: &mut Edit, camera: &Name, before: &Name, kind: &str) -> Resul
     Ok(node)
 }
 
-/// The box around an object, or around all that has one by itself.
+/// The box around an object, or around all that has one by itself but the cards around lights.
 pub(super) fn subject(edit: &Edit, object: Option<&Name>) -> (V3, V3) {
     const MANY: usize = 5_000;
     const ONE: (V3, V3) = ([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0]);
@@ -407,6 +408,7 @@ pub(super) fn subject(edit: &Edit, object: Option<&Name>) -> (V3, V3) {
         // of very many, some from everywhere among them tell enough
         let step = scene.objects().len().div_ceil(MANY).max(1);
         let some = scene.objects().iter().step_by(step);
+        let some = some.filter(|(id, _)| !is_card(scene, id));
         some.filter_map(|(id, o)| around(id, o)).reduce(joined)
     };
     known.or_else(all).unwrap_or(ONE)

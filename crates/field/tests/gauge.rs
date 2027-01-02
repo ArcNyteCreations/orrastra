@@ -89,7 +89,12 @@ fn moving_turning_and_mirroring_change_nothing_else() {
 /// Half of the way after a corner was at 0, neither inside nor outside, and a mesh of it had a hole there.
 #[test]
 fn a_bar_is_full_on_both_sides_of_a_corner() {
-    let square = Profile::Drawn(vec![[-0.1, -0.1], [0.1, -0.1], [0.1, 0.1], [-0.1, 0.1]]);
+    let square = Profile::Drawn(outline::straight_line([
+        [-0.1, -0.1],
+        [0.1, -0.1],
+        [0.1, 0.1],
+        [-0.1, 0.1],
+    ]));
     let ends = [[1.0, 1.0, 0.0], [1.0, -0.6, 0.8], [0.2, 0.6, 0.0], [1.8, 0.6, 0.0]];
     for (end, profile) in ends
         .iter()
@@ -532,5 +537,140 @@ fn a_wire_bends_in_parts_of_circles() {
         let way = unit(sub(at(half), at(half * (1.0 - 1e-6))));
         assert!((flat.value(add(at(half), scale(way, 0.1))) - 0.1).abs() < 1e-4);
         assert!((flat.value(add(at(half), scale(way, -0.3 * r))) + 0.3 * r).abs() < 1e-4);
+    }
+}
+
+/// Any outline goes round a bend as it is: a place is as far from it as from the nearest of very many on its skin, also where bends run on
+/// into each other, into something straight, or end.
+#[test]
+fn an_outline_bends_in_parts_of_circles() {
+    let far = |p: [f64; 3], q: [f64; 3]| sub(p, q).iter().map(|x| x * x).sum::<f64>().sqrt();
+    for i in 0..60 {
+        let mut dice = Dice(9_100_000 + i);
+        let s = dice.roll(0.05, 0.12);
+        // a box, a half round with a hole, and one that leans to a side
+        let line: Vec<outline::LinePoint> = match i % 3 {
+            0 => vec![
+                [-s, -0.5 * s, 0.0],
+                [s, -0.5 * s, 0.0],
+                [s, 0.5 * s, 0.0],
+                [-s, 0.5 * s, 0.0],
+            ],
+            1 => {
+                let (h, no) = (0.3 * s, outline::LIFTED);
+                let hole = [[-h, 0.3 * s, 1.0], [h, 0.3 * s, 1.0], [-h, 0.3 * s, no]];
+                [[-s, 0.0, 0.0], [s, 0.0, 1.0], [-s, 0.0, no]]
+                    .into_iter()
+                    .chain(hole)
+                    .collect()
+            }
+            _ => vec![[-s, -s, 0.0], [s, -s, 0.3], [0.0, 1.2 * s, 0.0]],
+        };
+        // all in one plane: straight, a bend, another one to either side
+        let angles = [0.0, dice.roll(0.3, 3.1), dice.roll(-2.0, 2.0)];
+        let radius = 1.0 / 2.5;
+        let (mut at, mut way) = ([0.0, 0.0], 0.0f64);
+        let (mut stops, mut middles, mut places) = (vec![[0.0; 3]], vec![], vec![]);
+        for (k, angle) in angles.into_iter().enumerate() {
+            let go = |t: f64| -> ([f64; 2], f64) {
+                if k == 0 {
+                    return ([at[0] + 0.3 * t, at[1]], way);
+                }
+                let (r, to) = (radius * angle.signum(), way + t * angle);
+                (
+                    [at[0] + r * (to.sin() - way.sin()), at[1] - r * (to.cos() - way.cos())],
+                    to,
+                )
+            };
+            places.extend((0..=300).map(|t| go(f64::from(t) / 300.0)));
+            let ([x, y], _) = go(0.5);
+            middles.push([x, y, 0.0]);
+            let ([x, y], to) = go(1.0);
+            stops.push([x, y, 0.0]);
+            (at, way) = ([x, y], to);
+        }
+        let first = orrastra_field::first_axis([1.0, 0.0, 0.0]);
+        let sweep = Sweep {
+            stops: stops
+                .iter()
+                .map(|at| Stop {
+                    at: *at,
+                    size: 1.0,
+                    tilt: 0.0,
+                })
+                .collect(),
+            middles,
+            profile: match i % 3 {
+                0 if i % 2 == 0 => Profile::Box([s, 0.5 * s], 0.0),
+                _ => Profile::Drawn(line.clone()),
+            },
+            flat: true,
+            closed: false,
+        };
+        let gauge = Gauge::new(&shape(ShapeKind::Sweep(sweep)));
+        let mut probe = gauge.probe();
+        // X of the outline lies in the plane, or square to it
+        let axes = |way: f64| {
+            let (sin, cos) = way.sin_cos();
+            let turn = |[x, y, z]: [f64; 3]| [x * cos - y * sin, x * sin + y * cos, z];
+            let y = [0.0, -first[2], first[1]];
+            [turn(first), turn(y)]
+        };
+        let on = |([x, y], way): ([f64; 2], f64), [u, v]: [f64; 2]| {
+            let [a, b] = axes(way);
+            add([x, y, 0.0], add(scale(a, u), scale(b, v)))
+        };
+        let skin: Vec<[f64; 2]> = outline::sides(&line)
+            .flat_map(|k| {
+                let (ends, bend) = outline::side(&line, k);
+                (0..25).map(move |t| outline::along(ends, bend, f64::from(t) / 25.0)[0])
+            })
+            .collect();
+        let mut all: Vec<[f64; 3]> = places.iter().flat_map(|p| skin.iter().map(|q| on(*p, *q))).collect();
+        for end in [places[0], places[places.len() - 1]] {
+            let inside = (0..900).map(|_| [dice.roll(-1.3 * s, 1.3 * s), dice.roll(-1.3 * s, 1.3 * s)]);
+            all.extend(inside.filter(|q| outline::is_inside(&line, *q)).map(|q| on(end, q)));
+        }
+        for _ in 0..60 {
+            let at = places[dice.of(places.len() as u32) as usize];
+            let p = match dice.of(3) {
+                0 => on(at, [dice.roll(-s, s), dice.roll(-s, s)]),
+                _ => add([at.0[0], at.0[1], 0.0], dice.place(0.3)),
+            };
+            let near = all.iter().map(|q| far(p, *q)).fold(f64::INFINITY, f64::min);
+            let v = probe.value(p);
+            assert!(v.abs() < near + 1e-6, "{i}: {v} and {near} at {p:?}");
+            let least = if v > 0.0 { near - 0.012 } else { 0.5 * near - 0.012 };
+            assert!(v.abs() > least, "{i}: {v} and {near} at {p:?}");
+        }
+    }
+}
+
+/// The size of a part is what a person reads and snaps to: no room around it, also where it bends.
+#[test]
+fn what_bends_says_how_big_it_is() {
+    let s = 0.5f64.sqrt();
+    let stop = |at| Stop {
+        at,
+        size: 1.0,
+        tilt: 0.0,
+    };
+    let turn = shape(ShapeKind::Sweep(Sweep {
+        stops: vec![stop([0.0; 3]), stop([1.0, 0.0, 1.0])],
+        middles: vec![[1.0 - s, 0.0, s]],
+        profile: Profile::Box([0.1, 0.2], 0.0),
+        flat: true,
+        closed: false,
+    }));
+    let [low, high] = Gauge::new(&turn).size();
+    // the first axis of the outline is square to the way, in the plane it bends in
+    let first = orrastra_field::first_axis([0.0, 0.0, 1.0]);
+    let [across, over] = if first[1].abs() > 0.5 { [0.2, 0.1] } else { [0.1, 0.2] };
+    for (is, right) in low
+        .into_iter()
+        .chain(high)
+        .zip([-across, -over, 0.0, 1.0, over, 1.0 + across])
+    {
+        assert!((is - right).abs() < 1e-6, "{low:?} to {high:?}");
     }
 }

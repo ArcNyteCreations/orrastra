@@ -675,9 +675,15 @@ impl Drag {
                     && let Kind::Choice(all) = &setting.kind
                 {
                     let now = self.value(setting);
-                    let at = all.iter().position(|c| Some(&**c) == now.text()).unwrap_or(0);
+                    // from M24 no wheel goes on to inches: these are chosen in the strip
+                    let sort = |c: &str| (c.starts_with('M'), c == "own");
+                    let all: Vec<&Name> = match now.text() {
+                        Some(now) if *setting.id == *"size" => all.iter().filter(|c| sort(c) == sort(now)).collect(),
+                        _ => all.iter().collect(),
+                    };
+                    let at = all.iter().position(|c| Some(&***c) == now.text()).unwrap_or(0);
                     let to = (at as f64 + whole).clamp(0.0, all.len() as f64 - 1.0) as usize;
-                    return self.take(Input::Set(setting.id.clone(), (&*all[to]).into()), camera);
+                    return self.take(Input::Set(setting.id.clone(), (&**all[to]).into()), camera);
                 }
                 let Some(i) = self.by_wheel() else {
                     return Told::default();
@@ -1868,7 +1874,7 @@ impl Drag {
             }
         };
         let (sin, cos) = number("turn").to_radians().sin_cos();
-        let wrap = self.hold.round.filter(|_| is("wrap"));
+        let wrap = self.hold.round.filter(|_| is("wrap") || &*text("mode") == "face");
         // so far in from the face
         let place = |[x, y]: [f64; 2], deep: f64| {
             let (u, v, out) = (self.hold.axis(0), self.hold.axis(1), self.hold.axis(2));
@@ -1904,6 +1910,7 @@ impl Drag {
             };
         let floor = match &*text("until") {
             _ if self.draws() && self.follows() != Some(Follows::Side) => None,
+            _ if &*text("mode") == "face" => None,
             "through" => Some(self.hold.deep),
             "wall" | "face" => None, // only the scene knows how deep that is
             _ => Some(depth),

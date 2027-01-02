@@ -3,7 +3,7 @@
 //! for a finished step. It knows which of them it is of, so nobody else has to.
 
 use orrastra_core::{Ask, State, is_left_over, names_things};
-use orrastra_scene::{Kind, Map, Name, Setting, Value};
+use orrastra_scene::{Kind, Map, Name, Setting, Value, hardware_reads};
 
 use crate::Input;
 
@@ -51,7 +51,7 @@ pub enum Turned {
 }
 
 /// Whether a setting changes anything, with the others as they are now. Places come from the hand.
-pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<Value>) -> bool {
+pub fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<Value>) -> bool {
     if matches!(setting.kind, Kind::Parts) || *setting.id == *"off" {
         return false;
     }
@@ -77,43 +77,9 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
         };
     }
     if ["hardware", "put_hardware", "hardware_along_edges"].contains(&of) {
-        let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
-        let (hole, screw) = (is("what", "hole"), is("what", "screw"));
-        let (vent, panel, handle) = (is("what", "vent"), is("what", "panel"), is("what", "handle"));
-        let blind = is("until", "depth");
-        if vent || panel || handle {
-            let screws = panel && is("held", "screws");
-            return match &*setting.id {
-                "what" | "span" | "high" | "scale" => true,
-                "corner" => !handle,
-                "slots" | "slot" | "slant" | "until" => vent,
-                "depth" => vent && blind,
-                "held" => panel,
-                "size" => panel && !is("held", "nothing"),
-                "diameter" => panel && !is("held", "nothing") && is("size", "own"),
-                "head" => screws,
-                "sunk" => screws && !is("head", "countersunk"),
-                "mouth" => panel && is("held", "holes"),
-                "bar" => handle,
-                _ => false,
-            };
-        }
-        return match &*setting.id {
-            "center" | "location" | "rotation" | "centered" | "on" | "places" => false,
-            "span" | "high" | "corner" | "slots" | "slot" | "slant" | "held" | "bar" => false,
-            "diameter" => is("size", "own"),
-            "head" => !hole,
-            "sunk" => screw && !is("head", "countersunk"),
-            "mouth" => hole,
-            "fit" => !is("what", "rivet"),
-            "depth" => blind,
-            "tip" => blind && !is("what", "rivet"),
-            "thread" => screw || hole && is("fit", "tapped"),
-            "pitch" | "left" => is("thread", "real") && (screw || hole && is("fit", "tapped")),
-            "length" | "nut" => screw && (*setting.id == *"length" || !blind),
-            "turn" | "by_chance" => screw,
-            _ => true,
-        };
+        // where it is the hand says
+        let place = ["center", "location", "rotation", "centered", "on", "places"];
+        return !place.contains(&&*setting.id) && hardware_reads(&setting.id, now);
     }
     if of == "pattern" {
         let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
@@ -149,7 +115,16 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
     let around = line && on("around");
     let by_width = banded && !is("profile", "square") && now("profile").is_some();
     let sunk = banded && (by_width || around || on("follow"));
+    // flat it has no walls yet
+    let face = is("mode", "face");
     match &*setting.id {
+        "height" => face,
+        "depth" | "until" | "past" | "gap" | "lift" | "wrap" if face => false,
+        "bevel" | "floor" | "taper" | "wedge" | "bevel_style" | "floor_style" | "wedge_side"
+            if face && !some("height") =>
+        {
+            false
+        }
         "center" | "location" | "rotation" | "centered" | "across" | "on" | "up_to" | "points" => false,
         "depth" => !by_width && (sunk || !out && !is("until", "face")),
         "until" => !around,

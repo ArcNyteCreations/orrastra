@@ -1074,12 +1074,13 @@ fn a_stroke_where_the_pointer_was_begins_at_once() {
             (sculpting.clay().unwrap(), began.elapsed())
         })
     };
-    // other tests run beside this one, so the quickest of three counts
-    let best = |ahead: bool| (0..3).map(|_| begins(ahead)).min_by_key(|(_, took)| *took).unwrap();
-    let [(cold, long), (warm, short)] = [false, true].map(best);
+    // other tests run beside this one, so they take turns, and the quickest of each counts
+    let all: Vec<_> = (0..5).map(|_| [false, true].map(begins)).collect();
+    let best = |i: usize| all.iter().map(|both| &both[i]).min_by_key(|(_, took)| *took).unwrap();
+    let [(cold, long), (warm, short)] = [0, 1].map(best);
     println!("{long:?}, and {short:?} where the pointer was");
     assert!(cold == warm, "another shape");
-    assert!(3 * short < 2 * long, "{short:?} of {long:?}");
+    assert!(5 * *short < 4 * *long, "{short:?} of {long:?}");
 }
 
 /// Measured distances were taken for the place of the surface itself. They are off by a part of a cell, so on a stretched shape

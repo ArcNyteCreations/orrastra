@@ -80,6 +80,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
         File::Older => ("Open Older Version", &[]),
         File::Folder => ("Look for Missing Files in", &[]),
         File::Other => ("Use This File Instead", &[]),
+        File::Setting => ("Choose a File", &[]),
         File::Save => ("Save As", &["orrastra"]),
         File::Copy => ("Save Copy", &["orrastra"]),
         File::Pack => ("Pack into One File", &["orrastra"]),
@@ -125,6 +126,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
             | File::Sky
             | File::Older
             | File::Other
+            | File::Setting
             | File::OpenScript
             | File::Drawing
             | File::Addon => dialog.pick_file(),

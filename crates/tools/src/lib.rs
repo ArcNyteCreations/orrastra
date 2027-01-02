@@ -28,7 +28,7 @@ pub use keys::as_in_boxcutter;
 pub use pick::PART_KEYS;
 pub use ring::Ring;
 pub use snap::{Found, Landing, Plane, Search, eye_in};
-pub use strip::{Control, Of, Strip, Turned};
+pub use strip::{Control, Of, Strip, Turned, counts};
 pub use vectors::{column, dot, long};
 
 /// A command that is used with the hand.
@@ -254,6 +254,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
                 &["cut", "add", "intersect", "slice", "extract", "make", "mark"],
             ),
             ("S", "mode", &["slice", "cut"]),
+            ("K", "mode", &["face", "cut"]),
             ("T", "until", &["depth", "through", "both", "wall"]),
             ("Shift+B", "bevel_style", ROUND),
             ("Shift+F", "floor_style", ROUND),
@@ -425,6 +426,15 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             vec![("O", "outset", SWITCH), ("T", "together", SWITCH)],
             vec!["depth", "together"],
         ),
+        of_faces(
+            "bridge_faces",
+            &[
+                ("height", Follows::Out, 0.0, None),
+                ("roundness", Follows::Wheel, 1.0, None),
+            ],
+            vec![],
+            vec!["roundness"],
+        ),
         of_faces("offset_faces", &[("distance", Follows::Out, 0.0, None)], vec![], vec![]),
         of_faces(
             "tilt_faces",
@@ -514,6 +524,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
         with_near("move", Follows::Place, 0.0),
         with_near("rotate", Follows::Turn, 0.0),
         with_near("scale", Follows::Times, 1.0),
+        of_objects("move_on_face", Follows::Place, 0.0),
         of_objects("move_origin", Follows::Place, 0.0),
         of_objects("rotate_origin", Follows::Turn, 0.0),
         copies("duplicate"),

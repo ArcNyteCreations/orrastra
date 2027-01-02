@@ -31,7 +31,7 @@ use std::collections::HashSet;
 
 use anyhow::{Result, ensure};
 
-pub use apart::changed;
+pub use apart::{changed, moved_onto};
 pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
 pub use cage::{Belt, Cage, CageFace, CagePoint, Parted, off_line};
 pub use deform::{Deform, Heights};
@@ -47,7 +47,7 @@ pub use shape::{
     Shape, ShapeKind, Spot, Thread, turned,
 };
 pub use solid::{Edge, Outline, Place, Point, Solid};
-pub use sweep::{Profile, Stop, Sweep};
+pub use sweep::{Profile, Stop, Sweep, first_axis};
 pub use tiles::{Span, Tile, Tiles, Within};
 pub use tree::{Tree, TreeStep};
 pub use vec3::{V3, add, cross, dot, long, scale, sub, unit};
