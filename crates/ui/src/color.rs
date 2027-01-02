@@ -377,6 +377,7 @@ impl Ui {
                 decimals: 3,
                 whole: false,
                 unit: Unit::plain(unit),
+                zero: "",
                 mixed: false,
                 off: None,
                 edge: None,

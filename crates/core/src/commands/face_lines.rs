@@ -6,7 +6,7 @@ use orrastra_field::HandleKind;
 use orrastra_field::outline::{LinePoint, NearSides, area, in_pieces, is_inside, moved, side};
 use orrastra_scene::{OutlinePoint, Rotation, Setting, Value, write_outline};
 
-use super::{Args, Command, Run, number, plain};
+use super::{Args, Command, Run, number, plain, switch};
 use crate::Ask;
 use crate::picks::{Among, Item};
 
@@ -23,6 +23,7 @@ pub(super) fn list() -> Vec<Command> {
             meters("inset", "Inside by", "How far the line lies from the edges", 0.01),
             meters("width", "Width", "How wide the line is", 0.004),
             meters("depth", "Depth", "How deep it goes into the face", 0.002),
+            holes_too(),
         ],
         refuses: |s| {
             let fits = |p: &orrastra_nodes::Anchor| p.handle.kind != HandleKind::Point;
@@ -32,15 +33,15 @@ pub(super) fn list() -> Vec<Command> {
             "line_inside_face",
             "Panel Line along Edges...",
             ("Object", 4),
-            "Cut a line just inside the edges of a face: round all of it when the face is picked, along those edges when edges are. It \
+            "Cut a line just inside the edges of a face: round the outside of it when the face is picked, along those edges when edges are. It \
              stays a step",
             Run::Outside(|desk, state, args| {
                 let [inset, width, depth] = ["inset", "width", "depth"].map(|name| args.number(name));
                 ensure!(inset >= 0.0, "The line has to lie inside of the edges");
                 ensure!(width > 0.0 && depth > 0.0, "Give the line a width and a depth");
-                let tell = desk.clone();
+                let (tell, holes) = (desk.clone(), args.0.get("holes") == Some(&true.into()));
                 super::parts::look(desk, state, args, "Panel Line along Edges", move |among| {
-                    let asks: Vec<_> = along(among, inset)?
+                    let asks: Vec<_> = along(among, inset, holes)?
                         .into_iter()
                         .map(|(face, lines, plane)| cut(among, face, &lines, plane, width, depth))
                         .collect();
@@ -53,15 +54,27 @@ pub(super) fn list() -> Vec<Command> {
     vec![line]
 }
 
-/// The lines for each face: of those that are picked the whole way round, else along the picked edges.
+pub(super) fn holes_too() -> Setting {
+    switch(
+        "holes",
+        "Around Holes Too",
+        "With a face picked: also round each hole in it. Off: only along its outside",
+    )
+}
+
+/// The lines for each face: of those that are picked the whole way round, its holes too when told so, else along the picked edges.
 #[expect(clippy::type_complexity)]
-pub(super) fn along(among: &Among, inset: f64) -> Result<Vec<(Item, Vec<Vec<LinePoint>>, [[f64; 3]; 4])>> {
+pub(super) fn along(among: &Among, inset: f64, holes: bool) -> Result<Vec<(Item, Vec<Vec<LinePoint>>, [[f64; 3]; 4])>> {
     let of_kind = |kind| among.picked.iter().copied().filter(move |i: &Item| i.kind == kind);
     let faces: Vec<Item> = of_kind(HandleKind::Face).collect();
     if !faces.is_empty() {
         let of = |face: Item| {
             let outline = among.outline_of(face)?;
-            Ok((face, inside(outline.lines, inset)?, outline.plane))
+            let lines = turned(outline.lines);
+            // the way round that has the face on its left goes against the clock outside, and with it around a hole
+            let lines = lines.into_iter().filter(|line| holes || area(line) > 0.0);
+            let lines = lines.map(|line| Ok(closed(inside_one(&line, inset)?)));
+            Ok((face, lines.collect::<Result<_>>()?, outline.plane))
         };
         return faces.into_iter().map(of).collect();
     }
@@ -161,13 +174,6 @@ fn turned(mut lines: Vec<Vec<LinePoint>>) -> Vec<Vec<LinePoint>> {
 fn closed(mut line: Vec<LinePoint>) -> Vec<LinePoint> {
     line.extend(line.first().copied());
     line
-}
-
-fn inside(lines: Vec<Vec<LinePoint>>, inset: f64) -> Result<Vec<Vec<LinePoint>>> {
-    turned(lines)
-        .iter()
-        .map(|line| Ok(closed(inside_one(line, inset)?)))
-        .collect()
 }
 
 fn inside_one(line: &[LinePoint], inset: f64) -> Result<Vec<LinePoint>> {

@@ -6,6 +6,7 @@ use orrastra_core::{
     Args, Ask, Command, Run, State, Who, count_pattern, kept_planes, names_things, saved as saved_selections,
 };
 use orrastra_scene::{Kind, Map, Name, Setting, Value, color_settings, render_settings, unit_settings};
+use orrastra_tools::counts;
 use orrastra_ui::accesskit::Role;
 use orrastra_ui::{Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
 
@@ -122,6 +123,7 @@ impl Form {
             "new" | "among" | "at" | "seen_from" | "seen_along" | "parts" | "follow" | "around" => false,
             "render" => false, // the list of renders has buttons for that
             id if self.given.contains(&id) => false,
+            _ if !counts(self.command.id, i, |id| self.values.get(id).cloned()) => false,
             // it is about what is picked, but for the commands that pick by name
             "objects" | "nodes" => ["select", "select_nodes", "set_switch"].contains(&self.command.id),
             _ => true,
@@ -133,11 +135,12 @@ impl Form {
 /// A box in the upper middle of the window.
 pub fn middle(whole: Rect, w: f32, h: f32) -> Rect {
     let w = w.min(whole.w - 20.0);
+    let h = h.min(whole.h - 16.0);
     rect(
         whole.x + (whole.w - w) / 2.0,
-        (whole.h * 0.18).max(8.0),
+        (whole.h * 0.18).min(whole.h - h - 8.0).max(8.0),
         w,
-        h.min(whole.h - 16.0),
+        h,
     )
 }
 
@@ -613,6 +616,7 @@ pub fn numeric<'a>(r: &orrastra_scene::Range, unit: Unit<'a>) -> Numeric<'a> {
         decimals: r.decimals,
         whole: r.whole,
         unit,
+        zero: "",
         mixed: false,
         off: None,
         edge: None,
