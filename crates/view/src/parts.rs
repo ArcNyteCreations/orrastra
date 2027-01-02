@@ -1183,6 +1183,11 @@ impl Bodies {
         })
     }
 
+    /// The `Viewer` has a mesh of some of its solids and cuts, not their recipe.
+    pub(crate) fn is_meshed(&self) -> bool {
+        !self.surfaces.is_empty()
+    }
+
     /// Some of it is not ready yet.
     fn waits(&self) -> bool {
         self.surfaces.iter().any(|(_, made)| made.is_none()) || self.later && self.bodies.is_empty() && !self.wrong
@@ -1341,8 +1346,8 @@ impl Bodies {
             bodies: placed,
             partly,
             surfaces: meshes,
-            crossings: OnceLock::new(),
-            partings: OnceLock::new(),
+            // now, and not by the window when it first draws them
+            partings: shape.partings().into(),
             ..Bodies::new(from, surfaces)
         })
     }

@@ -52,6 +52,7 @@ fn spot(pixel: usize, front: bool) -> Spot {
         inside: !front,
         seen: true,
         pick: 0.0,
+        outside: 1.0,
     }
 }
 

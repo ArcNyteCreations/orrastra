@@ -6,6 +6,7 @@ mod checks;
 #[path = "../../field/tests/dice/mod.rs"]
 mod dice;
 mod exact;
+mod glass;
 mod lamps;
 mod lens;
 mod moving;
@@ -1139,6 +1140,7 @@ fn the_same_picture_whatever_made_a_round() {
         flat: false,
         ratio: 1.0,
         held: true,
+        follow: false,
     };
     let bevels = twin.bevels(&edges, want).all.into_iter();
     let b: Vec<_> = bevels

@@ -186,15 +186,15 @@ impl Desk {
     }
 
     /// The same for a script, which waits until they are in the list and hears why not.
-    pub(crate) fn render_now(&self, state: &State, wishes: &[Wish]) -> Result<()> {
+    pub(crate) fn render_now(&self, state: &State, wishes: &[Wish]) -> Result<Vec<Name>> {
         self.shared.finals.coming.fetch_add(wishes.len(), Ordering::AcqRel);
-        self.add_finals(state, wishes)?;
+        let added = self.add_finals(state, wishes)?;
         // the list is kept by a thread of its own
         let until = Instant::now() + Duration::from_secs(10);
         while self.shared.finals.coming.load(Ordering::Acquire) > 0 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(2));
         }
-        Ok(())
+        Ok(added.into_iter().map(|one| one.id).collect())
     }
 
     /// Puts them into the list. They are counted as coming already, and counted off here or where they arrive.

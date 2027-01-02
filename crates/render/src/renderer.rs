@@ -493,7 +493,7 @@ struct Ahead {
     /// Looked at last. Another one may want other programs.
     of: Option<Arc<Subject>>,
     /// With bevels or not, with lamps or not.
-    made: Vec<(bool, bool)>,
+    made: Vec<[bool; 3]>,
 }
 
 struct Making<'a, 's, 'e> {
@@ -837,14 +837,14 @@ impl<'s> Making<'_, 's, '_> {
         let has_pictures = |l: &Lamp| matches!(l.kind, LampKind::Sky { .. }) || l.front.is_some();
         let lamps = subject.lamps.iter().any(has_pictures)
             || !Lamps::new(&subject.lamps, &[], Default::default(), &[]).are_plain();
-        let what = (subject.has_pieces(), lamps);
+        let what = [subject.has_pieces(), subject.has_glass(), lamps];
         self.ahead.of = Some(subject);
         if self.ahead.made.contains(&what) {
             return;
         }
         self.ahead.made.push(what);
         let own = self.own_walk || !self.card.asks_rays();
-        for (code, name) in Rest::for_paint(self.card, own, what.0, what.1) {
+        for (code, name) in Rest::for_paint(self.card, own, what) {
             let card = self.card.clone();
             // one that can't be made is told by whoever wants it
             self.scope.spawn(move || drop(Compute::new(&card, code, name)));
@@ -913,7 +913,10 @@ impl<'s> Making<'_, 's, '_> {
         asleep: bool,
     ) -> Result<Drawn> {
         let Wanted { plainly, size, .. } = wanted;
-        if asleep && there.is_old() && there.drawn[0] < number {
+        // Only for another view. Where just a shape changed, as by a stroke, they would hold up the whole picture: all work goes through one
+        // queue, so the window can't show them any sooner.
+        let same_view = there.before.as_ref().is_some_and(|b| b.view == plainly.view);
+        if asleep && !same_view && there.is_old() && there.drawn[0] < number {
             let size = few(*size);
             let image = there.image(card, size)?;
             tracer.plain(there.pane(card, size, true)?, plainly, None, &image)?;
