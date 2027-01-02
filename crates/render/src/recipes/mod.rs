@@ -89,6 +89,8 @@ struct RecipeOnCard {
     first: u32,
     blocks_left: u32,
     lists_left: u32,
+    deep: f32,
+    spare: u32,
 }
 
 const RECIPE: u64 = size_of::<RecipeOnCard>() as u64;
@@ -264,6 +266,8 @@ impl Recipes {
                 first,
                 blocks_left: blocks(shape) - first_blocks(shape),
                 lists_left: blocks(shape) * LISTED,
+                deep: shape.deep,
+                spare: 0,
             });
             steps += size_of_val(&shape.steps[..]) as u64;
             data += size_of_val(&shape.data[..]) as u64;

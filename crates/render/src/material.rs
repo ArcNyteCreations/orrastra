@@ -11,9 +11,9 @@ use orrastra_field::V3;
 use orrastra_geometry::{Formula, ValueKind};
 
 pub(crate) use formulas::Beside;
-pub use formulas::KNOWN;
 pub(crate) use formulas::at_a_surface;
 use formulas::{Constants, words};
+pub use formulas::{KNOWN, UNDER};
 
 /// One material. Its look keeps the names, the units and the numbers of its own model, and is never turned into the other's.
 #[derive(Clone, Debug, PartialEq)]
@@ -464,6 +464,8 @@ pub(crate) struct Packed {
     pub group: u32,
     /// Whether its formulas send rays themselves.
     pub sends: bool,
+    /// Whether they ask how deep a place lies under its layers.
+    pub under: bool,
 }
 
 impl Material {

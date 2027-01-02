@@ -172,6 +172,12 @@ impl Surface {
             made.lost
                 .push("that its surface really moves: it goes out as bumps".into());
         }
+        if material.layers().next().is_some() {
+            made.lost.push("the layers that lie on it".into());
+        }
+        if material.finishes().next().is_some() {
+            made.lost.push("its finishes".into());
+        }
         made.open = open;
         Ok(made)
     }

@@ -598,13 +598,12 @@ fn round_outlines_and_what_has_holes() {
     s.window.desk().run("cut_like_face", []);
     let last = |s: &Stage| lines(s.window.desk().preferences().last_cutters()[0].get("points").unwrap());
     let began = Instant::now();
-    while last(&s).len() != 2 {
+    // it is kept first, and then taken in hand
+    while last(&s).len() != 2 || s.window.look().tool != Some("cut_again") {
         assert!(began.elapsed().as_secs() < 20, "{:?}", s.window.desk().notice());
         std::thread::sleep(Duration::from_millis(10));
         s.step(vec![]);
     }
-    s.step(vec![]);
-    assert_eq!(s.window.look().tool, Some("cut_again"));
     let sides: Vec<usize> = last(&s).iter().map(Vec::len).collect();
     assert!(
         sides.contains(&4) && sides.iter().all(|n| (4..=6).contains(n)),

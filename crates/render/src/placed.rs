@@ -146,15 +146,10 @@ impl SubjectThere {
         let of_crowds = subject.crowds.iter().flat_map(|c| &c.crowd.forms);
         let all_forms: Vec<_> = subject.forms.iter().chain(of_crowds).cloned().collect();
         let mut plain = plains.ready(card, turns, &all_forms)?;
-        let is_recipe = |form: &&Arc<Form>| matches!(form.kind, Kind::Recipe(_));
-        let written = |form: &Arc<Form>| match &form.kind {
-            Kind::Recipe(written) => Some(written.clone()),
-            _ => None,
-        };
-        let written: Vec<_> = all_forms.iter().filter_map(written).collect();
+        let written: Vec<_> = all_forms.iter().flat_map(|form| form.kind.recipes()).cloned().collect();
         let mut there = recipes.ready(card, turns, &written)?;
         let crowds_plain = plain.split_off(subject.forms.len());
-        let crowds_recipes = there.split_off(subject.forms.iter().filter(is_recipe).count());
+        let crowds_recipes = there.split_off(subject.forms.iter().flat_map(|form| form.kind.recipes()).count());
         let forms = FormsThere::new(card, turns, &subject.forms, plain, there)?;
         let ways = Ways::of(subject, middle);
         // the numbers and formulas of all materials one after the other
@@ -367,7 +362,8 @@ impl SubjectThere {
             aims: (aims_at, aims_many),
             has: Has {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
-                pieces: subject.has_pieces(),
+                // only the programs with everything in them know how deep a place lies
+                pieces: subject.has_pieces() || packed.iter().any(|m| m.under),
                 hair: subject.has_strands(),
                 glass: clear.len() > 1 || aims_many > 0 || deep,
                 deep,
@@ -539,7 +535,7 @@ pub(crate) fn rows_of([low, high]: [V3; 2]) -> [[f32; 4]; 3] {
 }
 
 fn asks(m: &Packed) -> Asks {
-    if m.sends {
+    if m.sends || m.under {
         Asks::Probes
     } else if !m.words.is_empty() || m.flags & flags::MIXED != 0 {
         Asks::Formulas

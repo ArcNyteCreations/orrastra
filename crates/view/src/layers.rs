@@ -7,20 +7,21 @@
 
 use orrastra_geometry::{Compare, Formula, Math, MathTwo, ValueKind};
 use orrastra_nodes::{Results, along_normal};
-use orrastra_render::{Lobe, Look, Material, Mixed, Mixture, Relief, Slot};
+use orrastra_render::{Lobe, Look, Material, Mixed, Mixture, Relief, Slot, UNDER};
 use orrastra_scene::{Finish, Layer, Material as Kept, Scene, Value};
 
 use crate::materials::{by_nodes, displacement, given, set_all, slot};
 use crate::paint::{forget, given as own};
 
 /// A material with all that lies on it, and what the picture leaves out of it, in words. `by`: light falls on it as if its surface lay so
-/// far elsewhere.
+/// far elsewhere. `is_cut`: some shape says where its layers lie (*Coat Here*), and a cut may go through them.
 pub(crate) fn dressed(
     scene: &Scene,
     kept: &Kept,
     by: Option<&Formula>,
     results: &Results,
     gain: f64,
+    is_cut: bool,
 ) -> Result<(Material, Option<String>), String> {
     let mut told = vec![];
     let mut stack = vec![];
@@ -94,13 +95,22 @@ pub(crate) fn dressed(
     for l in lies.iter().rev() {
         above.push(above.last().map_or(0.0.into(), Formula::clone) + &l.covers * &l.thick);
     }
+    let under = is_cut.then(|| Formula::attribute(UNDER, ValueKind::Number, [0.0; 3]));
     for (k, ((_, of), l)) in stack.iter().zip(&lies).enumerate() {
         let top = match (lies.len() - 1 - k).checked_sub(1) {
             Some(i) => above[i].clone(),
             None => 0.0.into(),
         };
-        let left = flat((top + &l.thick - &worn).max(0.0).min(&l.thick));
-        let is_there = left.is(Compare::Greater, 0.0).choose(&1.0.into(), &0.0.into());
+        let left = top + &l.thick - &worn;
+        // the side of a layer that was cut through shows what it is made of, in full
+        let bared = match &under {
+            Some(deep) => &left - deep,
+            None => left.clone(),
+        };
+        let left = flat(left.max(0.0).min(&l.thick));
+        let is_there = flat(bared.max(0.0).min(&l.thick))
+            .is(Compare::Greater, 0.0)
+            .choose(&1.0.into(), &0.0.into());
         let covers = flat(&l.covers * &ground.solid * is_there);
         if same(&covers, 0.0) {
             continue;

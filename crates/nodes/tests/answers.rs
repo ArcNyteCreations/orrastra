@@ -224,6 +224,7 @@ fn nodes_answer_as_the_old_app() {
         "fog",
         "energy_surface",
         "field_look",
+        "field_uncut",
         "hanging_cable",
         "loft", // loft.rs
         "flow", // sections.rs

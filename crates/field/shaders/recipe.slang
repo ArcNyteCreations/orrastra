@@ -35,6 +35,7 @@ public struct Recipe
     public uint block;                      // the first of theirs
     public uint first;                      // where the list of all steps begins
     public uint blocks_left, lists_left;    // while its cells are made: so much room it has left for them, in blocks and in numbers
+    public float deep; public uint spare;   // so far under its surface the value is right everywhere
 };
 
 // Whether any shape has steps that read many pieces, one after the other, or bevels. Even where no ray meets one, that code keeps numbers of
@@ -2351,6 +2352,18 @@ public float off_it(Recipe* r, float3 p)
     if (THERE_ARE_PIECES) { along = 0.0; to_jump = FAR; at_least = false; }
     uint owner;
     return value(r, c.first, c.many, p, owner).v;
+}
+
+// How deep a place lies in it, no deeper than it can tell. 0 outside.
+public float depth_in(Recipe* r, float3 p)
+{
+    if (any(p < r.low) || any(p > r.low + r.size * float3(r.count))) return 0.0;
+    Place c = place_at(r, p);
+    if (c.many == 0) return c.clear < 0.0 ? r.deep : 0.0;
+    near_step = NUMBER;
+    if (THERE_ARE_PIECES) { along = 0.0; to_jump = FAR; at_least = false; }
+    uint owner;
+    return clamp(-value(r, c.first, c.many, p, owner).v, 0.0, r.deep);
 }
 
 // How far around a place inside there surely is no surface. 0: nobody knows, or it is not inside.

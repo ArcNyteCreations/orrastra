@@ -55,6 +55,7 @@ pub fn more_words(kind: &str) -> &'static str {
         "field_array" | "copies_array" => "copies copy duplicate repeat row line grid pattern many",
         "field_radial" => "copies copy duplicate repeat ring circle round pattern many",
         "field_shell" => "hollow shell thickness wall",
+        "field_uncut" => "paint layers primer inside cross section chip wear",
         "field_simple_deform" => "bend twist taper stretch",
         "field_displace" => "engrave emboss",
         "text_shape" => "letters font words",

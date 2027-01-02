@@ -49,6 +49,11 @@ pub struct Written {
     pub unit: f64,
     /// What the shape says this is made of.
     pub made_of: Option<String>,
+    /// So many units under the surface the value is right everywhere, and not only next to it. Below that it only says which side it is.
+    pub deep: f32,
+    /// The same as it was before anything was cut out of its layers, in the same units: [`Shape::uncut`]. It says how deep a place lies
+    /// under them, and no ray looks for it.
+    pub uncut: Option<Arc<Written>>,
 }
 
 /// More steps than this and one cell alone would be too much work at once.
@@ -63,6 +68,8 @@ const FLOORS: usize = 64;
 const IN_BALLS: u32 = 1 << 20;
 /// Rows of numbers in one recipe.
 const MOST_DATA: usize = 1 << 24;
+/// Layers can be as deep as this part of the longest side of what they lie on. What lies deeper is taken to be as deep as that.
+const LAYERS: f32 = 0.05;
 /// So often a shape can stand somewhere as a thing of its own.
 const COPIES: usize = 1 << 20;
 
@@ -361,6 +368,16 @@ impl Written {
             }
         }
         written.retain(|(step, _)| !missing.contains(step));
+        if let Some(whole) = of.shape.uncut().map(|whole| Gauge::new(&whole)) {
+            let (needs, parts) = (self::needs(&whole), self::parts(&whole));
+            for (_, (made, spots)) in &mut written {
+                // what the card has no steps for shows no layers where it is cut
+                made.uncut = spots
+                    .first()
+                    .and_then(|spot| made.under(&whole, &needs, &parts, spot).ok())
+                    .map(Arc::new);
+            }
+        }
         let written = written.into_iter().map(|(_, made)| made).collect();
         (written, left_out)
     }
@@ -445,6 +462,85 @@ impl Written {
             middle,
             unit,
             made_of: None,
+            deep: 0.0,
+            uncut: None,
+        })
+    }
+
+    /// What is there of another shape where this one is when it stands at `spot` of that.
+    fn under(&self, of: &Gauge, needs: &[Needs], parts: &[Parts], spot: &Spot) -> Result<Written> {
+        let (unit, middle) = (self.unit, self.middle);
+        let longest = (0..3).map(|k| self.high[k] - self.low[k]).fold(0.0, f32::max);
+        let deep = LAYERS * longest;
+        let frame = Frame::even(scale(middle, -1.0 / unit), 1.0 / unit).spot(&spot.back());
+        // only what is near. A copy among thousands has to know of itself, and not of all others
+        let is_near = |node: usize, spot: &Spot| {
+            let [low, high] = match &of.nodes[node] {
+                Node::Leaf(_, leaf) => leaf.bounds()[1],
+                _ => of.boxes[node][1],
+            };
+            // a ball around it is right however it is turned. Of what has no end the box has to do
+            let (around, half) = (scale(add(low, high), 0.5), 0.5 * long(sub(high, low)));
+            let f = frame.spot(spot);
+            let (at, half) = (add(f.at, f.out(around)), half * f.by);
+            !half.is_finite()
+                || (0..3).all(|k| {
+                    let (low, high) = (f64::from(self.low[k] - deep), f64::from(self.high[k] + deep));
+                    at[k] + half >= low && at[k] - half <= high
+                })
+        };
+        let (mut all, mut left, mut many) = (vec![], vec![(of.root, Spot::HERE)], 0);
+        while let Some((node, spot)) = left.pop() {
+            many += 1;
+            ensure!(many <= COPIES, "it has more than a million copies");
+            match &of.nodes[node] {
+                Node::Placed(at, a) => left.push((*a, spot.then(at))),
+                Node::Material(a, _) | Node::Inside(a, _) | Node::Drawn(a, ..) => left.push((*a, spot)),
+                Node::Least(group) => left.extend(group.items.iter().map(|item| {
+                    let at = item.spot.as_ref().map_or(spot, |copy| spot.then(&copy.at));
+                    (item.node, at)
+                })),
+                _ if is_near(node, &spot) => all.push((node, spot)),
+                _ => {}
+            }
+        }
+        let hard = (0..all.len())
+            .max_by_key(|i| needs[all[*i].0].alone)
+            .context("nothing was there")?;
+        let first = all.swap_remove(hard);
+        let rest = all.iter().map(|(n, _)| needs[*n].joined).max().unwrap_or(0);
+        ensure!(
+            needs[first.0].alone.max(rest) <= ASIDE,
+            "its joins are too deep inside each other"
+        );
+        let mut writer = Writer {
+            of,
+            needs,
+            parts,
+            wanted: None,
+            steps: vec![],
+            data: vec![],
+            known: HashMap::new(),
+            cost: 1,
+            folds: 0,
+        };
+        writer.node(first.0, &frame.spot(&first.1), deep.into())?;
+        for (node, spot) in &all {
+            writer.join(*node, &frame.spot(spot), &Joint::sharp(How::Union, deep.into()))?;
+        }
+        let most = if writer.steps.len() > 4 { 8.0 } else { 4.0 };
+        let size = longest / most;
+        let count = |k: usize| (((self.high[k] - self.low[k]) / size - 1e-5).ceil() as u32).clamp(1, most as u32);
+        Ok(Written {
+            steps: writer.steps,
+            data: writer.data,
+            size,
+            count: std::array::from_fn(count),
+            cost: writer.cost,
+            deep,
+            made_of: None,
+            uncut: None,
+            ..*self
         })
     }
 
@@ -459,9 +555,11 @@ impl Written {
             Kind::Flow,
         ]
         .map(|kind| kind as u32);
-        self.steps
+        let own = self
+            .steps
             .iter()
-            .map(|step| step[0][3].to_bits())
+            .chain(self.uncut.iter().flat_map(|uncut| &uncut.steps));
+        own.map(|step| step[0][3].to_bits())
             .any(|bits| of_pieces.contains(&(bits & 0xff)) || bits & 0xff == Kind::Curve as u32 && bits & IN_BALLS != 0)
     }
 

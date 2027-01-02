@@ -51,6 +51,8 @@ public static const uint EYE_PLACED = 1u << 11;  // `inside` has what the eye is
 public static const uint UNDER = 1u << 16, EMERGES = 1u << 17;
 // After that its ray may begin inside of what touches the surface there. `deep` finds out (ASKS_TOUCH), and then that sends light back (TOUCHES).
 public static const uint CAME_OUT = 1u << 18, ASKS_TOUCH = 1u << 19, TOUCHES = 1u << 20;
+// It came out of one part of a thing right into the next, and goes on as it went, as if nothing was between them.
+public static const uint GOES_ON_IN = 1u << 21;
 
 // The history of a path, for materials that ask: how many surfaces it went straight through, how many it came off scattered, came off as
 // from a mirror and went through, and what the last of them was.
@@ -109,6 +111,7 @@ public struct Under
     public uint turns;           // places where it was scattered
     public uint thing;           // what it is in, or was
     public float3 entered;       // where the path came to that at first
+    public float2 went;           // which way it went when it came out
 };
 
 // The five sums of a pixel. One entry a line.

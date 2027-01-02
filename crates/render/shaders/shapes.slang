@@ -19,6 +19,7 @@ public struct Form
     public float3 low; public uint kind;     // the box around it
     public float3 high; public uint hollow;  // 1: nothing is inside of it, as it is a line, a dot or an open sheet of triangles
     public uint64_t data;                    // the record of its kind
+    public uint64_t uncut;                   // the recipe of what it was before it was cut, or none
 };
 
 // Where a form stands. Its number in the page is the one the ray hardware gives. What the card keeps counts from the page: `thing_of` gives it

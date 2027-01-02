@@ -376,7 +376,7 @@ public void refine(Waiting* waiting, uint job, uint cell)
     float3 middle = middle_of(b, cell);
     uint* notes = waiting.notes + b.notes + cell * b.many;
     Kept k = keep(r, b.first, b.many, middle, reach_of(b), notes);
-    if (k.all_.low > 0.0 || k.all_.high < 0.0)
+    if (k.all_.low > 0.0 || k.all_.high < -r.deep)
     {
         // the list holds only in a ball, and so does what it says of how far nothing is
         float clear = min(abs(k.all_.mid.clear), b.around - length(middle - b.middle));

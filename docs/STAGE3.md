@@ -611,13 +611,7 @@ The lens blurs what is not on its plane, in finished pictures and in a Rendered 
 
 ### 17. Under the surface, layers, finishes
 
-*A person can* render wax, leaves and oiled wood with the light going in, and paint over primer over metal with a scratch through it.
-
-Walks under the surface that stay inside thin and sharp shapes and inside their own object; what is on top apart from what is underneath; coats as shares; finishes; what a cut shows inside. Painting them by hand is stage 4. Skin is parked by the owner.
-
-*Passes if* the wood board against the plan's reference keeps its moving shine; a walk never leaves through a neighbor; shares of coats are within 1 in 100 of a reference at every distance.
-
-It comes in steps. **Built:** light that goes under the surface of wax, marble, milk and leaves, with *Radius*, *Scale* and *Anisotropy* in both models and in the *Subsurface* surface of the nodes: [DESIGN.md](DESIGN.md), *The picture engine*. Held to Cycles, to a plain walk through a plate, and to white wax in a white room, in which nobody must see it. Layers with a real thickness, coats as shares and finishes: paint on primer on metal with scratches as deep as they are, oil on wood, paint on a window that light comes through, steel that is brushed or polished. Held to shares of known stripes near and far, to Kubelka and Munk, and to white paint in a white room; the shine of wood moves under oil as it does without. **Next:** what a cut shows inside; several things that are one body.
+Done, see [DESIGN.md](DESIGN.md), *The picture engine*: light under the surface, also from one part of an object into the next; layers with a real thickness, with shares that are the same near and far; finishes; what a cut shows inside. Painting them by hand is stage 4. Skin is parked by the owner. Still to do: how long the layers and a cut take on a real card.
 
 ### 18. Light groups and mixing
 

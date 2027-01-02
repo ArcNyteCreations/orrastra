@@ -18,7 +18,7 @@ pub(crate) use shared;
 pub(crate) const PATH: u64 = 112;
 pub(crate) const SHADOW_RAY: u64 = 100;
 /// What a path needs more under a surface.
-pub(crate) const UNDER: u64 = 68;
+pub(crate) const UNDER: u64 = 76;
 pub(crate) const SUM: u64 = 48;
 pub(crate) const GIVEN: u64 = 32;
 
@@ -34,6 +34,7 @@ shared!(FormOnCard {
     hollow: u32,
     /// The record of its kind.
     data: u64,
+    uncut: u64,
 });
 
 shared!(ThingOnCard {

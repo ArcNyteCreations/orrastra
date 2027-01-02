@@ -280,6 +280,7 @@ pub(crate) const CODES: &[NodeCode] = &[
             change(call, Change::Shell(call.number("thickness")))
         })
     },
+    quick("field_uncut", |call| change(call, Change::Coat)),
     NodeCode {
         version: 3,
         ..quick("field_shrinkwrap", |call| {
