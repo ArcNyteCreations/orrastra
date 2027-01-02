@@ -215,6 +215,8 @@ public void one_throw<W : IWalk>(Told told, uint i)
                 seen *= left_of(s, behind ? fell.below : fell.on_top, met.far - a.near);
                 if (THERE_IS_SMOKE) seen *= left_by(s.air, a.from, a.way, met.far, mix(i, k) ^ mix(sample));
                 if (behind) seen *= fell.color * s.materials.clear[min(top(fell.on_top), top(fell.below))].tint;
+                // a tile that is clean has all its samples, and light that belongs to later ones would be too much
+                if (uint64_t(e.finish) != 0 && sample >= e.finish.tiles[tile_of(e.finish, fell.pixel)].until) continue;
                 Of of = {};
                 if (THERE_ARE_KINDS) of = off_first(split_of(surface, spot, -fell.way, 1.0, gives(surface, spot, -fell.way, 1.0).light));
                 of.split.again = true;

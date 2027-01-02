@@ -342,7 +342,7 @@ jobs:
           # from being two minutes). A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip kinds:: --skip smoke::'
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip kinds:: --skip smoke:: --skip finish::'
           - part: render glass  # in two halves, each of six minutes; a new test lands in the first by itself
             crates: -p orrastra-render --test pictures
             later: '-- glass:: --skip patterns --skip glass::a_ --skip glass::c'
@@ -363,9 +363,9 @@ jobs:
             crates: -p orrastra-render --test pictures
             later: '-- kinds::'
             pack: render
-          - part: render smoke
+          - part: render smoke and parts one by one
             crates: -p orrastra-render --test pictures
-            later: '-- smoke::'
+            later: '-- smoke:: finish::'
             pack: render
           - part: render blur  # many pictures of single moments and through single pinholes, added up
             crates: -p orrastra-render --test pictures
@@ -504,7 +504,7 @@ jobs:
             pack: files
           - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip kinds:: --skip smoke::'
+            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip kinds:: --skip smoke:: --skip finish::'
           - part: render glass
             crates: -p orrastra-render --test pictures
             later: '-- glass:: --skip patterns'
@@ -521,9 +521,9 @@ jobs:
             crates: -p orrastra-render --test pictures
             later: '-- kinds::'
             pack: render
-          - part: render smoke
+          - part: render smoke and parts one by one
             crates: -p orrastra-render --test pictures
-            later: '-- smoke::'
+            later: '-- smoke:: finish::'
             pack: render
           - part: render blur  # many pictures of single moments and through single pinholes, added up
             crates: -p orrastra-render --test pictures

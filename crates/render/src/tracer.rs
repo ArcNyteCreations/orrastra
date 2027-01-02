@@ -14,6 +14,7 @@ use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::calm::{self, Calm, Grainy};
 use crate::camera::{Projection, View};
+use crate::finish::{Finish, FinishThere, Judge, Rounds};
 use crate::kinds::{KINDS, Kinds};
 use crate::pace::Pace;
 use crate::pages::Crowds;
@@ -277,7 +278,7 @@ impl PixelsThere {
         buffers + self.picture.bytes() + self.other.as_ref().map_or(0, Image::bytes)
     }
 
-    /// Everything that has to outlive the card, and how many bytes of it each pixel has.
+    /// Everything of the pixels that has to outlive the card, and how many bytes of it each has.
     fn all(&self) -> impl Iterator<Item = (&Buffer, u64)> {
         let sums = self.sums.iter().flatten().map(|b| (b, SUM));
         let kinds = self.kinds.iter().map(|b| (b, KINDS));
@@ -329,7 +330,17 @@ fn from_half(bits: u16) -> f32 {
 pub struct Saved {
     size: [u32; 2],
     begun: u64,
+    holds: Holds,
     all: Vec<Vec<u8>>,
+}
+
+/// What [`Saved`] has beside the light of the pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Holds {
+    /// Of a picture that was made with [`Tracer::kinds`].
+    pub kinds: bool,
+    /// With [`Tracer::finishes`]: how far each tile is.
+    pub rounds: bool,
 }
 
 impl Saved {
@@ -342,27 +353,34 @@ impl Saved {
         self.size
     }
 
+    pub fn holds(&self) -> Holds {
+        self.holds
+    }
+
     /// All there is of it, to write down.
     pub fn parts(&self) -> &[Vec<u8>] {
         &self.all
     }
 
     /// The same read back. None when the parts are not as long as they have to be for a picture of this size.
-    pub fn of(size: [u32; 2], samples: u64, parts: Vec<Vec<u8>>) -> Option<Saved> {
-        let many = size.iter().map(|s| u64::from(*s)).product::<u64>();
-        let long = Saved::lengths(many, parts.len() > USED.len() + 2);
+    pub fn of(size: [u32; 2], samples: u64, holds: Holds, parts: Vec<Vec<u8>>) -> Option<Saved> {
+        let long = Saved::lengths(size, holds);
         let fits = parts.len() == long.len() && parts.iter().zip(long).all(|(p, l)| p.len() as u64 == l);
         fits.then_some(Saved {
             size,
             begun: samples,
+            holds,
             all: parts,
         })
     }
 
-    /// Bytes of each part, for so many pixels: as `PixelsThere::all` has them. `kinds`: of a picture that was made with [`Tracer::kinds`].
-    pub fn lengths(pixels: u64, kinds: bool) -> Vec<u64> {
+    /// Bytes of each part, for a picture of this size: as `PixelsThere::all` has them, and then what [`Rounds`] know.
+    pub fn lengths(size: [u32; 2], holds: Holds) -> Vec<u64> {
+        let pixels = size.iter().map(|s| u64::from(*s)).product::<u64>();
         let each = USED.map(|_| SUM).into_iter().chain([4, GIVEN]);
-        each.chain(kinds.then_some(KINDS)).map(|b| pixels * b).collect()
+        let all = each.chain(holds.kinds.then_some(KINDS)).map(|b| pixels * b);
+        let rounds = holds.rounds.then(|| Rounds::lengths(size));
+        all.chain(rounds.into_iter().flatten()).collect()
     }
 
     /// The light of these pixels, row by row: the mean of all samples, as exact as 32 bits are. Black where there is none yet.
@@ -377,7 +395,7 @@ impl Saved {
 
     /// The same light in its kinds. None when the picture was made without.
     pub fn kinds(&self, pixels: Range<usize>) -> Option<Vec<Kinds>> {
-        let all = self.all.get(USED.len() + 2)?;
+        let all = self.holds.kinds.then(|| &self.all[USED.len() + 2])?;
         let one = |i: usize| {
             let at = |k: usize| (number(all, i * KINDS as usize + 8 * k) / self.many(i)) as f32;
             bytemuck::cast::<[f32; 30], Kinds>(std::array::from_fn(at))
@@ -399,6 +417,38 @@ impl Saved {
 
 fn number(all: &[u8], at: usize) -> f64 {
     u64::from_le_bytes(all[at..][..8].try_into().expect("8 bytes")) as f64
+}
+
+/// Something on the card that has to outlive it.
+struct Held<'a> {
+    buffer: &'a Buffer,
+    /// Bytes of a row, or of eight rows where it is the tiles that have some.
+    row: u64,
+    by_tiles: bool,
+}
+
+impl<'a> Held<'a> {
+    /// In the order of [`Saved::lengths`].
+    fn all(pixels: &'a PixelsThere, finish: &'a Option<FinishThere>) -> Vec<Held<'a>> {
+        let wide = u64::from(pixels.size[0]);
+        let all = pixels.all().map(|(buffer, each)| Held {
+            buffer,
+            row: wide * each,
+            by_tiles: false,
+        });
+        let missed = finish.iter().map(|f| Held {
+            buffer: &f.missed,
+            row: f.missed.bytes() / u64::from(pixels.size[1].div_ceil(8)),
+            by_tiles: true,
+        });
+        all.chain(missed).collect()
+    }
+
+    /// The bytes of these rows. The first begins eight of them.
+    fn rows(&self, from: u32, many: u32) -> Range<u64> {
+        let [from, end] = [from, from + many].map(|r| u64::from(if self.by_tiles { r.div_ceil(8) } else { r }));
+        from * self.row..end * self.row
+    }
 }
 
 /// Bringing the sums down, strip by strip, while paths go on. First every path comes to its end, so that nothing is half there. Then new
@@ -475,7 +525,13 @@ pub struct Tracer {
     exposed: Vec<Buffer>,
     /// How many pictures were begun here.
     picture: u64,
-    pub(crate) samples_all: u64,
+    /// In which order its samples come, and how many.
+    pub(crate) rounds: Option<Rounds>,
+    /// The same for the card, when parts are finished one by one.
+    pub(crate) finish_there: Option<FinishThere>,
+    /// For the pictures that begin from now on.
+    pub(crate) finish: Option<Finish>,
+    pub(crate) judge: Option<Judge>,
     counted: Counts,
     done: Done,
     pace: [Pace; 2],
@@ -547,7 +603,10 @@ impl Tracer {
             engine: None,
             exposed: vec![],
             picture: 0,
-            samples_all: 0,
+            rounds: None,
+            finish_there: None,
+            finish: None,
+            judge: None,
             counted: Counts::zeroed(),
             done: Done::default(),
             pace: [
@@ -641,8 +700,20 @@ impl Tracer {
         let (there, pixels, pool) = (self.subject.as_ref(), self.pixels.as_ref(), self.pool.as_ref());
         let (there, pixels) = (there.expect("just made"), pixels.expect("just made"));
         let pool = pool.expect("just made");
-        self.samples_all = pixels.many() * u64::from(quality.samples);
-        let saved = saved.filter(|s| s.size == size && s.all.len() == pixels.all().count());
+        let holds = Holds {
+            kinds: pixels.kinds.is_some(),
+            rounds: self.finish.is_some(),
+        };
+        let saved = saved.filter(|s| s.size == size && s.holds == holds);
+        let mut rounds = Rounds::new(self.finish.clone(), size, quality.samples);
+        if let Some(last) = saved.and_then(|s| s.all.last()).filter(|_| holds.rounds) {
+            rounds.goes_on_from(last);
+        }
+        self.finish_there = None; // first, or the card has to hold two
+        if holds.rounds {
+            self.finish_there = Some(FinishThere::new(&self.card, &mut self.turns, &rounds)?);
+        }
+        self.rounds = Some(rounds);
         let mut told = view.on_card(there.middle, size);
         let views = self.exposure.views.iter().map(|v| v.on_card(there.middle, size));
         let views: Vec<ViewOnCard> = views.collect();
@@ -714,6 +785,7 @@ impl Tracer {
             aims: there.aims.0,
             aims_many: if throws { there.aims.1 } else { 0 },
             spare: 0,
+            finish: self.finish_there.as_ref().map_or(0, FinishThere::address),
         };
         self.counted = Counts {
             free: [0, pool.most],
@@ -731,7 +803,8 @@ impl Tracer {
         work.copy(&pool.all, 0, &pool.rings, pool.ring(2), pool.all.bytes());
         work.send()?;
         // without `saved` what is there from the last picture stays: `make` empties a pixel when its first path begins
-        for (i, (to, _)) in pixels.all().enumerate() {
+        let missed = self.finish_there.iter().map(|f| &f.missed);
+        for (i, to) in pixels.all().map(|(to, _)| to).chain(missed).enumerate() {
             let Some(saved) = saved else { break };
             for (k, piece) in saved.all[i].chunks(STRIP).enumerate() {
                 let from = Buffer::of(&self.card, piece)?;
@@ -1044,6 +1117,10 @@ impl Tracer {
 
     /// Hands the card one work for the paths: as much as fits its time. Waits only while all works in line are still out.
     pub fn work(&mut self) -> Result<()> {
+        let over = |r: &Rounds| !r.is_last() && self.done.samples == r.end();
+        if self.rounds.as_ref().is_some_and(over) && self.saving.is_none() && !self.stopped {
+            self.next_round()?;
+        }
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
         let (has, lamps) = (self.has(), self.subject.as_ref().is_some_and(|s| s.lamps));
         let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, has, lamps)?;
@@ -1111,18 +1188,22 @@ impl Tracer {
                 self.load.slow = c.slow[1].wrapping_sub(c.slow[0]);
                 self.counted = counts;
                 if let (Some((from, many, strip)), Some(saving)) = (sent.rows, &mut self.saving) {
-                    saving.arrives(pixels, from, many, &strip.read());
+                    saving.arrives(&Held::all(pixels, &self.finish_there), from, many, &strip.read());
                 }
             }
         }
+        let rounds = self.rounds.as_ref().context("no picture was begun")?;
         told.until = match (self.stopped, self.once) {
             (true, _) => 0,
-            (_, true) => pixels.many().min(self.samples_all),
-            _ => self.samples_all,
+            (_, true) => pixels.many().min(rounds.end()),
+            _ => rounds.end(),
         };
         let mut rows = None;
         if let Some(saving) = &mut self.saving {
-            (told.until, rows) = saving.next(&self.card, pixels, self.counted.begun, self.still, told.until)?;
+            let state = (self.counted.begun, self.still, told.until);
+            // light that lamps send out falls anywhere, on rows that wait to be copied as well
+            let all = Held::all(pixels, &self.finish_there);
+            (told.until, rows) = saving.next(&self.card, pixels.size, &all, rounds, state, self.throws)?;
             if saving.arrived == pixels.size[1] {
                 self.saved = self.saving.take().map(|s| s.into);
             }
@@ -1154,11 +1235,11 @@ impl Tracer {
         work.part("counts");
         work.copy(counts, 0, &slot.counts, 0, COUNTS);
         if let Some((from, many, strip)) = &rows {
-            let (mut at, width) = (0, u64::from(pixels.size[0]));
-            for (buffer, each) in pixels.all() {
-                let bytes = u64::from(*many) * width * each;
-                work.copy(buffer, u64::from(*from) * width * each, strip, at, bytes);
-                at += bytes;
+            let mut at = 0;
+            for held in Held::all(pixels, &self.finish_there) {
+                let there = held.rows(*from, *many);
+                work.copy(held.buffer, there.start, strip, at, there.end - there.start);
+                at += there.end - there.start;
             }
         }
         work.send()?;
@@ -1194,7 +1275,8 @@ impl Tracer {
 
     /// Every sample asked for is in.
     pub fn is_finished(&self) -> bool {
-        self.engine.is_some() && (self.done.samples == self.samples_all || self.stopped && self.still)
+        let all = |r: &Rounds| r.is_last() && self.done.samples == r.end();
+        self.engine.is_some() && (self.rounds.as_ref().is_some_and(all) || self.stopped && self.still)
     }
 
     /// Whether every pixel gets its first sample before any gets another. Else a small picture has hundreds in its sky before the first path
@@ -1222,7 +1304,8 @@ impl Tracer {
     pub fn memory(&self) -> [u64; 3] {
         [
             self.pool.as_ref().map_or(0, Pool::bytes) + self.solid.as_ref().map_or(0, Solid::bytes),
-            self.pixels.as_ref().map_or(0, PixelsThere::bytes),
+            self.pixels.as_ref().map_or(0, PixelsThere::bytes)
+                + self.finish_there.as_ref().map_or(0, FinishThere::bytes),
             self.recipes.bytes()
                 + self.plain.bytes()
                 + self.pictures.bytes()
@@ -1238,9 +1321,13 @@ impl Tracer {
                 into: Saved {
                     size: pixels.size,
                     begun: 0,
-                    all: pixels
-                        .all()
-                        .map(|(_, each)| vec![0; (pixels.many() * each) as usize])
+                    holds: Holds {
+                        kinds: pixels.kinds.is_some(),
+                        rounds: self.finish_there.is_some(),
+                    },
+                    all: Held::all(pixels, &self.finish_there)
+                        .iter()
+                        .map(|held| vec![0; held.rows(0, pixels.size[1]).end as usize])
                         .collect(),
                 },
                 copied: None,
@@ -1381,7 +1468,8 @@ impl Tracer {
         let has = self.has();
         let learn = self.first.learn(&self.card, self.limits.own_walk, has)?;
         let learned = Buffer::new(&self.card, many * LEARNED, Memory::Card)?;
-        let looks = self.samples_all.div_ceil(many.max(1)).clamp(1, u64::from(LOOKS)) as u32;
+        let deepest = self.rounds.as_ref().map_or(1, Rounds::deepest);
+        let looks = deepest.clamp(1, LOOKS);
         let mut strips = Strips::new(size, self.limits.work);
         for sample in 0..looks {
             strips.from = 0;
@@ -1473,26 +1561,29 @@ impl Saving {
     fn next(
         &mut self,
         card: &Arc<Card>,
-        pixels: &PixelsThere,
-        begun: u64,
-        still: bool,
-        all: u64,
+        size: [u32; 2],
+        held: &[Held],
+        rounds: &Rounds,
+        (begun, still, all): (u64, bool, u64),
+        waits: bool,
     ) -> Result<(u64, Option<(u32, u32, Buffer)>)> {
-        let [width, high] = pixels.size;
+        let high = size[1];
         if self.copied.is_none() {
             if !still {
                 return Ok((0, None));
             }
             self.into.begun = begun;
+            // no round begins while this is under way
+            self.into.all.extend(rounds.bytes());
         }
         let copied = self.copied.unwrap_or(0);
         // Rows of eight are what paths begin in, one after the other: `pixel_at` in shaders/engine.slang.
-        let (eight, on) = (8 * u64::from(width), self.into.begun % pixels.many());
-        let first = (on / eight * 8) as u32;
+        let first = 8 * rounds.band(self.into.begun);
         let until = match copied {
             0 => 0,
             c if c == high => all,
-            c => (self.into.begun - on % eight + u64::from(c) * u64::from(width)).min(all),
+            _ if waits => 0,
+            c => rounds.until(self.into.begun, c).min(all),
         };
         if copied == high {
             return Ok((until, None));
@@ -1502,22 +1593,22 @@ impl Saving {
         } else {
             first + copied - high
         };
-        let each: u64 = pixels.all().map(|(_, each)| each).sum::<u64>() * u64::from(width);
-        let fit = (STRIP as u64 / each / 8 * 8).max(8) as u32;
+        let bytes = |rows: u32| held.iter().map(|h| h.rows(0, rows).end).sum::<u64>();
+        let fit = (STRIP as u64 / bytes(8) * 8).max(8) as u32;
         let end = if from < first { first } else { high };
         let many = fit.min(end - from);
         self.copied = Some(copied + many);
-        let strip = Buffer::new(card, u64::from(many) * each, Memory::Read)?;
+        let strip = Buffer::new(card, bytes(many), Memory::Read)?;
         Ok((until, Some((from, many, strip))))
     }
 
-    fn arrives(&mut self, pixels: &PixelsThere, from: u32, many: u32, strip: &[u8]) {
-        let (mut at, width) = (0, pixels.size[0] as usize);
-        for (into, (_, each)) in self.into.all.iter_mut().zip(pixels.all()) {
-            let row = width * each as usize;
-            let bytes = many as usize * row;
-            into[from as usize * row..][..bytes].copy_from_slice(&strip[at..at + bytes]);
-            at += bytes;
+    fn arrives(&mut self, held: &[Held], from: u32, many: u32, strip: &[u8]) {
+        let mut at = 0;
+        for (into, held) in self.into.all.iter_mut().zip(held) {
+            let there = held.rows(from, many);
+            let into = &mut into[there.start as usize..there.end as usize];
+            into.copy_from_slice(&strip[at..][..into.len()]);
+            at += into.len();
         }
         self.arrived += many;
     }

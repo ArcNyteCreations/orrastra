@@ -6,7 +6,7 @@ module grainy;
 public struct Grainy
 {
     public float3 light;         // the mean of all samples
-    public float off;            // how much brighter the mean of every other sample is: about as much as the grain is strong
+    public float off;            // how much brighter the mean of half of the samples is: about as much as the grain is strong
     public uint guides[3];       // `pack_half` of two numbers each: which way the surface faces, then what it gives back of white light
 };
 

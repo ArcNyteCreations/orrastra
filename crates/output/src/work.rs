@@ -19,7 +19,7 @@ use orrastra_core::{
 use orrastra_denoise::{Cleaned, Denoiser, Grainy};
 use orrastra_gpu::Card;
 use orrastra_nodes::camera::Shot;
-use orrastra_render::{Done, Exposure, Given, Limits, Part, Projection, Quality, Saved, Tracer, View};
+use orrastra_render::{Done, Exposure, Finish, Given, Limits, Noise, Part, Projection, Quality, Saved, Tracer, View};
 use orrastra_scene::{Name, Scene};
 
 use crate::ahead::{Coming, Meshes, Ready};
@@ -803,13 +803,15 @@ impl Work<'_> {
         self.now.card = there.card.name().into();
         let tracer = &mut there.tracer;
         // what counts so far is in the sums: a card that is lost takes along what came after them
-        let base = *spent;
+        let (base, entered) = (*spent, Instant::now());
         let exposure = match &ready.shutter {
             Some((shutter, shots)) => shutter.exposure(self.moments(shots, view, picture)?),
             None => Exposure::default(),
         };
         tracer.exposes(exposure);
         tracer.kinds(self.wants_light()?);
+        let finish = self.finish();
+        tracer.finishes((finish.limit > 0.0).then(|| finish.clone()));
         let begin = tracer.begin(&ready.subject, false, view, picture, quality, saved.as_deref());
         begin.with_context(|| match tracer.card().memory_free() {
             free if free < 1 << 30 => format!(
@@ -819,14 +821,15 @@ impl Work<'_> {
             _ => "The picture could not be begun".into(),
         })?;
         self.now.memory = tracer.memory().iter().sum();
-        let all = u64::from(picture[0]) * u64::from(picture[1]) * u64::from(quality.samples);
+        let pixels = f64::from(picture[0]) * f64::from(picture[1]);
+        let began = (tracer.part(), Instant::now());
         let (from, mut told) = (tracer.done(), tracer.done());
         let (mut working, mut asked, mut hands) = (Duration::ZERO, Instant::now(), Instant::now());
         let mut last = Instant::now();
         self.shown.begins();
         let mut coming = Duration::ZERO; // how long it had worked when the sums on their way were asked for
         let mut ending: Option<Option<Break>> = None;
-        let mut ends = None;
+        let (mut ends, mut late) = (None, false);
         loop {
             if let Some(Some(why)) = ending
                 && ends.get_or_insert_with(Instant::now).elapsed() > ENDS
@@ -861,7 +864,9 @@ impl Work<'_> {
                     // sums that were asked for before the last sample was in are not all of them
                     Some(None) if new.samples() == tracer.done().samples => {
                         self.tell(tracer, &mut told);
-                        let (done, began) = (tracer.done().since(&from), Instant::now());
+                        let (done, after) = (tracer.done().since(&from), Instant::now());
+                        let noise = tracer.noise(&finish.curve, finish.room)?;
+                        self.says_noise(frame, &noise, &finish, quality, late);
                         let clean = match self.clean(frame, there, picture)? {
                             Ok(clean) => clean,
                             Err(ends) => {
@@ -877,7 +882,16 @@ impl Work<'_> {
                             }
                         };
                         // with what it had before going on, or the others would seem quick
-                        self.took = (self.took.0 + time + began.elapsed(), self.took.1 + 1);
+                        self.took = (self.took.0 + time + after.elapsed(), self.took.1 + 1);
+                        self.finals.log(
+                            &self.one.id,
+                            &format!(
+                                "Frame {frame}: {} to get it onto the card, {} to follow its light, {} for its grain and passes",
+                                long((began.1 - entered).as_secs_f64()),
+                                long(time.as_secs_f64()),
+                                long(after.elapsed().as_secs_f64())
+                            ),
+                        );
                         return Ok(Ok(Made {
                             frame,
                             of,
@@ -887,6 +901,12 @@ impl Work<'_> {
                             steady: None,
                             spent: time,
                             done,
+                            noise,
+                            ends: match (late, noise.clean) {
+                                (true, _) => "Time Limit",
+                                (_, clean) if finish.limit > 0.0 && clean >= 1.0 => "Noise Limit",
+                                _ => "Samples",
+                            },
                             view: *view,
                             shot: ready.shot.clone(),
                         }));
@@ -896,13 +916,15 @@ impl Work<'_> {
                 }
                 asked = Instant::now();
             }
-            let part = tracer.done().samples as f64 / all as f64;
-            self.now.part = part.min(1.0);
-            self.now.samples = part * f64::from(quality.samples);
+            // with a noise limit nobody knows the whole before it is done, and a bar never goes back
+            let part = tracer.part();
+            self.now.part = part.max(self.now.part).min(1.0);
+            self.now.samples = tracer.done().samples as f64 / pixels;
             if ending.is_none() {
                 // no pixel stays empty, however short the limit
                 if quality.time.is_some_and(|t| time >= t) && self.now.samples >= 1.0 {
                     tracer.stop();
+                    late = true;
                 }
                 if tracer.is_finished() {
                     ending = Some(None);
@@ -915,6 +937,7 @@ impl Work<'_> {
                     size: picture,
                     samples: (self.now.samples * 100.0).round() / 100.0,
                     clean: false,
+                    grain: None,
                     spent: time,
                     view,
                     shot: ready.shot.as_ref(),
@@ -927,8 +950,7 @@ impl Work<'_> {
                 tracer.save();
             }
             if self.said.elapsed() > SAYS {
-                let begun = from.samples as f64 / all as f64;
-                self.now.left = self.left(working, part, begun, quality.time.map(|t| t.saturating_sub(time)));
+                self.now.left = self.left(working, part, began.0, quality.time.map(|t| t.saturating_sub(time)));
                 self.now.kept = self.sums.wrote();
                 self.now.frame = Some(frame);
                 self.tell(tracer, &mut told);
@@ -1012,6 +1034,46 @@ impl Work<'_> {
     /// Whether the files have the light of the picture in its parts too.
     fn wants_light(&self) -> Result<bool> {
         self.is_exr_with("light_passes")
+    }
+
+    /// When parts of a picture are clean, by the look of the scene.
+    fn finish(&self) -> Finish {
+        let number = |id| self.scene.render_setting(id).number().unwrap_or_default() as f32;
+        Finish {
+            limit: number("noise_limit"),
+            least: number("min_samples") as u32,
+            room: number("noise_room"),
+            curve: self.how.curve.clone(),
+        }
+    }
+
+    /// How much grain is left, and where it comes from.
+    fn says_noise(&mut self, frame: i64, noise: &Noise, finish: &Finish, quality: Quality, late: bool) {
+        let parts = Noise::PARTS.iter().zip(noise.parts);
+        let parts: Vec<String> = parts.map(|(name, off)| format!("{off:.4} from {name}")).collect();
+        let mut says = format!(
+            "Frame {frame}: grain {:.4} where white is 1, {}, at most {:.4} in one place",
+            noise.whole,
+            parts.join(", "),
+            noise.worst
+        );
+        if finish.limit > 0.0 {
+            let share = |part: f32| (part * 1000.0).floor() / 10.0;
+            says += &format!(". {} % of the picture is under the Noise Limit", share(noise.clean));
+            if noise.hidden > 0.0 {
+                says += &format!(
+                    ", and {} % is not sure yet that no lamp reaches it",
+                    share(noise.hidden).max(0.1)
+                );
+            }
+        }
+        self.finals.log(&self.one.id, &says);
+        if finish.limit > 0.0 && noise.clean < 0.99 && !late {
+            self.note(format!(
+                "Some of the picture is still over the Noise Limit, as no pixel gets more than {} Samples",
+                quality.samples
+            ));
+        }
     }
 
     /// What the finished picture on the card shows, for the passes that want it. Their light comes with the sums.
@@ -1137,9 +1199,11 @@ impl Work<'_> {
 
     /// One sum for everything the picture depends on. The scene is the final's own and never changes.
     fn print(&self, frame: i64, view: &View, picture: [u32; 2], quality: Quality) -> Result<[u8; 32]> {
+        let finish = self.finish(); // its curve comes from the scene
         let all = format!(
-            "{} {frame} {view:?} {picture:?} {quality:?} {} {}",
+            "{} {frame} {view:?} {picture:?} {quality:?} {:?} {} {}",
             self.one.id,
+            (finish.limit, finish.least, finish.room),
             self.wants_light()?,
             env!("CARGO_PKG_VERSION")
         );
@@ -1180,6 +1244,7 @@ impl Work<'_> {
             size: made.saved.size(),
             samples: made.samples(),
             clean: made.clean.is_some() || made.steady.is_some(),
+            grain: Some((made.noise.whole, made.ends)),
             spent: made.spent,
             view: &made.view,
             shot: made.shot.as_ref(),
@@ -1235,6 +1300,10 @@ impl Work<'_> {
             ("Date", date),
             ("Time", time),
         ];
+        if let Some((grain, ends)) = seen.grain {
+            about.push(("Grain", format!("{grain:.4}")));
+            about.push(("EndedBy", ends.into()));
+        }
         if let Some((shot, name)) = seen.shot {
             let [width, height] = seen.view.part.map_or([width, height], |part| part.whole).map(f64::from);
             let lens = (shot.lens.focal(width * seen.view.pixel / height) * 10.0).round() / 10.0;
@@ -1439,6 +1508,9 @@ struct Made {
     steady: Option<Vec<[f32; 3]>>,
     spent: Duration,
     done: Done,
+    noise: Noise,
+    /// The setting that ended it.
+    ends: &'static str,
     view: View,
     /// The camera with its name.
     shot: Option<(Shot, Name)>,
@@ -1451,6 +1523,8 @@ struct Seen<'a> {
     samples: f64,
     /// Its grain is out.
     clean: bool,
+    /// Its grain, and what ended it, once it is done.
+    grain: Option<(f32, &'static str)>,
     spent: Duration,
     view: &'a View,
     shot: Option<&'a (Shot, Name)>,

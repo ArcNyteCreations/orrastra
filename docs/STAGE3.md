@@ -623,6 +623,21 @@ Test 8 first. *Passes if* the layers add up to the picture; a lamp of strength z
 
 *Passes if* no spot is more than the limit from the reference, and behind the keyhole nothing is left more than one limit dark; a final reaches equal grain sooner than with one count for all, measured on four scenes; the render says where its time went and how noisy each part still is.
 
+*Built, January 2, 2027:* *Noise Limit*, *Min Samples* and *Room for Grading* in the render settings, with *Samples* as the most and the *Time Limit* as before. 0, as in every scene so far, gives each pixel all samples. Finals end part by part, can be broken off and gone on with to the same bit, and say in their log how much grain is left and where it comes from, how long each step took, and in the file what ended them. How: DESIGN.md, *Finishing in parts*.
+
+Against one count for all, in 64 x 48 pixels on a software driver, by the tile that is furthest from a picture of 1,024 to 4,096 samples. Work: surfaces met and rays to lamps, which is what the time goes by.
+
+| Scene | Limit | Furthest tile | One count that comes as near | Work saved |
+| --- | --- | --- | --- | --- |
+| Yard, sun and sky | 0.006 | 0.0043 | 256 | 45 % |
+| A hall with 200 lamps | 0.05 | 0.0244 | over 256 | over 7 % |
+| A room lit through a keyhole | 0.03 | 0.0261 | 256 | 32 % |
+| Leaves before the sky | 0.0025 | 0.0016 | about 165 | none, 15 % more |
+
+No tile was over its limit, and none darker by more than 0.006. What is as noisy everywhere (leaves, a hall) gains little or nothing. A tile that stops too early for its luck is why a part has to come 1/5 under the limit, and judging grain by every other sample asked for twice as many at edges: Sobol's points lie evenly only in stretches. Cleaning grain goes by the better halves too. Behind a hole that one ray in 30,000 gets through, 46 samples and the grain alone call a black picture clean; with the note of lamps never found it goes on and comes out as bright as it should.
+
+*Left:* a limit for the moving view (E-047) and its status; *Add Samples* to a finished picture (R-129) and *Sample Subset* (E-048); *Min Bounces* (E-063); the samples and the grain of each tile as a pass and over the picture (N-007, R-135); light that only reaches a place by mirrors or glass has no note; a trial on a real card at 4K.
+
 ### 20. Saved and borrowed light
 
 *A person can* get the same final sooner in rooms lit mostly by bounced light, and a smoother moving view.

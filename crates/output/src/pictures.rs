@@ -15,7 +15,7 @@ use image::ImageEncoder;
 use orrastra_color::{Check, Colors, Output};
 use orrastra_core::{Format, unfinished};
 use orrastra_denoise::Grainy;
-use orrastra_render::{Given, Part};
+use orrastra_render::{Curve, Given, Part};
 use orrastra_scene::Scene;
 
 use crate::passes::Passes;
@@ -85,6 +85,8 @@ pub struct How {
     pub preview: bool,
     /// For pictures that are looked at. An EXR has the light as it is.
     pub colors: Arc<Colors>,
+    /// What those make of gray light.
+    pub curve: Arc<Curve>,
     pub burn: Option<Burn>,
 }
 
@@ -92,7 +94,11 @@ impl How {
     pub fn of(scene: &Scene) -> How {
         let get = |id| scene.render_setting(id);
         let is = |id| *get(id) == true.into();
+        let colors = Colors::new(&scene.grade(), Output::Srgb, Check::None, None);
         How {
+            curve: Arc::new(Curve::of(|light| {
+                colors.of([light; 3], [0; 2]).iter().sum::<f32>() / 3.0
+            })),
             codec: match get("exr_codec").text().unwrap_or_default() {
                 "zips" => Compression::ZIP1,
                 "piz" => Compression::PIZ,
@@ -107,7 +113,7 @@ impl How {
             sixteen: get("bits").text() == Some("16"),
             quality: get("quality").number().unwrap_or(90.0) as u8,
             preview: is("preview"),
-            colors: Arc::new(Colors::new(&scene.grade(), Output::Srgb, Check::None, None)),
+            colors: Arc::new(colors),
             burn: Burn::of(scene),
         }
     }

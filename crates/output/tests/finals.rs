@@ -394,12 +394,16 @@ fn paused(home: &Path) {
 
 fn goes_on_after(home: &Path, stop: &str, stopped: Stage) {
     fs::create_dir(home).unwrap();
-    let scene = scene(&[
+    let mut scene = scene(&[
         ("width", 96.into()),
         ("height", 54.into()),
         ("spp", 250.into()),
         ("metadata", false.into()),
     ]);
+    let by_noise = stop == "stop_render";
+    if by_noise {
+        scene.set_render("noise_limit", 0.01.into());
+    }
     let file = home.join("shot.orrastra");
     fs::write(&file, scene.write()).unwrap();
     let desk = open(home);
@@ -416,6 +420,7 @@ fn goes_on_after(home: &Path, stop: &str, stopped: Stage) {
     let log = finals(home).log_file(&now().unwrap().of.id);
     let log = fs::read_to_string(log).unwrap();
     assert!(log.contains("goes on after"), "{log}");
+    assert_eq!(log.contains("under the Noise Limit"), by_noise, "{log}");
     read(home.join("a.exr"));
     desk.close();
 }

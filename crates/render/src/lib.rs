@@ -12,6 +12,7 @@
 
 mod calm;
 mod camera;
+mod finish;
 pub mod judge;
 mod kinds;
 mod lights;
@@ -42,6 +43,7 @@ pub mod trials;
 
 pub use calm::Calm;
 pub use camera::{Bend, Iris, Part, Projection, Ray, View};
+pub use finish::{Curve, Finish, Noise};
 pub use kinds::{Kinds, SHOWS_MOST, Shows};
 pub use lights::{Doors, Front, Lamp, LampKind, Slide};
 pub use masked::{Masked, MaskedOnCard, MaskedThere};
@@ -59,4 +61,4 @@ pub use smoke::Smoke;
 pub use solid::{Cavity, Looks, Pane, Seen, Shine};
 pub use subject::{Crowd, CrowdPlaced, Form, Kind, Moves, Object, Rows, Strands, Subject, Thing};
 pub use surface::{ONLY_WAY, Spot, Surface, Way};
-pub use tracer::{Done, Given, Limits, Load, Pixel, Plainly, Quality, Saved, Tracer};
+pub use tracer::{Done, Given, Holds, Limits, Load, Pixel, Plainly, Quality, Saved, Tracer};

@@ -889,6 +889,7 @@ impl Inside {
                 parts.push(format!("frame {}", picture.frame));
                 parts.extend(picture.said("Size").map(Into::into));
                 parts.extend(picture.said("Samples").map(|s| format!("{s} samples")));
+                parts.extend(picture.said("EndedBy").map(|what| format!("ended by {what}")));
                 parts.extend(picture.said("RenderTime").map(Into::into));
                 if !picture.finished {
                     parts.push("not finished".into());

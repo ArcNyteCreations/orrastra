@@ -774,7 +774,7 @@ fn what_stands_in_front_of_a_lamp_shapes_its_light() {
 }
 
 /// A ball that is a mirror and one of glass over a floor, by a small lamp that isn't seen itself.
-fn two_balls() -> Subject {
+pub(super) fn two_balls() -> Subject {
     let (ball, own) = Form::all_of(&trials::round(4.0)).remove(0);
     let (wall, wall_own) = Form::all_of(&block([500.0, 500.0, 5.0])).remove(0);
     let thing = |form: u32, place, material| Thing {

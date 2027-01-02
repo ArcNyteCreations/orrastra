@@ -334,6 +334,19 @@ shared!(Engine {
     aims: u64,
     aims_many: u32,
     spare: u32,
+    /// [`FinishOnCard`], or 0 without a limit.
+    finish: u64,
+});
+
+shared!(FinishOnCard {
+    before: u64,
+    pixels: u32,
+    from: u32,
+    runs_many: u32,
+    tiles_wide: u32,
+    tiles: u64,
+    missed: u64,
+    runs: u64,
 });
 
 shared!(Counts {

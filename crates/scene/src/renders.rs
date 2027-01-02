@@ -177,10 +177,45 @@ static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
             one(
                 "spp",
                 "Samples",
-                "Paths of light for each pixel. Four times as many halve the grain",
+                "Paths of light for each pixel. Four times as many halve the grain. With a Noise Limit it is the most that a pixel gets, so more of \
+                 them cost time only where there is grain",
                 "",
                 number([1.0, 65536.0], [1.0, 4096.0], 1.0, 0),
                 256.into(),
+            ),
+        ),
+        (
+            "Render Quality",
+            one(
+                "noise_limit",
+                "Noise Limit",
+                "Each part of the picture gets samples until its grain is under this, as the scene's view shows it, where white is 1, and until no lamp \
+                 is left that could still light it by more. 0.01 is clean to the eye, 0.05 is a quick try, 0 gives every pixel all Samples",
+                "",
+                number([0.0, 1.0], [0.0, 0.1], 0.001, 4),
+                0.0.into(),
+            ),
+        ),
+        (
+            "Render Quality",
+            one(
+                "min_samples",
+                "Min Samples",
+                "What every pixel gets before its grain is looked at. 0: as many as the Noise Limit asks for, 64 at 0.01",
+                "",
+                number([0.0, 65536.0], [0.0, 1024.0], 1.0, 0),
+                0.into(),
+            ),
+        ),
+        (
+            "Render Quality",
+            one(
+                "noise_room",
+                "Room for Grading",
+                "The Noise Limit also holds when the picture is made so many stops brighter or darker later. More takes longer",
+                "stops",
+                number([0.0, 6.0], [0.0, 3.0], 0.1, 2),
+                1.0.into(),
             ),
         ),
         (
