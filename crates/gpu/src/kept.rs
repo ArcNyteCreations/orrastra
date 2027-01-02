@@ -2,10 +2,11 @@
 //! Finished programs, kept in a file for the next start. The driver takes about a second for all of ours. It keeps them too,
 //! but in one store for every program on the PC, and when that is full it starts over each time.
 
+use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError, RwLock};
+use std::sync::{Condvar, Mutex, PoisonError, RwLock};
 
 use ash::prelude::VkResult;
 use ash::vk;
@@ -21,6 +22,22 @@ pub(crate) struct Kept {
     /// How many were made, and how many were begun.
     made: AtomicU32,
     begun: AtomicU32,
+    /// Those that are being made, each by its code and its name: whoever wants one of these waits for it.
+    making: (Mutex<HashSet<(usize, String)>>, Condvar),
+}
+
+/// One program in the making. Dropping it lets those that wait for the same one go on.
+pub(crate) struct Making<'a> {
+    kept: &'a Kept,
+    what: (usize, String),
+}
+
+impl Drop for Making<'_> {
+    fn drop(&mut self) {
+        let (making, over) = &self.kept.making;
+        making.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.what);
+        over.notify_all();
+    }
 }
 
 #[derive(Default)]
@@ -34,6 +51,23 @@ struct Inner {
 }
 
 impl Kept {
+    /// Waits while another thread makes the same program. The driver then has it at once, where two that make it side by side
+    /// would both take all its time. Nothing waits where the driver's work is not kept.
+    pub(crate) fn alone(&self, code: usize, entry: &str) -> Option<Making<'_>> {
+        if self.inner.read().unwrap_or_else(PoisonError::into_inner).cache == vk::PipelineCache::null() {
+            return None;
+        }
+        let what = (code, entry.to_string());
+        let (making, over) = &self.making;
+        let mut making = over
+            .wait_while(making.lock().unwrap_or_else(PoisonError::into_inner), |m| {
+                m.contains(&what)
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        making.insert(what.clone());
+        Some(Making { kept: self, what })
+    }
+
     /// Runs `make` with what is kept, and keeps what it makes.
     pub(crate) fn with<T>(&self, make: impl FnOnce(vk::PipelineCache) -> T) -> T {
         self.begun.fetch_add(1, Ordering::AcqRel);

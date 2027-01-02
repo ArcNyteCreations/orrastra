@@ -161,6 +161,8 @@ pub enum File {
     Link,
     /// A model file of another program.
     Model,
+    /// A picture of a sky.
+    Sky,
     /// Where a made-up town goes.
     Town,
     /// A version from before.
@@ -258,6 +260,7 @@ struct Inside {
     strips: strip::Strips,
     sooner: sooner::Sooner,
     face_room: extruding::FaceRoom,
+    bridging: Option<extruding::Bridging>,
     brushing: brushing::Brushing,
     /// Looks for the edge that loops are cut across.
     loops: Option<looping::Looping>,
@@ -712,6 +715,7 @@ impl Window {
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
                 face_room: Default::default(),
+                bridging: None,
                 brushing: brushing::Brushing::default(),
                 loops: None,
                 snaps: snapping::Snaps::default(),
@@ -977,6 +981,7 @@ impl Window {
             (File::Drawing, Some(path)) => inside.with_file("cut_like_file", path),
             (File::Link, Some(path)) => inside.with_file("link_scene", path),
             (File::Model, Some(path)) => inside.import_model(path),
+            (File::Sky, Some(path)) => inside.sky_picture(path),
             (File::Town, Some(path)) => {
                 let command = orrastra_core::command("make_town").expect("one of ours");
                 let path = Value::from(path.to_string_lossy().as_ref());
@@ -1424,6 +1429,7 @@ impl Inside {
         if !self.view_is_here() && !self.on_page() && !ui.is_typing() && !ui.something_open() {
             self.run_tool(ui, None);
         }
+        self.bridge_comes(ui);
         self.shortcuts(ui);
         if self.window == self.front {
             self.leave(ui, whole);
@@ -1501,7 +1507,9 @@ impl Inside {
         match (command.id, command.run) {
             ("pull", _) => self.pulls_picked(ui),
             ("loop_cut", _) => self.begins_loops(ui),
-            ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces", _) => self.extrudes(ui, command.id),
+            ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces" | "bridge_faces", _) => {
+                self.extrudes(ui, command.id)
+            }
             ("pattern", _) => self.repeats(ui),
             // Blender has I for both: with faces in the hand it is about them
             ("insert_key", _) if self.grabs().is_some() && self.now.parts.iter().any(pulling::is_face) => {

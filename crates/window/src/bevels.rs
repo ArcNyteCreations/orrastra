@@ -148,7 +148,7 @@ impl Inside {
         let mut looks = self.chosen.of_tool("bevel");
         // one that is there already goes on from how it is
         if let Some(node) = beveled_by(scene, last).and_then(|step| scene.nodes().get(&step).cloned()) {
-            for id in ["size", "style", "ratio", "held"] {
+            for id in ["size", "style", "ratio", "held", "follow"] {
                 if let Some(value) = node.setting(id) {
                     let to = if id == "size" { &mut given } else { &mut looks };
                     to.set(id, value.clone());
@@ -248,6 +248,7 @@ impl Inside {
                     .is_some_and(|s| *s == *"flat"),
                 ratio: number(node.all(), "ratio"),
                 held: node.setting("held") != Some(&Value::Bool(false)),
+                follow: node.setting("follow") == Some(&Value::Bool(true)),
             },
         })
     }

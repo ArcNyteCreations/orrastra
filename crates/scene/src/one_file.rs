@@ -30,7 +30,7 @@ pub fn is_packed(path: &Path) -> bool {
 
 /// The settings that name a picture, a shape, a font or a sound to read. Not those for texts and tables: anything private can be
 /// one.
-const READS: [(&str, &str); 23] = [
+const READS: [(&str, &str); 25] = [
     ("camera_lens", "distortion_map"),
     ("feather_trace", "image"),
     ("field_import", "path"),
@@ -43,6 +43,8 @@ const READS: [(&str, &str); 23] = [
     ("terrain_image", "path"),
     ("terrain_mask", "path"),
     ("terrain_place", "path"),
+    ("sky", "background_image"),
+    ("sky", "image"),
     ("tex_image", "image"),
     ("text_shape", "font"),
     ("text_shape", "bold_font"),

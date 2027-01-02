@@ -49,7 +49,7 @@ pub use shape::{
     Shape, ShapeKind, Spot, Thread, turned,
 };
 pub use solid::{Edge, Outline, Place, Point, Solid};
-pub use sweep::{Profile, Stop, Sweep};
+pub use sweep::{Profile, Stop, Sweep, first_axis};
 pub use tiles::{Span, Tile, Tiles, Within};
 pub use tree::{Tree, TreeStep};
 pub use vec3::{V3, add, cross, dot, long, scale, sub, unit};

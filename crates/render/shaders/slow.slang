@@ -37,7 +37,7 @@ void slow(uint i : SV_DispatchThreadID)
     {
         ShadowRay* r = e.shadows + path;
         Asked a = asked(r);
-        Met met = { p.far, p.page, p.thing, p.box, p.step };
+        Met met = r.met;
         Stand stand = { r.at, r.reached };
         bool done = walk(s, a, met, stand, BOXES, SOLIDS);
         InterlockedAdd(e.counts.slow_spent, spent());
@@ -51,9 +51,6 @@ void slow(uint i : SV_DispatchThreadID)
             met = nothing(a.far);
         }
         if (!done || goes) { wait_slow(e, path, met, stand); return; }
-        Path held = *p;
-        found(held, nothing(ENDLESS));
-        *p = held;
         arrives(e, path, met.thing == NONE ? r.light : 0.0);
         return;
     }

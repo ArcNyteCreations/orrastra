@@ -12,6 +12,7 @@ use orrastra_geometry::{Bench, Geometry};
 use orrastra_jobs::{Job, Urgency};
 use orrastra_levels::Levels;
 use orrastra_nodes::light::{Light, light_of};
+use orrastra_nodes::sky::sky_of;
 use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, never_a_shape, places};
 use orrastra_scene::{Frames, Matrix, Name, Object, Scene, V3, Value};
 
@@ -1063,6 +1064,7 @@ impl Stand {
             let number = |s: Option<&Value>| s.and_then(Value::number).unwrap_or_default();
             let (display, size) = match object.node() {
                 _ if light.is_some() => ("LIGHT", 1.0),
+                Some(_) if sky_of(scene, &object).is_some() => ("SKY", 1.0),
                 Some(_) => ("CAMERA", CAMERA_SIZE),
                 None => {
                     let display = object.setting("display_type").and_then(Value::text);
@@ -1179,6 +1181,11 @@ impl Bodies {
             drawn: OnceLock::from(drawn),
             ..self
         })
+    }
+
+    /// The `Viewer` has a mesh of some of its solids and cuts, not their recipe.
+    pub(crate) fn is_meshed(&self) -> bool {
+        !self.surfaces.is_empty()
     }
 
     /// Some of it is not ready yet.
@@ -1339,8 +1346,8 @@ impl Bodies {
             bodies: placed,
             partly,
             surfaces: meshes,
-            crossings: OnceLock::new(),
-            partings: OnceLock::new(),
+            // now, and not by the window when it first draws them
+            partings: shape.partings().into(),
             ..Bodies::new(from, surfaces)
         })
     }

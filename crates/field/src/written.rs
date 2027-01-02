@@ -1449,7 +1449,6 @@ impl Writer<'_> {
         };
         if let Profile::Round(r) = &of.profile {
             for (i, leg) in swept.legs.iter().enumerate() {
-                let [z, x, y] = leg.axes;
                 let ends = [false, true].map(|after| {
                     if swept.neighbor(i, after).is_none() && of.flat {
                         1.0
@@ -1476,13 +1475,14 @@ impl Writer<'_> {
                         grows,
                         ends[0] + 2.0 * ends[1],
                     ];
-                    let at = f.turned(bend.middle, [x, z, y]);
+                    let at = f.turned(bend.middle, [bend.out, leg.axes[0], bend.side]);
                     self.push(
                         step(Kind::Arc as u32 | joint.bits(), &at, &numbers, joint.size, joint.deep),
                         1,
                     )?;
                     continue;
                 }
+                let [z, x, y] = leg.axes;
                 let at = f.turned(leg.from.at, [x, y, z]);
                 self.push(
                     step(Kind::Tube as u32 | joint.bits(), &at, &numbers, joint.size, joint.deep),
@@ -1512,8 +1512,11 @@ impl Writer<'_> {
                 rows.push(row(leg.axes[0], leg.to.size));
                 rows.push(row(leg.axes[1], leg.from.tilt));
                 rows.push(row(leg.axes[2], leg.to.tilt));
+                let bends = leg.bend.as_ref().map(|b| (scale(b.out, b.round / k), -b.end[0] * k));
+                let (round, high) = bends.unwrap_or_default();
+                rows.push(row(round, high));
             }
-            rows.extend(points.iter().map(|[x, y]| row([x * k, y * k, 0.0], 0.0)));
+            rows.extend(points.iter().map(|[x, y, bend]| row([x * k, y * k, 0.0], *bend)));
             let first = self.data(rows);
             for i in 0..many {
                 let joint = own(i);

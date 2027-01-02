@@ -8,7 +8,7 @@ use orrastra_field::{
     scale, sub, unit,
 };
 
-use crate::dice::block;
+use super::dice::block;
 
 pub type P3 = [f64; 3];
 
@@ -55,6 +55,7 @@ pub fn round(size: f64) -> Bevels {
         flat: false,
         ratio: 1.0,
         held: true,
+        follow: false,
     }
 }
 

@@ -43,7 +43,7 @@ fn at(t: f64) -> (Subject, View) {
     );
     let (ours, own) = Form::all_of(&spokes).remove(0);
     let (floor, floors) = Form::all_of(&block([500.0, 500.0, 5.0])).remove(0);
-    // a plate with a cut that runs through it
+    // a clear plate with a cut that runs through it
     let hole = put(
         block([80.0, 300.0, 80.0]),
         [400.0 * t - 200.0, 0.0, 0.0],
@@ -70,7 +70,7 @@ fn at(t: f64) -> (Subject, View) {
         thing(1, within(&turned([-1.1, 0.0, 0.2], 1.3 * t, 0.003), &own[0]), 1, 1),
         thing(2, turned([1.0 + 0.5 * t, 0.0, 0.3], 0.3 - 2.2 * t, 0.003), 2, 2),
         thing(3, upright([0.0, 0.6 * t, 1.0 + 0.4 * t], 0.003), 1, 3),
-        thing(4, within(&upright([0.2, 1.5, -0.2], 0.002), &plates[0]), 2, 4),
+        thing(4, within(&upright([0.2, 1.5, -0.2], 0.002), &plates[0]), 3, 4),
     ];
     let objects = things
         .iter()
@@ -91,6 +91,7 @@ fn at(t: f64) -> (Subject, View) {
             Material::plain([0.7; 3]),
             glows([0.5, 0.2, 0.1]),
             glows([0.1, 0.3, 0.6]),
+            glass::clear(1.5, [0.2, 0.05, 0.05]),
         ],
         lamps: vec![Lamp::new([150.0; 3], lamp)],
         sky: [0.05; 3],

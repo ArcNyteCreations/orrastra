@@ -51,6 +51,14 @@ impl Shine {
         Shine::cone([[0.0; 3]; 2], to, PI, strong)
     }
 
+    /// Endlessly far away too, and from everywhere.
+    pub fn sky(strong: f64) -> Shine {
+        Shine {
+            faces: PI,
+            ..Shine::sun([0.0, 0.0, 1.0], strong)
+        }
+    }
+
     pub fn cone([low, high]: [V; 2], way: V, shines: f64, strong: f64) -> Shine {
         Shine {
             low,

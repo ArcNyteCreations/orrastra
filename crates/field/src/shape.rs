@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -35,6 +36,8 @@ pub struct Shape {
     /// The marks of all steps in it: one whose mark is not there is not in it. See [`crate::hang`].
     pub(crate) holds: u64,
     tiled: bool,
+    /// A free shape is in it.
+    caged: bool,
 }
 
 /// A face, where on its solid and where in the shape, and what came of it.
@@ -606,6 +609,7 @@ impl Shape {
             bevels: Mutex::default(),
             holds: 0,
             tiled: false,
+            caged: false,
         };
         let inside = shape.from().into_iter().fold(0, |all, s| all | s.holds);
         shape.holds = inside | mark(by);
@@ -617,6 +621,7 @@ impl Shape {
             }
         );
         shape.tiled = has_own || shape.from().iter().any(|s| s.tiled);
+        shape.caged = matches!(shape.kind, ShapeKind::Cage(_)) || shape.from().iter().any(|s| s.caged);
         Arc::new(shape)
     }
 
@@ -680,19 +685,71 @@ impl Shape {
     }
 
     /// The edges of these that can't be seen on the surface, as the faces beside them lie in one plane, and the way out of it.
-    pub fn partings(&self) -> Vec<([[f64; 3]; 2], [f64; 3])> {
+    pub fn partings(self: &Arc<Shape>) -> Vec<([[f64; 3]; 2], [f64; 3])> {
         let all = self.cages().into_iter();
-        all.flat_map(|(cage, spot)| {
+        let all = all.flat_map(|(cage, spot)| {
             let lines = cage.partings();
             lines.map(move |(ends, out)| (ends.map(|p| spot.outside(p)), spot.turn(out)))
-        })
-        .collect()
+        });
+        self.on_surface(all.collect())
+    }
+
+    /// What is left of lines on its free shapes where they are its surface: not over a pocket, past a round, or inside of what was joined on.
+    pub fn on_surface<T: Copy>(self: &Arc<Shape>, lines: Vec<([[f64; 3]; 2], T)>) -> Vec<([[f64; 3]; 2], T)> {
+        let mut of = self;
+        while let ShapeKind::Placed(_, inner)
+        | ShapeKind::Changed {
+            of: inner,
+            change: Change::Material(_) | Change::Inside(_),
+        } = &of.kind
+        {
+            of = inner;
+        }
+        if lines.is_empty() || matches!(of.kind, ShapeKind::Cage(_)) {
+            return lines;
+        }
+        let gauge = Gauge::new(self);
+        let [low, high] = gauge.size();
+        let size = long(sub(high, low));
+        let mut probe = gauge.probe();
+        let mut left = vec![];
+        for ([a, b], what) in lines {
+            let at = |part: f64| add(a, scale(sub(b, a), part));
+            let mut shows = |part: f64| probe.value(at(part)).abs() <= 1e-5 * size;
+            // a gap shorter than a step is not seen
+            let steps = (64.0 * long(sub(b, a)) / size).ceil().clamp(2.0, 64.0);
+            let mut from = shows(0.0).then_some(0.0);
+            for i in 1..=steps as u32 {
+                let (before, here) = (f64::from(i - 1) / steps, f64::from(i) / steps);
+                let is = shows(here);
+                if is != from.is_some() {
+                    let (mut on, mut off) = if is { (here, before) } else { (before, here) };
+                    for _ in 0..20 {
+                        let middle = 0.5 * (on + off);
+                        *(if shows(middle) { &mut on } else { &mut off }) = middle;
+                    }
+                    match from.take() {
+                        None => from = Some(on),
+                        Some(from) => left.push(([at(from), at(on)], what)),
+                    }
+                }
+            }
+            left.extend(from.map(|from| ([at(from), b], what)));
+        }
+        left
     }
 
     fn cages(&self) -> Vec<(&Cage, Spot)> {
         let mut all = vec![];
         let mut left = vec![(self, Spot::new([0.0; 3], [0.0; 3], 1.0))];
+        // a file can hold a shape made of itself twice, over and over: the same at the same place is looked at once
+        let mut seen = HashSet::new();
         while let Some((shape, spot)) = left.pop() {
+            let place = [&[spot.at], &spot.axes[..]].concat().concat();
+            let place: Vec<u64> = place.iter().chain([&spot.size]).map(|x| x.to_bits()).collect();
+            if !shape.caged || !seen.insert((std::ptr::from_ref(shape), place)) {
+                continue;
+            }
             match &shape.kind {
                 ShapeKind::Cage(cage) => all.push((&**cage, spot)),
                 ShapeKind::Placed(at, of) => left.push((of, spot.then(at))),

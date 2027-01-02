@@ -8,7 +8,8 @@
 
 mod parted;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::V3;
@@ -456,10 +457,16 @@ impl Cage {
         self.flats.get(side as usize).is_some_and(|flat| flat.level)
     }
 
+    /// Which partings lie between two flat pieces.
+    fn parted_by(&self, a: u32, b: u32) -> Range<usize> {
+        let two = [a.min(b), a.max(b)];
+        let first = self.partings.partition_point(|s| s.flats < two);
+        first..first + self.partings[first..].partition_point(|s| s.flats == two)
+    }
+
     /// Where two flat pieces of different faces that are one plane meet, by lines.
     pub(crate) fn partings_of(&self, a: u32, b: u32) -> impl Iterator<Item = [P3; 2]> {
-        let all = self.partings.iter().filter(move |s| s.flats == [a.min(b), a.max(b)]);
-        all.map(|s| s.ends)
+        self.partings[self.parted_by(a, b)].iter().map(|s| s.ends)
     }
 
     /// Where faces that are one plane meet, and the way out of that plane.
@@ -478,17 +485,14 @@ impl Cage {
         while !left.is_empty() {
             let mut best: Option<(f64, usize, usize)> = None;
             for (at, i) in left.iter().enumerate() {
-                for (k, parting) in self.partings.iter().enumerate() {
-                    let two = |j: &usize| {
-                        let (a, b) = (sides[*i], sides[*j]);
-                        parting.flats == [a.min(b), a.max(b)]
-                    };
+                let here = done.iter().flat_map(|j: &usize| self.parted_by(sides[*i], sides[*j]));
+                for (k, parting) in here.map(|k| (k, &self.partings[k])) {
                     let is_new = match &ways[..] {
                         [n] => long(cross(*n, parting.normal)) > 0.01,
                         [n, m] => dot(cross(*n, *m), parting.normal).abs() > 1e-3,
                         _ => false,
                     };
-                    if !is_new || !done.iter().any(two) {
+                    if !is_new {
                         continue;
                     }
                     let far = off_line(near, parting.ends);
@@ -582,9 +586,10 @@ pub fn off_line(p: P3, [a, b]: [P3; 2]) -> f64 {
     long(sub(to, scale(along, part)))
 }
 
+/// In the order of the pieces they lie between, for [`Cage::parted_by`].
 fn partings(flats: &mut [Flat], at: &dyn Fn(u32) -> P3, fine: f64) -> Vec<Parting> {
     let mut beside: HashMap<[u32; 2], Vec<u32>> = HashMap::new();
-    let mut all: Vec<Parting> = vec![];
+    let mut all: BTreeMap<[u32; 2], Vec<Parting>> = BTreeMap::new();
     for i in 0..flats.len() {
         let around = flats[i].around.clone();
         for (k, a) in around.iter().enumerate() {
@@ -607,12 +612,12 @@ fn partings(flats: &mut [Flat], at: &dyn Fn(u32) -> P3, fine: f64) -> Vec<Partin
                 (flats[other].level, flats[i].level) = (true, true);
                 let two = [other as u32, i as u32];
                 // a straight one with points on it is one
+                let own = all.entry(two).or_default();
                 let goes_on = |s: &&mut Parting| {
-                    s.flats == two
-                        && ends.iter().any(|p| s.ends.iter().any(|q| long(sub(*p, *q)) <= fine))
+                    ends.iter().any(|p| s.ends.iter().any(|q| long(sub(*p, *q)) <= fine))
                         && ends.iter().all(|p| (dot(s.normal, *p) - s.off).abs() <= fine)
                 };
-                if let Some(parting) = all.iter_mut().find(goes_on) {
+                if let Some(parting) = own.iter_mut().find(goes_on) {
                     let way = sub(parting.ends[1], parting.ends[0]);
                     let far = |p: &P3| dot(*p, way);
                     let four = [parting.ends[0], parting.ends[1], ends[0], ends[1]];
@@ -621,7 +626,7 @@ fn partings(flats: &mut [Flat], at: &dyn Fn(u32) -> P3, fine: f64) -> Vec<Partin
                     parting.ends = [*low.expect("four"), *high.expect("four")];
                     continue;
                 }
-                all.push(Parting {
+                own.push(Parting {
                     flats: two,
                     ends,
                     normal,
@@ -631,7 +636,7 @@ fn partings(flats: &mut [Flat], at: &dyn Fn(u32) -> P3, fine: f64) -> Vec<Partin
             known.push(i as u32);
         }
     }
-    all
+    all.into_values().flatten().collect()
 }
 
 /// How far a place is from a box at least, for [`Tree::search`].
