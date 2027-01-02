@@ -49,7 +49,7 @@ public static const bool THERE_ARE_PIECES = false;
 // The kinds of step: `Kind` in src/written.rs.
 public static const uint BOX = 0, CIRCLE = 1, SIDES = 2, DRAWN = 3, CONE = 4, TORUS = 5, HALF_SPACE = 6, REVOLVED = 7, TUBE = 8,
     SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15, BEVEL = 16, LEANED = 17, FACET = 18, THREAD = 19,
-    ARC = 20;
+    ARC = 20, LOFT = 21;
 public static const uint JOIN = 32, SHELL = 33, OFFSET = 34, KNURL = 35, RIPPLES = 36, BUMPS = 37, NOISE = 38, PICTURE = 39, TILES = 40;
 public static const uint MIRROR = 48, BEND = 49, TWIST = 50, TAPER = 51, WAVE = 52, CAGE = 53, CURVE = 54, BACK = 63;
 public static const uint BEGINS = 0, UNION = 1, SUBTRACT = 2, INTERSECT = 3, BETWEEN = 4, NEAREST = 5;
@@ -426,6 +426,50 @@ float sweep(Recipe* r, Step* s, float3 p)
     }
     if (d < 0.0) d = -goes_on(w, i, p, -d);
     return d * w.head[0].z;
+}
+
+// A solid that goes through outlines one over the other: src/loft.rs says what these do.
+struct Form { float kind, first, many, none; float2 half_, none2; };
+struct Floor { float z, by, mixes, none; float4 ways[6]; float4 more[6]; Form forms[2]; };
+
+// How far a place is from an outline whose box has this half.
+float around(Recipe* r, Form* form, float2 q, float2 half_)
+{
+    if (form.kind == 1.0) return corner(abs(q.x) - half_.x, abs(q.y) - half_.y);
+    float2 by = half_ / form.half_, own_ = q / by;
+    return (form.kind == 0.0 ? length(own_) - 1.0 : drawn(own_, r.data + uint(form.first), uint(form.many))) * min(by.x, by.y);
+}
+
+float loft(Recipe* r, Step* s, float3 l)
+{
+    float4* head = r.data + uint(s.a);
+    Floor* floors = (Floor*)(head + 2);
+    uint low = 0, high = uint(head[0].x);
+    while (high - low > 1)
+    {
+        uint middle = (low + high) / 2;
+        if (floors[middle].z <= l.z) low = middle; else high = middle;
+    }
+    Floor* f = floors + low;
+    float t = saturate((l.z - f.z) * f.by), u = 1.0 - t, t2 = t * t, u2 = u * u;
+    float share[6] = { u2 * u2 * u, 5.0 * t * u2 * u2, 10.0 * t2 * u2 * u, 10.0 * t2 * t * u2, 5.0 * t2 * t2 * u, t2 * t2 * t };
+    float4 way = 0.0;
+    float2 more = 0.0;
+    for (uint i = 0; i < 6; i++) { way += share[i] * f.ways[i]; more += share[i] * f.more[i].xy; }
+    float2 turn = turned(more.x), p = l.xy - way.xy, q = float2(turn.y * p.x + turn.x * p.y, turn.y * p.y - turn.x * p.x);
+    // all of it lies in this circle
+    float out_ = length(q), circle = head[0].y * max(way.z, way.w);
+    if (out_ > circle) q *= circle / out_;
+    float side = 0.0;
+    for (uint i = 0; i < (f.mixes != 0.0 ? 2 : 1); i++)
+    {
+        float one = around(r, &f.forms[i], q, way.zw);
+        side = i == 0 ? one : lerp(side, one, more.y);
+    }
+    if (out_ > circle) side = length(float2(max(side, 0.0), out_ - circle));
+    float on = 5.0 * t, k = min(floor(on), 4.0), nearer = lerp(f.more[uint(k)].z, f.more[uint(k) + 1].z, on - k);
+    side = min(side, head[0].z) * nearer + max(side - head[0].z, 0.0) * head[0].w;
+    return corner(side, max(head[1].x - l.z, l.z - head[1].y));
 }
 
 // A part of a smooth surface, so little bent that the nearest place on it is found from its middle: src/nurbs.rs cuts a surface into such.
@@ -883,6 +927,7 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
         case FACET: return facet(r, s, l);
         case BEVEL: if (ALL && THERE_ARE_PIECES) return bevel(r.data + uint(s.a), l, s.c); else return FAR;
         case LEANED: if (ALL && THERE_ARE_PIECES) return leaned(r, s, l); else return FAR;
+        case LOFT: if (ALL && THERE_ARE_PIECES) return loft(r, s, l); else return FAR;
         default: return lattice(s, kind, l);
     }
 }
@@ -891,7 +936,7 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
 public float steep(Step* s)
 {
     uint kind = kind_of(s);
-    if (kind == BEVEL || kind == LEANED) return s.b;
+    if (kind == BEVEL || kind == LEANED || kind == LOFT) return s.b;
     return kind == GYROID ? 1.1548 : kind == SCHWARZ_P ? 1.0826 : kind == EDGE || kind == RIM ? 1.41422 : 1.0;
 }
 

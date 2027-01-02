@@ -14,6 +14,7 @@ use anyhow::{Result, ensure};
 
 use crate::deform::{Deform, Deformed};
 use crate::leaf::{HIGH, Leaf};
+use crate::loft::Lofted;
 use crate::nurbs::Smooth;
 use crate::outline::straight_line;
 use crate::shape::{Change, Inside, Material, Operation, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind, Spot};
@@ -538,6 +539,11 @@ impl Gauge {
                 let made = Swept::new(sweep);
                 let grows = 1.0 / made.grows;
                 leaf(self, Leaf::Sweep(made), whole, grows)
+            }
+            ShapeKind::Loft(loft) => {
+                let made = Lofted::new(loft);
+                let grows = made.grows;
+                leaf(self, Leaf::Loft(made), whole, grows)
             }
             ShapeKind::Surface(surface) => leaf(self, Leaf::Surface(Smooth::new(surface)), whole, 1.0),
             ShapeKind::Thread(thread) => leaf(self, Leaf::Thread(*thread), whole, 1.0),

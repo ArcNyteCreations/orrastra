@@ -23,7 +23,7 @@ use front::{Doors, Profile, Slide};
 pub const LIGHT: &str = "light";
 
 pub(crate) const CODES: &[NodeCode] = &[NodeCode {
-    version: 4,
+    version: 5,
     ..file(
         LIGHT,
         &[Reads::File("ies_file"), Reads::File("pattern_image")],
@@ -55,6 +55,8 @@ pub struct Light {
     pub shape: Shines,
     /// Whether things stand in the way of its light.
     pub shadow: bool,
+    /// Whether it sends light out by itself, for the bright patterns behind glass.
+    pub caustics: bool,
     /// By the camera itself.
     pub seen: bool,
     /// How much of it counts for what scatters light, for what shines and for what lets it through.
@@ -94,6 +96,7 @@ impl Light {
             doors: front::doors(setting),
             normalized: of == "sun" || on("normalize"),
             shadow: on("cast_shadow"),
+            caustics: on("caustics"),
             seen: on("visible_camera"),
             shares: ["diffuse", "glossy", "transmission"].map(|id| number(id) as f32),
             shape: match of {
@@ -158,6 +161,10 @@ impl Light {
     /// The pattern in front of it, with its real size. Where none is said it is as wide as the light is there, and of a sun 3 meters.
     pub fn slide(&self) -> Option<Slide> {
         let mut slide = self.slide?;
+        // a ball is not cut by it
+        if let Shines::Point { radius } | Shines::Spot { radius, .. } = self.shape {
+            slide.before = slide.before.max(radius);
+        }
         let wide = |at_it: f64, tan: f64| at_it + 2.0 * slide.before * tan;
         // in focus the light comes from its middle
         let ball = |radius: f64| 2.0 * radius * (1.0 - slide.focus);

@@ -166,17 +166,17 @@ impl Only {
             return ("mask", "Mask");
         };
         let names = [
-            "Color",
+            "Base Color",
             "Roughness",
-            "Metal",
+            "Metallic",
             "Specular",
             "Normal",
             "Height",
             "Emission",
-            "Opacity",
+            "Transparency",
             "Coat",
-            "Anisotropy",
-            "Tangent",
+            "Anisotropic",
+            "Anisotropy Direction",
         ];
         (CHANNELS[channel], names[channel])
     }

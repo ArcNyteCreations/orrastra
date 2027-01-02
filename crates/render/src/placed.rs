@@ -10,36 +10,28 @@ use anyhow::{Context, Result, ensure};
 use bytemuck::Zeroable;
 use orrastra_field::V3;
 use orrastra_geometry::{Dots, LightPicture};
-use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, TriangleTree, Turns};
+use orrastra_gpu::{Buffer, Card, Memory, Turns};
 
-use crate::lights::Lamps;
-use crate::material::{Beside, Material, Packed, flags};
+use crate::lights::{Lamps, aims};
+use crate::material::{Beside, GlassShadow, Material, Packed, flags};
+use crate::pages::{CrowdThere, Crowds, FormsThere, IN_PAGE, PagesThere, Standing};
 use crate::paths::{
-    ClearOnCard, FormOnCard, LightPictureOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page,
-    PictureOnCard, ShapesOnCard, SubjectOnCard, ThingOnCard,
+    ClearOnCard, LightPictureOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page, PictureOnCard,
+    ShapesOnCard, SubjectOnCard,
 };
-use crate::plain::{PlainThere, Plains, Wires};
+use crate::plain::{Plains, Wires};
 use crate::programs::{Asks, Has};
-use crate::recipes::{RecipeThere, Recipes};
+use crate::recipes::Recipes;
 use crate::subject::{Form, Kind, Object, Rows, Subject, Thing};
 use crate::tables::tables;
-use crate::tree::{NONE, Node, Tree};
+use crate::tree::{NONE, Node};
 
 /// So many bytes at most go to the card in one work.
 const BYTES: usize = 32 << 20;
 /// Less than this waits there for what comes next, and goes with it.
 const LITTLE: usize = 1 << 20;
-/// The same for the tree of a page with fewer things.
-const FEW: u32 = 1 << 12;
-
-/// The kinds of form as shaders/shapes.slang numbers them.
-const RECIPE: u32 = 0;
-const TRIANGLES: u32 = 1;
-const LINES: u32 = 2;
-const DOTS: u32 = 3;
-const BALLS: u32 = 4;
-const STRANDS: u32 = 5;
-
+/// Pages there are numbers for, the last one left out.
+const PAGES: usize = (1 << (32 - IN_PAGE)) - 1;
 /// Everything of a subject the programs look at. Lengths on the card are counted from `middle`.
 pub(crate) struct SubjectThere {
     pub told: SubjectOnCard,
@@ -48,17 +40,18 @@ pub(crate) struct SubjectThere {
     pub has: Has,
     /// Whether it needs the program for all kinds of lamp, and not only the one for a lone sun.
     pub lamps: bool,
+    /// Where chosen lamps send their light: the address, and how many.
+    pub aims: (u64, u32),
     /// What is clear among triangles and balls, and whether it can be around the eye.
     clear: Vec<(Thing, Arc<Form>, u32)>,
     /// How thick lines and dots may get before their boxes are too small. None without any.
     wires: Option<Wires>,
-    _plain: Vec<Option<PlainThere>>,
     _held: Vec<Buffer>,
-    _recipes: Vec<RecipeThere>,
-    _trees: Vec<PlacedTree>,
+    _forms: FormsThere,
+    _pages: PagesThere,
+    _crowds: Vec<Arc<CrowdThere>>,
     /// A subject that is put there later may have no use for them.
     _pictures: Vec<Arc<Buffer>>,
-    _box: Option<BoxTree>,
 }
 
 impl SubjectThere {
@@ -85,7 +78,7 @@ impl SubjectThere {
         [ranks[0] | ranks[1] << 16, ranks[2] | ranks[3] << 16]
     }
 
-    /// `recipes`, `plains` and `pictures` have what is already on the card. `most` is how many things a page holds, and `wires` how thick lines may get.
+    /// `recipes`, `plains`, `pictures` and `crowds` have what is already on the card. `most` is how many things a page holds, and `wires` how thick lines may get.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         card: &Arc<Card>,
@@ -93,6 +86,7 @@ impl SubjectThere {
         recipes: &mut Recipes,
         plains: &mut Plains,
         pictures: &mut Pictures,
+        crowds: &mut Crowds,
         subject: &Subject,
         middle: [f64; 3],
         most: usize,
@@ -106,113 +100,26 @@ impl SubjectThere {
             Ok(at)
         };
 
-        let plain = plains.ready(card, turns, &subject.forms)?;
+        // those of crowds come after the subject's own, one crowd after the other
+        let of_crowds = subject.crowds.iter().flat_map(|c| &c.crowd.forms);
+        let all_forms: Vec<_> = subject.forms.iter().chain(of_crowds).cloned().collect();
+        let mut plain = plains.ready(card, turns, &all_forms)?;
+        let is_recipe = |form: &&Arc<Form>| matches!(form.kind, Kind::Recipe(_));
         let written = |form: &Arc<Form>| match &form.kind {
             Kind::Recipe(written) => Some(written.clone()),
             _ => None,
         };
-        let written: Vec<_> = subject.forms.iter().filter_map(written).collect();
-        let there = recipes.ready(card, turns, &written)?;
-        let mut next = there.iter();
-        let place = |(form, plain): (&Arc<Form>, &Option<PlainThere>)| {
-            let plain = plain.as_ref().map_or(0, |p| p.at);
-            let (kind, data) = match &form.kind {
-                Kind::Recipe(_) => (RECIPE, next.next().expect("one for each").address),
-                Kind::Triangles(_) => (TRIANGLES, plain),
-                Kind::Lines(_) => (LINES, plain),
-                Kind::Dots(_) => (DOTS, plain),
-                Kind::Balls(_) => (BALLS, plain),
-                Kind::Strands(_) => (STRANDS, plain),
-            };
-            FormOnCard {
-                low: form.low,
-                kind,
-                high: form.high,
-                hollow: u32::from(!form.kind.is_closed()),
-                data,
-            }
-        };
-        let forms: Vec<FormOnCard> = subject.forms.iter().zip(&plain).map(place).collect();
-        let trees_of: Vec<Option<Arc<TriangleTree>>> =
-            plain.iter().map(|p| p.as_ref().and_then(|p| p.tree.clone())).collect();
-        let forms_at = send(turns, bytemuck::cast_slice(&forms))?;
-
+        let written: Vec<_> = all_forms.iter().filter_map(written).collect();
+        let mut there = recipes.ready(card, turns, &written)?;
+        let crowds_plain = plain.split_off(subject.forms.len());
+        let crowds_recipes = there.split_off(subject.forms.iter().filter(is_recipe).count());
+        let forms = FormsThere::new(card, turns, &subject.forms, plain, there)?;
         let ways = Ways::of(subject, middle);
-        let (mut things, mut boxes, mut placed) = (vec![], vec![], vec![]);
-        for (number, thing) in (0..).zip(&subject.things) {
-            let form = subject
-                .forms
-                .get(thing.form as usize)
-                .context("a thing without a form")?;
-            ensure!(
-                (thing.material as usize) < subject.materials.len(),
-                "a thing without a material"
-            );
-            let Some((back, mut least)) = turned_back(&thing.place) else {
-                continue; // it is flat or not there at all: nothing to see
-            };
-            let at = std::array::from_fn(|k| (thing.place[k][3] - middle[k]) as f32);
-            let (moves, moments) = ways.thing(number).unwrap_or((0, &[]));
-            for place in moments {
-                least = least.min((1.0 / longest(place)) as f32);
-            }
-            things.push(ThingOnCard {
-                back,
-                at,
-                least,
-                form: thing.form,
-                material: thing.material,
-                id: thing.id,
-                object: thing.object,
-                moves,
-            });
-            if moves != 0 {
-                let around = box_of_all(moments, middle, form, &wires);
-                boxes.push(around);
-                placed.push(rows_of(around));
-                continue;
-            }
-            let (mut around, mut rows) = box_of(&thing.place, middle, form.low, form.high);
-            if form.kind.is_thickened() {
-                let thick = wires.most(around);
-                let wider = back.map(|row| thick * row.iter().map(|x| x * x).sum::<f32>().sqrt());
-                let (low, high) = (0..3).fold((form.low, form.high), |(mut low, mut high), k| {
-                    (low[k], high[k]) = (low[k] - wider[k], high[k] + wider[k]);
-                    (low, high)
-                });
-                (around, rows) = box_of(&thing.place, middle, low, high);
-            }
-            if trees_of[thing.form as usize].is_some() {
-                rows = counted_from(&thing.place, middle);
-            }
-            boxes.push(around);
-            placed.push(rows);
-        }
-        let tree = Tree::new(&boxes, most);
-        let things: Vec<_> = tree.order.iter().map(|&i| things[i as usize]).collect();
-        let things_at = send(turns, bytemuck::cast_slice(&things))?;
-        // with nothing to see there is still a box, which nothing meets
-        let nothing = Node {
-            low: [f32::MAX; 3],
-            past: 1,
-            high: [f32::MAX; 3],
-            thing: NONE,
-        };
-        let nodes = if tree.nodes.is_empty() {
-            vec![nothing]
-        } else {
-            tree.nodes
-        };
-        let nodes_at = send(turns, bytemuck::cast_slice(&nodes))?;
         // the numbers and formulas of all materials one after the other
         let packed: Vec<_> = subject.materials.iter().map(Material::packed).collect();
         let marched = |t: &&Thing| matches!(subject.forms[t.form as usize].kind, Kind::Recipe(_));
         let by_list = subject.things.iter().filter(|t| !marched(t)).map(|t| t.material);
         let (ranks, clear) = ranks(&subject.materials, &by_list.collect());
-        let mut clear_nodes = Tree::pruned(&nodes, |thing| ranks[things[thing as usize].material as usize] > 0);
-        let clear_many = clear_nodes.len() as u32;
-        clear_nodes.push(nothing);
-        let clear_nodes_at = send(turns, bytemuck::cast_slice(&clear_nodes))?;
         let (mut data, mut materials) = (vec![], Vec::with_capacity(packed.len()));
         let all = packed.iter().chain(packed.iter().flat_map(|m| &m.parts));
         pictures.ready(card, turns, all.flat_map(|m| &m.beside))?;
@@ -247,12 +154,28 @@ impl SubjectThere {
             m.open += data;
             m.pictures += data;
         }
+        let is_there = |m: &u32| (*m as usize) < subject.materials.len();
+        let named = subject.things.iter().map(|t| &t.material);
+        ensure!(
+            named
+                .chain(subject.crowds.iter().flat_map(|c| &c.materials))
+                .all(is_there),
+            "a thing without a material"
+        );
+        // what throws bright patterns: not where the shadow of a glass was chosen to be another
+        let throws = |thing: &Thing| {
+            let material = &subject.materials[thing.material as usize];
+            subject.objects.get(thing.object as usize).is_some_and(|o| o.throws)
+                && (material.glass_shadow == GlassShadow::Caustic || material.clear().is_none())
+        };
+        let mut standing = Standing::new(&subject.forms, &forms, middle, wires);
+        for (number, thing) in (0..).zip(&subject.things) {
+            standing.add(thing, ways.thing(number).unwrap_or((0, &[])), throws(thing))?;
+        }
         // whatever object a thing names, there is one
-        let many = things
-            .iter()
-            .map(|t: &ThingOnCard| t.object as usize + 1)
-            .max()
-            .unwrap_or(1);
+        let of_things = standing.things.iter().map(|t| t.object);
+        let of_crowds = subject.crowds.iter().map(|c| c.object);
+        let many = of_things.chain(of_crowds).max().map_or(1, |most| most as usize + 1);
         ensure!(
             many <= subject.objects.len().max(1),
             "a thing of an object that isn't there"
@@ -265,6 +188,7 @@ impl SubjectThere {
             tables: send(turns, bytemuck::cast_slice(tables().numbers()))?,
             objects: send(turns, bytemuck::cast_slice(&objects))?,
             clear: send(turns, bytemuck::cast_slice(&clear))?,
+            straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0).into(),
         };
         let materials_at = send(turns, bytemuck::bytes_of(&all))?;
         // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
@@ -274,6 +198,10 @@ impl SubjectThere {
         if !lamps.fronts.is_empty() {
             lamps.hang(send(turns, bytemuck::cast_slice(&lamps.fronts))?);
         }
+        let mut aims = aims(&lamps.all, standing.thrown());
+        let aims_many = aims.len() as u32;
+        aims.push(Zeroable::zeroed());
+        let aims_at = send(turns, bytemuck::cast_slice(&aims))?;
         let lamps_all = lamps.all.iter().copied().chain([Zeroable::zeroed()]);
         let lamps_all: Vec<_> = lamps_all.chain(lamps.moments.iter().copied()).collect();
         let sun = lamps.strongest_sun();
@@ -293,61 +221,31 @@ impl SubjectThere {
         };
         let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
 
-        // the ray hardware's trees, one a page
-        let (mut trees, mut pages, mut one_box) = (vec![], vec![], None);
-        if card.asks_rays() && !things.is_empty() {
-            let mut work = turns
-                .begin(Duration::MAX)?
-                .context("the graphics card did not finish")?;
-            let one = BoxTree::new(card, &mut work)?;
-            work.keep()?;
-            // as `is_solid` in shaders/material.slang
-            let open = flags::OPEN_SHADOWS | flags::HIDDEN_BACK_SHADOWS;
-            let solid = |thing: &ThingOnCard| materials[thing.material as usize].flags & open == 0;
-            let all: Vec<Placed> = tree
-                .pages
-                .iter()
-                .flat_map(|(run, _)| run.clone().zip(run.clone().map(|i| i - run.start)))
-                .map(|(i, number)| {
-                    let rows = placed[tree.order[i as usize] as usize];
-                    match &trees_of[things[i as usize].form as usize] {
-                        // the hardware knows one place for each: what moves is a box that our own code looks into
-                        _ if things[i as usize].moves != 0 => Placed::new(rows, number, 0xff, &one),
-                        Some(triangles) => Placed::triangles(rows, number, 0xff, solid(&things[i as usize]), triangles),
-                        None => Placed::new(rows, number, 0xff, &one),
-                    }
-                })
-                .collect();
-            for (run, _) in &tree.pages {
-                let from = sent(
-                    card,
-                    turns,
-                    bytemuck::cast_slice(&all[run.start as usize..run.end as usize]),
-                )?;
-                let made = PlacedTree::new(card, run.end - run.start)?;
-                let mut work = turns
-                    .begin(Duration::MAX)?
-                    .context("the graphics card did not finish")?;
-                made.build(&mut work, &from, run.end - run.start)?;
-                if run.end - run.start < FEW {
-                    work.keep()?;
-                } else {
-                    work.send()?;
-                }
-                trees.push(made);
-            }
-            one_box = Some(one);
-        }
-        for (i, (run, [low, high])) in tree.pages.iter().enumerate() {
-            pages.push(Page {
-                low: *low,
-                first_thing: run.start,
-                high: *high,
-                spare: 0,
-                tree: trees.get(i).map_or(0, PlacedTree::address),
-            });
+        // as `is_solid` in shaders/records.slang
+        let open = flags::OPEN_SHADOWS | flags::HIDDEN_BACK_SHADOWS | flags::STRAIGHT_SHADOWS;
+        let is_solid = |material: u32| materials[material as usize].flags & open == 0;
+        let (plain, there) = (&crowds_plain, &crowds_recipes);
+        let crowds = crowds.ready(card, turns, &subject.crowds, plain, there, most, &is_solid)?;
+        let pages_there = PagesThere::new(card, turns, standing, most, &is_solid, &|m| ranks[m as usize] > 0)?;
+        let clear_many = pages_there.clear.len() as u32;
+        // with nothing to see there is still a box, which nothing meets
+        let nothing = Node {
+            low: [f32::MAX; 3],
+            past: 1,
+            high: [f32::MAX; 3],
+            thing: NONE,
+        };
+        let clear_nodes: Vec<Node> = pages_there.clear.iter().copied().chain([nothing]).collect();
+        let clear_nodes_at = send(turns, bytemuck::cast_slice(&clear_nodes))?;
+        let made_of: Vec<u32> = subject.crowds.iter().flat_map(|c| &c.materials).copied().collect();
+        let mut made_of_at = send(turns, bytemuck::cast_slice(&made_of))?;
+        let mut pages = pages_there.all.clone();
+        for (of, there) in subject.crowds.iter().zip(&crowds) {
+            pages.extend(there.in_place(of, middle, made_of_at));
+            made_of_at += 4 * of.materials.len() as u64;
         }
         let ways_at = send(turns, bytemuck::cast_slice(&ways.all))?;
+        ensure!(pages.len() < PAGES, "it is too much at once: {} pages", pages.len());
         let pages_many = pages.len() as u32;
         pages.push(Page::zeroed());
         let pages_at = send(turns, bytemuck::cast_slice(&pages))?;
@@ -355,15 +253,11 @@ impl SubjectThere {
         Ok(SubjectThere {
             told: SubjectOnCard {
                 shapes: ShapesOnCard {
-                    forms: forms_at,
-                    things: things_at,
-                    nodes: nodes_at,
                     clear_nodes: clear_nodes_at,
                     clear_many,
                     spare: 0,
                     pages: pages_at,
                     pages_many,
-                    nodes_many: nodes.len() as u32,
                     ways: ways_at,
                     strands: subject.strands.on_card(),
                     ..Default::default()
@@ -372,13 +266,16 @@ impl SubjectThere {
                 lights: lights_at,
             },
             middle,
-            lamps: !lamps.are_plain(),
+            lamps: !lamps.are_plain() || aims_many > 0,
+            aims: (aims_at, aims_many),
             has: Has {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject.has_pieces(),
                 hair: subject.has_strands(),
-                glass: clear.len() > 1,
+                glass: clear.len() > 1 || aims_many > 0,
+                straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0),
                 moves: !subject.moves.is_empty(),
+                crowds: !subject.crowds.is_empty(),
             },
             clear: {
                 let all = subject.things.iter().map(|t| {
@@ -390,12 +287,12 @@ impl SubjectThere {
                 })
                 .collect()
             },
-            bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
+            bytes: held.iter().map(Buffer::bytes).sum::<u64>() + forms.bytes() + pages_there.bytes(),
             wires: subject.forms.iter().any(|f| f.kind.is_thickened()).then_some(wires),
-            _plain: plain,
             _held: held,
-            _recipes: there,
-            _trees: trees,
+            _forms: forms,
+            _pages: pages_there,
+            _crowds: crowds,
             // of this subject alone: what is held here stays on the card
             _pictures: packed
                 .iter()
@@ -410,7 +307,6 @@ impl SubjectThere {
                 )
                 .cloned()
                 .collect(),
-            _box: one_box,
         })
     }
 }
@@ -419,7 +315,7 @@ impl SubjectThere {
 fn ranks(all: &[Material], by_list: &HashSet<u32>) -> (Vec<u32>, Vec<ClearOnCard>) {
     let clear = all.iter().enumerate();
     let mut clear: Vec<_> = clear.filter_map(|(i, m)| Some((m.priority, m.clear()?, i))).collect();
-    clear.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.0.total_cmp(&b.1.0)).then(a.2.cmp(&b.2)));
+    clear.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.ior.total_cmp(&b.1.ior)).then(a.2.cmp(&b.2)));
     let mut ranks = vec![0; all.len()];
     let air = ClearOnCard {
         ior: 1.0,
@@ -429,13 +325,19 @@ fn ranks(all: &[Material], by_list: &HashSet<u32>) -> (Vec<u32>, Vec<ClearOnCard
     let mut known = vec![air];
     // a path keeps 16 bits of each
     let least = clear.len().saturating_sub(0xffff);
-    for (_, (ior, tint), i) in clear.into_iter().skip(least) {
+    for (_, of, i) in clear.into_iter().skip(least) {
         ranks[i] = known.len() as u32;
         known.push(ClearOnCard {
             material: i as u32,
-            ior,
-            tint,
+            ior: of.ior,
+            tint: of.tint,
             by_list: by_list.contains(&(i as u32)).into(),
+            lost: of.lost,
+            leans: of.leans,
+            scattered: of.scattered,
+            shadow: of.shadow as u32,
+            much: of.much,
+            splits: of.splits,
         });
     }
     (ranks, known)
@@ -500,7 +402,7 @@ fn goes_through(places: &[Rows]) -> bool {
         })
 }
 
-fn counted_from(place: &Rows, middle: [f64; 3]) -> [[f32; 4]; 3] {
+pub(crate) fn counted_from(place: &Rows, middle: [f64; 3]) -> [[f32; 4]; 3] {
     std::array::from_fn(|r| {
         let [x, y, z, at] = place[r];
         [x, y, z, at - middle[r]].map(|x| x as f32)
@@ -508,7 +410,7 @@ fn counted_from(place: &Rows, middle: [f64; 3]) -> [[f32; 4]; 3] {
 }
 
 /// The box around a thing at all of these places.
-fn box_of_all(places: &[Rows], middle: [f64; 3], form: &Form, wires: &Wires) -> [V3; 2] {
+pub(crate) fn box_of_all(places: &[Rows], middle: [f64; 3], form: &Form, wires: &Wires) -> [V3; 2] {
     let boxes = places.iter().map(|place| {
         let (around, _) = box_of(place, middle, form.low, form.high);
         let thick = if form.kind.is_thickened() {
@@ -528,7 +430,7 @@ fn box_of_all(places: &[Rows], middle: [f64; 3], form: &Form, wires: &Wires) -> 
 }
 
 /// What brings the box from 0 to 1 to this one.
-fn rows_of([low, high]: [V3; 2]) -> [[f32; 4]; 3] {
+pub(crate) fn rows_of([low, high]: [V3; 2]) -> [[f32; 4]; 3] {
     std::array::from_fn(|r| {
         let mut row = [0.0, 0.0, 0.0, low[r]];
         row[r] = high[r] - low[r];
@@ -807,7 +709,7 @@ pub(crate) fn undone(m: &Rows) -> [[f64; 3]; 3] {
 }
 
 /// From the world to the form's own space, by rows, and the smallest part of a length that is left on the way.
-fn turned_back(m: &Rows) -> Option<([V3; 3], f32)> {
+pub(crate) fn turned_back(m: &Rows) -> Option<([V3; 3], f32)> {
     let back = undone(m);
     let longest = longest(m);
     let holds = |m: &[f64]| m.iter().all(|x| (*x as f32).is_finite());
@@ -817,7 +719,7 @@ fn turned_back(m: &Rows) -> Option<([V3; 3], f32)> {
 }
 
 /// How long a length of 1 becomes at most: the root of the largest number that `m` times its own turn leaves a way as it is by.
-fn longest(m: &Rows) -> f64 {
+pub(crate) fn longest(m: &Rows) -> f64 {
     let s = |a: usize, b: usize| (0..3).map(|r| m[r][a] * m[r][b]).sum::<f64>();
     let (a, b, c, d, e, f) = (s(0, 0), s(1, 1), s(2, 2), s(0, 1), s(0, 2), s(1, 2));
     let mean = (a + b + c) / 3.0;
@@ -834,7 +736,7 @@ fn longest(m: &Rows) -> f64 {
 
 /// The box around a thing in the world, and the rows that bring the box from 0 to 1 around it. Both a hair larger than it is, so that
 /// nothing on its sides is lost in the last digit.
-fn box_of(m: &Rows, middle: [f64; 3], low: V3, high: V3) -> ([V3; 2], [[f32; 4]; 3]) {
+pub(crate) fn box_of(m: &Rows, middle: [f64; 3], low: V3, high: V3) -> ([V3; 2], [[f32; 4]; 3]) {
     let size: [f64; 3] = std::array::from_fn(|k| f64::from(high[k]) - f64::from(low[k]));
     let more = size.iter().fold(0.0, |a: f64, b| a.max(*b)) * 1e-5 + 1e-3;
     // the card rounds by how far away it is from the middle, whatever its own size

@@ -18,6 +18,7 @@ mod hardware;
 mod hull;
 mod interior;
 mod kit;
+mod loft;
 pub(crate) mod meshes;
 pub(crate) mod move_faces;
 pub(crate) mod outline;
@@ -151,6 +152,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         reads: &[Reads::Id, Reads::Not("shader")],
         ..quick("field_look", look)
     },
+    quick("loft", loft::loft),
     quick("field_array", array),
     quick("field_boolean", boolean),
     quick("field_box", |call| {
