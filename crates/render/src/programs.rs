@@ -44,6 +44,14 @@ impl Has {
             ..self
         }
     }
+
+    /// What makes the bounces. `lamps`: there are more than a lone sun. Glass and what moves take the one for lamps with a lone sun too.
+    fn bounce(self, lamps: bool) -> &'static str {
+        match lamps || self.glass || self.moves {
+            true => "bounce_lamps",
+            false => "bounce",
+        }
+    }
 }
 
 /// How first rays are asked on this card, for pictures that have at most this.
@@ -196,8 +204,8 @@ impl Rest {
             },
         ] {
             let plainer = has.plainer();
-            all.push((by(card, own, has), "bounce"));
-            all.push((by(card, own, has), "bounce_lamps"));
+            all.extend((!has.glass).then(|| (by(card, own, has), has.bounce(false))));
+            all.push((by(card, own, has), has.bounce(true)));
             if has == plainer {
                 all.extend([
                     (by(card, own, has), "glance"),
@@ -219,9 +227,8 @@ impl Rest {
             ..Default::default()
         };
         let plainer = has.plainer();
-        let bounce = if lamps { "bounce_lamps" } else { "bounce" };
         [
-            (by(card, own, has), bounce),
+            (by(card, own, has), has.bounce(lamps)),
             (by(card, own, plainer), "glance"),
             (by(card, own, plainer), "shadows"),
             (slow(plainer), "slow"),
@@ -251,8 +258,11 @@ impl Rest {
         })
     }
 
-    /// Made only once a lamp is chosen for that.
-    pub fn throws(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
+    /// Made only once a lamp is chosen for that. There is one for plain glass and one for all else.
+    pub fn throws(&self, card: &Arc<Card>, own: bool, mut has: Has) -> Result<&Compute> {
+        if has.pieces || has.moves {
+            has.asks = Asks::Probes;
+        }
         self.throws
             .get(has, || Compute::new(card, by(card, own, has), "throws"))
     }
@@ -261,8 +271,8 @@ impl Rest {
     /// picture has more of them than a lone sun. That program too is made only once a picture needs it.
     pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool) -> Result<[&Compute; 3]> {
         let plainer = has.plainer();
-        let name = if lamps { "bounce_lamps" } else { "bounce" };
-        let bounces = &self.bounce[usize::from(lamps)];
+        let name = has.bounce(lamps);
+        let bounces = &self.bounce[usize::from(name == "bounce_lamps")];
         let bounce = || {
             bounces.get(has, || {
                 side_by_side(card, [(by(card, own, has), name)]).map(|[made]| made)
