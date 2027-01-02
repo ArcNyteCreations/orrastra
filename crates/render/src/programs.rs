@@ -17,6 +17,8 @@ pub(crate) struct Has {
     pub asks: Asks,
     /// Some of its shapes are of many pieces, or have bevels (`PIECES` in recipe.slang).
     pub pieces: bool,
+    /// Hair, fur or tubes. Those programs have formulas and pieces too, and for probes they are those for what moves.
+    pub hair: bool,
     /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
     pub moves: bool,
 }
@@ -40,12 +42,18 @@ impl Has {
 
 /// How first rays are asked on this card, for pictures that have at most this.
 fn by(card: &Card, own: bool, has: Has) -> Code {
-    if has.moves {
+    if has.moves || has.hair && has.asks == Asks::Probes {
         return match (card.asks_rays() && !own, has.asks) {
-            (true, Asks::Probes) => orrastra_gpu::code!("by_rays_formulas_moves_pieces_probes"),
-            (true, _) => orrastra_gpu::code!("by_rays_formulas_moves_pieces"),
-            (false, Asks::Probes) => orrastra_gpu::code!("by_own_formulas_moves_pieces_probes"),
-            (false, _) => orrastra_gpu::code!("by_own_formulas_moves_pieces"),
+            (true, Asks::Probes) => orrastra_gpu::code!("by_rays_formulas_hair_moves_pieces_probes"),
+            (true, _) => orrastra_gpu::code!("by_rays_formulas_hair_moves_pieces"),
+            (false, Asks::Probes) => orrastra_gpu::code!("by_own_formulas_hair_moves_pieces_probes"),
+            (false, _) => orrastra_gpu::code!("by_own_formulas_hair_moves_pieces"),
+        };
+    }
+    if has.hair {
+        return match card.asks_rays() && !own {
+            true => orrastra_gpu::code!("by_rays_formulas_hair_pieces"),
+            false => orrastra_gpu::code!("by_own_formulas_hair_pieces"),
         };
     }
     match (card.asks_rays() && !own, has.asks, has.pieces) {
@@ -66,7 +74,10 @@ fn by(card: &Card, own: bool, has: Has) -> Code {
 
 fn slow(has: Has) -> Code {
     if has.moves {
-        return orrastra_gpu::code!("slow_formulas_moves_pieces");
+        return orrastra_gpu::code!("slow_formulas_hair_moves_pieces");
+    }
+    if has.hair {
+        return orrastra_gpu::code!("slow_formulas_hair_pieces");
     }
     match (has.asks, has.pieces) {
         (Asks::Numbers, false) => orrastra_gpu::code!("slow"),
@@ -77,7 +88,7 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 8]);
+pub(crate) struct Each<T>([OnceLock<T>; 9]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -94,9 +105,13 @@ impl<T> Each<T> {
     }
 
     fn of(&self, has: Has) -> &OnceLock<T> {
-        let plain = has.asks as usize + 3 * usize::from(has.pieces);
-        let moves = 6 + usize::from(has.asks == Asks::Probes);
-        &self.0[if has.moves { moves } else { plain }]
+        let probes = has.asks == Asks::Probes;
+        &self.0[match has {
+            _ if !has.hair && !has.moves => has.asks as usize + 3 * usize::from(has.pieces),
+            _ if probes => 8,
+            _ if has.moves => 7,
+            _ => 6,
+        }]
     }
 
     pub fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
@@ -163,7 +178,7 @@ impl Rest {
         let has = |asks, pieces| Has {
             asks,
             pieces,
-            moves: false,
+            ..Default::default()
         };
         let plain = Has::default();
         let mut all = vec![(by(card, own, plain), "bounce_lamps")];
@@ -193,7 +208,7 @@ impl Rest {
         let has = Has {
             asks: Asks::Formulas,
             pieces,
-            moves: false,
+            ..Default::default()
         };
         let bounce = if lamps { "bounce_lamps" } else { "bounce" };
         [

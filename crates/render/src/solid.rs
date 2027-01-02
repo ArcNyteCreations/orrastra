@@ -404,11 +404,14 @@ fn on_card(turns: &mut Turns, load: &mut Load, all: &[u32]) -> Result<Buffer> {
     Ok(kept)
 }
 
+/// As shaders/strands.slang has it.
+const NEVER_THIN: u32 = 4;
+
 fn code(has: Has) -> Code {
-    if has.pieces {
-        orrastra_gpu::code!("solid_pieces")
-    } else {
-        orrastra_gpu::code!("solid")
+    match (has.hair, has.pieces) {
+        (true, _) => orrastra_gpu::code!("solid_hair_pieces"),
+        (_, true) => orrastra_gpu::code!("solid_pieces"),
+        _ => orrastra_gpu::code!("solid"),
     }
 }
 
@@ -535,6 +538,8 @@ impl Solid {
             eye: view.at,
             wire_wide: aim.wires.wide,
             wire_grows: aim.wires.grows,
+            // one ray a pixel would only meet a thin one here and there, so each is as thick as a line
+            strands: subject.told.shapes.strands | NEVER_THIN,
             ..subject.told.shapes
         };
         let on_card = SubjectOnCard { shapes, ..subject.told };

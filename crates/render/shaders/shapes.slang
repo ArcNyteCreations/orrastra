@@ -11,6 +11,7 @@ public static const uint TRIANGLES = 1;              // these are not marched, a
 public static const uint LINES = 2;
 public static const uint DOTS = 3;
 public static const uint BALLS = 4;
+public static const uint STRANDS = 5;                // hair and tubes: strands.slang
 public static const float DOT = 1.5;                 // so much thicker than a line a dot is
 
 public struct Form
@@ -60,7 +61,7 @@ public struct Shapes
     public uint pages_many, nodes_many;          // there is always a node, and a page
     public float3 eye;                           // of the picture
     public float wire_wide, wire_grows;          // half of how thick lines are, and how much more with each meter from the eye
-    public uint spare;
+    public uint strands;                         // how those are drawn: see strands.slang
     public float4* ways;                         // see `Placing`
 };
 
@@ -100,6 +101,13 @@ public static const Stand START = { 0, 0.0 };
 public static const bool THERE_ARE_MOVES = true;
 #else
 public static const bool THERE_ARE_MOVES = false;
+#endif
+
+// The same for strands.
+#ifdef HAIR
+public static const bool THERE_ARE_STRANDS = true;
+#else
+public static const bool THERE_ARE_STRANDS = false;
 #endif
 
 // Where something is at a moment of the shutter: its rows to the world. `ways` has how many moments it is known at, then the rows of each.

@@ -108,7 +108,7 @@ shared!(ShapesOnCard {
     eye: V3,
     wire_wide: f32,
     wire_grows: f32,
-    spare: u32,
+    strands: u32,
     ways: u64,
 });
 

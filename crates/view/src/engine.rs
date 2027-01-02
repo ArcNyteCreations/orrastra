@@ -15,7 +15,7 @@ use orrastra_levels::{Levels, MeshKind};
 use orrastra_nodes::light::{Light, Shines, lights};
 use orrastra_nodes::sky::{Sky, skies, sky_of};
 use orrastra_nodes::{Data, Results, Time, Want};
-use orrastra_render::{Form, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Subject, Thing, View};
+use orrastra_render::{Form, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Strands, Subject, Thing, View};
 use orrastra_scene::{Matrix, Name, STILL, Scene, across, dot, unit};
 
 use crate::coats::Coats;
@@ -350,6 +350,11 @@ impl Parts {
             objects,
             materials: std::mem::take(&mut materials.all),
             lamps: self.lamps(scene, hidden),
+            strands: match scene.render_setting("curve_shape").text() {
+                Some("ribbons") => Strands::Ribbons,
+                Some("thick_linear") => Strands::Straight,
+                _ => Strands::Round,
+            },
             ..Subject::default()
         };
         self.skies(scene, hidden, &mut materials, &mut subject);
