@@ -395,6 +395,13 @@ static KINDS: LazyLock<(Vec<NodeKind>, HashMap<Name, usize>)> = LazyLock::new(||
             kind.settings.push(along());
         }
     }
+    for kind in &mut all {
+        match &*kind.id {
+            "field_spline" => kind.settings.push(smooth()),
+            "field_curve" => kind.settings.push(corner_angle()),
+            _ => {}
+        }
+    }
     let places = all.iter().enumerate().map(|(i, k)| (k.id.clone(), i)).collect();
     (all, places)
 });
@@ -407,6 +414,37 @@ const PULLED: [&str; 5] = [
     "field_cylinder",
     "field_outline",
 ];
+
+fn smooth() -> Setting {
+    Setting {
+        id: "smooth".into(),
+        name: "Smooth".into(),
+        help: "Goes along the true curve, round from near too. Off, it goes straight from one sample to the next, and Resolution says how many \
+               there are"
+            .into(),
+        unit: "".into(),
+        kind: Kind::Switch,
+        default: true.into(),
+    }
+}
+
+fn corner_angle() -> Setting {
+    Setting {
+        id: "corner_angle".into(),
+        name: "Corner Angle".into(),
+        help: "Where the line turns by less than this, the tube goes round through its points. Sharper corners stay corners. At 0 all do".into(),
+        unit: "°".into(),
+        kind: Kind::Numbers(Range {
+            min: 0.0,
+            max: 120.0,
+            usual: Some([0.0, 90.0]),
+            step: 1.0,
+            decimals: 1,
+            whole: false,
+        }),
+        default: 35.0.into(),
+    }
+}
 
 fn along() -> Setting {
     Setting {

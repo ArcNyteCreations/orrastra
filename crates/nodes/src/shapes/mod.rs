@@ -28,6 +28,7 @@ pub(crate) mod sculpt;
 mod sizes;
 pub(crate) mod text;
 pub(crate) mod to_mesh;
+mod wire;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -179,6 +180,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     },
     NodeCode {
         sort: Sort::Whole(curves::lines_need),
+        version: 3,
         ..quick("field_curve", curves::tube)
     },
     quick("field_curve_deform", deforms::along_curve),
@@ -287,7 +289,10 @@ pub(crate) const CODES: &[NodeCode] = &[
         let size = call.number("radius");
         pulled(call, Contour::Circle, [size, size], size, Bend { size, flat: false })
     }),
-    quick("field_spline", curves::spline),
+    NodeCode {
+        version: 3,
+        ..quick("field_spline", curves::spline)
+    },
     NodeCode {
         reads: &[Reads::Id, Reads::File("image")],
         ..long("field_texture_displace", deforms::texture)
