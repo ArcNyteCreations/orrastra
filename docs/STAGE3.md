@@ -185,7 +185,7 @@ The plan calls a material worked out once for a small patch a "material card". I
 - **Saved light only aims.** In finals it sets chances, or gives a first guess that rays correct; it is never seen, so it can't make a picture coarser or leak. Borrowing samples from neighbors and earlier frames is for the moving view only, and marked there. Each such helper gets in only when it is measured to reach equal grain sooner.
 - **Finishing in parts.** Running sums for direct light, bounced light, through glass, under the surface and smoke, each with a second sum of half the samples. A part is judged by its share of the error of the whole, after the step to the screen. A tile may stop only when every lamp that the tree says could matter has been hit and settled, or has been tried so often without a hit that what it could still add is under the limit: after N misses a lamp's share is, with 95 of 100 sureness, under 3/N of what it would give unhidden. Stopping by the same samples that make the picture leans the result a little (known for long; Cycles does the same). It gets ever closer to the right picture, and the render says that it stopped this way.
 - **Colors are three numbers;** a path turns to one wavelength only where something splits light.
-- **Clamping is off in finals** unless switched on, and the render says how much light it took.
+- **Clamping** is a setting of the scene, for the view and finals alike (built with piece 9: *Clamp Indirect* and *Filter Glossy*). New scenes start with it, as in Blender, until the owner says otherwise; older ones have it off. Still to come: the render says how much light it took.
 
 ### Glass, smoke, hair, blur
 
@@ -306,7 +306,7 @@ Everything shown is of scenes made for testing. A picture of a private scene is 
 | The moving view: borrowed and smooth, or grainy and honest | 4, 21 | smooth while moving, raw at rest, a key for raw |
 | Scratches and thin cuts after noise removal | 21 | the plain average wins at rest |
 | New materials behave like Principled or like OpenPBR | 5 | Principled; old scenes keep theirs either way |
-| Clamping of sparkles in finals | 19 | off, one switch |
+| Clamping of sparkles in finals | 9, 19 | on in new scenes, set per scene |
 | Our own step from light to screen, against AgX, Standard and the others | 22 | Answered: new scenes begin with our own (DECISIONS.md) |
 | Mixing lamps after the render against a new render | 18 | mixing warns past 2 stops |
 | Flicker in a moving final with hair and smoke | 28 | more samples, no cleaning of that part |
