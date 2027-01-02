@@ -9,14 +9,14 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use bytemuck::Zeroable;
 use orrastra_field::V3;
-use orrastra_geometry::Dots;
+use orrastra_geometry::{Dots, LightPicture};
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, TriangleTree, Turns};
 
 use crate::lights::Lamps;
 use crate::material::{Beside, Material, Packed, flags};
 use crate::paths::{
-    ClearOnCard, FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page, PictureOnCard,
-    ShapesOnCard, SubjectOnCard, ThingOnCard,
+    ClearOnCard, FormOnCard, LightPictureOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page,
+    PictureOnCard, ShapesOnCard, SubjectOnCard, ThingOnCard,
 };
 use crate::plain::{PlainThere, Plains, Wires};
 use crate::programs::{Asks, Has};
@@ -267,7 +267,8 @@ impl SubjectThere {
         let materials_at = send(turns, bytemuck::bytes_of(&all))?;
         // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
         // one before it sees that no ray is left to ask for it.
-        let lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle);
+        let skies = pictures.skies(card, turns, &subject.skies)?;
+        let lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies);
         let lamps_all = lamps.all.iter().copied().chain([Zeroable::zeroed()]);
         let lamps_all: Vec<_> = lamps_all.chain(lamps.moments.iter().copied()).collect();
         let sun = lamps.strongest_sun();
@@ -282,6 +283,8 @@ impl SubjectThere {
             tree: send(turns, bytemuck::cast_slice(&lamps.tree))?,
             sun_number: sun.map_or(0, |s| s.number),
             seen: lamps.seen(),
+            around: lamps.around,
+            skies_many: lamps.skies,
         };
         let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
 
@@ -385,11 +388,14 @@ impl SubjectThere {
             _held: held,
             _recipes: there,
             _trees: trees,
+            // of this subject alone: what is held here stays on the card
             _pictures: packed
                 .iter()
                 .chain(packed.iter().flat_map(|m| &m.parts))
                 .flat_map(|m| &m.beside)
-                .map(|one| pictures.known[&one.key()].dots.clone())
+                .map(|one| &pictures.known[&one.key()].dots)
+                .chain(subject.skies.iter().flat_map(|sky| &pictures.skies[&place_of(sky)].all))
+                .cloned()
                 .collect(),
             _box: one_box,
         })
@@ -583,6 +589,20 @@ fn put_all(card: &Arc<Card>, turns: &mut Turns, all: &[&[u8]], to: &Buffer, firs
 pub(crate) struct Pictures {
     /// By where each is kept.
     known: HashMap<usize, PictureThere>,
+    /// By [`place_of`].
+    skies: HashMap<usize, LightPictureThere>,
+}
+
+/// Where a sky's picture is kept.
+fn place_of(sky: &Arc<LightPicture>) -> usize {
+    Arc::as_ptr(sky).addr()
+}
+
+struct LightPictureThere {
+    /// Its dots, its chances and what is told of them.
+    all: [Arc<Buffer>; 3],
+    /// No other can lie in its place as long as it is held.
+    _of: Arc<LightPicture>,
 }
 
 struct PictureThere {
@@ -617,8 +637,48 @@ impl Pictures {
         Ok(())
     }
 
+    fn skies(
+        &mut self,
+        card: &Arc<Card>,
+        turns: &mut Turns,
+        wanted: &[Arc<LightPicture>],
+    ) -> Result<Vec<(Arc<LightPicture>, u64)>> {
+        // as in `ready`, what is still shown elsewhere stays
+        let is_used = |old: &LightPictureThere| Arc::strong_count(&old.all[2]) > 1;
+        self.skies
+            .retain(|at, old| is_used(old) || wanted.iter().any(|sky| place_of(sky) == *at));
+        let mut all = vec![];
+        for sky in wanted {
+            if let Entry::Vacant(new) = self.skies.entry(place_of(sky)) {
+                let mut send = |what: &[u8]| Ok::<_, anyhow::Error>(Arc::new(sent(card, turns, what)?));
+                let dots = send(bytemuck::cast_slice(sky.dots()))?;
+                let chances = send(bytemuck::cast_slice(sky.chances()))?;
+                let told = LightPictureOnCard {
+                    dots: dots.address(),
+                    chances: chances.address(),
+                    size: sky.size().map(|n| n as u32),
+                    cells: sky.cells().map(|n| n as u32),
+                    fine: sky.is_fine().into(),
+                    spare: 0,
+                };
+                let told = send(bytemuck::bytes_of(&told))?;
+                new.insert(LightPictureThere {
+                    all: [dots, chances, told],
+                    _of: sky.clone(),
+                });
+            }
+            all.push((sky.clone(), self.skies[&place_of(sky)].all[2].address()));
+        }
+        Ok(all)
+    }
+
+    fn buffers(&self) -> impl Iterator<Item = &Arc<Buffer>> {
+        let skies = self.skies.values().flat_map(|sky| &sky.all);
+        self.known.values().map(|p| &p.dots).chain(skies)
+    }
+
     pub fn bytes(&self) -> u64 {
-        self.known.values().map(|p| p.dots.bytes()).sum()
+        self.buffers().map(|b| b.bytes()).sum()
     }
 }
 

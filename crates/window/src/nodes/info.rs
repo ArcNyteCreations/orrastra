@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use anyhow::Result;
 use orrastra_core::{CardKind, Job, NodeCard};
-use orrastra_geometry::{Bench, Domain, First, Formula, Geometry, ValueKind};
+use orrastra_geometry::{Bench, Domain, First, Formula, Geometry, LightPicture, ValueKind};
 use orrastra_nodes::light::{Light, Shines};
+use orrastra_nodes::sky::Sky;
 use orrastra_nodes::{Data, Facts, Outcome, Results, Want, Wrong};
 use orrastra_scene::{Name, Scene, Units, V3};
 use orrastra_ui::{Quad, Sheet, rect};
@@ -234,6 +235,27 @@ fn bytes(many: u64) -> String {
     format!("{x:.1} TB")
 }
 
+/// What a sky gives.
+fn said_of_sky(sky: &Sky) -> String {
+    let size = |picture: &LightPicture| picture.size().map(|n| n.to_string()).join(" x ");
+    match (&sky.picture, &sky.sun) {
+        (_, Some(sun)) => {
+            let high = sun.to[2].clamp(-1.0, 1.0).asin().to_degrees();
+            let round = sun.to[0].atan2(sun.to[1]).to_degrees().rem_euclid(360.0);
+            format!("A sky with its sun {high:.1}° high, at {round:.1}° on the compass")
+        }
+        (Some(picture), _) if picture.is_fine() => "A sky without its sun".into(),
+        (Some(picture), _) if sky.is_dim => {
+            format!(
+                "A sky of {}. Its file holds nothing brighter than white paper, so it lights weakly",
+                size(picture)
+            )
+        }
+        (Some(picture), _) => format!("A sky of {}", size(picture)),
+        (None, _) => "A sky of one color".into(),
+    }
+}
+
 /// What a light gives.
 fn said(light: &Light) -> String {
     let unit = if matches!(light.shape, Shines::Sun { .. }) {
@@ -256,6 +278,7 @@ fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Optio
             false => path.notes.join("\n"),
         }),
         Data::Light(light) => brief(said(light)),
+        Data::Sky(sky) => brief(said_of_sky(sky)),
         Data::Facts(facts) => {
             let much = made_of(facts);
             let size = facts.bounds.map(|b| lengths_of(b.map(|p| p.map(f64::from)), &unit));
