@@ -242,6 +242,7 @@ impl Inside {
                 .plane
                 .map_or([LITTLE; 3], |p| [0, 1, 2].map(|i| LITTLE * (p[i][0] + p[i][1])))
                 .into(),
+            Follows::Times => [1.0 + LITTLE; 3].into(),
             _ => LITTLE.into(),
         };
         tries.set(first.input, far);

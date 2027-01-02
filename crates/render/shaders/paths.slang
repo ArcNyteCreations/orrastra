@@ -22,7 +22,7 @@ public struct Path
     public uint page, thing, box, step; // the hit: thing NONE is nothing. box: of the thing's boxes, or the triangle. step: who owns it
     public uint2 inside;         // what it is in: four materials with their ranks
     public uint at; public float reached; // where a walk stopped that goes on in another work: see walk.slang
-    public uint sum_links;       // which sum its light goes to; the links of the surface it left; EYE_PLACED
+    public uint sum_links;       // which sum its light goes to; the links of the surface it left; the last flags below
     public uint swatch;          // the one it waits for
     public uint record;          // of learned directions
     public uint history;         // what it did on its way: see below
@@ -39,7 +39,13 @@ public static const uint ASKS = 1u << 30;        // it may start inside of somet
 public static const uint INSIDE = 1u << 31;      // it does start inside of something. Looked at for the ray from the eye alone
 // ASKS is also for a shadow ray, in `sample_sum`.
 
-public static const uint EYE_PLACED = 1u << 11;  // in `sum_links`: `inside` has what the eye is in
+// Of a path, in `sum_links`. It came off something that asked lamps itself; and after that through something clear that lets none of their
+// light through, or only to shadow rays: then lamps it runs into don't count.
+public static const uint ASKED = 1u << 8, SHADED = 1u << 9;
+// And it went off the first thing the eye sees, so light that chosen lamps send out themselves gets there (thrown.slang); and last off
+// something that they send it through: what it then meets of their light is there already.
+public static const uint GATHERED = 1u << 10, THREW = 1u << 12;
+public static const uint EYE_PLACED = 1u << 11;  // `inside` has what the eye is in
 
 // The history of a path, for materials that ask: how many surfaces it went straight through, how many it came off scattered, came off as
 // from a mirror and went through, and what the last of them was.
@@ -62,7 +68,7 @@ public uint after(uint history, uint was)
 // What a ray met. `far` is as far as it was asked when it met nothing.
 public struct Met { public float far; public uint page, thing, box, step; };
 
-// 88 bytes.
+// 100 bytes.
 public struct ShadowRay
 {
     public uint pixel;
@@ -77,6 +83,8 @@ public struct ShadowRay
     public uint at; public float reached;
     public Met met;              // what it found so far, while it waits for the next go of the slow ones
     public uint history;         // of its path
+    public uint2 inside;         // as that of a path
+    public float times;          // what its light has to be taken times when it comes through glass: then no path finds the lamp as well
 };
 
 // The five sums of a pixel. One entry a line.

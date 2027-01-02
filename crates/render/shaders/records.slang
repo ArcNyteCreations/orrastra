@@ -71,6 +71,8 @@ public static const uint HIDDEN_BACK_SHADOWS = 16;
 public static const uint MIXED = 32;                 // not a look itself: its formulas say how much there is of each part
 public static const uint TOON = 64;                  // scattered light comes in steps, as in a drawing
 public static const uint TOON_SHINE = 128;           // the same around the way a mirror would send it
+public static const uint STRAIGHT_SHADOWS = 4096;    // clear, and light goes straight through to what is behind
+public static const uint DEEP_COLOR = 2048;          // clear, and its color comes with the way through it: none of it is in the surface
 public static const uint NO_REFLECTION = 256;        // clear, and all light goes through
 public static const uint BUMPS_AS_THEY_ARE = 1024;   // no softer edge between light and shade on them
 
@@ -81,7 +83,21 @@ public struct Clear
     public float ior;
     public float3 tint;          // of light that goes in or out
     public uint by_list;         // 1: a place can't be asked whether it is inside, as it is on triangles or balls
+    public float3 lost;          // of the light in it, with each meter
+    public float leans;          // what is scattered goes on ahead at 1, to all sides at 0 and back at -1
+    public float3 scattered;     // with each meter
+    public uint shadow;          // what light of lamps does that comes to others through it: see below
+    public float much;           // how much of its surface is clear
+    public float splits;         // light into its colors: see rainbow.slang
+
+    // What is left of light after so many meters.
+    public float3 left(float far) { return exp(-(lost + scattered) * far); }
+    public bool scatters() { return any(scattered > 0.0); }
 };
+
+// For `Clear::shadow`. Only CAUSTIC light is found by a path that runs into a lamp behind the glass. STRAIGHT light goes through by a shadow
+// ray, and DARK is none.
+public static const uint CAUSTIC = 0, STRAIGHT = 1, DARK = 2;
 
 // What all materials share.
 public struct Materials
@@ -90,10 +106,11 @@ public struct Materials
     public float* tables;        // src/tables.rs
     public Object* objects;
     public Clear* clear;         // by rank. The first is air
+    public uint64_t straight;    // not 0: light of lamps goes STRAIGHT through some of them
 };
 
 // Whether nothing gets through it, not even a shadow ray.
-public bool is_solid(Materials* all, uint material) { return (all.all[material].flags & (OPEN_SHADOWS | HIDDEN_BACK_SHADOWS)) == 0; }
+public bool is_solid(Materials* all, uint material) { return (all.all[material].flags & (OPEN_SHADOWS | HIDDEN_BACK_SHADOWS | STRAIGHT_SHADOWS)) == 0; }
 
 // The one place that knows whose material a hit has.
 public uint material_of(Shapes* s, Met met) { return material_of(s, met.thing); }
