@@ -66,6 +66,7 @@ pub(super) fn list() -> Vec<Command> {
                 three("location", "Location", "m", 10.0),
                 three("rotation", "Rotation", "°", 180.0),
                 on,
+                super::mirrored::one_side(),
                 piece(),
                 called(),
             ])
@@ -396,7 +397,8 @@ fn put(edit: &mut Edit, args: &Args) -> Result<()> {
     let shape = edit.object(&object)?.node().cloned();
     let shape = shape.ok_or_else(|| anyhow!("{} has no shape", edit.label(&object)))?;
     let (at, turn): (V3, _) = (args.three("location"), turned(args.three("rotation")));
-    let super::cut::Stands { all, size, side } = super::cut::stands(edit, &object, at, &turn, on.as_ref())?;
+    let super::cut::Stands { all, size, side, under } =
+        super::cut::stands(edit, &object, at, &turn, on.as_ref(), args.is("one_side"))?;
     let [x, y] = edit.place(&shape);
     let node = edit.add_node(KIND, [x + STEP, y])?;
     let mut one = edit.node(&node)?;
@@ -415,6 +417,7 @@ fn put(edit: &mut Edit, args: &Args) -> Result<()> {
     all.iter().for_each(|(name, value)| one.set(name, value.clone()));
     edit.put_node(&node, one);
     put_on(edit, &object, &node, &node)?;
+    under.put(edit, &node, &object)?;
     fill(edit, &node, args)?;
     super::steps::name_apart(edit, &node, &HashSet::from([node.clone()]))?;
     edit.pick(picked.picked.to_vec());
