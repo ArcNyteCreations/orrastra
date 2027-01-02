@@ -16,11 +16,12 @@ public struct Lights
 {
     public float3 sun; public float sun_wide;       // the strongest one, for a first look, for `LoneSun` and for what a material asks of a lamp: the way to it; 1 less the cosine of half the angle it is wide, never 0
     public float3 sunlight; public uint lamps_many; // what falls on a surface that faces it; 0: no sun
-    public float3 sky; public uint suns_many;       // the same from everywhere
-    public Lamp* lamps;                             // suns first
+    public float3 sky; public uint suns_many;       // the same from everywhere. suns_many: with the skies
+    public Lamp* lamps;                             // suns first, then skies
     public Branch* tree;
     public uint sun_number;                         // the place of `sun` in Subject::lamps
-    public uint seen;                               // by the camera: 1 the sun above, 2 a lamp that is no sun
+    public uint seen;                               // by the camera: 1 the sun above, 2 a lamp that is neither sun nor sky
+    public float3 around; public uint skies_many;   // all the light of the skies as if it came from everywhere alike, for a first look
 };
 
 // One lamp, asked.
@@ -123,7 +124,8 @@ public struct AllLamps : ILamps
         {
             worked++;
             OneLamp sun = lamp_at(l, i, o.time);
-            if (in_sun(sun.at, sun.half_x, o.way)) light += sun.light * counts(l, sun, o, sun_chance(sun.half_x));
+            Sent s = comes_from(sun, o.way);
+            if (any(s.light > 0.0)) light += s.light * counts(l, sun, o, s.chance);
         }
         if (l.lamps_many == l.suns_many || (o.from_camera() ? (l.seen & 2) == 0 : !worth(o.chance))) return light;
         Search search = search_in(l.tree);

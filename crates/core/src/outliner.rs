@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_nodes::light::light_of;
+use orrastra_nodes::sky::sky_of;
 use orrastra_nodes::{Time, at, places};
 use orrastra_scene::{Collection, Name, Object, Scene, Table, Value};
 
@@ -310,7 +311,7 @@ fn of_collections(scene: &Scene) -> Vec<(Name, Arc<Collection>)> {
 fn kind_of(scene: &Scene, object: &Object) -> RowKind {
     match object.node() {
         None => RowKind::Empty,
-        Some(_) if light_of(scene, object).is_some() => RowKind::Light,
+        Some(_) if light_of(scene, object).is_some() || sky_of(scene, object).is_some() => RowKind::Light,
         Some(_) => RowKind::Object,
     }
 }
