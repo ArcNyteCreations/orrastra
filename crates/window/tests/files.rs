@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use orrastra_core::{Desk, Folders, Start};
 use orrastra_scene::{How, Scene, Value};
+use orrastra_ui::Event;
 use orrastra_window::File;
 
 use stage::{Camera, Stage};
@@ -463,7 +464,7 @@ fn the_materials_of_a_model_can_be_changed() {
     let text = r#"{"asset": {"version": "2.0"}, "nodes": [{"mesh": 0}], "buffers": [{"uri": "flag.bin", "byteLength": 60}],
         "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}, {"attributes": {"POSITION": 0}, "material": 1}]}],
         "materials": [{"name": "Cloth", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0}},
-            {"name": "Pole", "pbrMetallicRoughness": {"roughnessFactor": 0.25}}],
+            {"name": "Pole", "pbrMetallicRoughness": {"roughnessFactor": 0.25}, "extensions": {"MAKER_sparkle": {"much": 2}}}],
         "textures": [{"source": 0}], "images": [{"name": "Colors", "uri": "URI"}],
         "accessors": [{"bufferView": 0, "componentType": 5126, "type": "VEC3", "count": 3}, {"bufferView": 1, "componentType": 5126, "type": "VEC2", "count": 3}],
         "bufferViews": [{"buffer": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 24}]}"#;
@@ -491,6 +492,19 @@ fn the_materials_of_a_model_can_be_changed() {
     assert!(!results.wrong.contains_key(image.unwrap().0), "{:?}", results.wrong);
 
     s.click_on("Pole");
+    // what the file says beyond it stands under Look
+    s.click_on("Clear");
+    let filter = s.place("Filter settings");
+    s.go([filter[0], filter[1] + 300.0]);
+    for _ in 0..40 {
+        if !s.says("Flag.gltf says more of it") {
+            s.step(vec![Event::Wheel([0.0, -3.0])]);
+        }
+    }
+    look(&mut s, "look");
+    assert!(s.says("Flag.gltf says more of it"));
+    s.click(filter);
+    s.write("material");
     s.click_on("Material for Pole");
     look(&mut s, "pole");
     s.click_on("Default (Plastic)");

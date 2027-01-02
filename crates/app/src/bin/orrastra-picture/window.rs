@@ -313,7 +313,7 @@ impl App {
             Heard::Ready(after) => {
                 let _ = writeln!(self.report, "all programs {:.2} s after the card", after); // into a String: can't fail
             }
-            Heard::NotDrawn(..) | Heard::NoRoomToCalm(..) => {} // it has no views
+            Heard::NotDrawn(..) | Heard::NoRoomToCalm(..) | Heard::Waits => {} // it has no views, and nobody waits beside it
             Heard::Did(done, load, seconds) => {
                 self.desk.performance().rendered(Rendered {
                     paths: done.samples,
