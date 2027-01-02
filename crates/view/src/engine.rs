@@ -164,7 +164,7 @@ impl Subjects {
         let (mut all, mut wrong): (Vec<(Left, Arc<Subject>)>, Vec<String>) = (vec![], vec![]);
         for (hidden, tells) in views {
             let plain = *tells == Tells::Plain;
-            if plain && parts.has_bevels(hidden) {
+            if plain && parts.is_for_viewer(hidden) {
                 continue;
             }
             let before = plain.then(|| (geometries.clone(), coats.clone()));
@@ -356,12 +356,15 @@ impl Parts {
         Ok((subject, materials, all.geometries))
     }
 
-    /// Whether a shape with bevels is seen and no sculpt over them. A plain view of it is `Viewer`'s, by its recipe: the engine takes seven
-    /// times as long with them.
-    fn has_bevels(&self, hidden: &HashSet<Name>) -> bool {
+    /// Whether a plain view is better left to `Viewer`: shapes with bevels are seen, with no sculpt over them, which take the engine seven times as
+    /// long, and it has them all by their recipes. Where it has only a mesh of one, such as a block with a tilted top, that is too rough for a small bevel.
+    fn is_for_viewer(&self, hidden: &HashSet<Name>) -> bool {
         let has = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.is_slow());
-        let mut seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
-        seen.any(|part| part.shape.drawn().recipes.iter().any(has))
+        let seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
+        let mut beveled = seen
+            .filter(|part| part.shape.drawn().recipes.iter().any(has))
+            .peekable();
+        beveled.peek().is_some() && beveled.all(|part| !part.shape.is_meshed())
     }
 
     /// The lights of a scene, and for one that has none and no sky the sun that everything stands in. Having one that is hidden is having
