@@ -596,6 +596,11 @@ impl Ui {
         self.pressed[b as usize] > 0
     }
 
+    /// Whether something else than this has the button that is down.
+    pub fn is_taken(&self, from: Id) -> bool {
+        self.active.is_some_and(|(id, _)| id != from)
+    }
+
     /// Whether it went down now for the first, second or third time.
     pub(crate) fn times(&self, b: Button) -> u8 {
         self.pressed[b as usize]

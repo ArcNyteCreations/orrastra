@@ -16,7 +16,7 @@ use crate::programs::side_by_side;
 use crate::trials;
 
 #[path = "../../../field/tests/dice/mod.rs"]
-mod dice;
+pub(crate) mod dice;
 use dice::{Dice, shape};
 
 type P3 = [f64; 3];

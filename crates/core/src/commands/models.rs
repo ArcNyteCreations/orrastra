@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, ensure};
-use orrastra_exchange::{ENDINGS, Form, Material as Theirs, Model, Outside, SeeThrough, Shown, is_model};
+use orrastra_exchange::{Channel, ENDINGS, Form, Material as Theirs, Model, Outside, SeeThrough, Shown, is_model};
 use orrastra_scene::{Kind, Map, Material, Name, Node, Object, Setting, Value, matter, outside};
 
 use super::{Args, Command, Run, collections, materials, maybe, new, nodes, plain, text};
@@ -30,7 +30,7 @@ pub(super) fn list() -> Vec<Command> {
     let path = || text("path", "File", "The model file");
     vec![
         Command {
-            words: "gltf glb mesh load append external",
+            words: "gltf glb fbx obj mesh load append external",
             inputs: vec![path()],
             ..plain(
                 "import_scene",
@@ -53,7 +53,7 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            words: "gltf glb load textures pictures new",
+            words: "gltf glb fbx obj load textures pictures new",
             inputs: vec![nodes()],
             ..plain(
                 "import_materials",
@@ -86,6 +86,8 @@ pub(super) fn list() -> Vec<Command> {
 struct Found {
     materials: Map,
     triangles: u64,
+    /// Those with more corners.
+    faces: u64,
     lines: u64,
     dots: u64,
     reach: Option<[[f32; 3]; 2]>,
@@ -122,8 +124,9 @@ fn import(desk: &Desk, state: &State, args: &Args) -> Result<()> {
                 done += piece.points.len() as u64;
                 job.is_at(done as f32 / many as f32)?;
                 match piece.form {
-                    Form::Triangles => found.triangles += piece.corners.len() as u64 / 3,
-                    Form::Curves => found.lines += piece.curves.len() as u64,
+                    Form::Faces if piece.many.is_empty() => found.triangles += piece.corners.len() as u64 / 3,
+                    Form::Faces => found.faces += piece.many.len() as u64,
+                    Form::Curves => found.lines += piece.many.len() as u64,
                     Form::Dots => found.dots += piece.points.len() as u64,
                 }
                 for p in piece.points.iter().filter(|p| p.iter().all(|x| x.is_finite())) {
@@ -136,7 +139,7 @@ fn import(desk: &Desk, state: &State, args: &Args) -> Result<()> {
             })?;
             ensure!(
                 found.reach.is_some(),
-                "There is nothing to show in {}: no triangles, lines or points",
+                "There is nothing to show in {}: no faces, lines or points",
                 model.name()
             );
             found.materials = model.materials.iter().map(described_as).collect();
@@ -159,6 +162,7 @@ fn import(desk: &Desk, state: &State, args: &Args) -> Result<()> {
 fn said(name: &str, found: &Found) -> String {
     let counted = [
         (found.triangles, "triangle"),
+        (found.faces, "face"),
         (found.lines, "line"),
         (found.dots, "point"),
     ];
@@ -218,7 +222,7 @@ fn add(edit: &mut Edit, args: &Args) -> Result<()> {
 fn described_as(of: &Theirs) -> (Name, Value) {
     let mut look = Map::default();
     let numbers = [
-        ("metallic", if of.rough_picture.is_none() { of.metallic } else { 0.0 }),
+        ("metallic", if of.metal_picture.is_none() { of.metallic } else { 0.0 }),
         ("roughness", if of.rough_picture.is_none() { of.roughness } else { 0.5 }),
         ("ior", of.ior),
         ("transmission_weight", of.clear),
@@ -262,16 +266,48 @@ fn described_as(of: &Theirs) -> (Name, Value) {
             Outside::Mirror => "mirror",
         };
         one.set("outside", outside.into());
+        // a picture of one color has it in each of them
+        let channel = match shown.channel {
+            Channel::All => None,
+            Channel::Red => Some("x"),
+            Channel::Green => Some("y"),
+            Channel::Blue => Some("z"),
+            Channel::Alpha => Some("alpha"),
+        };
+        if let Some(channel) = channel.filter(|_| name != "rough") {
+            one.set("channel", channel.into());
+        }
         more.iter().for_each(|(name, x)| one.set(name, (*x).into()));
         pictures.set(name, Value::Map(one));
     };
     shown("color", &of.color_picture, &[]);
-    shown(
-        "rough",
-        &of.rough_picture,
-        &[("roughness", of.roughness), ("metallic", of.metallic)],
-    );
+    let both = match (&of.rough_picture, &of.metal_picture) {
+        (Some(rough), Some(metal)) => {
+            let channels = (rough.channel, metal.channel) == (Channel::Green, Channel::Blue);
+            channels
+                && !of.upside_down
+                && Shown {
+                    channel: rough.channel,
+                    ..metal.clone()
+                } == *rough
+        }
+        _ => false,
+    };
+    if both {
+        let by = [("roughness", of.roughness), ("metallic", of.metallic)];
+        shown("rough", &of.rough_picture, &by);
+    } else {
+        let upside_down = if of.upside_down { 1.0 } else { 0.0 };
+        shown(
+            "roughness",
+            &of.rough_picture,
+            &[("by", of.roughness), ("upside_down", upside_down)],
+        );
+        shown("metallic", &of.metal_picture, &[("by", of.metallic)]);
+    }
+    shown("opacity", &of.opacity_picture, &[("by", of.opacity)]);
     shown("normal", &of.normal_picture, &[("strength", of.bump)]);
+    shown("height", &of.height_picture, &[]);
     if of.glow != [0.0; 3] {
         shown("glow", &of.glow_picture, &[]);
     }
@@ -358,7 +394,8 @@ fn material(edit: &mut Edit, name: &str, of: &Map) -> Result<Name> {
         }
         let is_color = ["color", "glow"].contains(&&**what);
         edit.set(&image, "holds", if is_color { "colour" } else { "data" }.into())?;
-        if !(see_through && **what == *"color") {
+        let channel = one.text("channel").map(|c| &**c);
+        if !(see_through && **what == *"color" || channel == Some("alpha")) {
             edit.set(&image, "alpha", "none".into())?;
         }
         match &**what {
@@ -379,7 +416,7 @@ fn material(edit: &mut Edit, name: &str, of: &Map) -> Result<Name> {
                 }
                 let out = if from == image { "colour" } else { "value" };
                 edit.connect(&from, out, &surface, into)?;
-                if see_through && into == "colour" {
+                if see_through && into == "colour" && !pictures.iter().any(|(name, _)| **name == *"opacity") {
                     let (mut from, mut out) = (image.clone(), "alpha");
                     let opacity = number(look, "alpha", 1.0);
                     if opacity != 1.0 {
@@ -407,6 +444,32 @@ fn material(edit: &mut Edit, name: &str, of: &Map) -> Result<Name> {
                     };
                     edit.connect(&from, out, &surface, into)?;
                 }
+            }
+            "roughness" | "metallic" | "opacity" => {
+                let (mut from, mut out) = (image.clone(), "alpha");
+                if let Some(part) = ["x", "y", "z"].into_iter().find(|part| channel == Some(part)) {
+                    from = edit.add_node("value_separate", [-560.0, y])?;
+                    edit.set(&from, "as", "rgb".into())?;
+                    edit.connect(&image, "colour", &from, "value")?;
+                    out = part;
+                }
+                let by = number(one, "by", 1.0);
+                if by != 1.0 {
+                    (from, out) = times(edit, &from, out, by, y)?;
+                }
+                if number(one, "upside_down", 0.0) != 0.0 {
+                    let less = edit.add_node("value_math", [-140.0, y])?;
+                    edit.set(&less, "operation", "subtract".into())?;
+                    edit.set(&less, "a", 1.0.into())?;
+                    edit.connect(&from, out, &less, "b")?;
+                    (from, out) = (less, "value");
+                }
+                edit.connect(&from, out, &surface, what)?;
+            }
+            "height" if !pictures.iter().any(|(name, _)| **name == *"normal") => {
+                let bump = edit.add_node("look_bump", [-560.0, y])?;
+                edit.connect(&image, "colour", &bump, "height")?;
+                edit.connect(&bump, "normal", &surface, "normal")?;
             }
             "normal" => {
                 let normal = edit.add_node("look_normal_map", [-560.0, y])?;

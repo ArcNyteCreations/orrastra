@@ -10,6 +10,7 @@ mod glass;
 mod lamps;
 mod lens;
 mod moving;
+mod strands;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};

@@ -88,9 +88,22 @@ fn as_it_was(text: &str) -> Vec<Said> {
     let channels = |all: &Map| actions.map(all.text("action")?)?.map("channels").cloned();
     for (id, node) in nodes.clone().iter() {
         let Value::Map(mut node) = node.clone() else { panic!() };
-        if let Some(keys) = channels(&node) {
+        // a curve says now that it goes from point to point; `materials.rs` checks that
+        let curve = match node.text("type").map(|t| &**t) {
+            Some("field_spline") => Some("smooth"),
+            Some("field_curve") => Some("corner_angle"),
+            _ => None,
+        };
+        let keys = channels(&node);
+        if let Some(keys) = &keys {
             node.take("action");
-            node.set("anim", Value::Map(keys));
+            node.set("anim", Value::Map(keys.clone()));
+        }
+        if let Some((says, mut settings)) = curve.zip(node.map("params").cloned()) {
+            settings.take(says);
+            node.set("params", Value::Map(settings));
+        }
+        if keys.is_some() || curve.is_some() {
             nodes.set(id, Value::Map(node));
         }
     }

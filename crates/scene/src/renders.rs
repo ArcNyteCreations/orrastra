@@ -333,6 +333,18 @@ static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
             ),
         ),
         (
+            "Curves",
+            one(
+                "curve_shape",
+                "Curve Shape",
+                "How curves with a radius are drawn: bent tubes that are round all the way, tubes that go straight from point to point, or flat \
+                 ribbons that are lit as if they were round, the quickest for much fur that is far away",
+                "",
+                words(&["ribbons", "thick", "thick_linear"]),
+                "thick".into(),
+            ),
+        ),
+        (
             "Render File",
             one(
                 "output",
