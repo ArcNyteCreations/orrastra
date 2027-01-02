@@ -62,10 +62,11 @@ wrong way costs a reader more than no name at all.
 | outline | The line a cut or a pulled solid goes by, seen along its depth | `core::Outline`, a box or lasso that picks |
 | band | A cut only along its outline, so wide | |
 | pattern, copy | A step that does others again in a row, a grid or a ring: the node `pattern`; one place where it does so. Copy 0 is the step itself | A copy of an object |
-| piece | What a cut took out, as an object of its own | |
+| piece | What a cut took out, as an object of its own | A kit piece |
 | loft, section, `field::Loft` | A solid through outlines one over the other; one of these, with its place, size and turn | A section of a document or a file |
 | cutter | What was cut with, without its place: outline, size, depth, edges | |
 | hardware, `hardware` | Holes, screws, rivets, vents, panels and handles by standard sizes: one step on a face | The graphics card and other parts of a computer |
+| kit piece, `kit_piece`, `core::KitPiece` | A part a person kept, to put it on faces: the step on a face; the file of it | `core::Kit` |
 | stand, `field::Stand` | Where a face is now, and its axes: what a step that hangs on it goes by | |
 | brush, `strokes::Brush` | All that a person sets for sculpting, painting or combing by hand | `ui::Brush`, which draws the window; the round pick of parts |
 | stroke, `strokes::Stroke` | One press of a brush until it is let go, kept with the brush as it was then | `ui::Stroke`, a key |
@@ -73,7 +74,7 @@ wrong way costs a reader more than no name at all.
 | touch, `strokes::Touch` | The place of the surface under a place of the view | `scene::Touched` |
 | layer of paint, `nodes::Layers` | Paint, a picture or a rule over the look of an object. Shows where its mask lets it | A layer of a material (`scene::Material`), which is matter with a thickness; the finals' layers |
 | paint of an object, `scene::Object::paint` | The topmost of the layers that lie over its material, named by its node | The material, which is what it is made of |
-| mask | Where a layer of paint shows, 0 to 1. A value like any other | |
+| mask | Where a layer of paint shows, 0 to 1. A value like any other. In sculpting: how much a place is kept from the brushes, 0 to 1. Both are painted with the same strokes (`orrastra_paint::Laid`) | |
 | channel of paint, `nodes::CHANNELS` | One thing a layer can paint, such as roughness | A setting's channel; a color of a picture |
 | only, `core::Only` | The one channel of paint, or the mask, that a view shows without light. `view::Tells` is what that view asks of the engine | *alone*: only some of the objects are shown |
 | texture, `nodes::Texture` | What paint has at each place, for each channel | The texture nodes of values, which give a color or a number |
@@ -119,6 +120,9 @@ wrong way costs a reader more than no name at all.
 | zone, `nodes::Zone` | The nodes between a start and an end, which run once for each piece or many times | |
 | final, `core::Final` | One render into files, of a still or an animation, with a copy of the scene as it was. It has a folder, and never changes. On screen it is a "render" | The picture in a view, which is never done; `Progress`, how far a final is |
 | video, `output::Video` | One file made of a final's pictures, or of pictures that are there. `output::Frame` is one of those pictures, read | The number on the time bar; `nodes::runs::Frame` |
+| slot, `core::Slot` | One of the 8 places of the render window, with the picture of one final. On screen the same, as in Blender | The slot of an object, which holds a material |
+| kept picture, `core::KeptPicture` | The light of a final's picture as the render window shows it, in a file of its own, with what it was made with. It comes while the final renders | The file a person gets; `render::Saved`, the sums |
+| looked, `window::slots::Looked` | What one render window shows, and how: its slots, the zoom, the line between two | `core::Look`, all that the window shows of a scene |
 | burned in, `output::Burn` | Words that are part of the picture's pixels, such as the frame's number | Words over the view, which are in no file; what a file says of itself |
 | sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | grain, `denoise::Denoiser` | What chance leaves in a picture of few samples, and what takes it out. On screen that is "Denoise" | Noise, a pattern in a material; `Grain` in `render/shaders` |

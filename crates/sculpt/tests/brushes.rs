@@ -9,8 +9,8 @@ use orrastra_field::{
     Shape, ShapeKind, Wall, long,
 };
 use orrastra_jobs::{Job, Jobs, Urgency};
-use orrastra_scene::{STILL, Turn, Value, sized};
-use orrastra_sculpt::{Below, Clay, Sculpting, brushes, play};
+use orrastra_scene::{Map, STILL, Turn, Value, sized};
+use orrastra_sculpt::{Below, Clay, Sculpting, brushes, clears, inverts, play};
 use orrastra_store::Budget;
 use orrastra_strokes::{Point, Stroke};
 
@@ -936,6 +936,93 @@ fn a_stretched_shape_with_a_bevel_is_sculpted_like_one_made_that_large() {
     }
 }
 
+/// What is masked, between X of 0.05 and 0.35 on the top of a block.
+fn mask() -> Stroke {
+    let paint: Map = [("mask".into(), 1.0.into())].into_iter().collect();
+    let settings = [
+        no_pen(),
+        ("paint", Value::Map(paint)),
+        ("strength", 1.0.into()),
+        ("hardness", 0.8.into()),
+    ];
+    let over = (0..7).flat_map(|y| along(0.1, 0.15, 0.25, 0.06 * f64::from(y) - 0.18, 1.0));
+    stroke("Draw", 0.1, &settings, over)
+}
+
+/// What is masked stays as it is, whatever brush goes over it, and with the mask turned round all the rest does.
+#[test]
+fn what_is_masked_holds_still() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    let bump = stroke("Clay", 0.15, &[no_pen()], along(0.15, -0.3, 0.3, 0.02, 1.0));
+    let plain = laid(&below, vec![bump.clone(), mask()]);
+    let turned = laid(&below, vec![bump.clone(), mask(), inverts()]);
+    let freed = laid(&below, vec![bump, mask(), inverts(), clears()]);
+    let before = with(&below, &plain);
+    let changes = |clay: &Clay, over: &Stroke, x: f64| {
+        let over = over.clone();
+        let (clay, seen) = (clay.clone(), Arc::new(Below::new(&below, &STILL)));
+        let after = with(&below, &work(move |job| play(job, &seen, &clay, &over).unwrap()));
+        let far = |i: i32| {
+            let [x, y] = [x + 0.0037 * f64::from(i % 7), 0.0041 * f64::from(i / 7)];
+            let at = [x, y, high(&before, x, y)];
+            (after.probe().value(at) - before.probe().value(at)).abs()
+        };
+        (-20..40).map(far).fold(0.0, f64::max)
+    };
+    // one for each way that brushes go
+    for name in ["Draw", "Clay", "Inflate", "Grab", "Smooth", "Relax", "Boolean", "Sword"] {
+        let over = stroke(name, 0.15, &[no_pen()], along(0.15, -0.15, 0.2, 0.01, 1.03));
+        // finer tiles round what was there to the last digit that they keep
+        lower(changes(&plain, &over, 0.17), 1e-6);
+        if name == "Draw" {
+            lower(0.01, changes(&plain, &over, -0.1));
+            lower(changes(&turned, &over, -0.1), 1e-6);
+            lower(0.01, changes(&turned, &over, 0.17));
+            lower(0.01, changes(&freed, &over, 0.17));
+        }
+    }
+}
+
+/// A mask of a few centimeters lies between the corners that a large brush works with. There it was pulled along.
+#[test]
+fn a_small_mask_holds_under_a_large_brush() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    let mut small = mask();
+    small.points.truncate(1);
+    small.points[0].at = [0.013, 0.007, 1.0];
+    small.points[0].radius = 0.02;
+    let before = Gauge::new(&below);
+    for name in ["Grab", "Clay"] {
+        let pulls = [[0.0, 0.0, 1.0], [0.0, 0.0, 1.05], [0.0, 0.0, 1.1]];
+        let over = stroke(
+            name,
+            0.3,
+            &[no_pen()],
+            pulls.map(|at| [at, [0.0, 0.0, 1.0]]).into_iter(),
+        );
+        for turned in [false, true] {
+            // the other way round, a place as small as this is all that is free
+            let first = if turned {
+                vec![small.clone(), inverts()]
+            } else {
+                vec![small.clone()]
+            };
+            let after = with(&below, &laid(&below, [first, vec![over.clone()]].concat()));
+            let far = |x: f64, y: f64| (high(&after, x, y) - high(&before, x, y)).abs();
+            let held = (0..36).map(|i| far(0.003 + 0.004 * f64::from(i % 6), -0.003 + 0.004 * f64::from(i / 6)));
+            if !turned {
+                lower(held.fold(0.0, f64::max), 1e-6);
+            }
+            let [free, whole] = [far(-0.1, 0.05), far(0.1, 0.1)];
+            if turned {
+                lower(free.max(whole), 1e-6)
+            } else {
+                lower(0.005, free.min(whole))
+            }
+        }
+    }
+}
+
 /// A large brush over an edge beside small strokes went through coarse and fine tiles. Where they met there were steps, and teeth
 /// along the edge.
 #[test]
@@ -987,12 +1074,13 @@ fn a_stroke_where_the_pointer_was_begins_at_once() {
             (sculpting.clay().unwrap(), began.elapsed())
         })
     };
-    // other tests run beside this one, so the quickest of three counts
-    let best = |ahead: bool| (0..3).map(|_| begins(ahead)).min_by_key(|(_, took)| *took).unwrap();
-    let [(cold, long), (warm, short)] = [false, true].map(best);
+    // other tests run beside this one, so they take turns, and the quickest of each counts
+    let all: Vec<_> = (0..5).map(|_| [false, true].map(begins)).collect();
+    let best = |i: usize| all.iter().map(|both| &both[i]).min_by_key(|(_, took)| *took).unwrap();
+    let [(cold, long), (warm, short)] = [0, 1].map(best);
     println!("{long:?}, and {short:?} where the pointer was");
     assert!(cold == warm, "another shape");
-    assert!(3 * short < 2 * long, "{short:?} of {long:?}");
+    assert!(5 * *short < 4 * *long, "{short:?} of {long:?}");
 }
 
 /// Measured distances were taken for the place of the surface itself. They are off by a part of a cell, so on a stretched shape

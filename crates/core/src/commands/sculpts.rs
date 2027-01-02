@@ -3,6 +3,7 @@
 
 use anyhow::{Result, anyhow, ensure};
 use orrastra_scene::{Map, Name, Node, Scene, Turn, Value, lengths};
+use orrastra_sculpt::{clears, inverts, masks, masks_all};
 use orrastra_strokes::Stroke;
 
 use super::nodes::STEP;
@@ -100,7 +101,30 @@ pub(super) fn list() -> Vec<Command> {
             Run::Change(take_off),
         )
     };
+    let masks: [(&str, &str, &str, &[&str], Run); 2] = [
+        (
+            "sculpt_mask_invert",
+            "Invert Mask",
+            "What is masked on the object is free for brushes, and the rest is masked",
+            &[],
+            Run::Change(|edit, args| mask(edit, args, inverts())),
+        ),
+        (
+            "sculpt_mask_clear",
+            "Clear Mask",
+            "All of the object is free for brushes again",
+            &["Alt+M"],
+            Run::Change(|edit, args| mask(edit, args, clears())),
+        ),
+    ];
+    let masks = masks.map(|(id, name, help, keys, run)| Command {
+        words: "sculpt protect freeze",
+        keys,
+        inputs: vec![maybe(text("object", "Object", "The active one when left out")), new()],
+        ..plain(id, name, ("Tools", 7), help, run)
+    });
     let mut all = vec![tool, off];
+    all.extend(masks);
     all.extend(mirrors);
     all.extend([brush, stroke]);
     all
@@ -151,6 +175,9 @@ fn take_off(edit: &mut Edit, args: &Args) -> Result<()> {
         .into_iter()
         .flat_map(Map::iter);
     let radius = |stroke: Stroke| {
+        if masks(&stroke.brush) {
+            return None;
+        }
         let long = lengths(&stroke.world).into_iter().fold(0.0, f64::max);
         Some(stroke.points.first()?.radius / long)
     };
@@ -202,20 +229,27 @@ fn lay(edit: &mut Edit, args: &Args) -> Result<()> {
     let (object, shape) = shape_of(edit, args)?;
     let text = args.text("stroke");
     let stroke = read(text)?;
-    ensure!(!stroke.points.is_empty(), "This stroke comes by nowhere");
-    let node = match sculpted_by(&edit.state.scene, &object, &stroke.world) {
-        Some(node) => node,
-        None => {
-            let [x, y] = edit.place(&shape);
-            let node = edit.add_node("sculpt_layer", [x + STEP, y])?;
-            put_on(edit, &object, &node, &node)?;
-            edit.state.nodes = [node.clone()].into();
-            node
-        }
-    };
+    ensure!(
+        !stroke.points.is_empty() || masks_all(&stroke.brush),
+        "This stroke comes by nowhere"
+    );
     let id = match args.text("id") {
         "" => edit.id()?,
         id => id.into(),
+    };
+    put_in(edit, [&object, &shape], &id, (text, &stroke.world))
+}
+
+fn put_in(edit: &mut Edit, [object, shape]: [&Name; 2], id: &Name, (text, world): (&str, &Turn)) -> Result<()> {
+    let node = match sculpted_by(&edit.state.scene, object, world) {
+        Some(node) => node,
+        None => {
+            let [x, y] = edit.place(shape);
+            let node = edit.add_node("sculpt_layer", [x + STEP, y])?;
+            put_on(edit, object, &node, &node)?;
+            edit.state.nodes = [node.clone()].into();
+            node
+        }
     };
     let mut layer: Node = edit.node(&node)?;
     let mut strokes = layer
@@ -223,8 +257,32 @@ fn lay(edit: &mut Edit, args: &Args) -> Result<()> {
         .and_then(Value::map)
         .cloned()
         .unwrap_or_default();
-    strokes.set(&id, text.into());
+    strokes.set(id, text.into());
     layer.set("strokes", Value::Map(strokes));
     edit.put_node(&node, layer);
     Ok(())
+}
+
+/// A stroke that changes the mask of all of an object.
+fn mask(edit: &mut Edit, args: &Args, stroke: Stroke) -> Result<()> {
+    let (object, shape) = shape_of(edit, args)?;
+    let world = edit.world(&object).turn;
+    let stroke = Stroke { world, ..stroke };
+    let is_needed = stroke.brush != clears().brush || is_masked(&edit.state.scene, &object, &world);
+    ensure!(is_needed, "Nothing of {} is masked", edit.label(&object));
+    let text = Value::Map(stroke.write()).write_short();
+    let id = edit.id()?;
+    put_in(edit, [&object, &shape], &id, (&text, &world))
+}
+
+/// Whether a stroke has masked something since the mask was cleared last.
+fn is_masked(scene: &Scene, object: &str, world: &Turn) -> bool {
+    let node = sculpted_by(scene, object, world).and_then(|node| scene.nodes().get(&node));
+    let strokes = node.and_then(|node| node.setting("strokes")?.map());
+    let brushes = strokes
+        .into_iter()
+        .flat_map(Map::iter)
+        .filter_map(|(_, text)| Some(read(text.text()?).ok()?.brush));
+    let last = brushes.filter(masks).last();
+    last.is_some_and(|brush| brush != clears().brush)
 }

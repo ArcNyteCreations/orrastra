@@ -5,10 +5,12 @@
 
 mod gathered;
 mod laid;
+mod near;
 mod old;
 mod strokes;
 
 pub use gathered::{Gathered, Ground, Look};
 pub use laid::{CHANNELS, Laid, MASK, Went, brushes};
+pub use near::Near;
 pub use old::Path;
 pub use strokes::Strokes;
