@@ -2808,6 +2808,7 @@ dependencies = [
  "orrastra-sculpt",
  "orrastra-store",
  "orrastra-strokes",
+ "png",
  "tempfile",
  "usvg",
  "windows-sys 0.61.2",
