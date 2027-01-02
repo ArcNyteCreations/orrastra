@@ -48,7 +48,8 @@ fn bridge(edit: &mut Edit, args: &Args) -> Result<()> {
     ensure!(on.values().all(|faces| faces.len() == 2), TWO);
     let number = |id: &str, without| args.0.get(id).and_then(Value::number).unwrap_or(without);
     let (height, roundness) = (number("height", 0.0), number("roundness", 1.0));
-    one_step(edit, on, BRIDGE, |edit, object, faces| {
+    // it joins the two faces of the shape as it is seen, which may be on both sides of a mirrored part
+    one_step(edit, on, BRIDGE, true, |edit, object, faces, _| {
         for face in faces {
             let of = &face.handle.of[face.on];
             let flat = edit.node(&Name::from(&*of.by)).is_ok_and(|node| *node.kind == *MOVE);

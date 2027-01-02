@@ -38,6 +38,7 @@ const TRIANGLES: u32 = 1;
 const LINES: u32 = 2;
 const DOTS: u32 = 3;
 const BALLS: u32 = 4;
+const STRANDS: u32 = 5;
 
 /// Everything of a subject the programs look at. Lengths on the card are counted from `middle`.
 pub(crate) struct SubjectThere {
@@ -121,6 +122,7 @@ impl SubjectThere {
                 Kind::Lines(_) => (LINES, plain),
                 Kind::Dots(_) => (DOTS, plain),
                 Kind::Balls(_) => (BALLS, plain),
+                Kind::Strands(_) => (STRANDS, plain),
             };
             FormOnCard {
                 low: form.low,
@@ -171,7 +173,7 @@ impl SubjectThere {
                 continue;
             }
             let (mut around, mut rows) = box_of(&thing.place, middle, form.low, form.high);
-            if form.kind.is_wire() {
+            if form.kind.is_thickened() {
                 let thick = wires.most(around);
                 let wider = back.map(|row| thick * row.iter().map(|x| x * x).sum::<f32>().sqrt());
                 let (low, high) = (0..3).fold((form.low, form.high), |(mut low, mut high), k| {
@@ -358,10 +360,12 @@ impl SubjectThere {
                     nodes: nodes_at,
                     clear_nodes: clear_nodes_at,
                     clear_many,
+                    spare: 0,
                     pages: pages_at,
                     pages_many,
                     nodes_many: nodes.len() as u32,
                     ways: ways_at,
+                    strands: subject.strands.on_card(),
                     ..Default::default()
                 },
                 materials: materials_at,
@@ -372,6 +376,7 @@ impl SubjectThere {
             has: Has {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject.has_pieces(),
+                hair: subject.has_strands(),
                 glass: clear.len() > 1,
                 moves: !subject.moves.is_empty(),
             },
@@ -386,7 +391,7 @@ impl SubjectThere {
                 .collect()
             },
             bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
-            wires: subject.forms.iter().any(|f| f.kind.is_wire()).then_some(wires),
+            wires: subject.forms.iter().any(|f| f.kind.is_thickened()).then_some(wires),
             _plain: plain,
             _held: held,
             _recipes: there,
@@ -506,7 +511,11 @@ fn counted_from(place: &Rows, middle: [f64; 3]) -> [[f32; 4]; 3] {
 fn box_of_all(places: &[Rows], middle: [f64; 3], form: &Form, wires: &Wires) -> [V3; 2] {
     let boxes = places.iter().map(|place| {
         let (around, _) = box_of(place, middle, form.low, form.high);
-        let thick = if form.kind.is_wire() { wires.most(around) } else { 0.0 };
+        let thick = if form.kind.is_thickened() {
+            wires.most(around)
+        } else {
+            0.0
+        };
         [around[0].map(|x| x - thick), around[1].map(|x| x + thick)]
     });
     let both = |a: [V3; 2], b: [V3; 2]| {

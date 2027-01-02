@@ -777,6 +777,18 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
             "bring_back_copies",
             args([("node", ROW.into()), ("copies", "2".into())]),
         ),
+        ("mirror_part", args([("new", MIRROR.into())])),
+        ("move_mirror", args([("node", MIRROR.into()), ("by", (-1.0).into())])),
+        (
+            "draw_cut",
+            args([
+                ("location", [-9.0, 0.0, 50.0].into()),
+                ("size", [1.0, 1.0].into()),
+                ("new", NOTCH.into()),
+            ]),
+        ),
+        ("one_side_only", args([("nodes", NOTCH.into())])),
+        ("on_both_sides", args([("nodes", NOTCH.into())])),
         (
             "draw_cut",
             args([
@@ -857,6 +869,8 @@ const ASSET: &str = "~00000000000000000000080000";
 const OPENED: &str = "~00000000000000000000090000";
 
 const HOLE: &str = "~00000000000000000000120000";
+const MIRROR: &str = "~00000000000000000000130000";
+const NOTCH: &str = "~00000000000000000000140000";
 const ROW: &str = "~00000000000000000000110000";
 const PLATE: &str = "~000000000000000000000b0000";
 const PLATE_BOX: &str = "~000000000000000000000b0001";
