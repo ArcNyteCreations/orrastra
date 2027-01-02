@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Trees that the card's ray hardware walks through. Only on cards that have it: [`Card::asks_rays`].
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result, ensure};
 use ash::vk;
@@ -9,6 +9,10 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::card::Gone;
 use crate::{Buffer, Card, Memory, Work};
+
+/// Held while the driver is told to build trees. Mesa makes its programs for that when they are first asked for, and its list of them
+/// (`vk_meta.c`, 25.2) is read without a lock just when another thread may let it grow: a step then has a program that isn't there.
+static TELLING: Mutex<()> = Mutex::new(());
 
 struct Tree {
     card: Arc<Card>,
@@ -74,6 +78,7 @@ impl Tree {
         let range = |many: u32| [vk::AccelerationStructureBuildRangeInfoKHR::default().primitive_count(many)];
         let ranges: Vec<_> = all.iter().map(|(.., many)| range(*many)).collect();
         let ranges: Vec<&[_]> = ranges.iter().map(|r| &r[..]).collect();
+        let _one = TELLING.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: the work is being recorded outside any drawing, and the trees and `aside` live until it is done.
         unsafe { rays.cmd_build_acceleration_structures(work.commands(), &infos, &ranges) };
         work.settle();

@@ -470,6 +470,7 @@ impl Parts {
                     thick: smoke.density as f32,
                     color: smoke.color.map(|x| x as f32),
                     leans: smoke.anisotropy as f32,
+                    bright: smoke.bright as f32,
                 }),
                 Err(why) => {
                     let name = object.and_then(|o| o.label()).map_or("Smoke", |name| name);

@@ -647,10 +647,15 @@ impl Inside {
                 .push(Line::Note("The steps before these are in the Node Editor".into()));
         }
         if let Some((id, o)) = object {
+            let size = scene.dimensions(o).or_else(|| {
+                let [low, high] = told.facts.get(o.node()?)?.bounds?;
+                Some(o.size_of((low.map(f64::from), high.map(f64::from))))
+            });
+            let longest = size.map_or(0.0, |s| s.into_iter().fold(0.0, f64::max));
             self.material_part(
                 ui,
                 &mut lines,
-                (id, o),
+                (id, o, longest),
                 &scene,
                 shader.as_ref(),
                 &slots,

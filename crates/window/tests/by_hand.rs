@@ -157,6 +157,42 @@ fn a_lens_shows_the_angle_its_length_makes() {
     assert!(!s.find("Field of View").unwrap().0.is_disabled());
 }
 
+/// A bump that counts in another unit than the scene says so where the material is looked at.
+#[test]
+fn a_bump_far_too_large_is_told() {
+    let mut s = stage();
+    s.size = [1440.0, 2300.0];
+    cube(&mut s);
+    s.click_on("New Material");
+    s.until(|n| n.scene.materials().len() == 1);
+    s.window.desk().run("add_node", [("type", "look_bump".into())]);
+    let bump = |n: &orrastra_core::State| {
+        let mut all = n.scene.nodes().iter().filter(|(_, n)| *n.kind == *"look_bump");
+        all.next().map(|(id, _)| Value::Text(id.clone()))
+    };
+    s.until(|n| bump(n).is_some());
+    let node = bump(&s.now()).unwrap();
+    let material = Value::Text(s.now().scene.materials().iter().next().unwrap().0.clone());
+    let feed = [
+        ("material", material),
+        ("param", "normal".into()),
+        ("node", node.clone()),
+    ];
+    s.window.desk().run("feed_material", feed);
+    s.until(|n| (n.scene.materials().iter()).any(|(_, m)| m.fed("normal").is_some()));
+    assert!(!read(&s).contains("far too large"));
+    let far = [("node", node), ("param", "distance".into()), ("value", 40.0.into())];
+    s.window.desk().run("set_node_param", far);
+    s.until(|n| n.undo.as_deref().is_some_and(|u| u.contains("Distance")));
+    s.step(vec![]);
+    // its panel again, not that of the new node
+    s.window.desk().run("select", [("objects", "Cube".into())]);
+    s.until(|_| true);
+    s.step(vec![]);
+    Camera::new(&s).save(&mut s, "bump-far-off");
+    assert!(read(&s).contains("far too large"), "{}", read(&s));
+}
+
 #[test]
 fn a_material_is_found_by_the_filter() {
     let mut s = stage();

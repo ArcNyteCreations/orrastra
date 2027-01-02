@@ -25,6 +25,17 @@
   <surfacematerial name="place2d turned first" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s1"/></surfacematerial>
   <nodegraph name="g2">
     <texcoord name="uv" type="vector2"></texcoord>
+    <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
+    <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
+    <combine3 name="c" type="color3"><input name="in1" type="float" nodename="x"/><input name="in2" type="float" nodename="y"/><input name="in3" type="float" value="0.25"/></combine3>
+    <multiply name="w" type="float"><input name="in1" type="float" nodename="x"/><input name="in2" type="float" value="3"/></multiply>
+    <switch name="r" type="color3"><input name="in1" type="color3" value="0.1, 0.2, 0.3"/><input name="in2" type="color3" nodename="c"/><input name="in3" type="color3" value="0.7, 0.3, 0.6"/><input name="which" type="float" nodename="w"/></switch>
+    <output name="out" type="color3" nodename="r"/>
+  </nodegraph>
+  <surface_unlit name="s2" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g2"/></surface_unlit>
+  <surfacematerial name="switch from place to place" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s2"/></surfacematerial>
+  <nodegraph name="g3">
+    <texcoord name="uv" type="vector2"></texcoord>
     <rotate2d name="p" type="vector2"><input name="in" type="vector2" nodename="uv"/><input name="amount" type="float" value="-50"/></rotate2d>
     <separate2 name="sx" type="multioutput"><input name="in" type="vector2" nodename="p"/></separate2>
     <combine3 name="r0" type="color3"><input name="in1" type="float" nodename="sx" output="outx"/><input name="in2" type="float" nodename="sx" output="outy"/><input name="in3" type="float" value="0"/></combine3>
@@ -32,9 +43,20 @@
     <add name="r" type="color3"><input name="in1" type="color3" nodename="r1"/><input name="in2" type="float" value="0.5"/></add>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s2" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g2"/></surface_unlit>
-  <surfacematerial name="rotate2d" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s2"/></surfacematerial>
-  <nodegraph name="g3">
+  <surface_unlit name="s3" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g3"/></surface_unlit>
+  <surfacematerial name="rotate2d" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s3"/></surfacematerial>
+  <nodegraph name="g4">
+    <texcoord name="uv" type="vector2"></texcoord>
+    <convert name="v" type="vector3"><input name="in" type="vector2" nodename="uv"/></convert>
+    <rotate3d name="p" type="vector3"><input name="in" type="vector3" nodename="v"/><input name="amount" type="float" value="35"/><input name="axis" type="vector3" value="0.2, 0.5, 1"/></rotate3d>
+    <convert name="q" type="color3"><input name="in" type="vector3" nodename="p"/></convert>
+    <multiply name="r1" type="color3"><input name="in1" type="color3" nodename="q"/><input name="in2" type="float" value="0.3"/></multiply>
+    <add name="r" type="color3"><input name="in1" type="color3" nodename="r1"/><input name="in2" type="float" value="0.5"/></add>
+    <output name="out" type="color3" nodename="r"/>
+  </nodegraph>
+  <surface_unlit name="s4" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g4"/></surface_unlit>
+  <surfacematerial name="rotate3d" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s4"/></surfacematerial>
+  <nodegraph name="g5">
     <texcoord name="uv" type="vector2"></texcoord>
     <UsdTransform2d name="p" type="vector2"><input name="in" type="vector2" nodename="uv"/><input name="rotation" type="float" value="40"/><input name="scale" type="vector2" value="2, 0.7"/><input name="translation" type="vector2" value="0.3, -0.2"/></UsdTransform2d>
     <separate2 name="sx" type="multioutput"><input name="in" type="vector2" nodename="p"/></separate2>
@@ -43,9 +65,9 @@
     <add name="r" type="color3"><input name="in1" type="color3" nodename="r1"/><input name="in2" type="float" value="0.5"/></add>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s3" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g3"/></surface_unlit>
-  <surfacematerial name="UsdTransform2d" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s3"/></surfacematerial>
-  <nodegraph name="g4">
+  <surface_unlit name="s5" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g5"/></surface_unlit>
+  <surfacematerial name="UsdTransform2d" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s5"/></surfacematerial>
+  <nodegraph name="g6">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -53,9 +75,9 @@
     <invert name="r" type="color3"><input name="in" type="color3" nodename="c"/></invert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s4" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g4"/></surface_unlit>
-  <surfacematerial name="invert" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s4"/></surfacematerial>
-  <nodegraph name="g5">
+  <surface_unlit name="s6" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g6"/></surface_unlit>
+  <surfacematerial name="invert" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s6"/></surfacematerial>
+  <nodegraph name="g7">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -63,9 +85,9 @@
     <contrast name="r" type="color3"><input name="in" type="color3" nodename="c"/><input name="amount" type="color3" value="1.5, 0.5, 2"/><input name="pivot" type="color3" value="0.4, 0.4, 0.2"/></contrast>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s5" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g5"/></surface_unlit>
-  <surfacematerial name="contrast" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s5"/></surfacematerial>
-  <nodegraph name="g6">
+  <surface_unlit name="s7" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g7"/></surface_unlit>
+  <surfacematerial name="contrast" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s7"/></surfacematerial>
+  <nodegraph name="g8">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -73,9 +95,9 @@
     <saturate name="r" type="color3"><input name="in" type="color3" nodename="c"/><input name="amount" type="float" value="0.3"/></saturate>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s6" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g6"/></surface_unlit>
-  <surfacematerial name="saturate" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s6"/></surfacematerial>
-  <nodegraph name="g7">
+  <surface_unlit name="s8" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g8"/></surface_unlit>
+  <surfacematerial name="saturate" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s8"/></surfacematerial>
+  <nodegraph name="g9">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -83,9 +105,9 @@
     <luminance name="r" type="color3"><input name="in" type="color3" nodename="c"/><input name="lumacoeffs" type="color3" value="0.2126, 0.7152, 0.0722"/></luminance>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s7" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g7"/></surface_unlit>
-  <surfacematerial name="luminance" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s7"/></surfacematerial>
-  <nodegraph name="g8">
+  <surface_unlit name="s9" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g9"/></surface_unlit>
+  <surfacematerial name="luminance" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s9"/></surfacematerial>
+  <nodegraph name="g10">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -93,9 +115,9 @@
     <hsvadjust name="r" type="color3"><input name="in" type="color3" nodename="c"/><input name="amount" type="vector3" value="0.2, 0.7, 0.8"/></hsvadjust>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s8" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g8"/></surface_unlit>
-  <surfacematerial name="hsvadjust" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s8"/></surfacematerial>
-  <nodegraph name="g9">
+  <surface_unlit name="s10" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g10"/></surface_unlit>
+  <surfacematerial name="hsvadjust" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s10"/></surfacematerial>
+  <nodegraph name="g11">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -103,9 +125,9 @@
     <rgbtohsv name="r" type="color3"><input name="in" type="color3" nodename="c"/></rgbtohsv>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s9" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g9"/></surface_unlit>
-  <surfacematerial name="rgbtohsv" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s9"/></surfacematerial>
-  <nodegraph name="g10">
+  <surface_unlit name="s11" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g11"/></surface_unlit>
+  <surfacematerial name="rgbtohsv" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s11"/></surfacematerial>
+  <nodegraph name="g12">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -113,9 +135,9 @@
     <hsvtorgb name="r" type="color3"><input name="in" type="color3" nodename="c"/></hsvtorgb>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s10" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g10"/></surface_unlit>
-  <surfacematerial name="hsvtorgb" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s10"/></surfacematerial>
-  <nodegraph name="g11">
+  <surface_unlit name="s12" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g12"/></surface_unlit>
+  <surfacematerial name="hsvtorgb" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s12"/></surfacematerial>
+  <nodegraph name="g13">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -123,9 +145,9 @@
     <remap name="r" type="color3"><input name="in" type="color3" nodename="c"/><input name="inlow" type="color3" value="0.2, 0.1, 0"/><input name="inhigh" type="color3" value="0.9, 0.8, 1"/><input name="outlow" type="color3" value="0.3, 0.9, 0"/><input name="outhigh" type="color3" value="0.8, 0.2, 1"/></remap>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s11" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g11"/></surface_unlit>
-  <surfacematerial name="remap" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s11"/></surfacematerial>
-  <nodegraph name="g12">
+  <surface_unlit name="s13" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g13"/></surface_unlit>
+  <surfacematerial name="remap" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s13"/></surfacematerial>
+  <nodegraph name="g14">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -133,9 +155,9 @@
     <range name="r" type="color3"><input name="in" type="color3" nodename="c"/><input name="inlow" type="float" value="0.2"/><input name="inhigh" type="float" value="0.7"/><input name="gamma" type="float" value="2.2"/><input name="outlow" type="float" value="0.1"/><input name="outhigh" type="float" value="0.9"/><input name="doclamp" type="boolean" value="true"/></range>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s12" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g12"/></surface_unlit>
-  <surfacematerial name="range" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s12"/></surfacematerial>
-  <nodegraph name="g13">
+  <surface_unlit name="s14" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g14"/></surface_unlit>
+  <surfacematerial name="range" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s14"/></surfacematerial>
+  <nodegraph name="g15">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -143,9 +165,9 @@
     <smoothstep name="r" type="color3"><input name="in" type="color3" nodename="c"/><input name="low" type="color3" value="0.2, 0.2, 0.2"/><input name="high" type="color3" value="0.8, 0.6, 0.9"/></smoothstep>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s13" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g13"/></surface_unlit>
-  <surfacematerial name="smoothstep" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s13"/></surfacematerial>
-  <nodegraph name="g14">
+  <surface_unlit name="s15" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g15"/></surface_unlit>
+  <surfacematerial name="smoothstep" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s15"/></surfacematerial>
+  <nodegraph name="g16">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -153,9 +175,9 @@
     <clamp name="r" type="color3"><input name="in" type="color3" nodename="c"/><input name="low" type="color3" value="0.2, 0.3, 0.5"/><input name="high" type="color3" value="0.8, 0.6, 0.9"/></clamp>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s14" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g14"/></surface_unlit>
-  <surfacematerial name="clamp" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s14"/></surfacematerial>
-  <nodegraph name="g15">
+  <surface_unlit name="s16" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g16"/></surface_unlit>
+  <surfacematerial name="clamp" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s16"/></surfacematerial>
+  <nodegraph name="g17">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -163,9 +185,9 @@
     <mix name="r" type="color3"><input name="fg" type="color3" nodename="c"/><input name="bg" type="color3" value="0.9, 0.1, 0.2"/><input name="mix" type="float" nodename="x"/></mix>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s15" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g15"/></surface_unlit>
-  <surfacematerial name="mix" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s15"/></surfacematerial>
-  <nodegraph name="g16">
+  <surface_unlit name="s17" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g17"/></surface_unlit>
+  <surfacematerial name="mix" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s17"/></surfacematerial>
+  <nodegraph name="g18">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -174,9 +196,9 @@
     <convert name="r" type="color3"><input name="in" type="float" nodename="m"/></convert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s16" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g16"/></surface_unlit>
-  <surfacematerial name="mix of numbers" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s16"/></surfacematerial>
-  <nodegraph name="g17">
+  <surface_unlit name="s18" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g18"/></surface_unlit>
+  <surfacematerial name="mix of numbers" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s18"/></surfacematerial>
+  <nodegraph name="g19">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -184,9 +206,9 @@
     <add name="r" type="color3"><input name="in1" type="color3" nodename="c"/><input name="in2" type="color3" value="0.1, 0.2, 0.3"/></add>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s17" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g17"/></surface_unlit>
-  <surfacematerial name="add" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s17"/></surfacematerial>
-  <nodegraph name="g18">
+  <surface_unlit name="s19" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g19"/></surface_unlit>
+  <surfacematerial name="add" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s19"/></surfacematerial>
+  <nodegraph name="g20">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -194,9 +216,9 @@
     <subtract name="r" type="color3"><input name="in1" type="color3" nodename="c"/><input name="in2" type="color3" value="0.1, 0.2, 0.05"/></subtract>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s18" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g18"/></surface_unlit>
-  <surfacematerial name="subtract" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s18"/></surfacematerial>
-  <nodegraph name="g19">
+  <surface_unlit name="s20" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g20"/></surface_unlit>
+  <surfacematerial name="subtract" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s20"/></surfacematerial>
+  <nodegraph name="g21">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -204,9 +226,9 @@
     <multiply name="r" type="color3"><input name="in1" type="color3" nodename="c"/><input name="in2" type="color3" value="0.5, 0.9, 2"/></multiply>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s19" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g19"/></surface_unlit>
-  <surfacematerial name="multiply" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s19"/></surfacematerial>
-  <nodegraph name="g20">
+  <surface_unlit name="s21" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g21"/></surface_unlit>
+  <surfacematerial name="multiply" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s21"/></surfacematerial>
+  <nodegraph name="g22">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -214,9 +236,9 @@
     <divide name="r" type="color3"><input name="in1" type="color3" nodename="c"/><input name="in2" type="color3" value="2, 4, 3"/></divide>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s20" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g20"/></surface_unlit>
-  <surfacematerial name="divide" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s20"/></surfacematerial>
-  <nodegraph name="g21">
+  <surface_unlit name="s22" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g22"/></surface_unlit>
+  <surfacematerial name="divide" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s22"/></surfacematerial>
+  <nodegraph name="g23">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -224,9 +246,9 @@
     <power name="r" type="color3"><input name="in1" type="color3" nodename="c"/><input name="in2" type="color3" value="2, 0.5, 3"/></power>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s21" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g21"/></surface_unlit>
-  <surfacematerial name="power" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s21"/></surfacematerial>
-  <nodegraph name="g22">
+  <surface_unlit name="s23" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g23"/></surface_unlit>
+  <surfacematerial name="power" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s23"/></surfacematerial>
+  <nodegraph name="g24">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -234,9 +256,9 @@
     <min name="r" type="color3"><input name="in1" type="color3" nodename="c"/><input name="in2" type="color3" value="0.5, 0.2, 0.6"/></min>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s22" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g22"/></surface_unlit>
-  <surfacematerial name="min" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s22"/></surfacematerial>
-  <nodegraph name="g23">
+  <surface_unlit name="s24" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g24"/></surface_unlit>
+  <surfacematerial name="min" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s24"/></surfacematerial>
+  <nodegraph name="g25">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -244,9 +266,9 @@
     <max name="r" type="color3"><input name="in1" type="color3" nodename="c"/><input name="in2" type="color3" value="0.5, 0.2, 0.6"/></max>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s23" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g23"/></surface_unlit>
-  <surfacematerial name="max" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s23"/></surfacematerial>
-  <nodegraph name="g24">
+  <surface_unlit name="s25" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g25"/></surface_unlit>
+  <surfacematerial name="max" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s25"/></surfacematerial>
+  <nodegraph name="g26">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -254,9 +276,9 @@
     <modulo name="r" type="color3"><input name="in1" type="color3" nodename="c"/><input name="in2" type="color3" value="0.3, 0.4, 0.1"/></modulo>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s24" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g24"/></surface_unlit>
-  <surfacematerial name="modulo" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s24"/></surfacematerial>
-  <nodegraph name="g25">
+  <surface_unlit name="s26" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g26"/></surface_unlit>
+  <surfacematerial name="modulo" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s26"/></surfacematerial>
+  <nodegraph name="g27">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -265,9 +287,9 @@
     <convert name="r" type="color3"><input name="in" type="float" nodename="s"/></convert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s25" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g25"/></surface_unlit>
-  <surfacematerial name="subtract with a number first" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s25"/></surfacematerial>
-  <nodegraph name="g26">
+  <surface_unlit name="s27" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g27"/></surface_unlit>
+  <surfacematerial name="subtract with a number first" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s27"/></surfacematerial>
+  <nodegraph name="g28">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -278,9 +300,9 @@
     <convert name="r" type="color3"><input name="in" type="float" nodename="d"/></convert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s26" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g26"/></surface_unlit>
-  <surfacematerial name="sin" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s26"/></surfacematerial>
-  <nodegraph name="g27">
+  <surface_unlit name="s28" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g28"/></surface_unlit>
+  <surfacematerial name="sin" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s28"/></surfacematerial>
+  <nodegraph name="g29">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -291,9 +313,9 @@
     <convert name="r" type="color3"><input name="in" type="float" nodename="d"/></convert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s27" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g27"/></surface_unlit>
-  <surfacematerial name="cos" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s27"/></surfacematerial>
-  <nodegraph name="g28">
+  <surface_unlit name="s29" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g29"/></surface_unlit>
+  <surfacematerial name="cos" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s29"/></surfacematerial>
+  <nodegraph name="g30">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -304,9 +326,9 @@
     <convert name="r" type="color3"><input name="in" type="float" nodename="d"/></convert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s28" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g28"/></surface_unlit>
-  <surfacematerial name="sqrt" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s28"/></surfacematerial>
-  <nodegraph name="g29">
+  <surface_unlit name="s30" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g30"/></surface_unlit>
+  <surfacematerial name="sqrt" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s30"/></surfacematerial>
+  <nodegraph name="g31">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -317,9 +339,9 @@
     <convert name="r" type="color3"><input name="in" type="float" nodename="d"/></convert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s29" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g29"/></surface_unlit>
-  <surfacematerial name="exp" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s29"/></surfacematerial>
-  <nodegraph name="g30">
+  <surface_unlit name="s31" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g31"/></surface_unlit>
+  <surfacematerial name="exp" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s31"/></surfacematerial>
+  <nodegraph name="g32">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -330,9 +352,9 @@
     <convert name="r" type="color3"><input name="in" type="float" nodename="d"/></convert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s30" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g30"/></surface_unlit>
-  <surfacematerial name="absval" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s30"/></surfacematerial>
-  <nodegraph name="g31">
+  <surface_unlit name="s32" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g32"/></surface_unlit>
+  <surfacematerial name="absval" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s32"/></surfacematerial>
+  <nodegraph name="g33">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -343,9 +365,9 @@
     <convert name="r" type="color3"><input name="in" type="float" nodename="d"/></convert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s31" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g31"/></surface_unlit>
-  <surfacematerial name="floor" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s31"/></surfacematerial>
-  <nodegraph name="g32">
+  <surface_unlit name="s33" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g33"/></surface_unlit>
+  <surfacematerial name="floor" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s33"/></surfacematerial>
+  <nodegraph name="g34">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -355,9 +377,9 @@
     <convert name="r" type="color3"><input name="in" type="float" nodename="b"/></convert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s32" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g32"/></surface_unlit>
-  <surfacematerial name="ln" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s32"/></surfacematerial>
-  <nodegraph name="g33">
+  <surface_unlit name="s34" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g34"/></surface_unlit>
+  <surfacematerial name="ln" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s34"/></surfacematerial>
+  <nodegraph name="g35">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -367,9 +389,9 @@
     <convert name="r" type="color3"><input name="in" type="float" nodename="b"/></convert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s33" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g33"/></surface_unlit>
-  <surfacematerial name="atan2" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s33"/></surfacematerial>
-  <nodegraph name="g34">
+  <surface_unlit name="s35" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g35"/></surface_unlit>
+  <surfacematerial name="atan2" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s35"/></surfacematerial>
+  <nodegraph name="g36">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -377,9 +399,9 @@
     <ifgreater name="r" type="color3"><input name="value1" type="float" nodename="x"/><input name="value2" type="float" nodename="y"/><input name="in1" type="color3" nodename="c"/><input name="in2" type="color3" value="0.1, 0.9, 0.5"/></ifgreater>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s34" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g34"/></surface_unlit>
-  <surfacematerial name="ifgreater" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s34"/></surfacematerial>
-  <nodegraph name="g35">
+  <surface_unlit name="s36" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g36"/></surface_unlit>
+  <surfacematerial name="ifgreater" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s36"/></surfacematerial>
+  <nodegraph name="g37">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -387,9 +409,9 @@
     <ifgreatereq name="r" type="color3"><input name="value1" type="float" nodename="x"/><input name="value2" type="float" nodename="y"/><input name="in1" type="color3" nodename="c"/><input name="in2" type="color3" value="0.1, 0.9, 0.5"/></ifgreatereq>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s35" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g35"/></surface_unlit>
-  <surfacematerial name="ifgreatereq" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s35"/></surfacematerial>
-  <nodegraph name="g36">
+  <surface_unlit name="s37" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g37"/></surface_unlit>
+  <surfacematerial name="ifgreatereq" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s37"/></surfacematerial>
+  <nodegraph name="g38">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -397,9 +419,9 @@
     <ramplr name="r" type="color3"><input name="valuel" type="color3" value="0.1, 0.8, 0.3"/><input name="valuer" type="color3" value="0.9, 0.2, 0.5"/></ramplr>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s36" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g36"/></surface_unlit>
-  <surfacematerial name="ramplr" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s36"/></surfacematerial>
-  <nodegraph name="g37">
+  <surface_unlit name="s38" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g38"/></surface_unlit>
+  <surfacematerial name="ramplr" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s38"/></surfacematerial>
+  <nodegraph name="g39">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -407,9 +429,9 @@
     <ramptb name="r" type="color3"><input name="valuet" type="color3" value="0.1, 0.8, 0.3"/><input name="valueb" type="color3" value="0.9, 0.2, 0.5"/></ramptb>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s37" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g37"/></surface_unlit>
-  <surfacematerial name="ramptb" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s37"/></surfacematerial>
-  <nodegraph name="g38">
+  <surface_unlit name="s39" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g39"/></surface_unlit>
+  <surfacematerial name="ramptb" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s39"/></surfacematerial>
+  <nodegraph name="g40">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -417,9 +439,9 @@
     <splitlr name="r" type="color3"><input name="valuel" type="color3" value="0.1, 0.8, 0.3"/><input name="valuer" type="color3" value="0.9, 0.2, 0.5"/><input name="center" type="float" value="0.4"/></splitlr>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s38" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g38"/></surface_unlit>
-  <surfacematerial name="splitlr" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s38"/></surfacematerial>
-  <nodegraph name="g39">
+  <surface_unlit name="s40" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g40"/></surface_unlit>
+  <surfacematerial name="splitlr" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s40"/></surfacematerial>
+  <nodegraph name="g41">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -427,9 +449,9 @@
     <splittb name="r" type="color3"><input name="valuet" type="color3" value="0.1, 0.8, 0.3"/><input name="valueb" type="color3" value="0.9, 0.2, 0.5"/><input name="center" type="float" value="0.4"/></splittb>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s39" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g39"/></surface_unlit>
-  <surfacematerial name="splittb" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s39"/></surfacematerial>
-  <nodegraph name="g40">
+  <surface_unlit name="s41" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g41"/></surface_unlit>
+  <surfacematerial name="splittb" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s41"/></surfacematerial>
+  <nodegraph name="g42">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -437,9 +459,9 @@
     <ramp4 name="r" type="color3"><input name="valuetl" type="color3" value="0.1, 0.8, 0.3"/><input name="valuetr" type="color3" value="0.9, 0.2, 0.5"/><input name="valuebl" type="color3" value="0.5, 0.5, 0.9"/><input name="valuebr" type="color3" value="0, 0.3, 0"/></ramp4>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s40" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g40"/></surface_unlit>
-  <surfacematerial name="ramp4" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s40"/></surfacematerial>
-  <nodegraph name="g41">
+  <surface_unlit name="s42" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g42"/></surface_unlit>
+  <surfacematerial name="ramp4" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s42"/></surfacematerial>
+  <nodegraph name="g43">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -447,9 +469,9 @@
     <checkerboard name="r" type="color3"><input name="color1" type="color3" value="0.1, 0.8, 0.3"/><input name="color2" type="color3" value="0.9, 0.2, 0.5"/><input name="uvtiling" type="vector2" value="3, 4"/><input name="uvoffset" type="vector2" value="0.2, 0.1"/></checkerboard>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s41" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g41"/></surface_unlit>
-  <surfacematerial name="checkerboard" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s41"/></surfacematerial>
-  <nodegraph name="g42">
+  <surface_unlit name="s43" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g43"/></surface_unlit>
+  <surfacematerial name="checkerboard" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s43"/></surfacematerial>
+  <nodegraph name="g44">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -459,9 +481,9 @@
     <convert name="r" type="color3"><input name="in" type="float" nodename="d"/></convert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s42" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g42"/></surface_unlit>
-  <surfacematerial name="dotproduct" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s42"/></surfacematerial>
-  <nodegraph name="g43">
+  <surface_unlit name="s44" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g44"/></surface_unlit>
+  <surfacematerial name="dotproduct" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s44"/></surfacematerial>
+  <nodegraph name="g45">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -472,9 +494,9 @@
     <convert name="r" type="color3"><input name="in" type="vector3" nodename="e"/></convert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s43" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g43"/></surface_unlit>
-  <surfacematerial name="crossproduct" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s43"/></surfacematerial>
-  <nodegraph name="g44">
+  <surface_unlit name="s45" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g45"/></surface_unlit>
+  <surfacematerial name="crossproduct" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s45"/></surfacematerial>
+  <nodegraph name="g46">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -485,9 +507,9 @@
     <convert name="r" type="color3"><input name="in" type="float" nodename="e"/></convert>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s44" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g44"/></surface_unlit>
-  <surfacematerial name="magnitude" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s44"/></surfacematerial>
-  <nodegraph name="g45">
+  <surface_unlit name="s46" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g46"/></surface_unlit>
+  <surfacematerial name="magnitude" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s46"/></surfacematerial>
+  <nodegraph name="g47">
     <texcoord name="uv" type="vector2"></texcoord>
     <extract name="x" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="0"/></extract>
     <extract name="y" type="float"><input name="in" type="vector2" nodename="uv"/><input name="index" type="integer" value="1"/></extract>
@@ -495,56 +517,56 @@
     <switch name="r" type="color3"><input name="in1" type="color3" value="0, 0, 0"/><input name="in2" type="color3" nodename="c"/><input name="which" type="integer" value="1"/></switch>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s45" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g45"/></surface_unlit>
-  <surfacematerial name="switch" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s45"/></surfacematerial>
-  <nodegraph name="g46">
+  <surface_unlit name="s47" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g47"/></surface_unlit>
+  <surfacematerial name="switch" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s47"/></surfacematerial>
+  <nodegraph name="g48">
     <tiledimage name="r" type="color3"><input name="file" type="filename" value="dots.png"/><input name="uvtiling" type="vector2" value="2, 3"/><input name="uvoffset" type="vector2" value="0.3, 0.1"/></tiledimage>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s46" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g46"/></surface_unlit>
-  <surfacematerial name="tiledimage" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s46"/></surfacematerial>
-  <nodegraph name="g47">
+  <surface_unlit name="s48" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g48"/></surface_unlit>
+  <surfacematerial name="tiledimage" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s48"/></surfacematerial>
+  <nodegraph name="g49">
     <gltf_image name="r" type="color3"><input name="file" type="filename" value="dots.png"/><input name="factor" type="color3" value="1, 0.5, 0.8"/><input name="scale" type="vector2" value="2, 1.5"/><input name="rotate" type="float" value="20"/><input name="offset" type="vector2" value="0.1, 0.3"/></gltf_image>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s47" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g47"/></surface_unlit>
-  <surfacematerial name="gltf_image" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s47"/></surfacematerial>
-  <nodegraph name="g48">
+  <surface_unlit name="s49" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g49"/></surface_unlit>
+  <surfacematerial name="gltf_image" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s49"/></surfacematerial>
+  <nodegraph name="g50">
     <UsdUVTexture name="t" type="multioutput"><input name="file" type="filename" value="dots.png"/><input name="scale" type="color4" value="0.5, 0.8, 1, 1"/><input name="bias" type="color4" value="0.3, 0.1, 0, 0"/></UsdUVTexture>
     <dot name="r" type="color3"><input name="in" type="color3" nodename="t" output="rgb"/></dot>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s48" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g48"/></surface_unlit>
-  <surfacematerial name="UsdUVTexture" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s48"/></surfacematerial>
-  <nodegraph name="g49">
+  <surface_unlit name="s50" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g50"/></surface_unlit>
+  <surfacematerial name="UsdUVTexture" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s50"/></surfacematerial>
+  <nodegraph name="g51">
     <image name="r" type="color3"><input name="file" type="filename" value="dots.png" colorspace="srgb_texture"/><input name="filtertype" type="string" value="closest"/></image>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s49" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g49"/></surface_unlit>
-  <surfacematerial name="a screen's colors, image" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s49"/></surfacematerial>
-  <nodegraph name="g50">
+  <surface_unlit name="s51" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g51"/></surface_unlit>
+  <surfacematerial name="a screen's colors, image" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s51"/></surfacematerial>
+  <nodegraph name="g52">
     <gltf_colorimage name="t" type="multioutput"><input name="file" type="filename" value="dots.png" colorspace="srgb_texture"/><input name="filtertype" type="string" value="closest"/></gltf_colorimage>
     <dot name="r" type="color3"><input name="in" type="color3" nodename="t" output="outcolor"/></dot>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s50" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g50"/></surface_unlit>
-  <surfacematerial name="a screen's colors, gltf_colorimage" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s50"/></surfacematerial>
-  <nodegraph name="g51">
+  <surface_unlit name="s52" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g52"/></surface_unlit>
+  <surfacematerial name="a screen's colors, gltf_colorimage" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s52"/></surfacematerial>
+  <nodegraph name="g53">
     <constant name="r" type="color3"><input name="value" type="color3" value="0.2, 0.6, 0.9" colorspace="srgb_texture"/></constant>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s51" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g51"/></surface_unlit>
-  <surfacematerial name="a screen's color" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s51"/></surfacematerial>
-  <nodegraph name="g52">
+  <surface_unlit name="s53" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g53"/></surface_unlit>
+  <surfacematerial name="a screen's color" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s53"/></surfacematerial>
+  <nodegraph name="g54">
     <constant name="r" type="color3"><input name="value" type="color3" value="0.3, 0.6, 0.5" colorspace="acescg"/></constant>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s52" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g52"/></surface_unlit>
-  <surfacematerial name="ACEScg" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s52"/></surfacematerial>
-  <nodegraph name="g53">
+  <surface_unlit name="s54" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g54"/></surface_unlit>
+  <surfacematerial name="ACEScg" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s54"/></surfacematerial>
+  <nodegraph name="g55">
     <constant name="r" type="color3"><input name="value" type="color3" value="0.5, 0.6, 0.55" colorspace="srgb_displayp3"/></constant>
     <output name="out" type="color3" nodename="r"/>
   </nodegraph>
-  <surface_unlit name="s53" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g53"/></surface_unlit>
-  <surfacematerial name="Display P3" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s53"/></surfacematerial>
+  <surface_unlit name="s55" type="surfaceshader"><input name="emission_color" type="color3" nodegraph="g55"/></surface_unlit>
+  <surfacematerial name="Display P3" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s55"/></surfacematerial>
 </materialx>

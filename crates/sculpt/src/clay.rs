@@ -9,7 +9,8 @@ use orrastra_scene::Name;
 
 use crate::Below;
 use crate::below::Look;
-use crate::mask::{Mask, nearest};
+use crate::carry::Went;
+use crate::mask::{Mask, Masked, nearest};
 
 pub(crate) type P3 = [f64; 3];
 pub(crate) type I3 = [i64; 3];
@@ -148,7 +149,19 @@ pub struct Clay {
     reached: Arc<BTreeSet<Page>>,
     /// What the next strokes may not touch.
     pub(crate) mask: Mask,
+    /// When all that came last moved a part.
+    pub(crate) went: After,
     made: Made,
+}
+
+/// See [`Went`].
+#[derive(Clone, Default)]
+pub(crate) struct After(pub Option<Arc<Went>>);
+
+impl PartialEq for After {
+    fn eq(&self, _: &After) -> bool {
+        true // what came of it is compared
+    }
 }
 
 /// The shape that a sculpt became last, and with how much of it showing. What only changes the mask leaves it the same one.
@@ -173,6 +186,7 @@ impl Clay {
             levels: BTreeMap::new(),
             reached: Arc::default(),
             mask: Mask::default(),
+            went: After::default(),
             made: Made::default(),
         }
     }
@@ -435,15 +449,9 @@ impl Ground {
         if mask.is_empty() {
             return None;
         }
-        let stretch = self.clay.stretch;
-        let there = |p: P3| std::array::from_fn(|k| p[k] / stretch[k]);
         let most = start.iter().fold(0f32, |most, v| most.max(v.abs()));
-        let least = stretch.into_iter().fold(f64::INFINITY, f64::min);
         let across = 3f64.sqrt() * slot.cell();
-        let near = mask.near(
-            there(slot.middle()),
-            (0.87 * slot.size() + 1.5 * f64::from(most) + across) / least,
-        );
+        let near = self.masked(slot.middle(), 0.87 * slot.size() + 1.5 * f64::from(most) + across);
         if let Some(same) = near.same() {
             return (same < 1.0).then(|| vec![same as f32; Tiles::CORNERS]);
         }
@@ -464,10 +472,34 @@ impl Ground {
                 };
                 (beside(true) - beside(false)) / (2.0 * cell)
             });
-            let [at, out] = nearest(p, f64::from(start[i]), slope);
-            near.free(there(at), std::array::from_fn(|k| out[k] * stretch[k]), across / least) as f32
+            self.free_by(&near, nearest(p, f64::from(start[i]), slope), across) as f32
         };
         Some((0..Tiles::CORNERS).map(one).collect())
+    }
+
+    /// The mask at most so far from a place.
+    pub fn masked(&self, at: P3, far: f64) -> Masked<'_> {
+        let stretch = self.clay.stretch;
+        let least = stretch.into_iter().fold(f64::INFINITY, f64::min);
+        self.clay
+            .mask
+            .near(std::array::from_fn(|k| at[k] / stretch[k]), far / least)
+    }
+
+    /// The radius of the smallest dab of this mask.
+    pub fn thin(&self, masked: &Masked) -> f64 {
+        masked.thin() * self.clay.stretch.into_iter().fold(f64::INFINITY, f64::min)
+    }
+
+    /// How much brushes may do at a place of the surface that faces this way, and as far around it as `cell`.
+    pub fn free_by(&self, masked: &Masked, [at, out]: [P3; 2], cell: f64) -> f64 {
+        let stretch = self.clay.stretch;
+        let least = stretch.into_iter().fold(f64::INFINITY, f64::min);
+        masked.free(
+            std::array::from_fn(|k| at[k] / stretch[k]),
+            std::array::from_fn(|k| out[k] * stretch[k]),
+            cell / least,
+        )
     }
 
     /// As [`Clay::found`]: most often in the tile that the last place was in.

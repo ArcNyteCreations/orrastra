@@ -6,22 +6,26 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use roxmltree::{Document, Node as Xml, NodeId, ParsingOptions};
 
 /// A file that is larger is none that people or programs write.
 const MOST_BYTES: u64 = 32 << 20;
-/// A short file can name nodes of its own in nodes of its own, and lay out more than any computer holds.
-const MOST_NODES: usize = 20_000;
-const DEEPEST: usize = 100;
+/// A short file can name nodes of its own in nodes of its own, and lay out more than any computer holds: how many one material may have,
+/// and all of a file.
+pub(crate) const MOST_NODES: usize = 20_000;
+pub(crate) const MOST_IN_ALL: usize = 500_000;
+pub(crate) const DEEPEST: usize = 100;
 
 pub struct Recipes {
     pub nodes: Vec<Told>,
     pub materials: Vec<Recipe>,
-    /// Other files it takes things from. They are not read.
+    /// Other files it takes things from, that are not read.
     pub names: Vec<String>,
-    /// The file as it is.
-    pub text: String,
+    /// How long a length of 1 is that says no unit.
+    pub meters: f64,
+    /// How many materials were left out, and why the first was.
+    pub left_out: Option<(usize, String)>,
 }
 
 /// One material, by the places of its nodes in the list.
@@ -31,6 +35,8 @@ pub struct Recipe {
     pub displacement: Option<usize>,
     /// What the material says beside these, in the words of the file.
     pub left_out: Vec<String>,
+    /// As the file has it, to be kept with a material that nobody here can show as it is meant.
+    pub text: Arc<str>,
 }
 
 /// A node as a file tells it.
@@ -87,13 +93,28 @@ impl Recipes {
         let document = Document::parse_with_options(text, options)?;
         let root = document.root_element();
         ensure!(root.has_tag_name("materialx"), "it is another kind of XML");
+        // looked up for each wire: a walk through all of a large file each time would take minutes
+        let mut names = HashMap::new();
+        for e in root
+            .descendants()
+            .filter(|e| e.is_element() && !e.has_tag_name("input"))
+        {
+            if let (Some(inside), Some(name)) = (e.parent(), e.attribute("name")) {
+                names.entry((inside.id(), name)).or_insert(e);
+            }
+        }
         let mut reads = Reads {
             root,
+            names,
+            defined: root.children().filter(|e| e.has_tag_name("nodedef")).collect(),
             nodes: vec![],
             known: HashMap::new(),
             insides: 0,
+            first: (0, 0),
         };
         let mut materials = vec![];
+        let mut wrong: Option<(usize, anyhow::Error)> = None;
+        let whole: Arc<str> = text.into();
         let ours = |kind: &'static str| root.children().filter(move |e| e.attribute("type") == Some(kind));
         for material in ours("material").filter(|e| e.is_element()) {
             let mut made = Recipe {
@@ -101,30 +122,48 @@ impl Recipes {
                 surface: None,
                 displacement: None,
                 left_out: vec![],
+                text: whole.clone(),
             };
-            for input in inputs(material) {
-                let name = input.attribute("name").unwrap_or_default();
-                let node = match reads.input(input, &Scope::top())?.from {
-                    From::Node(at, _) => Some(at),
-                    From::Value(_) => None,
-                };
-                match name {
-                    "surfaceshader" => made.surface = node,
-                    "displacementshader" => made.displacement = node,
-                    _ if node.is_some() => made.left_out.push(name.to_owned()),
-                    _ => {}
+            reads.first = (reads.nodes.len(), reads.insides);
+            let mut all = || -> Result<()> {
+                for input in inputs(material) {
+                    let name = input.attribute("name").unwrap_or_default();
+                    let node = match reads.input(input, &Scope::top())?.from {
+                        From::Node(at, _) => Some(at),
+                        From::Value(_) => None,
+                    };
+                    match name {
+                        "surfaceshader" => made.surface = node,
+                        "displacementshader" => made.displacement = node,
+                        _ if node.is_some() => made.left_out.push(name.to_owned()),
+                        _ => {}
+                    }
                 }
+                Ok(())
+            };
+            // the others are whole
+            if let Err(why) = all() {
+                reads.forget();
+                wrong.get_or_insert((0, why)).0 += 1;
+                continue;
             }
             materials.push(made);
         }
+        if materials.is_empty()
+            && let Some((_, why)) = wrong
+        {
+            return Err(why);
+        }
         if materials.is_empty() {
             for shader in ours("surfaceshader").filter(|e| e.is_element()) {
+                reads.first = (reads.nodes.len(), reads.insides);
                 let at = reads.node(shader, &Scope::top())?;
                 materials.push(Recipe {
                     name: shader.attribute("name").unwrap_or("material").into(),
                     surface: Some(at),
                     displacement: None,
                     left_out: vec![],
+                    text: whole.clone(),
                 });
             }
         }
@@ -134,7 +173,8 @@ impl Recipes {
             names: (root.children().filter(|e| e.tag_name().name() == "include"))
                 .filter_map(|e| e.attribute("href").map(str::to_owned))
                 .collect(),
-            text: text.to_owned(),
+            meters: 1.0,
+            left_out: wrong.map(|(many, why)| (many, why.to_string())),
         })
     }
 }
@@ -157,7 +197,10 @@ impl Scope {
     }
 
     fn deeper(&self) -> Result<Scope> {
-        ensure!(self.deep < DEEPEST, "its nodes go round in a circle");
+        ensure!(
+            self.deep < DEEPEST,
+            "its nodes go round in a circle, or more than 100 of them lie behind each other"
+        );
         Ok(Scope {
             deep: self.deep + 1,
             ..self.clone()
@@ -167,10 +210,25 @@ impl Scope {
 
 struct Reads<'a> {
     root: Xml<'a, 'a>,
+    /// By what they are in.
+    names: HashMap<(NodeId, &'a str), Xml<'a, 'a>>,
+    defined: Vec<Xml<'a, 'a>>,
     nodes: Vec<Told>,
     /// Where a node is, once it was laid out in a scope.
     known: HashMap<(NodeId, usize), usize>,
     insides: usize,
+    /// How many there were of both before the material that is read now.
+    first: (usize, usize),
+}
+
+/// Whether there may be one more, where there are `now` and were `first` before this material.
+pub(crate) fn has_room(now: usize, first: usize) -> Result<()> {
+    ensure!(now - first < MOST_NODES, "it has too many nodes");
+    ensure!(
+        now < MOST_IN_ALL,
+        "all materials of the file together have too many nodes"
+    );
+    Ok(())
 }
 
 fn inputs<'a>(of: Xml<'a, 'a>) -> impl Iterator<Item = Xml<'a, 'a>> {
@@ -179,18 +237,23 @@ fn inputs<'a>(of: Xml<'a, 'a>) -> impl Iterator<Item = Xml<'a, 'a>> {
         .filter(|e| e.has_tag_name("input") || e.has_tag_name("parameter"))
 }
 
-fn named<'a>(inside: Xml<'a, 'a>, name: &str) -> Option<Xml<'a, 'a>> {
-    inside
-        .children()
-        .find(|e| e.is_element() && !e.has_tag_name("input") && e.attribute("name") == Some(name))
-}
-
 /// What holds for all inside of it, said by the nearest.
 fn holds<'a>(at: Xml<'a, 'a>, name: &str) -> &'a str {
     at.ancestors().find_map(|e| e.attribute(name)).unwrap_or_default()
 }
 
 impl<'a> Reads<'a> {
+    /// Takes away what there is of the material that is read now.
+    fn forget(&mut self) {
+        let first = self.first.0;
+        self.nodes.truncate(first);
+        self.known.retain(|_, at| *at < first);
+    }
+
+    fn named(&self, inside: Xml<'a, 'a>, name: &'a str) -> Option<Xml<'a, 'a>> {
+        self.names.get(&(inside.id(), name)).copied()
+    }
+
     fn input(&mut self, e: Xml<'a, 'a>, scope: &Scope) -> Result<Input> {
         let scope = scope.deeper()?;
         let text = |name: &str| e.attribute(name).unwrap_or_default().to_owned();
@@ -245,7 +308,7 @@ impl<'a> Reads<'a> {
             return Ok(made);
         }
         if let Some(name) = e.attribute("nodegraph") {
-            let Some(graph) = named(self.root, name).filter(|g| g.has_tag_name("nodegraph")) else {
+            let Some(graph) = self.named(self.root, name).filter(|g| g.has_tag_name("nodegraph")) else {
                 return Ok(made);
             };
             let out = output(graph, e.attribute("output"));
@@ -265,14 +328,14 @@ impl<'a> Reads<'a> {
         let wanted = e.attribute("output").unwrap_or_default();
         let Some(name) = e.attribute("nodename") else {
             if !wanted.is_empty()
-                && let Some(out) = named(self.root, wanted).filter(|o| o.has_tag_name("output"))
+                && let Some(out) = self.named(self.root, wanted).filter(|o| o.has_tag_name("output"))
             {
                 let other = self.input(out, &scope)?;
                 take(&mut made, other);
             }
             return Ok(made);
         };
-        let Some(node) = named(inside, name) else {
+        let Some(node) = self.named(inside, name) else {
             return Ok(made);
         };
         if let Some(inner) = self.laid_out(node, &scope, wanted)? {
@@ -298,7 +361,7 @@ impl<'a> Reads<'a> {
                 && d.attribute("node") == Some(kind)
                 && (d.attribute("type").or_else(|| output(*d, None)?.attribute("type"))).is_none_or(|t| t == gives)
         };
-        let Some(defined) = self.root.children().find(defines) else {
+        let Some(defined) = self.defined.iter().copied().find(defines) else {
             return Ok(None);
         };
         let Some(name) = defined.attribute("name") else {
@@ -312,7 +375,7 @@ impl<'a> Reads<'a> {
         });
         let graph = match graph {
             Some(g) if g.has_tag_name("implementation") => {
-                named(self.root, g.attribute("nodegraph").unwrap_or_default())
+                self.named(self.root, g.attribute("nodegraph").unwrap_or_default())
             }
             other => other,
         };
@@ -325,7 +388,7 @@ impl<'a> Reads<'a> {
             given.insert(made.name.clone(), made);
         }
         self.insides += 1;
-        ensure!(self.insides < MOST_NODES, "it has too many nodes");
+        has_room(self.insides, self.first.1)?;
         let inner = Scope {
             number: self.insides,
             given: Arc::new(given),
@@ -342,9 +405,7 @@ impl<'a> Reads<'a> {
         for input in inputs(e) {
             all.push(self.input(input, scope)?);
         }
-        if self.nodes.len() >= MOST_NODES {
-            bail!("it has too many nodes");
-        }
+        has_room(self.nodes.len(), self.first.0)?;
         self.nodes.push(Told {
             kind: e.tag_name().name().to_owned(),
             gives: e.attribute("type").unwrap_or_default().to_owned(),
@@ -381,16 +442,21 @@ pub struct Wrote<'a> {
     pub of: Says,
 }
 
-/// A file with one material, an OpenPBR surface of these numbers. What they don't say is as the standard has it. `more`: inputs that go
-/// along as they are, each by its name, type, value and unit.
-pub fn written(name: &str, all: &[Wrote], thin: bool, more: &[[String; 4]]) -> String {
+/// A name that files take.
+pub(crate) fn plain(name: &str) -> String {
     let plain: String = (name.chars())
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    let plain = match plain.chars().next() {
+    match plain.chars().next() {
         Some(first) if first.is_ascii_alphabetic() => plain,
         _ => format!("M_{plain}"),
-    };
+    }
+}
+
+/// A file with one material, an OpenPBR surface of these numbers. What they don't say is as the standard has it. `more`: inputs that go
+/// along as they are, each by its name, type, value and unit.
+pub fn written(name: &str, all: &[Wrote], thin: bool, more: &[[String; 4]]) -> String {
+    let plain = plain(name);
     let quoted = |text: &str| {
         let text = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         text.replace('"', "&quot;")
@@ -436,7 +502,7 @@ pub fn written(name: &str, all: &[Wrote], thin: bool, more: &[[String; 4]]) -> S
     for [name, gives, value, unit] in more {
         let unit = match unit.is_empty() {
             true => String::new(),
-            false => format!(" unit=\"{}\"", quoted(unit)),
+            false => format!(" unittype=\"distance\" unit=\"{}\"", quoted(unit)),
         };
         inputs += &format!(
             "    <input name=\"{}\" type=\"{}\" value=\"{}\"{unit} />\n",

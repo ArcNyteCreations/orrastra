@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 use anyhow::Result;
-use orrastra_core::{Job, State, Urgency};
+use orrastra_core::{FarOff, Job, State, Urgency, far_off};
 use orrastra_nodes::{Data, Measure, Results, Time, Want, Weight, at, never_a_shape, places, weight};
 use orrastra_scene::{
     DISPLACEMENT, FROM_FILE, Kind, LAYERS_PART, MODELS, Material, NORMAL, Name, Node, Object, OnTop, READY_FINISHES,
@@ -16,7 +16,7 @@ use orrastra_ui::{Face, Id, Item, Rect, Ui, theme as t};
 
 use crate::Inside;
 use crate::names;
-use crate::side::{Line, Lines, Of, fitted, grouped, of_use};
+use crate::side::{Line, Lines, Of, exact, fitted, grouped, of_use, shown_unit};
 use crate::version_of;
 
 /// More of the picked objects than this are not weighed together.
@@ -353,7 +353,7 @@ impl Inside {
         &mut self,
         ui: &mut Ui,
         lines: &mut Lines<'a>,
-        (id, object): (&'a Name, &'a Arc<Object>),
+        (id, object, longest): (&'a Name, &'a Arc<Object>, f64),
         scene: &'a Scene,
         shader: Option<&'a (&'a Name, Arc<Node>, String)>,
         slots: &'a [Slot],
@@ -468,6 +468,25 @@ impl Inside {
                         "{file} says more of it, which is kept and not shown: {}",
                         lost.join("; ")
                     ));
+                }
+                let unit = shown_unit(&self.units, "m");
+                let long = |x: f64| exact(&Value::Real(format!("{x:.3e}").parse().unwrap_or(x)), unit);
+                for FarOff {
+                    called: [node, setting],
+                    meters,
+                    is_large,
+                    ..
+                } in far_off(scene, material, longest)
+                {
+                    let way = if is_large { "large" } else { "small" };
+                    let note = format!(
+                        "{setting} of its {node} is {}, far too {way} for an object of {}. Was it meant in another unit, or for another size?",
+                        long(meters),
+                        long(longest)
+                    );
+                    lines
+                        .all
+                        .extend(fitted(ui, &note, wide).into_iter().map(|l| Line::Wrong(l, t::AMBER)));
                 }
                 for note in notes {
                     lines.all.extend(

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Making, giving, changing and cleaning up materials, as a person does it.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, Folders, Start, State, command};
 use orrastra_nodes::{Measure, Portion, weight};
-use orrastra_scene::{Kind, Material, Name, Scene, Value, matter};
+use orrastra_scene::{Kind, Material, Name, Node, Scene, Value, matter};
 use orrastra_strokes::{Brush, Point, Stroke};
 
 const SCENE: &str = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
@@ -157,7 +158,6 @@ fn a_material_goes_out_and_comes_back() {
     }
 }
 
-/// A flat square with nodes on it: what differs from place to place is in the pictures of the file, and bumps rise along the UV map.
 /// The numbers of a look, by their names, where they aren't as usual.
 fn numbers(of: &Material) -> Vec<(String, Vec<f64>)> {
     let all = orrastra_scene::material_settings(of.model()).flat_map(|(_, all)| all);
@@ -225,7 +225,21 @@ fn a_material_goes_through_materialx() {
     let back = bench.imported(&to);
     alike(&open, &back);
     let text = std::fs::read_to_string(&to).unwrap();
-    assert!(text.contains(r#"name="transmission_depth" type="float" value="20" unit="centimeter""#));
+    assert!(
+        text.contains(r#"name="transmission_depth" type="float" value="20" unittype="distance" unit="centimeter""#)
+    );
+
+    // the same in a package of USD, which counts in meters
+    let to = folder.path().join("back.usdz");
+    bench.exported("Open", &to, "auto");
+    let back = bench.imported(&to);
+    alike(&open, &back);
+    let kept = back.all().map("from_file").unwrap().map("kept").unwrap();
+    let depth = kept.map("inputs").unwrap().map("transmission_depth").unwrap();
+    assert_eq!(
+        [depth.text("value"), depth.text("unit")].map(|t| &**t.unwrap()),
+        ["0.2", "meter"]
+    );
 
     let (standard, _) = file(
         "Standard",
@@ -311,8 +325,173 @@ fn nodes_go_out_to_materialx() {
     );
     assert_eq!(image.setting("holds").unwrap(), &"colour".into());
     assert!(shown.is_file());
+
+    // in a package of USD the pictures lie in the file itself, and are read from there
+    let to = folder.path().join("tiles.usdz");
+    bench.exported("tiledimage", &to, "512");
+    let back = bench.imported(&to);
+    let (node, _) = back.fed("openpbr.emission_color").unwrap();
+    let now = bench.0.now();
+    let image = now.scene.nodes().get(node).unwrap();
+    assert_eq!(image.setting("image").unwrap(), &to.to_str().unwrap().into());
+    assert_eq!(image.setting("inside").unwrap(), &"textures/emission_color.png".into());
+    let last = folder.path().join("last.mtlx");
+    bench.exported(back.label().unwrap(), &last, "512");
+    let png = |path: &std::path::Path| std::fs::read(path).unwrap();
+    assert!(png(&folder.path().join("last_textures/emission_color.png")) == png(&shown));
 }
 
+/// A stage of USD as studios put them together: materials in a file of their own, lengths in centimeters, normals and roughness in one
+/// picture, a shader of some renderer beside the plain one. Each material comes once, however many things wear it.
+#[test]
+fn materials_come_out_of_usd() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    std::fs::create_dir(at("maps")).unwrap();
+    let dots = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/materialx/dots.png");
+    std::fs::copy(dots, at("maps/dots.png")).unwrap();
+    let looks = r#"#usda 1.0
+def Scope "Looks" {
+    def Material "Plain" {
+        token outputs:surface.connect = </Looks/Plain/S.outputs:surface>
+        token outputs:displacement.connect = </Looks/Plain/S.outputs:displacement>
+        token outputs:glint:surface.connect = </Looks/Plain/G.outputs:out>
+        color3f inputs:paint = (0.5, 0.25, 0.125)
+        def Shader "G" { uniform token info:id = "Glint"
+            token outputs:out }
+        def Shader "S" {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Looks/Plain.inputs:paint>
+            float inputs:roughness.connect = </Looks/Plain/T.outputs:g>
+            normal3f inputs:normal.connect = </Looks/Plain/N.outputs:rgb>
+            float inputs:displacement.connect = </Looks/Plain/T.outputs:b>
+            token outputs:surface
+            token outputs:displacement
+        }
+        def Shader "T" { uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./maps/dots.png@
+            token inputs:sourceColorSpace = "raw"
+            token inputs:wrapS = "repeat"
+            token inputs:wrapT = "repeat"
+            float outputs:g
+            float outputs:b }
+        def Shader "N" { uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./maps/dots.png@
+            float4 inputs:scale = (2, 2, 2, 1)
+            float4 inputs:bias = (-1, -1, -1, 0)
+            token inputs:sourceColorSpace = "raw"
+            float3 outputs:rgb }
+    }
+    def Material "Strange" {
+        token outputs:glint:surface.connect = </Looks/Strange/G.outputs:out>
+        def Shader "G" { uniform token info:id = "Glint"
+            color3f inputs:base_color = (0.1, 0.2, 0.3)
+            token outputs:out }
+    }
+}"#;
+    std::fs::write(at("looks.usda"), looks).unwrap();
+    let wears = |name: &str| format!("def Xform \"{name}\" (references = @./looks.usda@</Looks>) {{}}\n");
+    let stage = format!("#usda 1.0\n(metersPerUnit = 0.01)\n{}{}", wears("A"), wears("B"));
+    std::fs::write(at("stage.usda"), stage).unwrap();
+
+    bench.run(
+        "import_materials_of",
+        [("path", at("stage.usda").to_str().unwrap().into())],
+    );
+    bench.until(|s| s.scene.material_said("Strange").is_some());
+    let now = bench.0.now();
+    assert_eq!(now.scene.materials().len(), 2);
+    let (_, plain) = now.scene.material_said("Plain").unwrap();
+    assert_eq!(plain.setting("principled.base_color"), Some(&[0.5, 0.25, 0.125].into()));
+    let node = |id: &str| now.scene.nodes().get(id).unwrap();
+    let behind = |id: &str, into: &str| {
+        let wire = now.scene.wires_in(id).find(|w| *w.into == *into).unwrap();
+        node(&wire.from)
+    };
+    let (map, _) = plain.fed("normal").unwrap();
+    let picture = behind(map, "colour");
+    // Windows has a short and a long name for one folder
+    let image = picture.setting("image").and_then(Value::text).unwrap();
+    let whole = |path: &Path| path.canonicalize().unwrap();
+    assert_eq!(whole(Path::new(image)), whole(&at("maps/dots.png")));
+    assert!(!image.contains('?'), "{image}");
+    // black where nothing else is said, and numbers as they are
+    assert_eq!(picture.setting("outside"), Some(&"nothing outside".into()));
+    assert_eq!(picture.setting("holds"), Some(&"data".into()));
+    assert!(plain.fed("principled.roughness").is_some());
+    let (moves, _) = plain.fed("displacement").unwrap();
+    assert_eq!(node(moves).setting("scale").and_then(Value::number), Some(0.01));
+    let (_, strange) = now.scene.material_said("Strange").unwrap();
+    assert_eq!(strange.setting("principled.base_color"), Some(&[0.1, 0.2, 0.3].into()));
+    let kept = strange.all().map("from_file").unwrap().map("kept").unwrap();
+    assert!(kept.text("usd").unwrap().contains(r#"info:id = "Glint""#));
+}
+
+/// Opening it would tell the server who asks, and on Windows sends it the person's login. What can't be brought in is said.
+#[test]
+fn a_file_cannot_make_us_ask_a_server() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("far.usda");
+    let far = r#"#usda 1.0
+def Material "Far" {
+    token outputs:surface.connect = <S.outputs:surface>
+    def Shader "S" { uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = <../T.outputs:rgb>
+        token outputs:surface }
+    def Shader "T" { uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @//far.invalid/share/x.usdz[a.png]@
+        float3 outputs:rgb }
+}
+def Material "Round" {
+    token outputs:surface.connect = <S.outputs:surface>
+    def Shader "S" { uniform token info:id = "UsdPreviewSurface"
+        float inputs:roughness.connect = <../S.outputs:surface>
+        token outputs:surface }
+}"#;
+    std::fs::write(&file, far).unwrap();
+    bench.run("import_materials_of", [("path", file.to_str().unwrap().into())]);
+    bench.until(|s| s.scene.material_said("Far").is_some());
+    let now = bench.0.now();
+    let pictures: Vec<_> = now
+        .scene
+        .nodes()
+        .iter()
+        .filter_map(|(_, n)| n.setting("image"))
+        .collect();
+    assert_eq!(pictures, [&folder.path().join("x.usdz").to_str().unwrap().into()]);
+    let said = bench.0.notice().unwrap().text.to_string();
+    assert!(said.contains("one material is left out: its nodes go round"), "{said}");
+}
+
+/// A length that is far off for the thing a material is on is named, and one that fits is not.
+#[test]
+fn far_too_long_bumps_are_named() {
+    use orrastra_core::far_off;
+    let bench = Bench::new();
+    let node = |scene: &mut Scene, id: &str, kind: &str, settings: &str| {
+        let Value::Map(settings) = Value::read(settings).unwrap() else {
+            panic!()
+        };
+        scene.set_node(id, Node::new(kind, settings, [0.0; 2]));
+    };
+    let mut scene = bench.0.now().scene.clone();
+    node(&mut scene, "bump", "look_bump", r#"{"distance": 1}"#);
+    let mut material = Material::usual().clone();
+    material.feed("normal", Some(("bump", "normal")));
+    let found = |scene: &Scene, longest| {
+        far_off(scene, &material, longest)
+            .iter()
+            .map(|f| f.is_large)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found(&scene, 0.1), [true]);
+    assert_eq!(found(&scene, 2.0), [false; 0]);
+    assert_eq!(found(&scene, 200_000.0), [false]);
+}
+
+/// A flat square with nodes on it: what differs from place to place is in the pictures of the file, and bumps rise along the UV map.
 #[test]
 fn nodes_go_out_as_pictures() {
     let bench = Bench::new();

@@ -30,8 +30,8 @@ pub use surfaces::tangents;
 use crate::{Call, Data, NodeCode, Reads, Sort};
 
 pub(crate) use colors::blend;
-pub use pictures::in_light;
 pub(crate) use pictures::{Space as PictureSpace, file as reads_file, read as read_picture, typed as typed_file};
+pub use pictures::{in_light, is_for_the_eye};
 pub(crate) use rotations::{identity, taken_apart};
 
 pub(crate) const CODES: &[&[NodeCode]] = &[

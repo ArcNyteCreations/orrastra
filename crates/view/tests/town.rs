@@ -3,10 +3,8 @@
 
 mod stage;
 
-use std::sync::Arc;
-
 use orrastra_core::{Camera, Desk, write_town};
-use orrastra_gpu::{Card, Turns};
+use orrastra_gpu::Turns;
 use orrastra_scene::{Node, Wire, open};
 use orrastra_view::{Parts, Viewer};
 use stage::{in_a_job, made, pixels, seen};
@@ -28,7 +26,7 @@ fn one_tree_of_a_linked_district_can_go() {
     assert_eq!(town.objects().len(), 2);
 
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let mut turns = Turns::new(&card).unwrap();
     let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
     let before = made(&desk, &town, &Parts::default()).0;

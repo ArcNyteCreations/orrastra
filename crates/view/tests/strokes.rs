@@ -9,7 +9,6 @@ use std::time::Instant;
 use orrastra_core::Desk;
 use orrastra_field::{Stands, Twin};
 use orrastra_geometry::{Column, Cuts, Domain, Geometry};
-use orrastra_gpu::Card;
 use orrastra_nodes::hang;
 use orrastra_render::{Limits, Quality, Slot, Subject, Tracer, trials};
 use orrastra_scene::{Map, Name, Node, Object, Scene, V3, Value, Wire};
@@ -463,7 +462,7 @@ fn rules_find_edges_and_cracks_and_strokes_are_drawn() {
         }
     };
     let first = show(&scene, Tells::Lit);
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     tracer.ready().unwrap();
     // 1 mm is a pixel

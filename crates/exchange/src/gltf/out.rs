@@ -16,7 +16,7 @@ const SQUARES: [usize; 2] = [64, 32];
 /// The bytes of a `.glb` with this material. The pictures it shows are those of `pictures` whose names are in [`Shown::inside`], as PNG,
 /// with their first row on top.
 pub fn written(of: &Material, pictures: &[(Arc<str>, Vec<u8>)]) -> Result<Vec<u8>> {
-    let (points, mut bytes) = ball();
+    let (points, mut bytes) = packed(&ball());
     let [many, corners] = points;
     let mut views = vec![];
     let mut at = 0;
@@ -242,8 +242,19 @@ fn material(
     Ok((all.into(), used))
 }
 
-/// How many points and corners it has, and the bytes: places, normals, which way the picture runs, where on it, and the corners of its triangles.
-fn ball() -> ([usize; 2], Vec<u8>) {
+/// The ball that shows a material.
+pub(crate) struct Ball {
+    pub places: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    /// Which way the picture runs.
+    pub ways: Vec<[f32; 4]>,
+    /// Where on the picture, counted down from its top.
+    pub flat: Vec<[f32; 2]>,
+    /// Of its triangles.
+    pub corners: Vec<u32>,
+}
+
+pub(crate) fn ball() -> Ball {
     let [wide, high] = SQUARES;
     let (mut places, mut normals, mut ways) = (vec![], vec![], vec![]);
     let (mut flat, mut corners) = (vec![], vec![]);
@@ -269,13 +280,22 @@ fn ball() -> ([usize; 2], Vec<u8>) {
             }
         }
     }
-    let many = places.len();
-    let mut bytes: Vec<u8> = vec![];
-    for all in [&places, &normals] {
-        bytes.extend(all.as_flattened().iter().flat_map(|x| x.to_le_bytes()));
+    Ball {
+        places,
+        normals,
+        ways,
+        flat,
+        corners,
     }
-    bytes.extend(ways.as_flattened().iter().flat_map(|x| x.to_le_bytes()));
-    bytes.extend(flat.as_flattened().iter().flat_map(|x| x.to_le_bytes()));
-    bytes.extend(corners.iter().flat_map(|x| x.to_le_bytes()));
-    ([many, corners.len()], bytes)
+}
+
+/// How many points and corners it has, and the bytes: places, normals, ways, where on the picture, and corners.
+fn packed(ball: &Ball) -> ([usize; 2], Vec<u8>) {
+    let numbers = (ball.places.as_flattened().iter())
+        .chain(ball.normals.as_flattened())
+        .chain(ball.ways.as_flattened())
+        .chain(ball.flat.as_flattened());
+    let mut bytes: Vec<u8> = numbers.flat_map(|x| x.to_le_bytes()).collect();
+    bytes.extend(ball.corners.iter().flat_map(|x| x.to_le_bytes()));
+    ([ball.places.len(), ball.corners.len()], bytes)
 }
