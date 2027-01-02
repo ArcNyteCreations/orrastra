@@ -30,13 +30,15 @@ pub fn is_packed(path: &Path) -> bool {
 
 /// The settings that name a picture, a shape, a font or a sound to read. Not those for texts and tables: anything private can be
 /// one.
-const READS: [(&str, &str); 25] = [
+const READS: [(&str, &str); 27] = [
     ("camera_lens", "distortion_map"),
     ("feather_trace", "image"),
     ("field_import", "path"),
     ("field_texture_displace", "image"),
     ("file_geometry", "path"),
     ("file_shape", "file"),
+    ("light", "ies_file"),
+    ("light", "pattern_image"),
     ("linked_scene", "path"),
     ("photo_match", "picture"),
     ("scan_skin_import", "path"),
@@ -57,6 +59,11 @@ const READS: [(&str, &str); 25] = [
     ("window", "font"),
     ("window_text", "font"),
 ];
+/// Whether a setting of a type of node names a file that it reads.
+pub fn names_a_file(kind: &str, setting: &str) -> bool {
+    READS.contains(&(kind, setting))
+}
+
 /// What such a setting can read.
 const READ: [&str; 32] = [
     "png", "jpg", "jpeg", "webp", "bmp", "hdr", "exr", "tif", "tiff", "tga", "ply", "stl", "obj", "usd", "usda",

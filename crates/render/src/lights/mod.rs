@@ -2,13 +2,15 @@
 //! What gives light: the list of lamps, and how the card has it. shaders/lamps.slang says how one of them is asked, and
 //! shaders/lamp_tree.slang which.
 
+mod front;
 mod tree;
 
 use orrastra_field::V3;
 use orrastra_geometry::LightPicture;
 use std::sync::Arc;
 
-use crate::paths::LampOnCard;
+use crate::paths::{FrontOnCard, LampOnCard};
+pub use front::{Doors, Front, Slide};
 use tree::Shine;
 pub(crate) use tree::{Branch, Tree};
 
@@ -27,6 +29,8 @@ pub struct Lamp {
     pub seen: bool,
     /// How much of its light counts for what scatters it, for what shines, mirrors too, and for what lets it through.
     pub shares: V3,
+    /// A gel is no part of it: that is in `light`.
+    pub front: Option<Front>,
 }
 
 /// Places are in the world, in meters. Angles are in degrees, from side to side.
@@ -41,7 +45,7 @@ pub enum LampKind {
     },
     /// A picture of the light from everywhere, endlessly far away. The lamp's own light is what the picture's is multiplied by.
     Sky {
-        /// Which of the subject's skies.
+        /// Which of the subject's light pictures.
         picture: u32,
         /// Where its own x, y and z point to. They stand upright on each other.
         axes: [[f64; 3]; 3],
@@ -84,6 +88,7 @@ const SKY: u32 = 5;
 const ALONE: u32 = 1;
 const NO_SHADOW: u32 = 2;
 const SEEN: u32 = 4;
+const COVERED: u32 = 8;
 
 /// The smallest a lamp gets on the card, in meters: too small to see in any shadow, and large enough for a card's numbers.
 const LEAST: f64 = 1e-4;
@@ -125,6 +130,7 @@ impl Lamp {
             shadow: true,
             seen: true,
             shares: [1.0; 3],
+            front: None,
         }
     }
 
@@ -240,8 +246,15 @@ impl Lamp {
 pub(crate) type SkyThere = (Arc<LightPicture>, u64);
 
 /// A lamp at all of its moments, and where its light can get to at any. None when it isn't the same kind of lamp at each. A sky
-/// stands still.
+/// stands still, and so does one that gets or loses something in front of it meanwhile.
 fn moving(all: &[Lamp], middle: V, number: u32, kind: u32) -> Option<(Vec<LampOnCard>, Shine)> {
+    let has = |lamp: &Lamp| {
+        lamp.front
+            .map(|f| [f.slide.is_some(), f.profile.is_some(), f.doors.is_some()])
+    };
+    if all.iter().any(|lamp| has(lamp) != has(&all[0])) {
+        return None;
+    }
     let made: Option<Vec<_>> = all.iter().map(|lamp| lamp.on_card(middle, number, &[])).collect();
     let made = made.filter(|made| made.len() > 1 && made.iter().all(|(lamp, _)| lamp.kind == kind))?;
     let shine = made.iter().map(|(_, shine)| *shine).reduce(|a, b| a.or_later(&b))?;
@@ -256,6 +269,8 @@ pub(crate) struct Lamps {
     pub all: Vec<LampOnCard>,
     /// Those that move, at each moment: they come after all others and one more.
     pub moments: Vec<LampOnCard>,
+    /// What stands in front of them. Until [`Lamps::hang`] each lamp has the number of its own, counted from 1.
+    pub fronts: Vec<FrontOnCard>,
     /// With the skies.
     pub suns: u32,
     pub skies: u32,
@@ -294,9 +309,20 @@ impl Lamps {
         let suns = suns + is_sky;
         let shines: Vec<_> = made.iter().map(|(_, shine, _)| *shine).collect();
         let tree = Tree::new(&shines, suns);
-        let (mut all, mut moments) = (vec![], vec![]);
-        for ((mut lamp, _, own), trail) in made.into_iter().zip(tree.trails) {
+        let (mut all, mut moments, mut fronts) = (vec![], vec![], vec![]);
+        for ((mut lamp, _, mut own), trail) in made.into_iter().zip(tree.trails) {
             lamp.trail = trail;
+            let of = &lamps[lamp.number as usize..][..1];
+            let moved = moves.iter().find(|(of, _)| *of == lamp.number && !own.is_empty());
+            let at_each = moved.map_or(of, |(_, all)| all);
+            let hangs = |l: &Lamp| (l.front.as_ref()?).on_card(&l.kind, middle, skies, moved.is_some());
+            if let Some(hung) = at_each.iter().map(hangs).collect::<Option<Vec<_>>>() {
+                for (l, number) in own.iter_mut().zip(fronts.len() as u64 + 1..) {
+                    (l.flags, l.front) = (l.flags | COVERED, number);
+                }
+                (lamp.flags, lamp.front) = (lamp.flags | COVERED, fronts.len() as u64 + 1);
+                fronts.extend(hung);
+            }
             if !own.is_empty() {
                 lamp.moves = (shines.len() + 1 + moments.len()) as u32;
                 moments.extend(own);
@@ -306,6 +332,7 @@ impl Lamps {
         Lamps {
             all,
             moments,
+            fronts,
             suns: suns as u32,
             skies: is_sky as u32,
             around: std::array::from_fn(|k| {
@@ -322,6 +349,13 @@ impl Lamps {
         }
     }
 
+    /// Tells each lamp where on the card its front is, once all are there.
+    pub fn hang(&mut self, at: u64) {
+        for lamp in self.all.iter_mut().chain(&mut self.moments).filter(|l| l.front > 0) {
+            lamp.front = at + (lamp.front - 1) * size_of::<FrontOnCard>() as u64;
+        }
+    }
+
     /// Whether the program for a lone sun does for all of them.
     pub fn are_plain(&self) -> bool {
         self.all.is_empty()
@@ -329,7 +363,7 @@ impl Lamps {
                 && self.skies == 0
                 && self.all.len() == 1
                 && self.moments.is_empty()
-                && self.all[0].flags & ALONE == 0
+                && self.all[0].flags & (ALONE | COVERED) == 0
     }
 
     /// What the camera sees: 1 for the strongest sun, 2 for any lamp that is neither sun nor sky.

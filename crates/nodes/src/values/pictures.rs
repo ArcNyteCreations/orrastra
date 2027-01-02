@@ -453,7 +453,7 @@ fn info(call: &Call) -> Result<Vec<Data>> {
 /// From candela to the watts of white light that lamps are given in, as Cycles counts them.
 const WATTS: f64 = 4.0 * std::f64::consts::PI / 177.83;
 /// A profile as a picture: every 5 degrees round, every degree from down to up.
-const PROFILE: [usize; 2] = [73, 181];
+pub(crate) const PROFILE: [usize; 2] = [73, 181];
 
 /// How much light a real lamp sends each way, as its maker measured it.
 fn lamp(call: &Call) -> Result<Vec<Data>> {
@@ -461,16 +461,7 @@ fn lamp(call: &Call) -> Result<Vec<Data>> {
     let Some(path) = typed(call, "file")? else {
         return values([strength]);
     };
-    let long = std::fs::metadata(&path)?.len();
-    ensure!(
-        long <= MOST_PROFILE,
-        "{} is too big for a light profile",
-        path.display()
-    );
-    call.bench.needs(6 * long)?;
-    let bytes = std::fs::read(&path)?;
-    let text: String = bytes.into_iter().map(char::from).collect(); // each byte a letter, as such old files have it
-    let dots = profile(&text)?.into_iter().map(|x| [x as f32; 4]).collect();
+    let dots = read_profile(call, &path)?.into_iter().map(|x| [x as f32; 4]).collect();
     let picture = Picture::new(PROFILE[0], Dots::Reals(dots));
     let [x, y, z] = call.place("direction").unit().picks();
     let turn = x.with(MathTwo::Arctangent, y) / std::f64::consts::TAU;
@@ -483,6 +474,23 @@ fn lamp(call: &Call) -> Result<Vec<Data>> {
     let how = RowMath::picture(Arc::new(picture), Wrap::Extend, true);
     let much = Formula::rows(how, &[&Formula::join([u, v, 0.0.into()])], ValueKind::Several(4));
     values([much.pick(0) * strength])
+}
+
+fn read_profile(call: &Call, path: &Path) -> Result<Vec<f64>> {
+    let said = path.display();
+    let long = std::fs::metadata(path)
+        .with_context(|| format!("{said} can't be read"))?
+        .len();
+    ensure!(long <= MOST_PROFILE, "{said} is too big for a light profile");
+    call.bench.needs(6 * long)?;
+    let text: String = std::fs::read(path)?.into_iter().map(char::from).collect(); // each byte a letter, as such old files have it
+    profile(&text)
+}
+
+/// The candela of a real lamp to each way, see [`PROFILE`] and [`profile`].
+pub(crate) fn candela(call: &Call, path: &Path) -> Result<Vec<f64>> {
+    let all = read_profile(call, path).with_context(|| format!("Can't read {}", path.display()))?;
+    Ok(all.into_iter().map(|x| x / WATTS).collect())
 }
 
 /// A light profile of the IESNA (LM-63, type C): the first row straight down, the first in each row towards y and then round by x.
