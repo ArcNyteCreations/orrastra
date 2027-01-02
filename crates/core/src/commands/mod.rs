@@ -2,6 +2,7 @@
 //! The one list of tools. Menus, search, keys, the tool column, scripts and AI are all made from it, so a tool is added
 //! here and nowhere else.
 
+mod aim;
 mod bevels;
 mod bridge;
 mod bring;
@@ -694,6 +695,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         matching::list(),
         cameras::list(),
         lights::list(),
+        aim::list(),
         smoke::list(),
         history::list(),
         select::list(),

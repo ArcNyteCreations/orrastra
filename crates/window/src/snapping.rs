@@ -80,6 +80,16 @@ pub(crate) struct Snaps {
     laying: Option<(bool, Receiver<Laid>)>,
     /// The side that is to be laid on the next one that is clicked, and how its object stood then.
     side: Option<(Landing, Matrix)>,
+    /// What is to throw a shadow, which the next click lays.
+    pub(crate) caster: Option<V3>,
+    /// The light that was placed last, while it is not yet told what stands in its way.
+    pub(crate) lit: Option<crate::lamps::Placed>,
+}
+
+impl Snaps {
+    pub(crate) fn placing_something(&self) -> bool {
+        self.placing.is_some()
+    }
 }
 
 /// A side that was clicked, after its object went from one place to another. None when it was made flat.
@@ -111,6 +121,8 @@ struct Placing {
     since: Option<f64>,
     /// With nothing picked, the object that was clicked: its origin goes along with the hand from then on.
     clicked: Option<Name>,
+    /// Of a light that is being placed: how many times as far off the wheel made it.
+    times: f64,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -125,6 +137,27 @@ enum Placed {
     OtherSide,
     New(&'static str),
     PlaneFacing,
+    /// The picked lights, by what their light is to do there.
+    Light(By),
+    /// What is to throw a shadow, which the next click lays.
+    Caster,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum By {
+    Shine,
+    Face,
+    Shadow,
+}
+
+impl By {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            By::Shine => "shine",
+            By::Face => "face",
+            By::Shadow => "shadow",
+        }
+    }
 }
 
 pub(crate) struct Answer {
@@ -353,6 +386,8 @@ impl Inside {
     pub(crate) fn forget_snaps(&mut self) {
         let old = std::mem::take(&mut self.snaps);
         self.snaps = Snaps {
+            caster: old.caster,
+            lit: old.lit,
             placing: old.placing,
             laying: old.laying,
             side: old.side,
@@ -363,6 +398,7 @@ impl Inside {
     /// Clicks that give the 3D cursor, the work plane or the pivot a place. True when the mouse is theirs.
     pub(crate) fn places(&mut self, ui: &mut Ui, view: Rect, touch: &Touch, parts: &Parts) -> bool {
         self.snaps.shown = None;
+        self.tell_what_blocks(ui);
         let free = !ui.something_open() && self.form.is_none() && self.dropper.is_none() && !self.is_picking();
         let by_key = ui.input.shift && ui.pressed(Button::Right) && touch.pressed;
         let what = match (&self.snaps.placing, self.look.aim) {
@@ -378,6 +414,10 @@ impl Inside {
             (_, Some(Aim::OtherSide)) => Some(Placed::OtherSide),
             (_, Some(Aim::New(id))) => Some(Placed::New(id)),
             (_, Some(Aim::PlaneFacing)) => Some(Placed::PlaneFacing),
+            (_, Some(Aim::Shine)) => Some(Placed::Light(By::Shine)),
+            (_, Some(Aim::LightFace)) => Some(Placed::Light(By::Face)),
+            (_, Some(Aim::ShadowCaster)) => Some(Placed::Caster),
+            (_, Some(Aim::Shadow)) => Some(Placed::Light(By::Shadow)),
             _ if self.look.tool == Some(CURSOR) => Some(Placed::Cursor),
             _ => None,
         };
@@ -425,6 +465,7 @@ impl Inside {
                 spot: spot.clone(),
                 since: None,
                 clicked: None,
+                times: 1.0,
             });
         }
         // a plane that follows the hand can't go by where edges cross it
@@ -434,10 +475,16 @@ impl Inside {
             Target::Crossing => !lays,
             _ => true,
         };
-        let to: Vec<Target> = Target::ALL.iter().filter(|t| exact(t)).map(|t| t.0).collect();
+        let light = matches!(what, Placed::Light(_) | Placed::Caster);
+        let to: Vec<Target> = match light {
+            true => vec![Target::Face],
+            false => Target::ALL.iter().filter(|t| exact(t)).map(|t| t.0).collect(),
+        };
         // an origin that is being put comes under the pointer itself, and can't be what it is put on
         let puts = self.snaps.placing.as_ref().filter(|_| what == Placed::Origin);
         let put: HashSet<Name> = match puts {
+            // a light that is being placed is never what it is placed by
+            None if light => self.now.picked.iter().cloned().collect(),
             None => HashSet::new(),
             Some(placing) if self.now.picked.is_empty() => placing.clicked.iter().cloned().collect(),
             Some(_) => self.now.picked.iter().cloned().collect(),
@@ -458,6 +505,14 @@ impl Inside {
             return true;
         };
         placing.spot = spot.clone();
+        if matches!(what, Placed::Light(_)) {
+            // a notch toward the person brings the light nearer
+            let notches = f64::from(ui.wheel_over(view)[1]);
+            if notches != 0.0 {
+                placing.times = (placing.times * 1.1f64.powf(notches)).clamp(0.01, 100.0);
+                ui.again(0.0);
+            }
+        }
         let holds = ui.held(placing.button);
         if !holds {
             let since = *placing.since.get_or_insert(ui.input.time);
@@ -468,7 +523,10 @@ impl Inside {
             }
         }
         // what stands there after that would be under the pointer itself
-        let waits = matches!(what, Placed::OtherSide | Placed::New(_) | Placed::Follow);
+        let waits = matches!(
+            what,
+            Placed::OtherSide | Placed::New(_) | Placed::Follow | Placed::Caster
+        );
         if fresh && !waits || !holds {
             if self.now.picked.is_empty() && placing.clicked.is_none() {
                 placing.clicked = landing.as_ref().and_then(|l| l.object.clone());
@@ -481,6 +539,8 @@ impl Inside {
         } else {
             // a click beside a side asks for it again
             self.look.aim = match (placing.what, &self.snaps.side) {
+                (Placed::Caster, _) if self.snaps.caster.is_some() => Some(Aim::Shadow),
+                (Placed::Caster, _) => Some(Aim::ShadowCaster),
                 (Placed::Side | Placed::OtherSide, Some(_)) => Some(Aim::OtherSide),
                 (Placed::Side, None) => Some(Aim::Side),
                 _ => None,
@@ -524,6 +584,11 @@ impl Inside {
             }
             Placed::OtherSide => return self.lay_on(placing, landing),
             Placed::Follow => return self.follow(landing),
+            Placed::Light(by) => return self.aim_light(placing.drag, by, placing.times, landing, spot),
+            Placed::Caster => {
+                self.snaps.caster = landing.map(|l| l.at);
+                return;
+            }
             Placed::Towards => {
                 let Some(landing) = landing else {
                     return self.desk.note("There is nothing here to turn towards");
@@ -739,6 +804,10 @@ impl Inside {
             Some(Aim::Origin) => "Origin",
             Some(Aim::Towards) => "Turn towards",
             Some(Aim::Follow) => "Follow",
+            Some(Aim::Shine) => "Light: where its shine is seen",
+            Some(Aim::LightFace) => "Light: what it faces",
+            Some(Aim::ShadowCaster) => "Light by a shadow: what throws it",
+            Some(Aim::Shadow) => "Light by a shadow: where it falls",
             Some(Aim::Side) => "Face to face: the side that moves",
             Some(Aim::OtherSide) => "Face to face: the side it is laid on",
             Some(Aim::New(id)) => orrastra_core::command(id).map_or(id, |c| c.name),
@@ -748,6 +817,10 @@ impl Inside {
         let on = self.snaps.shown.as_ref().map(name_of).unwrap_or_default();
         let keys = match self.look.aim {
             Some(Aim::Follow) => "Click: it goes along with that   Escape: leave it",
+            Some(Aim::ShadowCaster) => "Click: that throws the shadow   Escape: leave it",
+            Some(Aim::Shine | Aim::LightFace | Aim::Shadow) => {
+                "Click or drag   Wheel while held: nearer, farther   Escape: leave it"
+            }
             Some(_) => "Click: put it there   Escape: leave it",
             None => "Click or drag: put it there   Escape: done",
         };

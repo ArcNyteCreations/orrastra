@@ -21,6 +21,7 @@ mod form;
 mod gizmo;
 mod grab;
 mod kit;
+mod lamps;
 mod layout;
 mod left;
 mod list;

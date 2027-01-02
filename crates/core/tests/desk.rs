@@ -357,6 +357,10 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             "add_spot_light",
             args([("aim", [1.0; 3].into()), ("power", 40.0.into())]),
         ),
+        (
+            "aim_light",
+            args([("out", [0.0, 0.0, 1.0].into()), ("by", "face".into())]),
+        ),
         ("paste", args([("piece", PIECE.into())])),
         ("select", objects("Pipe,Cube")),
         ("cut", args([])),

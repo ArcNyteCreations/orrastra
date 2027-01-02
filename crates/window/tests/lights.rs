@@ -202,3 +202,106 @@ fn a_light_file_dropped_is_for_the_active_light() {
     (0..30).for_each(|_| drop(s.step(vec![])));
     assert!(s.find("IES File").is_some());
 }
+
+/// A click on a face with *Place Light by Its Shine* puts the light where its shine is seen at that pixel. Where the clicked place
+/// is then hidden from the light, that is said.
+#[test]
+fn a_light_is_placed_by_clicking_where_it_shines() {
+    let mut s = Stage::new();
+    s.size = [1440.0, 900.0];
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.picked.len() == 1);
+    s.window.desk().run("add_light", []);
+    s.until(|n| n.scene.objects().len() == 2);
+    let lamp = s.now().active.clone().unwrap();
+    s.key("Home");
+    (0..30).for_each(|_| drop(s.step(vec![])));
+
+    let seen = s.window.look().view().camera;
+    let on_screen = |s: &Stage, p: [f64; 3]| {
+        let (view, [x, y, _]) = (view(s), seen.place(p));
+        let ([mx, my], half) = (view.middle(), view.h / 2.0);
+        [mx + x as f32 * half, my - y as f32 * half]
+    };
+    let top = [0.3, -0.2, 1.0];
+    let click = on_screen(&s, top);
+    let stands = |s: &Stage| places(&s.now().scene, TIME).frame(&lamp).unwrap();
+    let before = stands(&s).at;
+    s.click_on("Object");
+    s.click_on("Place Light by Its Shine...");
+    s.go(click);
+    s.click(click);
+    s.until(|n| places(&n.scene, TIME).frame(&lamp).unwrap().at != before);
+    let at = stands(&s);
+    // what the camera looks along, mirrored at the top of the cube, meets the light
+    let [_, along] = seen.ray([seen.place(top)[0], seen.place(top)[1]]);
+    let long = dot(along, along).sqrt();
+    let mirrored = [along[0] / long, along[1] / long, -along[2] / long];
+    let to = minus(at.at, top);
+    let aside = across(mirrored, to);
+    let far = dot(to, to).sqrt();
+    assert!(
+        dot(mirrored, to) > 0.0 && dot(aside, aside).sqrt() < far * 0.01,
+        "{mirrored:?} {to:?}"
+    );
+
+    // by a shadow: one click on what throws it, one where it falls, and the light stands on the line through both
+    s.click_on("Object");
+    s.click_on("Place Light by a Shadow...");
+    let [caster, falls] = [[0.3, 0.3, 1.0], [-0.3, -0.3, 1.0]];
+    for place in [caster, falls] {
+        let click = on_screen(&s, place);
+        s.go(click);
+        s.click(click);
+        (0..10).for_each(|_| drop(s.step(vec![])));
+    }
+    let along = minus(caster, falls);
+    s.until(|n| {
+        let lamp = places(&n.scene, TIME).frame(&lamp).unwrap().at;
+        let aside = across(along, minus(lamp, falls));
+        dot(aside, aside).sqrt() < 0.05 && dot(along, minus(lamp, caster)) > 0.0
+    });
+    s.click_on("Object");
+    s.click_on("Place Light by Its Shine...");
+    s.go(click);
+    s.click(click);
+    s.until(|n| places(&n.scene, TIME).frame(&lamp).unwrap().at[2] > 1.1);
+
+    // something in the way is told
+    let middle: [f64; 3] = std::array::from_fn(|k| (top[k] + at.at[k]) / 2.0);
+    // a cube stands on the place it is added at, half a meter under its middle
+    let stands_on = [middle[0], middle[1], middle[2] - 0.5];
+    s.window.desk().run("add_cube", [("location", stands_on.into())]);
+    s.until(|n| n.scene.objects().len() == 3);
+    let wall = s.now().active.clone().unwrap();
+    s.window.desk().run(
+        "set_object_param",
+        [
+            ("object", Value::Text(wall.clone())),
+            ("param", "scale".into()),
+            ("value", [far * 0.1; 3].into()),
+        ],
+    );
+    s.window
+        .desk()
+        .run("select", [("objects", Value::List([Value::Text(lamp.clone())].into()))]);
+    s.until(|n| n.picked[..] == [lamp.clone()]);
+    (0..10).for_each(|_| drop(s.step(vec![])));
+    s.click_on("Object");
+    s.click_on("Place Light by Its Shine...");
+    // the same place again: the light goes where it was, and now a cube stands between
+    s.go(click);
+    s.click(click);
+    let name = s.now().scene.label(&wall).clone();
+    let began = std::time::Instant::now();
+    while !s
+        .window
+        .desk()
+        .messages()
+        .iter()
+        .any(|m| m.text.contains(&*name) && m.text.contains("between"))
+    {
+        assert!(began.elapsed().as_secs() < 30, "{:?}", s.window.desk().messages());
+        s.step(vec![]);
+    }
+}

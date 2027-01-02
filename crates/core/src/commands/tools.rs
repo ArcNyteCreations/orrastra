@@ -700,6 +700,41 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
             },
         ),
     ];
+    let lights: Vec<(Said, Does)> = vec![
+        (
+            (
+                "shine_here",
+                "Place Light by Its Shine...",
+                &[],
+                "lamp highlight reflection aim glint click",
+                "Click a surface: the picked lights move so that their shine is seen there. The wheel takes them nearer or farther",
+            ),
+            |l, _| l.aim = (l.aim != Some(Aim::Shine)).then_some(Aim::Shine),
+        ),
+        (
+            (
+                "light_face_here",
+                "Place Light to Face a Spot...",
+                &[],
+                "lamp direct aim normal click",
+                "Click a surface: the picked lights stand straight out from there and face it. The wheel takes them nearer or farther",
+            ),
+            |l, _| l.aim = (l.aim != Some(Aim::LightFace)).then_some(Aim::LightFace),
+        ),
+        (
+            (
+                "light_shadow_here",
+                "Place Light by a Shadow...",
+                &[],
+                "lamp cast click",
+                "Click what is to throw a shadow, then where the shadow is to fall",
+            ),
+            |l, _| {
+                let on = matches!(l.aim, Some(Aim::ShadowCaster | Aim::Shadow));
+                l.aim = (!on).then_some(Aim::ShadowCaster);
+            },
+        ),
+    ];
     let follows: Vec<(Said, Does)> = vec![(
         (
             "follow_here",
@@ -728,6 +763,7 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
         .chain(said("Object", 2, follows))
         .chain(said("Object", 3, origins))
         .chain(said("Object", 6, towards))
+        .chain(said("Object", 6, lights))
 }
 
 /// What the magnet does.
