@@ -14,6 +14,9 @@ The author fixes them and you check the fixes.
 
 **Who merges.** The Opus reviewer, and nobody else: once every review the change needs is clear at the newest commit, and the checks are green, all of them: a draft's run goes without the tests on Windows and doesn't count.
 
+**A red main.** A ready pull request leaves some of the Linux tests to main (`build.yml`), so its full run has one skipped job, `linux-tests`.
+While an issue "Main is red on Linux" is open, nothing is merged but its cure. A skipped `windows-tests` means a draft's run.
+
 ## Blocks the merge
 
 1. **Private things.** Film scenes, bought or scanned characters, story names or pictures of them anywhere: files, tests, logs,

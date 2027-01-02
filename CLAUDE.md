@@ -98,6 +98,9 @@ it when it is there, and a mistake it finds fails the test). On GitHub's Windows
 The picture tests go quicker with `GALLIVM_PERF=nopt`; on Linux say `ulimit -s 65536` first, or the driver may run out of stack.
 To try the window without a screen: `ci/see-window.sh`.
 
+A ready pull request leaves out the Linux tests that Windows runs too; drafts and main run them. A test that only Linux runs goes into the
+filter of `linux only` in `build.yml`, or a ready pull request does not run it.
+
 **All checks on GitHub together take 15 minutes at most, waiting for a machine included.** They run side by side, so when one nears 9 minutes, split it into two jobs in
 `.github/workflows/build.yml`. Making a slow test quicker comes first; leaving one out to save time doesn't count.
 
@@ -106,7 +109,7 @@ To try the window without a screen: `ci/see-window.sh`.
 - One per finished feature, small fixes included. As many side by side as there are truly separate parts: one
   writer for each part of the code. In stage 2, [docs/STAGE2.md](docs/STAGE2.md) says who has which.
 - Run the three commands above, then push once. Don't merge `main` into a branch just to catch up.
-- Keep a pull request a draft while you still push: a draft is checked without the tests on Windows, in less than half the machine time. Mark it
+- Keep a pull request a draft while you still push: a draft is checked without the tests on Windows, in less machine time. Mark it
   as ready when you think it is done. Then all checks run, and only such a run counts for a merge.
 - **Nothing merges itself.** The author never merges. Fresh sessions review against [docs/REVIEW.md](docs/REVIEW.md), which
   says who merges and when. Answer every finding on the pull request.
