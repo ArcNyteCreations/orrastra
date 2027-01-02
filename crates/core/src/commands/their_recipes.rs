@@ -74,7 +74,7 @@ struct Turns<'a> {
     folder: &'a Path,
     nodes: Vec<Ours>,
     /// What an output of a node of the file became: its numbers, and what is seen through.
-    known: HashMap<(usize, String), (Gives, Gives)>,
+    known: HashMap<(usize, String), Option<(Gives, Gives)>>,
     lost: Vec<String>,
     deep: usize,
 }
@@ -512,7 +512,7 @@ impl Turns<'_> {
     /// nothing that could go on in its place.
     fn out(&mut self, at: usize, out: &str) -> Option<(Gives, Gives)> {
         if let Some(known) = self.known.get(&(at, out.to_owned())) {
-            return Some(known.clone());
+            return known.clone();
         }
         if self.deep > DEEPEST {
             self.lost.push("nodes that lie deeper than can be followed".into());
@@ -522,14 +522,14 @@ impl Turns<'_> {
         let node = &self.of.nodes[at];
         let made = self.by_kind(node, out);
         self.deep -= 1;
-        let (gives, alpha) = made?;
         // an old file asks for a color where a picture has one channel
-        let gives = match (&*node.gives, gives.size()) {
-            ("float", 2..) => self.part(&gives, &alpha, 'x'),
-            _ => gives,
-        };
-        self.known.insert((at, out.to_owned()), (gives.clone(), alpha.clone()));
-        Some((gives, alpha))
+        let made = made.map(|(gives, alpha)| match (&*node.gives, gives.size()) {
+            ("float", 2..) => (self.part(&gives, &alpha, 'x'), alpha),
+            _ => (gives, alpha),
+        });
+        // also that nothing came of it: whoever asks in several ways would ask all before it again each time
+        self.known.insert((at, out.to_owned()), made.clone());
+        made
     }
 
     fn by_kind(&mut self, n: &Shader, out: &str) -> Option<(Gives, Gives)> {

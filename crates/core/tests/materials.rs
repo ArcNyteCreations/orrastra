@@ -263,6 +263,29 @@ fn a_material_goes_through_materialx() {
     assert_eq!(kept.map("kept").unwrap().text("mtlx").map(|t| &**t), Some(&*text));
 }
 
+/// Nodes that nobody here knows, each wired to the one before in every way that is tried: an hour if each way asked anew.
+#[test]
+fn unknown_nodes_behind_each_other_end() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let mut nodes = String::from(r#"<riddle name="n0" type="color3"/>"#);
+    for i in 1..=12 {
+        let wires = ["in", "in1", "fg", "bg", "value", "default"]
+            .map(|way| format!(r#"<input name="{way}" type="color3" nodename="n{}"/>"#, i - 1));
+        nodes += &format!(r#"<riddle name="n{i}" type="color3">{}</riddle>"#, wires.concat());
+    }
+    let text = format!(
+        r#"<?xml version="1.0"?><materialx version="1.39">{nodes}<open_pbr_surface name="s" type="surfaceshader">
+        <input name="base_color" type="color3" nodename="n12"/><input name="base_metalness" type="float" value="0.5"/></open_pbr_surface>
+        <surfacematerial name="Riddle" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s"/></surfacematerial></materialx>"#
+    );
+    let at = folder.path().join("riddle.mtlx");
+    std::fs::write(&at, text).unwrap();
+    let riddle = bench.imported(&at);
+    assert_eq!(riddle.setting("openpbr.base_metalness").unwrap().number(), Some(0.5));
+    assert!(riddle.not_shown().any(|lost| lost.contains("riddle")));
+}
+
 /// What is told in Blender's words looks the same when OpenPBR's words tell it.
 #[test]
 fn nodes_go_out_to_materialx() {
