@@ -7,6 +7,7 @@
 //! orrastra_slang::compile(&["shaders/boxes.slang"], &["../gpu/shaders"]);
 //! ```
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -54,6 +55,7 @@ pub fn compile(files: &[&str], beside: &[&str]) {
 
 /// Several sets of files side by side, each with names that are defined in all of its files (`#ifdef`). The programs are called FILE_NAME,
 /// in small letters, with each name.
+/// What begins with a `-` is no name but told to the compiler, such as `-O1`: made in a fifth of the time, and a little larger.
 ///
 /// What was made before from the same words lies in `target/shaders` and is taken from there. So a build from nothing makes none of them
 /// again, and the automatic build makes them once for all its machines, on Linux for Windows too: a program for the card is the same on both.
@@ -84,7 +86,8 @@ pub fn compile_all(sets: &[(&[&str], &[&str])], beside: &[&str]) {
     for &(names, files) in sets {
         for file in files {
             let mut name = Path::new(file).file_stem().expect("a file name").display().to_string();
-            name.extend(names.iter().map(|n| format!("_{}", n.to_lowercase())));
+            let defined = names.iter().filter(|n| !is_option(n));
+            name.extend(defined.map(|n| format!("_{}", n.to_lowercase())));
             let args = args(file, names, beside);
             let mut sum = words.clone();
             sum.update(args.join("\n"));
@@ -115,6 +118,8 @@ pub fn compile_all(sets: &[(&[&str], &[&str])], beside: &[&str]) {
                         args[0],
                         String::from_utf8_lossy(&done.stderr)
                     );
+                    let made = fs::read(to).expect("just made");
+                    fs::write(to, with_marks(&made)).expect("the target folder can be written");
                     keep(&kept, name, from, to);
                 }
             });
@@ -122,11 +127,61 @@ pub fn compile_all(sets: &[(&[&str], &[&str])], beside: &[&str]) {
     });
 }
 
+/// The program with a mark at each variable that holds an address, which says that others can lead to the same place. Vulkan wants that, and
+/// with -O1 the compiler leaves it out at some.
+fn with_marks(program: &[u8]) -> Vec<u8> {
+    // as the SPIR-V book numbers them
+    const TYPE_ARRAY: u32 = 28;
+    const TYPE_POINTER: u32 = 32;
+    const TYPE_FORWARD_POINTER: u32 = 39;
+    const VARIABLE: u32 = 59;
+    const DECORATE: u32 = 71;
+    const MEMBER_DECORATE: u32 = 72;
+    const IN_MEMORY: u32 = 5349;
+    const RESTRICT: u32 = 5355;
+    const ALIASED: u32 = 5356;
+    let words = program.as_chunks().0.iter().map(|w| u32::from_le_bytes(*w));
+    let words: Vec<u32> = words.collect();
+    let [mut addresses, mut holders, mut marked, mut wants, mut others] = [const { BTreeSet::new() }; 5];
+    let (mut at, mut marks_end) = (5, 5);
+    while at < words.len() {
+        let long = (words[at] >> 16).max(1) as usize;
+        let one = &words[at..(at + long).min(words.len())];
+        let (set, id) = match (one[0] & 0xffff, one) {
+            (DECORATE, [_, id, RESTRICT | ALIASED, ..]) => (&mut marked, id),
+            (TYPE_FORWARD_POINTER, [_, id, IN_MEMORY]) | (TYPE_POINTER, [_, id, IN_MEMORY, _]) => (&mut addresses, id),
+            (TYPE_ARRAY, [_, id, of, _]) if addresses.contains(of) => (&mut addresses, id),
+            (TYPE_POINTER, [_, id, _, of]) if addresses.contains(of) => (&mut holders, id),
+            (VARIABLE, [_, kind, id, ..]) if holders.contains(kind) && !marked.contains(id) => (&mut wants, id),
+            _ => (&mut others, &0),
+        };
+        set.insert(*id);
+        at += long;
+        if matches!(one[0] & 0xffff, DECORATE | MEMBER_DECORATE) {
+            marks_end = at;
+        }
+    }
+    let marks = wants.iter().flat_map(|id| [3 << 16 | DECORATE, *id, ALIASED]);
+    let all = words[..marks_end]
+        .iter()
+        .copied()
+        .chain(marks)
+        .chain(words[marks_end..].iter().copied());
+    all.flat_map(u32::to_le_bytes).collect()
+}
+
+/// Not a name that is defined, but something told to the compiler.
+fn is_option(name: &str) -> bool {
+    name.starts_with('-')
+}
+
 fn args(file: &str, names: &[&str], beside: &[&str]) -> Vec<String> {
     let mut args = vec![file];
     args.extend(["-target", "spirv", "-profile", "spirv_1_5", "-ignore-capabilities"]);
     // structs lie in memory as Rust's repr(C) lays them out
-    args.extend(["-fvk-use-entrypoint-name", "-fvk-use-scalar-layout", "-O2"]);
+    args.extend(["-fvk-use-entrypoint-name", "-fvk-use-scalar-layout"]);
+    let (options, names): (Vec<&str>, Vec<&str>) = names.iter().partition(|n| is_option(n));
+    args.extend(if options.is_empty() { vec!["-O2"] } else { options });
     args.extend(["-warnings-as-errors", "all"]);
     for folder in beside {
         args.extend(["-I", folder]);

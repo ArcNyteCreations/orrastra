@@ -14,12 +14,13 @@ pub fn main() {
         &[
             (&["FORMULAS", "GLASS", "MOVES", "PIECES", "PROBES"], &paths[..2]),
             (&["FORMULAS", "GLASS", "MOVES", "PIECES"], &paths),
-            // groups of lamps each in a layer: one for all such pictures, whatever else is in them
+            // Groups of lamps each in a layer: one for all such pictures, whatever else is in them. -O1 takes 23 seconds where the usual
+            // -O2 takes 117, and the card's driver goes over them again either way.
             (
-                &["FORMULAS", "GLASS", "LAYERS", "MOVES", "PIECES", "PROBES"],
+                &["FORMULAS", "GLASS", "LAYERS", "MOVES", "PIECES", "PROBES", "-O1"],
                 &paths[..2],
             ),
-            (&["FORMULAS", "GLASS", "LAYERS", "MOVES", "PIECES"], &paths),
+            (&["FORMULAS", "GLASS", "LAYERS", "MOVES", "PIECES", "-O1"], &paths),
             (&["FORMULAS", "GLASS"], &paths[..2]),
             (&["FORMULAS", "PIECES", "PROBES"], &paths[..2]),
             (&["FORMULAS", "PROBES"], &paths[..2]),
