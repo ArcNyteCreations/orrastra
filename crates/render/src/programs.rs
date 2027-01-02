@@ -68,6 +68,17 @@ impl Has {
         }
     }
 
+    /// What sends light out of chosen lamps: there is a program for plain glass and one for all else.
+    fn thrown(self) -> Has {
+        match self.pieces || self.hair || self.moves {
+            true => Has {
+                asks: Asks::Probes,
+                ..self
+            },
+            false => self,
+        }
+    }
+
     /// What makes the bounces. `lamps`: there are more than a lone sun. Programs with glass in them have only the one for all lamps.
     fn bounce(self, lamps: bool) -> &'static str {
         match self.more() {
@@ -237,6 +248,15 @@ impl Rest {
                 ]);
             }
         }
+        // glass with bevels, and the bright patterns it throws: among the longest, and wanted least often
+        for pieces in [false, true] {
+            let glass = Has {
+                glass: true,
+                ..has(Asks::Formulas, pieces)
+            };
+            all.extend(pieces.then(|| (by(card, own, glass), glass.bounce(true))));
+            all.push((by(card, own, glass.thrown()), "throws"));
+        }
         all
     }
 
@@ -281,13 +301,35 @@ impl Rest {
         })
     }
 
-    /// Made only once a lamp is chosen for that. There is one for plain glass and one for all else.
-    pub fn throws(&self, card: &Arc<Card>, own: bool, mut has: Has) -> Result<&Compute> {
-        if has.pieces || has.hair || has.moves {
-            has.asks = Asks::Probes;
-        }
+    /// Made only once a lamp is chosen for that.
+    pub fn throws(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
+        let has = has.thrown();
         self.throws
             .get(has, || Compute::new(card, by(card, own, has), "throws"))
+    }
+
+    fn bounces(&self, has: Has, lamps: bool) -> &Each<Compute> {
+        &self.bounce[usize::from(has.bounce(lamps) == "bounce_lamps")]
+    }
+
+    /// Whether all is there that such a picture needs. `throws`: a lamp sends light out in it.
+    pub fn are_there(&self, has: Has, lamps: bool, throws: bool) -> bool {
+        self.bounces(has, lamps).of(has).get().is_some()
+            && self.beside.of(has.plainer()).get().is_some()
+            && (!throws || self.throws.of(has.thrown()).get().is_some())
+    }
+
+    /// Makes what is missing of that, side by side.
+    pub fn makes(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool, throws: bool) -> Result<()> {
+        std::thread::scope(|s| {
+            let sent = throws.then(|| s.spawn(move || self.throws(card, own, has).map(drop)));
+            let followed = self.follow(card, own, has, lamps).map(drop);
+            let sent = sent.map(|sent| {
+                sent.join()
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("making a program broke")))
+            });
+            followed.and(sent.unwrap_or(Ok(())))
+        })
     }
 
     /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays. `lamps`: the
@@ -295,7 +337,7 @@ impl Rest {
     pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool) -> Result<[&Compute; 3]> {
         let plainer = has.plainer();
         let name = has.bounce(lamps);
-        let bounces = &self.bounce[usize::from(name == "bounce_lamps")];
+        let bounces = self.bounces(has, lamps);
         let bounce = || {
             bounces.get(has, || {
                 side_by_side(card, [(by(card, own, has), name)]).map(|[made]| made)

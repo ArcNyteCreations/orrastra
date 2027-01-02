@@ -1047,6 +1047,18 @@ impl Tracer {
         Ok(())
     }
 
+    /// The programs that [`Tracer::work`] has to make first, if any. A driver can take long for them, so a thread that has more to do lets
+    /// another one make them.
+    pub(crate) fn missing(&self) -> Option<impl FnOnce() -> Result<()> + Send + 'static> {
+        let rest = self.rest.as_ref()?;
+        let (has, lamps, throws) = (self.has(), self.subject.as_ref().is_some_and(|s| s.lamps), self.throws);
+        if rest.are_there(has, lamps, throws) {
+            return None;
+        }
+        let (rest, card, own) = (rest.clone(), self.card.clone(), self.limits.own_walk);
+        Some(move || rest.makes(&card, own, has, lamps, throws))
+    }
+
     /// Hands the card one work for the paths: as much as fits its time. Waits only while all works in line are still out.
     pub fn work(&mut self) -> Result<()> {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
