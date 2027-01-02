@@ -52,7 +52,7 @@ fn a_view_is_rendered_and_closing_leaves_it_going() {
         person: home.path().join("person"),
         local: home.path().join("local"),
     };
-    let desk = Desk::open_in(Some(folders), Start::default(), || {});
+    let desk = Desk::open_in(Some(folders.clone()), Start::default(), || {});
     let mut s = Stage::of(desk.clone());
     let place = home.path().join("out.png");
     s.window.desk().run("add_cube", []);
@@ -85,6 +85,17 @@ fn a_view_is_rendered_and_closing_leaves_it_going() {
     wait(&mut s, "the first samples", |s| {
         s.window.desk().finals().first().is_some_and(|f| f.now.samples > 0.0)
     });
+    // a window of its own shows the picture while it comes
+    let [_, (beside, _)] = s.window.windows()[..] else {
+        panic!("no render window came");
+    };
+    s.at = beside;
+    wait(&mut s, "the picture in the window", |s| s.says("Render in slot 1"));
+    if std::env::var_os("ORRASTRA_PICTURES").is_some() {
+        (0..5).for_each(|_| drop(s.step(vec![])));
+        Camera::new(&s).save(&mut s, "renders-window");
+    }
+    s.at = 0;
     let told = s.window.desk().notice().map(|n| n.text.to_string());
     assert!(told.as_ref().is_some_and(|t| t.contains("out.png")), "{told:?}"); // and no longer that there is no camera
     // with a tool in the hand too
@@ -127,4 +138,16 @@ fn a_view_is_rendered_and_closing_leaves_it_going() {
     while finals.is_going() {
         std::thread::sleep(Duration::from_millis(20));
     }
+
+    // the next day its slot still has the picture, now the finished one
+    let mut s = Stage::of(Desk::open_in(Some(folders), Start::default(), || {}));
+    s.until(|_| true);
+    s.key("F11");
+    s.step(vec![]);
+    s.at = s.window.windows()[1].0;
+    wait(&mut s, "its slot", |s| s.says("Render in slot 1"));
+    let slots = s.window.desk().slots();
+    let file = s.window.desk().slot_file(&slots.all[0]).unwrap();
+    let picture = orrastra_core::KeptPicture::read(&file).unwrap();
+    assert!(picture.finished && picture.size == [64, 36] && picture.depth.len() == 64 * 36);
 }

@@ -86,6 +86,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
         File::OpenScript => ("Open Script", &["py"]),
         File::SaveScript => ("Save Script As", &["py"]),
         File::SaveOutput => ("Save Output", &["txt"]),
+        File::SaveRender => ("Save Picture As", &["png", "exr", "tif", "tiff", "jpg", "jpeg"]),
         File::Addon => ("Install Add-on", &["zip"]),
         File::Drawing => ("Cut with a Drawing", &["svg", "svgz", "dxf"]),
         File::Import => ("Import Preferences", &["json"]),
@@ -100,7 +101,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
             "zip" => "Add-on",
             "svg" => "Drawing",
             _ if file == File::Model => "Model",
-            _ if file == File::Sky => "Picture",
+            _ if matches!(file, File::Sky | File::SaveRender) => "Picture",
             _ => "Scene",
         };
         dialog = dialog.add_filter(what, kinds);
@@ -135,6 +136,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
             File::Pack => save(format!("{name} packed")),
             File::Export => dialog.set_file_name("orrastra-preferences.json").save_file(),
             File::SaveScript => dialog.set_file_name(format!("{name}.py")).save_file(),
+            File::SaveRender => dialog.set_file_name(format!("{name}.png")).save_file(),
             File::SaveOutput => dialog.set_file_name(format!("{name}.txt")).save_file(),
         };
         let _ = to.send_event(What::Chosen(file, path));
