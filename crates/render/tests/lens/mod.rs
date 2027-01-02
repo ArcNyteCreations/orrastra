@@ -26,7 +26,8 @@ fn is_open([x, y]: [f64; 2]) -> bool {
 
 #[test]
 fn a_lens_is_as_many_pinholes_added_up() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let (subject, view) = trials::yard();
     let Projection::Eye { half } = view.kind else {
         panic!("not an eye")
@@ -78,7 +79,8 @@ fn a_lens_is_as_many_pinholes_added_up() {
 /// Tiles on a plane that leans, and behind them nothing: a lens that is sharp on that plane shows them as a pinhole does, to their rims.
 #[test]
 fn what_lies_on_the_sharp_plane_is_sharp() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let (focus, lean) = (6.0, [0.5, -0.3]);
     let one = |v: [f64; 3]| {
         let long = v.iter().map(|x| x * x).sum::<f64>().sqrt();

@@ -16,14 +16,16 @@ use stage::{PLACES, crowd, made, scene, shape, wired};
 
 /// A tracer of a test's own, with the programs of the first one: a software driver takes long to make them. The tests work side by side: one
 /// alone keeps under half of the processor busy.
-fn engine() -> Tracer {
-    static ONE: LazyLock<Mutex<Tracer>> = LazyLock::new(|| {
-        let mut tracer = Tracer::new(&Arc::new(Card::open(None).unwrap()), Limits::default()).unwrap();
-        tracer.ready().unwrap();
-        Mutex::new(tracer)
-    });
+fn engine() -> Option<Tracer> {
+    static ONE: LazyLock<Mutex<Tracer>> = LazyLock::new(|| Mutex::new(ready()));
     let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-    one.beside(Limits::default()).unwrap()
+    Some(one.beside(Limits::default()).unwrap())
+}
+
+fn ready() -> Tracer {
+    let mut tracer = Tracer::new(&Arc::new(Card::open(None).unwrap()), Limits::default()).unwrap();
+    tracer.ready().unwrap();
+    tracer
 }
 
 /// The picture engine shows the same things in the same places: triangles, lines, dots, copies of copies, and shapes that are drawn as a
@@ -60,7 +62,8 @@ fn the_picture_engine_shows_the_same() {
     smooth.set("location", [-1.5, -1.5, 1.5].into());
     both.set_object("smooth", smooth);
     let size = [240, 136];
-    let tracer = &mut engine();
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
     for (name, scene, thin) in [
         ("faces", both, false),
         ("copies", crowd(), false),
@@ -172,7 +175,8 @@ fn the_picture_engine_takes_a_million_copies() {
     println!("{} things", subject.things.len());
     assert!(subject.things.len() >= 1_000_000);
     assert_eq!(subject.forms.len(), 1);
-    let tracer = &mut engine();
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
     // straight down on a corner of it
     let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let view = View::plain([-990.0, 990.0, 20.0], axes, 1.0);
@@ -396,7 +400,8 @@ fn thousands_of_strands_are_seen() {
     let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let mut view = View::plain([0.0, 0.0, 3.0], axes, 0.5);
     view.kind = Projection::Flat { half: 3.0, before: 0.0 };
-    let tracer = &mut engine();
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
     let mut pane = Pane::new(tracer.card(), [160, 160]).unwrap();
     tracer.see(&mut pane, subject, &view, None).unwrap();
     let seen = tracer.seen(&pane).unwrap();
@@ -445,7 +450,8 @@ fn a_strand_says_what_its_points_say() {
         bounces: 2,
         ..Default::default()
     };
-    let tracer = &mut engine();
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
     tracer.begin(&subject, false, &view, [32, 32], quality, None).unwrap();
     while !tracer.is_finished() {
         tracer.work().unwrap();
@@ -695,7 +701,8 @@ fn a_material_output_gives_faces_their_look() {
 #[test]
 fn an_energy_surface_shines_and_bends_what_is_behind() {
     let desk = Desk::open(|| {});
-    let tracer = &mut engine();
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
     let mut seen = |settings: &str| {
         let even = r#"{"pattern": "even", "rim": 0, "colour2": [0.2, 0.4, 0.8]"#;
         let nodes = [
@@ -778,7 +785,8 @@ fn lights_of_a_scene_light_as_their_numbers_say() {
         }
         scene
     };
-    let tracer = &mut engine();
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
     let mut seen = |scene: &Scene| {
         let parts = made(&desk, scene, &Parts::default()).0;
         let mut subject = stage::subject(&desk, &parts, scene, &desk.engine().results("view")).0;
@@ -1065,7 +1073,8 @@ fn cards_around_a_light_shape_what_it_lights() {
             ("power", 300.0.into()),
         ],
     );
-    let tracer = &mut engine();
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
     let mut seen = || {
         while desk.behind() {
             std::thread::sleep(std::time::Duration::from_millis(1));

@@ -199,7 +199,8 @@ pub(super) fn pictured(
 
 #[test]
 fn what_moves_is_as_many_moments_added_up() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let mut plain = stage.tracer(SMALL);
     let singles: Vec<(f64, Vec<f32>)> = (0..MOMENTS)
         .map(|i| {

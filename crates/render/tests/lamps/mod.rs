@@ -156,7 +156,8 @@ fn down() -> View {
 
 #[test]
 fn every_kind_of_lamp_is_as_bright_as_its_watts_say() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let mut tracer = stage.tracer(SMALL);
     let point = |at, radius| LampKind::Point { at, radius };
     let spot = |radius, wide, blend| LampKind::Spot {
@@ -230,7 +231,8 @@ fn every_kind_of_lamp_is_as_bright_as_its_watts_say() {
 /// held here to asking alone. In a mirror a lamp is as bright as to the camera itself, and that is its watts over its surface.
 #[test]
 fn a_lamp_is_as_bright_in_what_shines_as_it_is() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let mut tracer = stage.tracer(SMALL);
     let metal = |roughness: f32| {
         let principled = Principled {
@@ -331,7 +333,8 @@ fn a_lamp_is_as_bright_in_what_shines_as_it_is() {
 /// Thousands of lamps of all kinds, near and far, strong and dim, and suns before each other: together they give what each gives alone.
 #[test]
 fn no_lamp_is_forgotten() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let mut tracer = stage.tracer(SMALL);
     let mut lamps = trials::lamps(1500, [-12.0, -12.0, FLOOR + 0.4], [12.0, 12.0, FLOOR + 2.4]);
     lamps.extend([
@@ -366,7 +369,8 @@ fn no_lamp_is_forgotten() {
 /// The camera sees a lamp as bright as its watts make its surface, or not at all; and one without shadow lights what is behind a wall.
 #[test]
 fn a_lamp_is_seen_and_throws_shadows_if_it_is_told_to() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let mut tracer = stage.tracer(SMALL);
     let (view, size) = (down(), [16, 16]);
     let mut shown = |lamp: Lamp, view: &View, wall: bool| {
@@ -436,7 +440,8 @@ fn sky(fine: bool) -> Arc<LightPicture> {
 /// that comes to it by itself finds the same as one that asks for it.
 #[test]
 fn a_sky_shines_as_its_picture_says() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let mut tracer = stage.tracer(SMALL);
     // turned about a slant
     let x = unit([0.8, 0.5, 0.2]);
@@ -600,7 +605,8 @@ fn passes(front: &Front, half: [f64; 2], pictures: &[Arc<LightPicture>], from: V
 /// A slide, a profile and barn doors let through what they would as real things: sharp or soft by how large the lamp is.
 #[test]
 fn what_stands_in_front_of_a_lamp_shapes_its_light() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let mut tracer = stage.tracer(SMALL);
     let (wide, high) = (600, 600);
     let dot_at = |i: usize| {

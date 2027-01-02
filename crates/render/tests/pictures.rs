@@ -45,8 +45,26 @@ struct Stage {
 }
 
 /// The tests work side by side on the one card: one alone keeps under half of the processor busy where there is no graphics card. A test that
-/// opens a card of its own has the others wait: Vulkan's checker on Linux can fall over when a card opens or closes while another is asked.
+/// opens a card of its own has the others wait (`alone`): Vulkan's checker on Linux can fall over when a card opens or closes while another is
+/// asked.
 static CARDS: RwLock<()> = RwLock::new(());
+
+type Turn = RwLockReadGuard<'static, ()>;
+
+/// To be held while the shared card is asked.
+fn turn() -> Turn {
+    CARDS.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// For a test that opens a card.
+fn alone() -> RwLockWriteGuard<'static, ()> {
+    CARDS.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The shared card and its programs. Only with a turn: the first to ask opens the card.
+fn stage(_: &mut Turn) -> &'static Stage {
+    made()
+}
 
 fn made() -> &'static Stage {
     static STAGE: OnceLock<Stage> = OnceLock::new();
@@ -65,26 +83,6 @@ fn made() -> &'static Stage {
         });
         Stage { card, made }
     })
-}
-
-/// The shared card and its programs, for as long as this is held.
-struct Held(&'static Stage, #[allow(dead_code)] RwLockReadGuard<'static, ()>);
-
-impl std::ops::Deref for Held {
-    type Target = Stage;
-
-    fn deref(&self) -> &Stage {
-        self.0
-    }
-}
-
-fn stage() -> Held {
-    Held(made(), CARDS.read().unwrap_or_else(PoisonError::into_inner))
-}
-
-/// For a test that opens a card.
-fn alone() -> RwLockWriteGuard<'static, ()> {
-    CARDS.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Stage {
@@ -332,7 +330,8 @@ fn meet_else([one, two]: [&[Given]; 2], view: &View, high: u32) -> usize {
 /// what a real card rounds differently in two programs.
 #[test]
 fn the_same_picture_whatever_the_works_are_like() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     for (scene, size) in [
         (trials::yard(), [97, 61]),
         (trials::leaves(300), [64, 48]),
@@ -405,7 +404,8 @@ fn the_same_picture_whatever_the_works_are_like() {
 /// A picture at rest is the same to the bit whichever way the eye came, also from where the card counted from another point.
 #[test]
 fn at_rest_it_is_the_same_whichever_way_the_eye_came() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let ((mut subject, mut view), size) = (heap(), [90, 57]);
     subject.things.iter_mut().for_each(|t| t.place[0][3] += 40.0);
     view.at[0] += 40.0;
@@ -426,7 +426,8 @@ fn at_rest_it_is_the_same_whichever_way_the_eye_came() {
 /// Large meshes and pictures that are changed again and again beside what stays leave nothing of the old ones on the card.
 #[test]
 fn old_meshes_and_pictures_leave_the_card() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let sheet = |many: u32, high: f32| {
         let row = |y| (0..=many).map(move |x| ([x as f32, y as f32, high * ((x * y) % 3) as f32], None));
         let points: Vec<_> = (0..=many).flat_map(row).collect();
@@ -485,7 +486,8 @@ fn old_meshes_and_pictures_leave_the_card() {
 /// A plain view of another scene that is drawn meanwhile takes nothing from the card that light still reads.
 #[test]
 fn light_keeps_its_pictures_beside_a_plain_view() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let (mut subject, view) = trials::yard();
     let dots = Dots::Bytes {
         all: Arc::new(
@@ -528,7 +530,8 @@ fn light_keeps_its_pictures_beside_a_plain_view() {
 /// is there.
 #[test]
 fn every_ray_ends_and_meets_what_is_there() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let size = [96, 64];
     for (name, scene) in [
         ("corridor", trials::corridor()),
@@ -568,7 +571,8 @@ fn every_ray_ends_and_meets_what_is_there() {
 /// Shapes of all kinds, copies and bent ones among them, are met by our own walk where the ray hardware meets them.
 #[test]
 fn both_ways_of_asking_rays_meet_the_same() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     // number 13 and some others, laid along a curve and bent once more, take a minute alone
     let shapes = chance(100, 40);
     let at = |i: u32| [f64::from(i % 8) * 6.0 - 21.0, f64::from(i / 8) * 6.0 - 12.0, 0.0];
@@ -595,7 +599,8 @@ fn both_ways_of_asking_rays_meet_the_same() {
 /// Far from the middle of a scene everything looks as it does there.
 #[test]
 fn far_from_the_middle_nothing_changes() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let mut tracer = stage.tracer(SMALL);
     let mut near = None;
     for far in [0.0, 1e3, 1e5] {
@@ -624,7 +629,8 @@ fn far_from_the_middle_nothing_changes() {
 /// Through every kind of camera each pixel shows what is there, and as much light arrives as the lens lets through.
 #[test]
 fn every_kind_of_camera_shows_what_is_there() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let size = [64, 48];
     let (subject, eye) = trials::yard();
     let nothing = Subject {
@@ -716,7 +722,8 @@ fn every_kind_of_camera_shows_what_is_there() {
 /// A part of a picture, and what lies around it, is made of the same paths as in the whole one.
 #[test]
 fn a_part_is_the_same_as_in_the_whole_picture() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let (subject, eye) = trials::yard();
     let made = |size, part| {
         let mut tracer = stage.tracer(SMALL);
@@ -756,7 +763,8 @@ fn a_part_is_the_same_as_in_the_whole_picture() {
 /// is what is nearer than that. It never becomes a cut face, and never a hole.
 #[test]
 fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let size = [64, 48];
     let (yard, eye) = trials::yard();
     // a block of 1 m, whose middle is 5 m away
@@ -862,7 +870,8 @@ fn a_picture_goes_on_on_another_card() {
 /// Out of time while the sums come down: it is finished only once every path that was begun is in.
 #[test]
 fn what_is_finished_stays_as_it_is() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let limits = Limits {
         fixed: Some([900, 200]),
         ..SMALL
@@ -888,7 +897,8 @@ fn what_is_finished_stays_as_it_is() {
 /// be worked out by hand.
 #[test]
 fn light_is_neither_lost_nor_made() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let (mut subject, view) = trials::yard();
     subject.lamps = vec![];
     subject.sky = [1.0; 3];
@@ -963,7 +973,8 @@ fn light_is_neither_lost_nor_made() {
 /// the sky comes in. In all sizes, and far from the middle. From outside, in white, it can't be told from a white sky.
 #[test]
 fn nothing_shines_through_triangles() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     for own_walk in [false, true] {
         let mut tracer = stage.tracer(Limits { own_walk, ..SMALL });
         for (size, at, smooth, around) in [
@@ -1024,17 +1035,19 @@ fn block_of_triangles(half: [f32; 3]) -> Form {
 /// A block of twelve triangles gives the picture of the block itself: its place, its shadow, and the light it hands on.
 #[test]
 fn a_block_of_triangles_looks_like_the_block() {
+    let mut turn = turn();
     let half = [300.0, 200.0, 250.0];
     let forms = [
         Form::all_of(&block(half)).remove(0).0,
         Arc::new(block_of_triangles(half.map(|x| x as f32))),
     ];
-    look_alike(&stage(), &forms, [120, 80], 1.0, 1e-3, 1.0);
+    look_alike(stage(&mut turn), &forms, [120, 80], 1.0, 1e-3, 1.0);
 }
 
 /// A point with a size gives the picture of a round shape of that size.
 #[test]
 fn a_point_with_a_size_looks_like_a_ball() {
+    let mut turn = turn();
     // a recipe's own space is so large, whatever it began with
     let radius = 500.0;
     let ball = Form::plain(Kind::Balls, &[Point::ball([0.0; 3], radius)], &[[0]]);
@@ -1043,7 +1056,7 @@ fn a_point_with_a_size_looks_like_a_ball() {
         Arc::new(ball.unwrap().unwrap()),
     ];
     // where it curves away a ray that is as wide as its pixel meets a recipe a little earlier
-    look_alike(&stage(), &forms, [72, 48], 0.4, 1e-2, 4.0);
+    look_alike(stage(&mut turn), &forms, [72, 48], 0.4, 1e-2, 4.0);
 }
 
 /// Things of the second form in a yard look like those of the first. `part`: how many pixels there are, beside those of the block's.
@@ -1119,7 +1132,8 @@ fn look_alike(stage: &Stage, forms: &[Arc<Form>; 2], size: [u32; 2], part: f32, 
 /// The bevels a step puts on the four upright edges of a block look like the rounds the block can have of itself.
 #[test]
 fn the_same_picture_whatever_made_a_round() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let half = [300.0, 200.0, 250.0];
     let (mut subject, view) = trials::yard();
     let own = Shape::new(
@@ -1173,7 +1187,8 @@ fn the_same_picture_whatever_made_a_round() {
 /// all of it one behind the other. And the sun is as bright in a mirror as in the sky.
 #[test]
 fn glass_and_mirrors_neither_lose_nor_make_light() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let look_of = |change: &dyn Fn(&mut Principled)| {
         let mut p = Principled {
             base_color: [1.0; 3],
@@ -1253,7 +1268,8 @@ fn glass_and_mirrors_neither_lose_nor_make_light() {
 /// However heavy or wrong a material is, there is a picture, made of numbers, and the works stay cut up.
 #[test]
 fn no_material_stops_the_engine() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let wrong = |x: f32| {
         Material::new(Look::Principled(Principled {
             base_color: [x; 3],
@@ -1339,7 +1355,8 @@ fn no_material_stops_the_engine() {
 /// There is always a picture to look at, also of nothing.
 #[test]
 fn a_picture_of_nothing_is_the_sky() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let nothing = Subject {
         sky: [0.25, 0.5, 1.0],
         ..Default::default()
@@ -1356,7 +1373,8 @@ fn a_picture_of_nothing_is_the_sky() {
 /// does, leaves come out too dark.
 #[test]
 fn no_ray_meets_the_thin_plate_it_starts_on() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let size = [64, 48];
     let (thin, own) = Form::all_of(&block([400.0, 150.0, 1.0])).remove(0);
     for own_walk in [false, true] {
@@ -1555,8 +1573,8 @@ fn the_thread_goes_on_when_the_card_is_lost() {
 /// saved picture and the screen agree.
 #[test]
 fn the_card_shows_the_colors_that_are_read_off() {
-    let stage = stage();
-    let card = &stage.card;
+    let mut turn = turn();
+    let card = &stage(&mut turn).card;
     let mut turns = Turns::new(card).unwrap();
     // from too dark to see to blinding, one in 20 of a color no screen has, as numbers of 16 bits
     let size = [96, 64];
@@ -1767,7 +1785,8 @@ fn the_thread_does_not_build_everything_anew_after_a_rest() {
 /// none is.
 #[test]
 fn a_thick_cloud_of_dots_keeps_its_outline() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let (many, size) = (10_000, [96, 64]);
     let (mut subject, _) = trials::rows(vec![trials::cloud(many).unwrap()]);
     // as it is, and flat along the way it is looked at
@@ -1826,7 +1845,8 @@ fn a_thick_cloud_of_dots_keeps_its_outline() {
 /// neighbor of a triangle, at the side they share.
 #[test]
 fn a_tiny_thing_is_as_far_as_it_is() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     let (mut subject, _) = trials::rows(vec![trials::ball(300.0, 40, false).unwrap()]);
     // 3 mm wide, and 30 m from where the card counts from
     subject.things = vec![Thing {
@@ -1858,7 +1878,8 @@ fn a_tiny_thing_is_as_far_as_it_is() {
 /// something came before it.
 #[test]
 fn what_a_pixel_shows_is_found_in_another_picture() {
-    let stage = stage();
+    let mut turn = turn();
+    let stage = stage(&mut turn);
     // turned about its Z
     let place = |at: [f64; 3], angle: f64, size: f64| -> Rows {
         let (s, c) = angle.sin_cos();
