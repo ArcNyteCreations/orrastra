@@ -367,6 +367,51 @@ fn a_wall_stays_and_a_split_edge_has_a_bevel_on_both_halves() {
     }
 }
 
+/// A hole behind a round takes nothing from it, and where a row of holes leaves no room for all of it, it is as large along the whole row.
+#[test]
+fn a_bevel_beside_a_row_of_holes_is_even() {
+    let plate = cube([0.0; 3], [1.0, 1.0, 0.15], "plate");
+    let disc = Pulled {
+        outline: Contour::Circle,
+        ..block([1.0, 1.0, 0.15])
+    };
+    let hole = |[x, y]: [f64; 2], r: f64, i: usize| {
+        let hole = Pulled {
+            at: [x, y, 0.0],
+            outline: Contour::Circle,
+            ..block([r, r, 0.2])
+        };
+        named(ShapeKind::Pulled(hole), &format!("hole{i}"))
+    };
+    let rows = (0..100).map(|i| [i % 10, i / 10].map(|k| -0.855 + 0.19 * f64::from(k)));
+    let ring = (0..30).map(|i| (f64::from(i) * 12f64.to_radians()).sin_cos());
+    let ring = ring.map(|(y, x)| [0.855 * x, 0.855 * y]);
+    let side = |x: f64, y: f64| ([x, y, 0.15], [2.0 * x, 2.0 * y, 1.0]);
+    let four = vec![side(1.0, 0.03), side(-1.0, 0.03), side(0.03, 1.0), side(0.03, -1.0)];
+    let cases = [
+        (plate, rows.collect::<Vec<_>>(), four),
+        (
+            named(ShapeKind::Pulled(disc), "disc"),
+            ring.collect(),
+            vec![side(1.0, 0.0)],
+        ),
+    ];
+    for (solid, at, edges) in cases {
+        // 105 mm are left beside the first ones, and 90 beside the others
+        for (r, want) in [(0.04, 0.1), (0.055, 0.09)] {
+            let holes = at.iter().enumerate().map(|(i, p)| hole(*p, r, i)).collect();
+            let shape = joined(&solid, holes, Operation::Subtract, "holes");
+            let (new, made) = beveled(&shape, &edges, round(0.1), "b");
+            assert_eq!(made.all.len(), edges.len(), "{:?}", made.without);
+            for stop in made.all.iter().flat_map(|b| &b.stops) {
+                assert!((stop.size - want).abs() < 1e-4, "{r}: {stop:?}");
+            }
+            let near: Vec<P3> = made.all.iter().flat_map(|b| b.stops.iter().map(|s| s.at)).collect();
+            is_even(&new, &near, want);
+        }
+    }
+}
+
 /// Each of the edges in a step of its own, in either order, comes out as all of them in one.
 #[test]
 fn which_bevel_was_first_does_not_show() {

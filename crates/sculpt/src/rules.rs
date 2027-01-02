@@ -11,6 +11,7 @@ use orrastra_strokes::{Brush, Dab, Stroke};
 use crate::carry::CARRIES;
 use crate::grain::{Grain, noise};
 use crate::mask::{CLEARS, INVERTS};
+use crate::onto::PROJECTS;
 
 static SETTINGS: LazyLock<Vec<Setting>> = LazyLock::new(|| {
     let all = Value::read(include_str!("settings.json")).expect("it is JSON");
@@ -69,6 +70,7 @@ pub(crate) enum Does {
     Relax,
     Fillet,
     Randomize,
+    Project,
     /// No brush: see [`crate::Carry`].
     Carry,
 }
@@ -104,6 +106,7 @@ impl Does {
             "relax" => Does::Relax,
             "fillet" => Does::Fillet,
             "randomize" => Does::Randomize,
+            PROJECTS => Does::Project,
             _ => bail!("No brush of this Orrastra does \"{name}\""),
         })
     }
@@ -178,6 +181,10 @@ pub(crate) struct Rule {
     /// It doesn't matter to it which way the surface faces.
     pub all_around: bool,
     pub connected: bool,
+    /// How far Project looks for what it goes onto, as a part of the radius.
+    pub distance: f64,
+    /// Whether it takes the surface inward there, and outward.
+    pub goes: [bool; 2],
     /// How fine its cells are.
     pub fine: i32,
 }
@@ -327,6 +334,8 @@ impl Rule {
             cavity: number("cavity"),
             all_around: !brush.is("front_only"),
             connected: of("connected") == Value::Bool(true),
+            distance: number("distance"),
+            goes: ["out", "in"].map(|other| of("sides").text() != Some(other)),
             fine: (fine as i32).clamp(FINES[0], FINES[1]),
         })
     }

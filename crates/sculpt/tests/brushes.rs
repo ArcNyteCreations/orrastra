@@ -9,8 +9,8 @@ use orrastra_field::{
     Shape, ShapeKind, Wall, long,
 };
 use orrastra_jobs::{Job, Jobs, Urgency};
-use orrastra_scene::{Map, STILL, Turn, Value, sized};
-use orrastra_sculpt::{Below, Carry, Clay, Sculpting, brushes, carries, clears, inverts, play};
+use orrastra_scene::{Map, Matrix, STILL, Turn, Value, sized};
+use orrastra_sculpt::{Below, Carry, Clay, Onto, Sculpting, brushes, carries, clears, inverts, play, project_all};
 use orrastra_store::Budget;
 use orrastra_strokes::{Point, Stroke};
 
@@ -328,7 +328,9 @@ fn grab_takes_thin_parts_whole_and_old_strokes_as_they_were() {
 #[test]
 fn a_stroke_laid_bit_by_bit_is_the_stroke_played() {
     let below = block([0.5, 0.5], 1.0, 0.0);
-    let seen = Arc::new(Below::new(&below, &STILL));
+    let mut onto = Onto::default();
+    onto.add(Matrix::NONE, &block([0.6, 0.6], 1.03, 0.0));
+    let seen = Arc::new(Below::new(&below, &STILL)).with(&onto);
     // its coarser tiles are cut up on the way
     let first = stroke("Draw", 0.3, &[], along(0.3, -0.1, 0.1, 0.45, 1.0));
     let clay = laid(&below, vec![first]);
@@ -1268,6 +1270,93 @@ fn a_bend_has_no_crumbs_and_no_holes() {
             wrong.len(),
             &wrong[..wrong.len().min(5)]
         );
+    }
+}
+
+/// What is left of a shape after a stroke of Project onto another one.
+fn projected(below: &Arc<Shape>, onto: &Arc<Shape>, at: Matrix, strokes: Vec<Stroke>) -> Gauge {
+    let mut other = Onto::default();
+    other.add(at, onto);
+    let seen = Arc::new(Below::new(below, &STILL)).with(&other);
+    let clay = work(move |job| {
+        let lay = |clay, stroke: &Stroke| play(job, &seen, &clay, stroke).unwrap();
+        strokes.iter().fold(Clay::on(&seen), lay)
+    });
+    with(below, &clay)
+}
+
+#[test]
+fn project_takes_the_surface_onto_another_shape_that_is_near() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    let over = |settings: &[(&str, Value)]| stroke("Project", 0.1, settings, along(0.1, -0.4, 0.4, 0.0, 1.0));
+    let after = |half: f64, tall: f64, settings: &[(&str, Value)]| {
+        projected(
+            &below,
+            &block([half, 0.6], tall, 0.0),
+            Matrix::NONE,
+            vec![over(settings)],
+        )
+    };
+    let raised = after(0.2, 1.03, &[]);
+    for (x, z) in [(0.0, 1.03), (0.15, 1.03), (0.35, 1.0)] {
+        same(high(&raised, x, 0.0), z, 2e-4);
+    }
+    same(high(&raised, 0.0, 0.15), 1.0, 1e-9); // the brush did not come there
+    same(high(&after(0.6, 0.97, &[]), 0.0, 0.0), 0.97, 2e-4);
+    // farther away than half the radius
+    same(high(&after(0.2, 1.08, &[]), 0.0, 0.0), 1.0, 1e-9);
+    let further = [("distance", Value::from(1.0))];
+    assert!(high(&after(0.2, 1.08, &further), 0.0, 0.0) > 1.07);
+    // only one way
+    same(high(&after(0.2, 1.03, &[("sides", "in".into())]), 0.0, 0.0), 1.0, 1e-9);
+    same(high(&after(0.6, 0.97, &[("sides", "out".into())]), 0.0, 0.0), 1.0, 1e-9);
+}
+
+/// All of a block onto one that is rounder, larger and turned.
+#[test]
+fn all_of_a_shape_goes_onto_another() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    let rounder = block([0.5, 0.5], 1.0, 0.1);
+    let (sin, cos) = 0.1f64.sin_cos();
+    let at = Matrix {
+        turn: [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]].map(|row| row.map(|x| 1.05 * x)),
+        at: [0.01, 0.0, -0.02],
+    };
+    let all = project_all(&STILL, 0.2, "both");
+    let gauge = projected(&below, &rounder, at, vec![all]);
+    let wanted = Gauge::new(&shape(ShapeKind::Changed {
+        of: rounder,
+        change: Change::Matrix([
+            [1.05 * cos, 1.05 * sin, 0.0],
+            [-1.05 * sin, 1.05 * cos, 0.0],
+            [0.0, 0.0, 1.05],
+            at.at,
+        ]),
+    }));
+    let ways = (0..200).map(|i| {
+        let (z, around) = (1.0 - (f64::from(i) + 0.5) / 100.0, 2.399963 * f64::from(i));
+        let flat = (1.0 - z * z).sqrt();
+        [flat * around.cos(), flat * around.sin(), z]
+    });
+    for way in ways {
+        let from = std::array::from_fn(|k| [0.0, 0.0, 0.5][k] + 3.0 * way[k]);
+        let far = |gauge: &Gauge| gauge.probe().hit(from, way.map(|x| -x), 4.0).unwrap().far;
+        same(far(&gauge), far(&wanted), 3e-4);
+    }
+}
+
+/// Some sizes had twice as many cells each way as others, which were too many.
+#[test]
+fn a_block_of_any_size_goes_onto_another() {
+    for (size, more) in [(0.5, 0.04), (0.5, 0.3), (1.1, 0.07), (1.1, 0.3)] {
+        let (small, large) = (
+            block([size / 2.0; 2], size, 0.0),
+            block([size / 2.0; 2], size + more, 0.0),
+        );
+        let all = project_all(&STILL, 0.1, "both");
+        let gauge = projected(&small, &large, Matrix::NONE, vec![all]);
+        let wanted = if more < 0.1 { size + more } else { size };
+        same(high(&gauge, 0.1 * size, 0.05 * size), wanted, 3e-4);
     }
 }
 
