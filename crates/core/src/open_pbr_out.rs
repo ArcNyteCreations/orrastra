@@ -15,35 +15,34 @@ use crate::leaving::{Files, Told, flat};
 use crate::sheets::{self, Sheet, range};
 use crate::surface::{NITS, OPEN_PBR, Surface};
 
-const COLORS: [&str; 7] = [
+const COLORS: [&str; 8] = [
     "base_color",
     "specular_color",
     "transmission_color",
+    "transmission_scatter",
     "subsurface_color",
     "coat_color",
     "fuzz_color",
     "emission_color",
 ];
 /// What isn't a share of something from 0 to 1.
-const MORE: [&str; 7] = [
+const MORE: [&str; 13] = [
     "specular_weight",
     "specular_ior",
+    "transmission_depth",
+    "transmission_scatter_anisotropy",
+    "transmission_dispersion_scale",
+    "transmission_dispersion_abbe_number",
+    SPREAD,
+    "subsurface_radius",
     "subsurface_scatter_anisotropy",
     "coat_ior",
     "thin_film_thickness",
     "thin_film_ior",
     "emission_luminance",
 ];
-/// What the standard has beside the numbers that are known here.
-const KEPT: [(&str, &str); 7] = [
-    ("transmission_depth", "float"),
-    ("transmission_scatter", "color3"),
-    ("transmission_scatter_anisotropy", "float"),
-    ("transmission_dispersion_scale", "float"),
-    ("transmission_dispersion_abbe_number", "float"),
-    ("subsurface_radius", "float"),
-    ("subsurface_radius_scale", "color3"),
-];
+/// How much of the radius each color gets: as many numbers as a color has, and no color.
+const SPREAD: &str = "subsurface_radius_scale";
 /// Where it faces, in a picture of the kind other programs read.
 const NORMAL: &str = "geometry_normal";
 
@@ -52,8 +51,6 @@ pub(crate) struct OpenPbr {
     package: bool,
     numbers: BTreeMap<&'static str, Formula>,
     thin: bool,
-    /// What the file it came from said beside these: the input, its type, its value and its unit.
-    kept: Vec<[String; 4]>,
 }
 
 /// The numbers of OpenPBR for a surface that is told otherwise.
@@ -66,12 +63,33 @@ fn told_anew(of: &Surface) -> BTreeMap<&'static str, Formula> {
     let both = (&less * 2.0 / (&less * &less + 1.0)).with(MathTwo::Power, 0.25);
     let film = it("thin_film_thickness").max(0.0);
     let color = share("base_color");
+    // the color of glass comes at its surface and out of it again, or once from the way through it
+    let depth = it("transmission_depth").max(0.0);
+    let deep = flat(&depth).is_some_and(|all| all[0] > 0.0);
     // a color ends at 1, and what is brighter is more light
     let glow = it("emission_color").max(0.0);
     let bright = flat(&glow).map_or(1.0, |all| all.into_iter().fold(1.0, f32::max));
     BTreeMap::from([
         ("base_weight", 1.0.into()),
-        ("transmission_color", color.math(orrastra_geometry::Math::Root)),
+        (
+            "transmission_color",
+            if deep {
+                color.clone()
+            } else {
+                color.math(orrastra_geometry::Math::Root)
+            },
+        ),
+        ("transmission_depth", depth),
+        ("transmission_scatter", share("transmission_scatter")),
+        ("transmission_scatter_anisotropy", it("transmission_scatter_anisotropy")),
+        (
+            "transmission_dispersion_scale",
+            it("transmission_dispersion_scale").max(0.0),
+        ),
+        (
+            "transmission_dispersion_abbe_number",
+            it("transmission_dispersion_abbe_number").max(1.0),
+        ),
         ("subsurface_color", color.clone()),
         ("base_color", color),
         ("base_diffuse_roughness", share("diffuse_roughness")),
@@ -83,6 +101,8 @@ fn told_anew(of: &Surface) -> BTreeMap<&'static str, Formula> {
         ("specular_ior", it("ior").max(1.0)),
         ("transmission_weight", share("transmission_weight")),
         ("subsurface_weight", share("subsurface_weight")),
+        ("subsurface_radius", it("subsurface_scale").max(0.0)),
+        (SPREAD, it("subsurface_radius").max(0.0)),
         ("subsurface_scatter_anisotropy", it("subsurface_anisotropy")),
         ("coat_weight", share("coat_weight")),
         ("coat_color", share("coat_tint")),
@@ -194,15 +214,6 @@ impl OpenPbr {
             (kept.map("extensions").into_iter().flat_map(Map::iter))
                 .map(|(name, _)| format!("{name} of the glTF it came from")),
         );
-        let inputs = kept.map("inputs").into_iter().flat_map(Map::iter);
-        let kept = inputs.filter_map(|(name, of)| {
-            let of = of.map()?;
-            let said = |what: &str| of.text(what).map_or(String::new(), |t| t.to_string());
-            // another shader can have said it, in a way of its own
-            let ours = KEPT.contains(&(&**name, &*said("type"))) && !surface.open.is_empty();
-            ours.then(|| [name.to_string(), said("type"), said("value"), said("unit")])
-        });
-        let kept = kept.collect();
         Told {
             baked: differ.iter().map(|(name, _)| words(name)).collect(),
             differ: differ.iter().map(|(_, f)| (*f).clone()).collect(),
@@ -211,7 +222,6 @@ impl OpenPbr {
                 package,
                 numbers,
                 thin: surface.thin,
-                kept,
             }),
         }
     }
@@ -233,7 +243,7 @@ impl Files for OpenPbr {
         let sheets: Vec<Sheet> = (differ.iter().zip(&most).enumerate())
             .map(|(at, ((name, f), most))| Sheet {
                 screen: is_light(name),
-                of: match is_light(name) || *name == NORMAL {
+                of: match is_light(name) || [NORMAL, SPREAD].contains(name) {
                     true => (0..3).map(|k| Some((at, k.min(f.size() - 1), *most))).collect(),
                     false => vec![Some((at, 0, *most))],
                 },
@@ -255,7 +265,7 @@ impl Files for OpenPbr {
         for (input, f) in &self.numbers {
             let gives = match *input {
                 NORMAL => "vector3",
-                name if is_light(name) => "color3",
+                name if is_light(name) || name == SPREAD => "color3",
                 _ => "float",
             };
             let of = match differ.iter().position(|(name, _)| name == input) {
@@ -270,14 +280,15 @@ impl Files for OpenPbr {
                 }
                 None => {
                     let mut all = flat(f).unwrap_or_default();
-                    if is_light(input) && all.len() == 1 {
+                    if gives == "color3" && all.len() == 1 {
                         all = vec![all[0]; 3];
                     }
                     if *input == "emission_luminance" {
                         all[0] *= glows; // the brightest dot of its picture is 1
                     }
                     let same = usual(input).is_some_and(|u| u.iter().zip(&all).all(|(a, b)| (a - b).abs() < 1e-6));
-                    if same {
+                    // a length goes out with its unit, or nobody knows how long it is
+                    if same && *input != "subsurface_radius" {
                         continue;
                     }
                     Says::Numbers(all)
@@ -286,10 +297,10 @@ impl Files for OpenPbr {
             says.push(Wrote { input, gives, of });
         }
         if self.package {
-            let whole = usd::written(name, &says, self.thin, &self.kept, &pictures)?;
+            let whole = usd::written(name, &says, self.thin, &pictures)?;
             return Ok(vec![(path.to_owned(), whole)]);
         }
-        let text = written(name, &says, self.thin, &self.kept);
+        let text = written(name, &says, self.thin);
         let beside = pictures.into_iter().map(|(file, png)| (path.with_file_name(file), png));
         Ok(std::iter::once((path.to_owned(), text.into_bytes()))
             .chain(beside)

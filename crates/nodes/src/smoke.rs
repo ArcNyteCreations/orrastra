@@ -92,7 +92,8 @@ fn smoke(call: &Call) -> Result<Smoke> {
     let made = KNOWN.once(key.done(), || {
         let [x, y, z] = bricks;
         let bench = call.bench;
-        bench.needs((x * y * z * IN_BRICK * 2) as u64)?;
+        let corner = if of.hottest.is_some() { 6 } else { 2 }; // how it glows takes 4 bytes more
+        bench.needs((x * y * z * IN_BRICK * corner) as u64)?;
         let glow = of.hottest.map(glows);
         let row = move |i: usize| {
             let brick = |b| {

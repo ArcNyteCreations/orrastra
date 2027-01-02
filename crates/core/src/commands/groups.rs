@@ -943,7 +943,7 @@ fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, old: Option<&
     let lost = |id: &&Name| never_a_shape(&scene, id) && scene.objects_of(id).next().is_some();
     if let Some(lost) = nodes.iter().find(lost) {
         bail!(
-            "{} is a light, a camera or smoke, and those don't work inside an asset. Take it out of the group first",
+            "{} is a light, a camera, smoke or fog, and those don't work inside an asset. Take it out of the group first",
             scene.title(lost)
         );
     }

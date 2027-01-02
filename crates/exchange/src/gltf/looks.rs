@@ -4,14 +4,16 @@
 use super::*;
 
 const IOR: &str = "KHR_materials_ior";
+const DISPERSION: &str = "KHR_materials_dispersion";
 const GLOSSY: &str = "KHR_materials_pbrSpecularGlossiness";
 const TRANSFORM: &str = "KHR_texture_transform";
 
 /// Those read here. What others say is kept as it is.
-const KNOWN: [&str; 12] = [
+const KNOWN: [&str; 13] = [
     "KHR_materials_anisotropy",
     "KHR_materials_clearcoat",
     "KHR_materials_diffuse_transmission",
+    DISPERSION,
     "KHR_materials_emissive_strength",
     IOR,
     "KHR_materials_iridescence",
@@ -140,9 +142,13 @@ fn material(
             made.lost.push("light from behind in something thick".into());
         }
     }
-    let colors = numbers(inside, "attenuationColor", [1.0; 3]) != [1.0; 3];
-    if !made.thin && made.clear > 0.0 && colors && number(inside, "attenuationDistance", 0.0) > 0.0 {
-        made.lost.push("color that deepens with its thickness".into());
+    if !made.thin && made.clear > 0.0 {
+        let color = numbers(inside, "attenuationColor", [1.0; 3]);
+        let far = number(inside, "attenuationDistance", 0.0);
+        if color != [1.0; 3] && far > 0.0 {
+            made.inside = (rgb(color), far);
+        }
+        made.splits = number(more(DISPERSION), "dispersion", 0.0).max(0.0);
     }
 
     if let Some(shine) = extension(m, "KHR_materials_specular") {
@@ -319,7 +325,6 @@ fn kept(json: &Value, names: &[Arc<str>], m: &Value, lost: &mut Vec<String>) -> 
     for name in of.keys() {
         lost.push(match &**name {
             "KHR_materials_retroreflection" => "light thrown back to where it came from, as by road signs".into(),
-            "KHR_materials_dispersion" => "rainbows in its glass".into(),
             _ => name.clone(),
         });
     }

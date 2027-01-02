@@ -367,6 +367,108 @@ fn a_wall_stays_and_a_split_edge_has_a_bevel_on_both_halves() {
     }
 }
 
+/// A hole behind a round takes nothing from it, and where a row of holes leaves no room for all of it, it is as large along the whole row.
+#[test]
+fn a_bevel_beside_a_row_of_holes_is_even() {
+    let plate = cube([0.0; 3], [1.0, 1.0, 0.15], "plate");
+    let disc = Pulled {
+        outline: Contour::Circle,
+        ..block([1.0, 1.0, 0.15])
+    };
+    let hole = |[x, y]: [f64; 2], r: f64, i: usize| {
+        let hole = Pulled {
+            at: [x, y, 0.0],
+            outline: Contour::Circle,
+            ..block([r, r, 0.2])
+        };
+        named(ShapeKind::Pulled(hole), &format!("hole{i}"))
+    };
+    let rows = (0..100).map(|i| [i % 10, i / 10].map(|k| -0.855 + 0.19 * f64::from(k)));
+    let ring = (0..30).map(|i| (f64::from(i) * 12f64.to_radians()).sin_cos());
+    let ring = ring.map(|(y, x)| [0.855 * x, 0.855 * y]);
+    let side = |x: f64, y: f64| ([x, y, 0.15], [2.0 * x, 2.0 * y, 1.0]);
+    let four = vec![side(1.0, 0.03), side(-1.0, 0.03), side(0.03, 1.0), side(0.03, -1.0)];
+    let cases = [
+        (plate, rows.collect::<Vec<_>>(), four),
+        (
+            named(ShapeKind::Pulled(disc), "disc"),
+            ring.collect(),
+            vec![side(1.0, 0.0)],
+        ),
+    ];
+    for (solid, at, edges) in cases {
+        // 105 mm are left beside the first ones, and 90 beside the others
+        for (r, want) in [(0.04, 0.1), (0.055, 0.09)] {
+            let holes = at.iter().enumerate().map(|(i, p)| hole(*p, r, i)).collect();
+            let shape = joined(&solid, holes, Operation::Subtract, "holes");
+            let (new, made) = beveled(&shape, &edges, round(0.1), "b");
+            assert_eq!(made.all.len(), edges.len(), "{:?}", made.without);
+            for stop in made.all.iter().flat_map(|b| &b.stops) {
+                assert!((stop.size - want).abs() < 1e-4, "{r}: {stop:?}");
+            }
+            let near: Vec<P3> = made.all.iter().flat_map(|b| b.stops.iter().map(|s| s.at)).collect();
+            is_even(&new, &near, want);
+        }
+    }
+}
+
+/// A pocket whose corner points to the edge holds the bevel back there, as a straight side of it does.
+#[test]
+fn a_bevel_ends_at_the_corner_of_a_pocket() {
+    let plate = cube([0.0; 3], [1.0, 1.0, 0.15], "plate");
+    for degrees in [45.0, 20.0, 8.0] {
+        for left in [0.02, 0.05, 0.07] {
+            let (sin, cos) = f64::to_radians(degrees).sin_cos();
+            let pocket = Pulled {
+                at: [0.0, -1.0 + left + 0.1 * (sin + cos), 0.15],
+                degrees: [0.0, 0.0, degrees],
+                ..block([0.1, 0.1, 0.1])
+            };
+            let pocket = named(ShapeKind::Pulled(pocket), "pocket");
+            let shape = joined(&plate, vec![pocket], Operation::Subtract, "cut");
+            let (_, made) = beveled(&shape, &[([-0.6, -1.0, 0.15], [-0.6, -2.0, 1.0])], round(0.06), "b");
+            let mut stops: Vec<[f64; 2]> = made.all[0].stops.iter().map(|s| [s.at[0], s.size]).collect();
+            stops.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let size = |x: f64| {
+                let i = stops.partition_point(|s| s[0] < x).clamp(1, stops.len() - 1);
+                let [a, b] = [stops[i - 1], stops[i]];
+                a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])
+            };
+            let sharp = Gauge::new(&shape);
+            let mut sharp = sharp.probe();
+            for i in -250..=250 {
+                let x = 0.001 * f64::from(i);
+                let inside = sharp.value([x, -1.0 + size(x) - 1e-4, 0.15 - 1e-6]) < 0.0;
+                assert!(inside, "{degrees} degrees, {left}: {} at {x}", size(x));
+            }
+            let there = size(0.1 * (sin - cos));
+            assert!(
+                (there - left.min(0.06)).abs() < 2e-4,
+                "{degrees} degrees, {left}: {there}"
+            );
+        }
+    }
+    // the pocket's own bevel needs some of the wall too, and the more the sharper its corner is
+    let half = 0.1 * std::f64::consts::SQRT_2;
+    let pocket = Pulled {
+        at: [0.0, -0.95 + half, 0.15],
+        degrees: [0.0, 0.0, 45.0],
+        ..block([0.1, 0.1, 0.1])
+    };
+    let pocket = named(ShapeKind::Pulled(pocket), "pocket");
+    let shape = joined(&plate, vec![pocket], Operation::Subtract, "cut");
+    let sides = [[1.0, 1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, -1.0]].map(|[x, y]| {
+        let at = [0.5 * half * x, -0.95 + half + 0.5 * half * y, 0.15];
+        (at, [at[0] - 0.1 * x, at[1] - 0.1 * y, 0.5])
+    });
+    let (shape, made) = beveled(&shape, &sides, round(0.01), "a");
+    assert_eq!(made.all.len(), 4, "{:?}", made.without);
+    let (_, made) = beveled(&shape, &[([-0.6, -1.0, 0.15], [-0.6, -2.0, 1.0])], round(0.06), "b");
+    let there = made.all[0].stops.iter().map(|s| s.size).fold(1.0, f64::min);
+    let want = 0.05 - 0.01 * std::f64::consts::SQRT_2;
+    assert!((there - want).abs() < 2e-4, "{there} instead of {want}");
+}
+
 /// Each of the edges in a step of its own, in either order, comes out as all of them in one.
 #[test]
 fn which_bevel_was_first_does_not_show() {
