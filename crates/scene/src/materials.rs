@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use crate::matter::{MATTER, Matter, matter};
+use crate::on_top::OnTop;
 use crate::{Kind, Map, Name, Node, NodeKind, Object, Range, Scene, Setting, Value};
 
 /// The two models a look can be in, as files and scripts call them.
@@ -23,6 +24,9 @@ pub const DISPLACEMENT: &str = "displacement";
 
 /// What a way feeds that the surface faces, for the light on it, where no whole shader says it.
 pub const NORMAL: &str = "normal";
+
+/// The part of the panel with what lies on a material.
+pub const LAYERS_PART: &str = "Layers and Finishes";
 
 /// What the graph says about the material of objects that name none.
 const DEFAULT: &str = "default_material";
@@ -94,7 +98,9 @@ impl Material {
 
     /// The value of a setting by its path, `principled.base_color`: what the file says, or the default.
     pub fn setting(&self, path: &str) -> Option<&Value> {
-        self.written(path).or_else(|| Some(&material_setting(path)?.default))
+        self.value_on_top(path)
+            .or_else(|| self.written(path))
+            .or_else(|| Some(&material_setting(path)?.default))
     }
 
     fn written(&self, path: &str) -> Option<&Value> {
@@ -105,8 +111,15 @@ impl Material {
         }
     }
 
-    /// Sets a value. Of a look the file only says what is not as usual. The rest of what a thing is made of is always written.
+    pub(crate) fn put_list(&mut self, name: &str, list: Value) {
+        self.all.set(name, list);
+    }
+
+    /// Sets a value. Of a look the file only says what is not as usual. What a thing is made of and what lies on it is always written.
     pub fn set(&mut self, path: &str, value: Value) {
+        if self.set_on_top(path, &value) {
+            return;
+        }
         let always = path.starts_with("made_of.") || path == "look.model" || path == "label";
         let usual = !always && material_setting(path).is_some_and(|s| s.default == value);
         let value = if usual { Value::Null } else { value };
@@ -218,24 +231,31 @@ impl Material {
     }
 
     /// The materials its layers are of.
-    pub fn layers(&self) -> impl Iterator<Item = &Name> {
-        let all = self.all.get("layers").and_then(Value::list).unwrap_or_default();
-        all.iter().filter_map(|layer| layer.map()?.text("material"))
+    pub fn layers_of(&self) -> impl Iterator<Item = &Name> {
+        self.layers().map(|layer| layer.material)
     }
 
     /// The same without what lies on it of this material.
     pub fn without_layer(&self, material: &str) -> Material {
-        let mut all = self.all.clone();
-        if let Some(layers) = all.get("layers").and_then(Value::list) {
+        let mut left = self.clone();
+        let of = |m: &Material| {
+            let found = m.layers().find(|l| **l.material == *material && !l.id.is_empty());
+            found.map(|l| l.id.to_owned())
+        };
+        while let Some(id) = of(&left) {
+            left.take_off(OnTop::Layers, &id);
+        }
+        // one that a hand wrote without an id
+        if let Some(layers) = left.all.get(OnTop::Layers.name()).and_then(Value::list) {
             let is = |l: &&Value| {
                 l.map()
                     .and_then(|l| l.text("material"))
                     .is_none_or(|m| **m != *material)
             };
-            let left = layers.iter().filter(is).cloned().collect();
-            all.set("layers", Value::List(left));
+            let rest = Value::List(layers.iter().filter(is).cloned().collect());
+            left.put_list(OnTop::Layers.name(), rest);
         }
-        Material { all }
+        left
     }
 
     /// The same with other ids of materials.
@@ -487,7 +507,7 @@ impl Scene {
             if let Some((id, material)) = self.materials().full(id)
                 && used.insert(id)
             {
-                next.extend(material.layers());
+                next.extend(material.layers_of());
             }
         }
         let all = self.materials().in_order().into_iter();
@@ -606,6 +626,19 @@ static SETTINGS: LazyLock<Vec<Part>> = LazyLock::new(|| {
                 "Which numbers the look is told in: Blender's Principled or the OpenPBR standard. Each keeps its own",
                 MODELS.map(Name::from).into(),
                 MODELS[0],
+            )],
+        ),
+        (
+            None,
+            LAYERS_PART,
+            vec![number(
+                "worn",
+                "Worn Away",
+                "How much has gone from the top. Where that is more than a layer is thick, what is below shows. Let a node say it for scratches and worn edges",
+                "m",
+                [0.0, 1.0],
+                [0.0, 0.001],
+                0.0,
             )],
         ),
         (

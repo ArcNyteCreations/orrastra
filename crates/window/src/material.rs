@@ -9,8 +9,8 @@ use anyhow::Result;
 use orrastra_core::{Job, State, Urgency};
 use orrastra_nodes::{Data, Measure, Results, Time, Want, Weight, at, never_a_shape, places, weight};
 use orrastra_scene::{
-    DISPLACEMENT, FROM_FILE, Kind, MODELS, Material, NORMAL, Name, Node, Object, SURFACE, Scene, Setting, Turn, Value,
-    material_settings, matter, object_settings,
+    DISPLACEMENT, FROM_FILE, Kind, LAYERS_PART, MODELS, Material, NORMAL, Name, Node, Object, OnTop, READY_FINISHES,
+    SURFACE, Scene, Setting, Turn, Value, material_settings, matter, object_settings,
 };
 use orrastra_ui::{Face, Id, Item, Rect, Ui, theme as t};
 
@@ -218,6 +218,20 @@ pub(crate) struct Slot {
     pub open: bool,
 }
 
+/// A layer or a finish of the material that is shown.
+pub(crate) struct Lying {
+    material: Name,
+    list: OnTop,
+    id: Name,
+    /// What people call it.
+    name: String,
+    /// Of a layer the id of its material.
+    of: Name,
+    is_first: bool,
+    is_last: bool,
+    settings: Vec<Setting>,
+}
+
 impl Inside {
     /// The materials of the model files that an object shows.
     pub(crate) fn slots(&self, scene: &Scene, object: &Object) -> Vec<Slot> {
@@ -343,6 +357,7 @@ impl Inside {
         scene: &'a Scene,
         shader: Option<&'a (&'a Name, Arc<Node>, String)>,
         slots: &'a [Slot],
+        on_top: &'a [Lying],
         wide: f32,
     ) {
         if object.node().is_none_or(|node| never_a_shape(scene, node)) {
@@ -420,11 +435,20 @@ impl Inside {
         let of = Of::Material(id, material);
         let model = material.model();
         // a whole surface from a node leaves none of the others to set
-        let shown = |part: &str| part != "Made Of" && (part == "Look" || shader.is_none());
+        let shown = |part: &str| part != "Made Of" && (part == "Look" || part == LAYERS_PART || shader.is_none());
         for (part, all) in material_settings(model).filter(|(part, _)| shown(part)) {
             let before = lines.all.len();
             let usual = matches!(part, "Look" | "Surface" | "Base");
-            let open = self.part(lines, of, part, all.iter().collect(), usual);
+            let open = self.part(
+                lines,
+                of,
+                part,
+                all.iter().collect(),
+                usual || part == LAYERS_PART && !on_top.is_empty(),
+            );
+            if part == LAYERS_PART {
+                self.lying(lines, of, on_top, open);
+            }
             if open && lines.all() && part == "Look" {
                 let fed = [SURFACE, NORMAL, DISPLACEMENT].into_iter();
                 // a whole surface says itself which way it faces
@@ -435,16 +459,6 @@ impl Inside {
                     notes.push(format!(
                         "It says how it looks in the words of {model}, which this Orrastra doesn't know. That is kept, and plain plastic is drawn"
                     ));
-                }
-                let many = |name| material.all().get(name).and_then(Value::list).map_or(0, <[_]>::len);
-                let count = |many: usize, one: &str| format!("{many} {one}{}", if many == 1 { "" } else { "s" });
-                match (many("finishes"), many("layers")) {
-                    (0, 0) => {}
-                    (finishes, layers) => notes.push(format!(
-                        "It has {} and {}. They are kept, and not drawn yet",
-                        count(finishes, "finish").replace("finishs", "finishes"),
-                        count(layers, "layer")
-                    )),
                 }
                 let lost: Vec<&str> = material.not_shown().collect();
                 if !lost.is_empty() {
@@ -474,6 +488,202 @@ impl Inside {
             if lines.all.len() > before {
                 lines.all.push(Line::Gap);
             }
+        }
+    }
+
+    /// What lies on a material, the topmost first, as one sees it.
+    pub(crate) fn on_top(&self, scene: &Scene, (of, material): (&Name, &Material)) -> Vec<Lying> {
+        let mut all = vec![];
+        for list in [OnTop::Layers, OnTop::Finishes] {
+            let here = material.on_top(list);
+            let last = here.len().saturating_sub(1);
+            all.extend(here.into_iter().enumerate().rev().map(|(i, (id, called))| {
+                let name = match list {
+                    OnTop::Layers => match scene.materials().full(called) {
+                        Some((id, of)) => label(id, of).to_string(),
+                        None => "Gone".into(),
+                    },
+                    OnTop::Finishes => called.to_owned(),
+                };
+                Lying {
+                    material: of.clone(),
+                    list,
+                    id: id.clone(),
+                    name,
+                    of: called.into(),
+                    is_first: i == 0,
+                    is_last: i == last,
+                    settings: material.settings_on_top(list, id),
+                }
+            }));
+        }
+        all
+    }
+
+    /// Their lines, and the one that lays on another.
+    fn lying<'a>(&self, lines: &mut Lines<'a>, of: Of<'a>, all: &'a [Lying], open: bool) {
+        let Of::Material(material, _) = of else { return };
+        if lines.all() && open {
+            for one in all {
+                lines.all.push(Line::OnTop(one));
+                lines.all.extend(one.settings.iter().map(|s| Line::Set(of, s, None)));
+            }
+            lines.all.push(Line::AddOnTop(material));
+        } else if !lines.all() {
+            for one in all {
+                let fits: Vec<&Setting> = one
+                    .settings
+                    .iter()
+                    .filter(|s| self.fits(lines, of, LAYERS_PART, s))
+                    .collect();
+                if !fits.is_empty() {
+                    lines.all.push(Line::OnTop(one));
+                    lines.all.extend(fits.into_iter().map(|s| Line::Set(of, s, None)));
+                }
+            }
+        }
+    }
+
+    /// The head of a layer or a finish: what it is, and what moves it or takes it away.
+    pub(crate) fn on_top_row(&mut self, ui: &mut Ui, r: Rect, one: &Lying) {
+        let id = Id::of(("on top", &*one.id));
+        let material = &one.material;
+        let item = format!("{}.{}", one.list.name(), one.id);
+        let which = [
+            ("material", Value::Text(material.clone())),
+            ("item", item.as_str().into()),
+        ];
+        let moves = |to: &str| {
+            let [a, b] = which.clone();
+            self.desk.run("move_on_material", [a, b, ("way", to.into())]);
+        };
+        let mut row = r.shrink(6.0, 1.0);
+        let (gone, down, up) = (row.cut_right(24.0), row.cut_right(24.0), row.cut_right(24.0));
+        let (what, above, below) = match one.list {
+            OnTop::Layers => ("Layer", "Nothing lies on it", "It is the lowest"),
+            OnTop::Finishes => ("Finish", "It is the last one", "It is the first one"),
+        };
+        let off = one.is_last.then_some(above);
+        if ui.tool(id.and("up"), up, "tria_up", "Farther out", false, off) {
+            moves("up");
+        }
+        let off = one.is_first.then_some(below);
+        if ui.tool(id.and("down"), down, "tria_down", "Farther in", false, off) {
+            moves("down");
+        }
+        if ui.tool(id.and("gone"), gone, "cancel", "Take it off", false, None) {
+            self.desk.run("remove_on_material", which.clone());
+        }
+        let title = row.left(row.w * 0.42);
+        ui.label(title, what, Face::Plain, t::BODY, t::TEXT_SOFT);
+        if one.list == OnTop::Finishes {
+            ui.label(row, &one.name, Face::Plain, t::BODY, t::TEXT);
+            return;
+        }
+        let list = id.and("list");
+        let scene = self.now.scene.clone();
+        let mut all: Vec<(&Name, &Name)> = vec![];
+        if ui.is_open(list) || ui.over(row) && ui.input.ctrl {
+            let others = scene.materials().iter().filter(|(id, _)| *id != material);
+            all.extend(others.map(|(id, of)| (id, label(id, of))));
+            all.sort_by_key(|(_, label)| label.to_lowercase());
+        }
+        let item = |text| Item {
+            text,
+            ..Item::default()
+        };
+        let items: Vec<Item> = match all.is_empty() {
+            true => vec![item(&one.name)],
+            false => all.iter().map(|(_, label)| item(label)).collect(),
+        };
+        let at = all.iter().position(|(id, _)| **id == one.of).unwrap_or(0);
+        let chosen = ui.choice(list, row, "What the layer is made of", &items, at);
+        if let Some((of, _)) = chosen.and_then(|i| all.get(i)) {
+            let param = format!("layers.{}.material", one.id);
+            self.desk.run(
+                "set_material_param",
+                [
+                    ("material", Value::Text(material.clone())),
+                    ("param", param.as_str().into()),
+                    ("value", Value::Text((*of).clone())),
+                    ("how", "set".into()),
+                ],
+            );
+        }
+    }
+
+    /// The two lists that lay something on a material.
+    pub(crate) fn add_on_top_row(&mut self, ui: &mut Ui, r: Rect, material: &Name) {
+        let id = Id::of(("add on top", &**material));
+        let mut row = r.shrink(6.0, 1.0);
+        let left = row.left(row.w * 0.5 - 2.0);
+        row.left(4.0);
+        let right = row;
+        let (layer, finish) = (id.and("layer"), id.and("finish"));
+        if ui.button(layer, left, "Add Layer", false) {
+            ui.open(layer.and("menu"), left);
+        }
+        ui.tip(
+            layer,
+            left,
+            ui.over(left),
+            "Paint, primer, varnish or oil, as thick as you say",
+        );
+        if ui.button(finish, right, "Add Finish", false) {
+            ui.open(finish.and("menu"), right);
+        }
+        ui.tip(
+            finish,
+            right,
+            ui.over(right),
+            "How its surface was worked: brushed, polished, cast",
+        );
+        if ui.is_open(finish.and("menu")) {
+            let items: Vec<Item> = READY_FINISHES
+                .iter()
+                .map(|f| Item {
+                    text: f.name,
+                    ..Item::default()
+                })
+                .collect();
+            if let Some(i) = ui.menu(finish.and("menu"), &items) {
+                let args = [
+                    ("material", Value::Text(material.clone())),
+                    ("finish", READY_FINISHES[i].id.into()),
+                ];
+                self.desk.run("add_material_finish", args);
+            }
+        }
+        if !ui.is_open(layer.and("menu")) {
+            return;
+        }
+        let scene = self.now.scene.clone();
+        let others = scene.materials().iter().filter(|(id, _)| *id != material);
+        let mut all: Vec<(&Name, &Name)> = others.map(|(id, of)| (id, label(id, of))).collect();
+        all.sort_by_key(|(_, label)| label.to_lowercase());
+        let fresh = ["paint", "primer", "varnish", "oil"];
+        let item = |text, help, line| Item {
+            text,
+            help,
+            line,
+            ..Item::default()
+        };
+        let mut items = vec![
+            item("New Paint", "It hides what is below", false),
+            item("New Primer", "Dull, for paint to lie on", false),
+            item("New Varnish", "Clear, and adds a shine", false),
+            item("New Oil", "Clear, with a softer shine", false),
+        ];
+        items.extend(all.iter().enumerate().map(|(i, (_, label))| item(&**label, "", i == 0)));
+        if let Some(i) = ui.menu(layer.and("menu"), &items) {
+            let of = match fresh.get(i) {
+                Some(new) => Value::from(*new),
+                None => Value::Text(all[i - fresh.len()].0.clone()),
+            };
+            self.desk.run(
+                "add_material_layer",
+                [("material", Value::Text(material.clone())), ("of", of)],
+            );
         }
     }
 

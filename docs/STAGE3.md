@@ -611,7 +611,7 @@ Walks under the surface that stay inside thin and sharp shapes and inside their 
 
 *Passes if* the wood board against the plan's reference keeps its moving shine; a walk never leaves through a neighbor; shares of coats are within 1 in 100 of a reference at every distance.
 
-It comes in steps. **Built:** light that goes under the surface of wax, marble, milk and leaves, with *Radius*, *Scale* and *Anisotropy* in both models and in the *Subsurface* surface of the nodes: [DESIGN.md](DESIGN.md), *The picture engine*. Held to Cycles, to a plain walk through a plate, and to white wax in a white room, in which nobody must see it. **Next:** layers with a real thickness, so that oil lies on wood and paint on primer on metal; coats as shares; finishes; what a cut shows inside; several things that are one body.
+It comes in steps. **Built:** light that goes under the surface of wax, marble, milk and leaves, with *Radius*, *Scale* and *Anisotropy* in both models and in the *Subsurface* surface of the nodes: [DESIGN.md](DESIGN.md), *The picture engine*. Held to Cycles, to a plain walk through a plate, and to white wax in a white room, in which nobody must see it. Layers with a real thickness, coats as shares and finishes: paint on primer on metal with scratches as deep as they are, oil on wood, paint on a window that light comes through, steel that is brushed or polished. Held to shares of known stripes near and far, to Kubelka and Munk, and to white paint in a white room; the shine of wood moves under oil as it does without. **Next:** what a cut shows inside; several things that are one body.
 
 ### 18. Light groups and mixing
 

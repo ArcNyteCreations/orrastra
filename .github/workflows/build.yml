@@ -314,7 +314,7 @@ jobs:
             crates: -p orrastra-view --test '[ps]*'
             pack: shapes
           - part: render engine  # what the picture engine gets of the view: with the part above it neared 15 minutes
-            crates: -p orrastra-view --test 'e*'
+            crates: -p orrastra-view --test 'e*' --test layers
             pack: shapes
           - part: window  # the window as a whole. With "looking around" it neared 15 minutes
             crates: -p orrastra-window --test 'w*'
@@ -478,8 +478,11 @@ jobs:
           - part: materials
             crates: -p orrastra-view --test like_cycles -- nodes pictures
             pack: shapes
-          - part: surfaces  # and all else the picture engine gets of the view
-            crates: -p orrastra-view --test like_cycles --test 'e*' -- --skip nodes --skip pictures
+          - part: surfaces
+            crates: -p orrastra-view --test like_cycles -- --skip nodes --skip pictures
+            pack: shapes
+          - part: layers  # and all else the picture engine gets of the view
+            crates: -p orrastra-view --test 'e*' --test layers
             pack: shapes
           - part: window tests
             crates: -p orrastra-window --lib --test '[!bcdlr]*'

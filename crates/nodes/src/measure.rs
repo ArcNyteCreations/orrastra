@@ -82,7 +82,21 @@ pub fn weight(scene: &Scene, object: &Object, measure: impl FnOnce() -> Result<A
         Some(wall) => p.volume.min(p.area * wall),
         None => p.filled(),
     };
-    let weights = measure.portions.iter().map(|p| filled(p) * density(scene, object, p));
+    // paint and the like, on all that looks like the object's material
+    let covers = scene.has_material(object);
+    let layers = scene.material_of(object).1.layers().filter_map(|layer| {
+        let of = scene.materials().get(layer.material)?;
+        Some(layer.thickness * layer.coverage * of.density())
+    });
+    let on_top: f64 = layers.sum();
+    let skin = |p: &Portion| {
+        if covers || p.material.is_none() {
+            p.area * on_top
+        } else {
+            0.0
+        }
+    };
+    let weights = (measure.portions.iter()).map(|p| filled(p) * density(scene, object, p) + skin(p));
     Ok(Weight {
         kilos: weights.sum(),
         about: measure.about,
