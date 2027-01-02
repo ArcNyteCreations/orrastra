@@ -51,8 +51,13 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         true => None,
         false => face(call, &of, "on")?,
     };
-    let there = place(call, on.as_ref().map(|(anchor, now)| (anchor, now)));
+    let mut there = place(call, on.as_ref().map(|(anchor, now)| (anchor, now)));
     let now = on.as_ref().map(|(_, now)| now);
+    let mut round = now
+        .filter(|_| call.on("wrap") || is_face(call))
+        .map(|now| wall_round(&of, &solid, now, &mut there, is_face(call)))
+        .transpose()?
+        .flatten();
     let [x, y] = solid.aside;
     let over = Spot {
         at: there.outside([x, y, 0.0]),
@@ -61,11 +66,6 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
     let mut below = ["add", "flat"]
         .contains(&mode)
         .then(|| under(&of, &solid, over))
-        .flatten();
-    let mut round = now
-        .filter(|_| call.on("wrap") || is_face(call))
-        .map(|now| wall_round(&of, &solid, now, there))
-        .transpose()?
         .flatten();
     if mode == "flat" {
         return both(Some(flat(call, &of, &solid, now, there, round.as_ref(), below)?), None);
@@ -445,11 +445,19 @@ impl WallRound {
     }
 }
 
-fn wall_round(of: &Arc<Shape>, solid: &Outlined, face: &Stand, there: Spot) -> Result<Option<WallRound>> {
+/// With `flush` the place is put right onto the wall: it was read from the view, a hair off, and a face that is only drawn has to lie in it.
+fn wall_round(
+    of: &Arc<Shape>,
+    solid: &Outlined,
+    face: &Stand,
+    there: &mut Spot,
+    flush: bool,
+) -> Result<Option<WallRound>> {
     let Some((round, radius)) = goes_round(of, face) else {
         return Ok(None);
     };
-    let axis = cross(face.out, round);
+    let axis = unit(face.axes[2]);
+    let center = sub(face.at, scale(cross(round, axis), radius));
     // the plane of the cut touches the wall where that faces the same way
     let out = there.axes[2];
     let out = sub(out, scale(axis, dot(out, axis)));
@@ -458,6 +466,12 @@ fn wall_round(of: &Arc<Shape>, solid: &Outlined, face: &Stand, there: Spot) -> R
     }
     let out = unit(out);
     let round = cross(axis, out);
+    if flush {
+        let x = there.axes[0];
+        let x = unit(sub(x, scale(out, dot(x, out))));
+        there.axes = [x, cross(out, x), out];
+        there.at = add(there.at, scale(out, radius - dot(sub(there.at, center), out)));
+    }
     let [u, v] = [0, 1].map(|k| dot(there.axes[k], round));
     let (sin, cos) = libm::sincos(solid.of.turn);
     let ends = solid
@@ -471,13 +485,13 @@ fn wall_round(of: &Arc<Shape>, solid: &Outlined, face: &Stand, there: Spot) -> R
     );
     // The plane the outline was drawn on leaves the wall, and its middle may lie beside it. It goes as far around as it lay beside the
     // place where the plane touches, and is bent from there on to both sides, half the way around at most.
-    let to = sub(there.at, sub(face.at, scale(face.out, radius)));
+    let to = sub(there.at, center);
     let beside = solid.aside[0] * u + solid.aside[1] * v + 0.5 * (low + high);
     let far = dot(to, round) + beside;
     let (sin, cos) = libm::sincos(far / radius);
     let turned = add(scale(out, cos), scale(round, sin));
     let (up, along) = (dot(to, out), scale(axis, dot(to, axis)));
-    let middle = add(sub(face.at, scale(face.out, radius)), along);
+    let middle = add(center, along);
     Ok(Some(WallRound {
         at: Spot {
             at: add(middle, scale(turned, up)),
