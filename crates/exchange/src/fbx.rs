@@ -12,9 +12,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result, anyhow, ensure};
 use ufbx::{ErrorType, FileFormat, LoadOpts, MaterialMap, OpenFileCb, OpenFileType, SceneRoot, Stream, WrapMode};
 
-use crate::place::{NONE, Place, for_normals, stands, turned, unit, volume};
+use crate::place::{NONE, Place, back, for_normals, stands, turned, unit, volume, within};
 use crate::{
     Channel, Form, MOST_FRAMES, Material, Model, Names, Outside, Piece, SeeThrough, Shown, Size, Thing, in_folder,
+    stands_as,
 };
 
 /// A small file may take this much memory, a larger one so many times its size. What takes more was made to fill the memory.
@@ -143,6 +144,12 @@ pub(crate) fn open(path: &Path, fps: f64) -> Result<Model> {
     let materials = materials.collect();
     let mut files = vec![path.to_path_buf()];
     files.extend(beside.all);
+    let at_first = match frames[1] > frames[0] {
+        true => Some(moment(path, &scene, &along, frames[0] / fps.max(1e-6), false)?),
+        false => None,
+    };
+    let (first, upright) = places(at_first.as_ref().unwrap_or(&scene));
+    drop(at_first);
     let bytes = bytes(&scene);
     let file = File {
         bytes: bytes.into(),
@@ -154,19 +161,21 @@ pub(crate) fn open(path: &Path, fps: f64) -> Result<Model> {
         }
         .into(),
     };
-    Ok(Model {
+    let model = Model {
         things,
         materials,
         left_out: left.said(),
         files,
         frames,
         file: crate::File::Fbx(file),
-    })
+        own_names: HashMap::new(),
+    };
+    Ok(model.settle(&first, &upright))
 }
 
 /// Its nodes, parents first. The first one of the file is no thing: it only says which way is up.
 fn things(path: &Path, scene: &SceneRoot, moving: &Moving, left: &mut Left) -> Vec<Thing> {
-    let mut things: Vec<Thing> = vec![];
+    let (mut things, mut known) = (Vec::<Thing>::new(), Names::default());
     // of several forms of one thing, made for different distances, the first is the finest
     let mut coarse = HashSet::new();
     for node in scene
@@ -210,6 +219,9 @@ fn things(path: &Path, scene: &SceneRoot, moving: &Moving, left: &mut Left) -> V
             name => name.to_owned(),
         };
         things.push(Thing {
+            own_name: known.free(&name),
+            bends: false,
+            plain: false,
             name: name.into(),
             parent,
             moves: over.is_some_and(|p| p.moves) || moving.nodes.contains(&node.element.typed_id),
@@ -227,6 +239,9 @@ fn things(path: &Path, scene: &SceneRoot, moving: &Moving, left: &mut Left) -> V
         let shaped = channels
             .into_iter()
             .any(|c| moving.channels.contains(&c.element.typed_id));
+        // seen from itself it changes with its own place too: bones take it to where they are in the world
+        let is_held = !mesh.skin_deformers.is_empty() && things[i - 1].moves;
+        things[i - 1].bends = bent || shaped || is_held;
         things[i - 1].moves |= bent || shaped;
     }
     left.count("hidden thing", "hidden things", hidden);
@@ -293,18 +308,17 @@ fn anims<'a>(scene: &'a SceneRoot, along: &'a [usize]) -> impl Iterator<Item = &
 }
 
 /// A file as it is at a moment.
-fn moment(path: &Path, all: &Whole, seconds: f64) -> Result<SceneRoot> {
-    let scene = &all.scene;
+fn moment(path: &Path, scene: &SceneRoot, along: &[usize], seconds: f64, bent: bool) -> Result<SceneRoot> {
     let how = ufbx::EvaluateOpts {
-        evaluate_skinning: true,
+        evaluate_skinning: bent,
         ..ufbx::EvaluateOpts::default()
     };
-    if all.along.is_empty() {
+    if along.is_empty() {
         return ufbx::evaluate_scene(scene, &scene.anim, seconds, how).map_err(|e| wrong(&e, path));
     }
     // Movements can't be laid over each other, as one would add itself to the other. So what the others say goes in by itself.
     let (mut places, mut shapes) = (vec![], vec![]);
-    for anim in anims(scene, &all.along).skip(1) {
+    for anim in anims(scene, along).skip(1) {
         let mut own = Moving::default();
         own.take(anim);
         for node in own.nodes.iter().filter_map(|n| scene.nodes.get(*n as usize)) {
@@ -439,6 +453,14 @@ impl Left {
         is(
             "texture coordinates beside the first ones",
             scene.meshes.iter().any(|m| m.uv_sets.len() > 1),
+        );
+        let rounder = |m: &ufbx::Mesh| {
+            let levels = m.subdivision_preview_levels.max(m.subdivision_render_levels);
+            levels > 0 && m.subdivision_display_mode != ufbx::SubdivisionDisplayMode::Disabled
+        };
+        is(
+            "the subdivision that rounds its faces",
+            scene.meshes.iter().any(|m| rounder(m)),
         );
         is("movements kept in files beside it", !scene.cache_deformers.is_empty());
         is(
@@ -686,6 +708,12 @@ fn place(m: &ufbx::Matrix) -> Place {
     ]
 }
 
+/// Where each thing stands in the world, and the way of the file to ours.
+fn places(scene: &SceneRoot) -> (Vec<Place>, Place) {
+    let all = scene.nodes.iter().skip(1).map(|node| place(&node.node_to_world));
+    (all.collect(), place(&scene.root_node.node_to_world))
+}
+
 fn three(v: &ufbx::Vec3) -> [f64; 3] {
     [v.x, v.y, v.z]
 }
@@ -705,9 +733,7 @@ impl File {
     }
 
     /// As it is at a moment, or as it lies there when nothing moves.
-    fn at(&self, seconds: Option<f64>) -> Result<Moment> {
-        // whoever wants the same waits for it here
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+    fn whole(&self, held: &mut Held) -> Result<Arc<Whole>> {
         let all = match &held.all {
             Some(all) => all.clone(),
             None => {
@@ -717,20 +743,38 @@ impl File {
                 held.all.insert(all).clone()
             }
         };
-        self.bytes.store(bytes(&all.scene), Ordering::Relaxed);
+        let moment = held.moment.as_ref().map_or(0, |(_, scene)| bytes(scene));
+        self.bytes.store(bytes(&all.scene) + moment, Ordering::Relaxed);
+        Ok(all)
+    }
+
+    fn at(&self, seconds: Option<f64>) -> Result<Moment> {
+        // whoever wants the same waits for it here
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let all = self.whole(&mut held)?;
         let Some(seconds) = seconds else {
             return Ok(Moment::Still(all));
         };
         if let Some((_, scene)) = held.moment.as_ref().filter(|(at, _)| *at == seconds) {
-            self.bytes.store(bytes(&all.scene) + bytes(scene), Ordering::Relaxed);
             return Ok(Moment::At(scene.clone()));
         }
         held.moment = None;
-        let scene = moment(&self.path, &all, seconds)?;
+        let scene = moment(&self.path, &all.scene, &all.along, seconds, true)?;
         let scene = Arc::new(scene);
         self.bytes.store(bytes(&all.scene) + bytes(&scene), Ordering::Relaxed);
         held.moment = Some((seconds, scene.clone()));
         Ok(Moment::At(scene))
+    }
+
+    /// Where each thing stands in the world, and the way of the file to ours. Nothing is bent for it.
+    pub fn places(&self, model: &Model, frame: f64) -> Result<(Vec<Place>, Place)> {
+        let all = self.whole(&mut self.held.lock().unwrap_or_else(PoisonError::into_inner))?;
+        let found = match model.frames[1] > model.frames[0] {
+            true => places(&moment(&self.path, &all.scene, &all.along, frame / self.fps, false)?),
+            false => places(&all.scene),
+        };
+        ensure!(found.0.len() == model.things.len(), "it was changed just now");
+        Ok(found)
     }
 
     pub fn read(
@@ -738,6 +782,7 @@ impl File {
         model: &Model,
         frame: f64,
         chosen: &[bool],
+        own: Option<bool>,
         each: &mut dyn FnMut(Piece) -> Result<()>,
     ) -> Result<()> {
         let moves = model.frames[1] > model.frames[0];
@@ -748,12 +793,23 @@ impl File {
         };
         let is_same = scene.nodes.len() == model.things.len() + 1 && scene.materials.len() == model.materials.len();
         ensure!(is_same, "it was changed just now");
+        let upright = place(&scene.root_node.node_to_world);
         for (i, node) in scene.nodes.iter().skip(1).enumerate().filter(|(i, _)| chosen[*i]) {
             let about = || model.things[i].name.to_string();
+            // for points that are at home in the thing, and for those that bones have put into the world
+            let in_node = place(&node.geometry_to_node);
+            let ways = match own {
+                Some(true) => [in_node, place(&node.node_to_world)],
+                Some(false) => [
+                    within(&upright, &in_node),
+                    stands_as(&place(&node.node_to_world), false, &upright),
+                ],
+                None => [place(&node.geometry_to_world), NONE],
+            };
+            let ways = [ways[0], back(&ways[1]).unwrap_or(NONE)];
             if let Some(mesh) = &node.mesh {
-                of_mesh(i, node, mesh, each).with_context(about)?;
+                of_mesh(i, ways, mesh, &node.materials, each).with_context(about)?;
             } else if let Some(line) = line_of(node) {
-                let way = place(&node.geometry_to_world);
                 let many: Vec<u32> = line.segments.iter().map(|s| s.num_indices).collect();
                 let corners = line.segments.iter().map(|s| {
                     let from = s.index_begin as usize;
@@ -765,7 +821,7 @@ impl File {
                 let points: Vec<_> = line
                     .control_points
                     .iter()
-                    .map(|p| stands(&way, three(p)).map(|x| x as f32))
+                    .map(|p| stands(&ways[0], three(p)).map(|x| x as f32))
                     .collect();
                 ensure!(corners.iter().all(|c| (*c as usize) < points.len()), IS_DAMAGED);
                 each(Piece {
@@ -787,16 +843,16 @@ const IS_DAMAGED: &str = "it is damaged: it names points that are not there";
 
 fn of_mesh(
     thing: usize,
-    node: &ufbx::Node,
+    [own, from]: [Place; 2],
     mesh: &ufbx::Mesh,
+    materials: &ufbx::RefList<ufbx::Material>,
     each: &mut dyn FnMut(Piece) -> Result<()>,
 ) -> Result<()> {
-    let own = place(&node.geometry_to_world);
     // bones and shapes have taken the points along already, and bones as far as into the world
-    let way = if mesh.skinned_is_local { own } else { NONE };
+    let way = if mesh.skinned_is_local { own } else { from };
     let bone = mesh.skin_deformers.first().and_then(|skin| skin.clusters.first());
     let whole = match bone.filter(|_| !mesh.skinned_is_local) {
-        Some(bone) => place(&bone.geometry_to_world),
+        Some(bone) => within(&from, &place(&bone.geometry_to_world)),
         None => own,
     };
     let mirrored = volume(&whole) < 0.0;
@@ -827,7 +883,7 @@ fn of_mesh(
     let (mut lines, mut dots) = (vec![], vec![]);
     let mut flats = HashMap::new();
     for part in mesh.material_parts.iter() {
-        let material = [&node.materials, &mesh.materials]
+        let material = [materials, &mesh.materials]
             .into_iter()
             .find_map(|all| all.get(part.index as usize));
         let (uv, flat) = flat_map(mesh, material.map(|m| &**m));

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, anyhow, ensure};
 use orrastra_exchange::{Form, Model, Piece};
 use orrastra_geometry::{Column, Cuts, Faces, Geometry};
 use orrastra_scene::{Frames, Map};
@@ -14,7 +14,7 @@ use crate::{Call, Data, NodeCode, Reads, Sort, Time};
 
 pub(crate) const CODES: &[NodeCode] = &[NodeCode {
     of: "file_geometry",
-    version: 1,
+    version: 2,
     reads: &[Reads::Model("path")],
     sort: Sort::Whole(needs),
     work,
@@ -72,9 +72,13 @@ pub(crate) fn opened(path: &Path, fps: f64) -> Result<Arc<Model>> {
 
 /// The moment whose picture of the file is the one of `now`, and for which frames that is so. It goes by the file's frames, moved by
 /// `offset` and `speed` times as fast.
-pub(crate) fn plays(model: &Model, names: &str, [offset, speed]: [f64; 2], now: Time) -> (Time, Frames) {
+pub(crate) fn plays(model: &Model, [names, part]: [&str; 2], [offset, speed]: [f64; 2], now: Time) -> (Time, Frames) {
     let [first, last] = model.frames;
-    if speed <= 0.0 || last <= first || !model.moves(&model.chosen(names)) {
+    let moves = || match part {
+        "" => model.moves(&model.chosen(names)),
+        part => model.called(part).is_some_and(|i| model.things[i].bends),
+    };
+    if speed <= 0.0 || last <= first || !moves() {
         return (now.at(0.0), Frames::ALL);
     }
     let from = first + offset;
@@ -92,10 +96,20 @@ pub(crate) fn beside(path: &Path) -> Vec<PathBuf> {
     orrastra_exchange::beside(path).unwrap_or_default()
 }
 
-fn model(call: &Call) -> Result<(PathBuf, Arc<Model>, Vec<bool>)> {
+/// A file, which of its things are wanted, and the one that is wanted alone, as it is seen from itself.
+type Wanted = (PathBuf, Arc<Model>, Vec<bool>, Option<usize>);
+
+fn model(call: &Call) -> Result<Wanted> {
     ensure!(!call.word("path").trim().is_empty(), "Choose a file");
     let path = call.file("path")?;
     let model = opened(&path, call.time().fps)?;
+    let part = call.word("part");
+    if !part.is_empty() {
+        let at = model.called(part);
+        let at = at.ok_or_else(|| anyhow!("Nothing in {} is called {part}", model.name()))?;
+        let chosen = (0..model.things.len()).map(|i| i == at).collect();
+        return Ok((path, model, chosen, Some(at)));
+    }
     let names = call.word("objects");
     let chosen = model.chosen(names);
     ensure!(
@@ -103,11 +117,11 @@ fn model(call: &Call) -> Result<(PathBuf, Arc<Model>, Vec<bool>)> {
         "Nothing in {} is called {names}",
         model.name()
     );
-    Ok((path, model, chosen))
+    Ok((path, model, chosen, None))
 }
 
 fn needs(call: &Call) -> Result<u64> {
-    let (_, model, chosen) = model(call)?;
+    let (_, model, chosen, _) = model(call)?;
     let size = model.size(&chosen);
     // a piece as it is read, and all pieces as they are put together
     let parts = [(size.points, 60), (size.corners, 60), (size.faces, 16)];
@@ -228,18 +242,22 @@ fn facing(mut points: impl Iterator<Item = [f32; 3]>) -> [f32; 3] {
 
 fn work(call: &Call) -> Result<Vec<Data>> {
     let bench = call.bench;
-    let (path, model, chosen) = model(call)?;
+    let (path, model, chosen, alone) = model(call)?;
     let [offset, speed] = ["offset", "speed"].map(|id| call.number(id));
     let first = model.frames[0];
     let frame = first + (call.time().frame - offset - first) * speed.max(0.0);
     let mut made = Made::default();
     let scale = call.number("scale");
     let slots = call.setting("materials").map();
-    model.read(frame, &chosen, |piece| {
+    let each = |piece| {
         bench.job.check()?;
         made.take(piece, &model, slots, scale);
         Ok(())
-    })?;
+    };
+    match alone {
+        Some(thing) => model.read_own(frame, thing, call.on("plain"), each)?,
+        None => model.read(frame, &chosen, each)?,
+    }
     if made.place.is_empty() {
         return Ok(vec![Geometry::empty().into()]);
     }

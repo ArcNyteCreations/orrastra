@@ -15,6 +15,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail, ensure};
 
 pub use place::{Place, V3};
+use place::{UPRIGHT, back, is_straight, larger, within};
 
 /// What the names of files end in that [`Model::open`] reads, in small letters.
 pub const ENDINGS: [&str; 4] = ["glb", "gltf", "fbx", "obj"];
@@ -26,6 +27,14 @@ const MOST_FRAMES: f64 = 100_000.0;
 pub fn is_model(path: &Path) -> bool {
     let ending = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
     ENDINGS.iter().any(|known| ending.eq_ignore_ascii_case(known))
+}
+
+/// Where a thing stands whose points are kept so, when the file has it there.
+fn stands_as(place: &Place, plain: bool, upright: &Place) -> Place {
+    match back(upright).filter(|_| !plain) {
+        Some(way) => within(place, &way),
+        None => *place,
+    }
 }
 
 fn is_gltf(path: &Path) -> bool {
@@ -46,6 +55,8 @@ pub struct Model {
     /// The first and the last frame of what moves in it.
     pub frames: [f64; 2],
     file: File,
+    /// Where the thing with an own name is.
+    own_names: HashMap<Arc<str>, usize>,
 }
 
 enum File {
@@ -54,10 +65,17 @@ enum File {
 }
 
 pub struct Thing {
+    /// As in the file, where several can have the same.
     pub name: Arc<str>,
+    /// What only this one is called.
+    pub own_name: Arc<str>,
     pub parent: Option<usize>,
     /// What it holds is elsewhere, or has another form, at another frame.
     pub moves: bool,
+    /// What it holds has another form at another frame, seen from itself: bones and shapes change it.
+    pub bends: bool,
+    /// How its points are best kept for it alone, see [`Model::read_own`]: so that it is neither turned nor sized where it stands.
+    pub plain: bool,
     /// The file hides it, or has a finer form of it. Whoever names it gets it all the same.
     pub spare: bool,
     /// What there is to read of it, without what hangs on it.
@@ -215,6 +233,11 @@ impl Model {
         })
     }
 
+    /// Which of its things is called so, see [`Thing::own_name`].
+    pub fn called(&self, own_name: &str) -> Option<usize> {
+        self.own_names.get(own_name).copied()
+    }
+
     /// Whether any of these moves.
     pub fn moves(&self, chosen: &[bool]) -> bool {
         self.things.iter().zip(chosen).any(|(thing, is)| *is && thing.moves)
@@ -223,12 +246,66 @@ impl Model {
     /// Reads these things as they are at a frame of the file, each piece in turn. Before the first frame and after the last they
     /// stand still.
     pub fn read(&self, frame: f64, chosen: &[bool], mut each: impl FnMut(Piece) -> Result<()>) -> Result<()> {
+        self.pieces(frame, chosen, None, &mut each)
+    }
+
+    /// Reads one thing alone, as it is seen from itself. When `plain` its points are as the file has them, otherwise they are stood
+    /// upright and in meters. [`Model::places`] goes by [`Thing::plain`]. Whoever keeps such a place keeps that beside it: in a later
+    /// version of the file the other may seem better.
+    pub fn read_own(
+        &self,
+        frame: f64,
+        thing: usize,
+        plain: bool,
+        mut each: impl FnMut(Piece) -> Result<()>,
+    ) -> Result<()> {
+        let chosen: Vec<bool> = (0..self.things.len()).map(|i| i == thing).collect();
+        self.pieces(frame, &chosen, Some(plain), &mut each)
+    }
+
+    fn pieces(
+        &self,
+        frame: f64,
+        chosen: &[bool],
+        own: Option<bool>,
+        each: &mut dyn FnMut(Piece) -> Result<()>,
+    ) -> Result<()> {
         let frame = frame.clamp(self.frames[0], self.frames[1]);
         let read = match &self.file {
-            File::Gltf(file) => file.read(self, frame, chosen, &mut each),
-            File::Fbx(file) => file.read(self, frame, chosen, &mut each),
+            File::Gltf(file) => file.read(self, frame, chosen, own, each),
+            File::Fbx(file) => file.read(self, frame, chosen, own, each),
         };
         read.with_context(|| format!("{} can't be read", self.name()))
+    }
+
+    /// Where each thing stands at a frame, in the world.
+    pub fn places(&self, frame: f64) -> Result<Vec<Place>> {
+        let frame = frame.clamp(self.frames[0], self.frames[1]);
+        let (places, upright) = match &self.file {
+            File::Gltf(file) => (file.places(&self.things, file.seconds(frame)), UPRIGHT),
+            File::Fbx(file) => file
+                .places(self, frame)
+                .with_context(|| format!("{} can't be read", self.name()))?,
+        };
+        let all = places.iter().zip(&self.things);
+        Ok(all
+            .map(|(place, thing)| stands_as(place, thing.plain, &upright))
+            .collect())
+    }
+
+    /// What can be said once all things are known, and where they stand first: above all how the points of each are best kept. Some
+    /// programs say by the place of a thing which way is up and how long a meter is, others by the whole file.
+    fn settle(mut self, first: &[Place], upright: &Place) -> Model {
+        self.own_names = (0..).zip(&self.things).map(|(i, t)| (t.own_name.clone(), i)).collect();
+        for (thing, place) in self.things.iter_mut().zip(first) {
+            let stood = stands_as(place, false, upright);
+            let [with, without] = [&stood, place].map(|p| larger(p).abs());
+            thing.plain = match (with - without).abs() < 1e-3 {
+                true => is_straight(place) && !is_straight(&stood),
+                false => without < with,
+            };
+        }
+        self
     }
 
     /// The bytes of memory that it keeps to be read quickly once more.
