@@ -342,3 +342,42 @@ fn a_card_stands_where_the_active_light_needs_it() {
         desk.close();
     }
 }
+
+/// One card after the other, each for what the light lights and not for the card before it.
+#[test]
+fn cards_in_a_row_stand_around_one_light() {
+    let desk = Desk::open(|| {});
+    desk.run("add_cube", [("location", [3.0, -2.0, 1.0].into())]);
+    // the nearest of all is another one on the other side
+    let lamp = |at: [f64; 3]| {
+        let given = [("location", at.into()), ("aim", [3.0, -2.0, 1.0].into())];
+        desk.run("add_light", given);
+    };
+    lamp([3.0, 0.5, 1.5]);
+    for far in [2.5, 1.0] {
+        let way = [-0.1, -0.6, 0.8];
+        let at: [f64; 3] = std::array::from_fn(|k| [3.0, -2.0, 1.0][k] + way[k] * far);
+        lamp(at);
+        let before = now(&desk).scene.objects().len();
+        for card in ["add_flag", "add_net", "add_diffusion", "add_bounce_card"] {
+            desk.run(card, []);
+            let state = now(&desk);
+            let place = places(&state.scene, Time::first(&state.scene))
+                .frame(state.active.as_ref().unwrap())
+                .unwrap();
+            let way = minus(place.at, [3.0, -2.0, 1.0]);
+            let along = dot(way, unit(minus(at, [3.0, -2.0, 1.0])).unwrap());
+            assert!(
+                if card == "add_bounce_card" {
+                    along < -0.3
+                } else {
+                    along > 0.4 * far && along < 0.95 * far
+                },
+                "{card} with the light at {far} m: {along}"
+            );
+        }
+        (0..now(&desk).scene.objects().len() - before).for_each(|_| desk.run("undo", []));
+        now(&desk);
+    }
+    desk.close();
+}

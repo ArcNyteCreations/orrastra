@@ -8,8 +8,8 @@ use orrastra_nodes::light::{LIGHT, Light, Shines, light_of, lights};
 use orrastra_nodes::places;
 use orrastra_nodes::sky::{SKY, skies, sky_of};
 use orrastra_scene::{
-    Kind, Material, Name, Object, Range, Rotation, STILL, SURFACE, Setting, V3, Value, across, flipped, matter, minus,
-    neat, turned, unit,
+    Kind, Material, Name, Object, Range, Rotation, STILL, SURFACE, Scene, Setting, V3, Value, across, dot, flipped,
+    matter, minus, neat, turned, unit,
 };
 
 use super::cameras::{joined, subject};
@@ -109,6 +109,7 @@ pub(super) fn list() -> Vec<Command> {
     for (id, name, words, about, run) in CARDS {
         all.push(Command {
             words,
+            long: true, // looks for what there is to light
             inputs: vec![new()],
             ..plain(id, name, ("Add", 2), about, Run::Change(run))
         });
@@ -158,8 +159,30 @@ fn add_card(edit: &mut Edit, _: &Args, id: &str) -> Result<()> {
         let active = edit.state.active.as_ref().filter(is);
         let mut others: Vec<&Name> = lights(scene).collect();
         others.sort();
-        let light = active.or_else(|| others.first().copied()).cloned();
-        let lit: Vec<&Name> = edit.state.picked.iter().filter(|id| !is(id)).collect();
+        // right after another card it is for the light that one faces
+        let last = edit.state.active.as_ref().filter(|id| is_card(scene, id));
+        let faced = last.and_then(|card| {
+            let mut places = places(scene, edit.time());
+            let card = places.frame(card)?;
+            let faces = card.turn.map(|row| row[2]);
+            let mut best: Option<(f64, &Name)> = None;
+            for id in &others {
+                let Some(place) = places.frame(id) else { continue };
+                let light = scene.objects().get(id).and_then(|o| Light::at(scene, o, edit.time()));
+                let way = match light.map(|l| l.shape) {
+                    Some(Shines::Sun { .. }) => place.turn.map(|row| row[2]),
+                    _ => minus(place.at, card.at),
+                };
+                let along = unit(way).map_or(-1.0, |way| dot(way, faces));
+                if best.is_none_or(|(most, _)| along > most) {
+                    best = Some((along, id));
+                }
+            }
+            best.map(|(_, id)| id)
+        });
+        let light = active.or(faced).or_else(|| others.first().copied()).cloned();
+        let picked = edit.state.picked.iter();
+        let lit: Vec<&Name> = picked.filter(|id| !is(id) && !is_card(scene, id)).collect();
         let around = lit.into_iter().map(|id| subject(edit, Some(id))).reduce(joined);
         (light, around)
     };
@@ -172,6 +195,7 @@ fn add_card(edit: &mut Edit, _: &Args, id: &str) -> Result<()> {
     // without a light as if one stood where a first one goes
     let mut way = [-0.5, -0.6, 0.8];
     let mut far = wide * 2.6;
+    let mut room = f64::INFINITY;
     if let Some(place) = place {
         let sun = light.as_ref().and_then(|id| {
             let object = edit.state.scene.objects().get(id)?;
@@ -181,6 +205,7 @@ fn add_card(edit: &mut Edit, _: &Args, id: &str) -> Result<()> {
         way = sun.unwrap_or_else(|| minus(place.at, middle));
         if sun.is_none() {
             far = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+            room = far * 0.9;
         }
     }
     let to = unit(way).unwrap_or(STILL[2]);
@@ -189,8 +214,8 @@ fn add_card(edit: &mut Edit, _: &Args, id: &str) -> Result<()> {
             let away = unit([-to[0], -to[1], 0.0]).unwrap_or(STILL[0]);
             (away.map(|x| x * wide * 1.6), away.map(|x| -x), wide * 1.6)
         }
-        // outside of what it shades, and halfway where there is room
-        _ => (to.map(|x| x * (far / 2.0).max(wide * 1.1)), to, wide * 1.2),
+        // outside of what it shades, and halfway where there is room, but never behind the light
+        _ => (to.map(|x| x * (far / 2.0).max(wide * 1.1).min(room)), to, wide * 1.2),
     };
     let location: V3 = std::array::from_fn(|k| (neat((middle[k] + from[k]) * 1e4)).round() / 1e4);
     let right = unit(across(STILL[2], faces)).unwrap_or(STILL[0]);
@@ -198,7 +223,7 @@ fn add_card(edit: &mut Edit, _: &Args, id: &str) -> Result<()> {
 
     let name = CARDS.iter().find(|card| card.0 == id).map_or("Card", |card| card.1);
     let node = edit.add_node("field_box", [0.0, edit.state.scene.nodes().len() as f64 * 62.0])?;
-    let side = round(side);
+    let side = round(side).min(1e4); // as large as a box can be
     edit.set(&node, "size", [side, side, round(side * 0.01)].into())?;
     let mut record = Object::new(&edit.state.scene.free_label(name), Some(&node));
     record.set("location", location.into());
@@ -209,6 +234,18 @@ fn add_card(edit: &mut Edit, _: &Args, id: &str) -> Result<()> {
     edit.put_object(&object, record);
     edit.pick(vec![object]);
     Ok(())
+}
+
+/// If an object stands around a light, out of sight of every camera. Nobody lights one.
+pub(super) fn is_card(scene: &Scene, id: &Name) -> bool {
+    let Some(object) = scene.objects().get(id) else {
+        return false;
+    };
+    let Some((node, _)) = scene.material_of(object).1.fed(SURFACE) else {
+        return false;
+    };
+    let node = scene.nodes().get(node).filter(|n| *n.kind == *"look_seen");
+    node.and_then(|n| n.setting("ray_camera")) == Some(&false.into())
 }
 
 /// What a card is made of: its own, so a change to one leaves the others.

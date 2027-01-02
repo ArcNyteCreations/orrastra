@@ -9,6 +9,7 @@ use std::time::SystemTime;
 
 use orrastra_core::{Broken, Camera, Desk, Job, Recent, RowKind, State, Urgency, unused};
 use orrastra_exchange::{ENDINGS as MODELS, is_model};
+use orrastra_nodes::light::light_of;
 use orrastra_scene::one_file::{self, Along};
 use orrastra_scene::{Name, Scene, User, Value, data, outside};
 use orrastra_ui::accesskit::Role;
@@ -166,11 +167,13 @@ impl Inside {
             self.import_model(path);
         } else if SKIES.iter().any(|sky| ending.eq_ignore_ascii_case(sky)) {
             self.sky_picture(path);
+        } else if ending.eq_ignore_ascii_case("ies") {
+            self.light_file(path);
         } else {
             let name = outside::file_name(&path.to_string_lossy()).to_owned();
             let kinds = MODELS.map(|ending| format!(".{ending}")).join(" and ");
             let text = format!(
-                "{name} can't be opened this way. Scenes, models ({kinds}) and sky pictures (.hdr and .exr) can"
+                "{name} can't be opened this way. Scenes, models ({kinds}), sky pictures (.hdr and .exr) and light files (.ies) can"
             );
             self.desk.tell(&text, true);
         }
@@ -179,6 +182,31 @@ impl Inside {
     pub fn sky_picture(&self, path: &Path) {
         outside::trust(&path.to_string_lossy()); // the person chose it there
         self.with_file("add_sky_picture", path);
+    }
+
+    /// How the maker of a lamp measured it, for the active light.
+    fn light_file(&self, path: &Path) {
+        let scene = &self.now.scene;
+        let active = self.now.active.as_ref().and_then(|id| scene.objects().get(id));
+        let Some(node) = active.and_then(|object| light_of(scene, object)) else {
+            let text = "An IES file is for a light. Click a light first, then drop the file again";
+            self.desk.tell(text, true);
+            return;
+        };
+        let kind = scene.nodes().get(node).and_then(|n| n.setting("kind"));
+        if kind.and_then(Value::text) == Some("sun") {
+            self.desk
+                .tell("A sun takes no IES file. Click a point, spot or area light first", true);
+            return;
+        }
+        let path = path.to_string_lossy();
+        outside::trust(&path); // the person chose it there
+        let all = [
+            ("node", Value::Text(node.clone())),
+            ("param", "ies_file".into()),
+            ("value", path.as_ref().into()),
+        ];
+        self.desk.run("set_node_param", all);
     }
 
     pub fn import_model(&self, path: &Path) {
@@ -191,7 +219,6 @@ impl Inside {
         self.open_box(ui, Boxed::Bring(path.into()));
     }
 
-    /// Another file was chosen in place of a missing one. When others of its folder are there too, both ways are offered.
     /// For a setting of a node that names a file.
     pub fn file_chosen(&mut self, path: &Path) {
         let Some((node, setting)) = self.file_for.take() else {
@@ -207,6 +234,7 @@ impl Inside {
         self.desk.run("set_node_param", all);
     }
 
+    /// Another file was chosen in place of a missing one. When others of its folder are there too, both ways are offered.
     pub fn relinked(&mut self, path: &Path) {
         let Some(old) = self.files.relink.take() else { return };
         outside::trust(&path.to_string_lossy()); // the person chose it there
