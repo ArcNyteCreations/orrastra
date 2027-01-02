@@ -1670,8 +1670,11 @@ impl Finder<'_> {
                         };
                         let Some((size, touch, on)) = found else { continue };
                         let fine = 10.0 * find.fine;
+                        let past = find.probe.value(add(touch, scale(on, 10.0 * fine))) * sign;
+                        // at the foot of something, or for an outside edge where the wall breaks off
+                        let ends = past < -fine || piece.outside && past > fine;
                         if find.probe.value(touch).abs() > fine
-                            || find.probe.value(add(touch, scale(on, 10.0 * fine))) * sign > -fine
+                            || !ends
                             || find.probe.value(sub(touch, scale(on, 10.0 * fine))).abs() > fine
                         {
                             continue;
@@ -1707,6 +1710,24 @@ impl Finder<'_> {
                 places.push((0.0, look(self, 0.0)));
             }
             let mut wanted: Vec<f64> = lengths.iter().copied().filter(|t| *t > from && *t < to).collect();
+            // a round wall holds it back the most where it is nearest, and only a little beside that no more
+            for one in &across {
+                let far = |t: f64| match one {
+                    Across::Wall(_, wall) => wall.look(there(t).0).0.abs(),
+                    Across::Any(s) => self.value(s, there(t).0).abs(),
+                };
+                if straight && matches!(one, Across::Wall(_, wall) if wall.is_flat()) {
+                    continue;
+                }
+                const PARTS: usize = 16;
+                let t = |i: usize| from + (to - from) * i as f64 / PARTS as f64;
+                let all: Vec<f64> = (0..=PARTS).map(|i| far(t(i))).collect();
+                let least = (1..PARTS).filter(|i| all[*i] < all[i - 1] && all[*i] <= all[i + 1]);
+                wanted.extend(least.map(|i| smallest(t(i - 1), t(i + 1), &far)));
+            }
+            wanted.sort_by(f64::total_cmp);
+            wanted.dedup_by(|a, b| *a - *b <= 1e-6 * want.size);
+            wanted.retain(|t| *t < to - 1e-6 * want.size);
             wanted.push(to);
             for next in wanted {
                 let (t, size) = places[places.len() - 1];
@@ -1749,6 +1770,7 @@ impl Finder<'_> {
                 (places[0].1, places[n - 1].1) = (least, least);
             }
         }
+        level_out(&mut places, want.size, piece.closed);
         // on a short edge it has one size, rather than one that changes in view
         let least = places.iter().fold(f64::INFINITY, |a, p| a.min(p.1));
         if whole < SHORT * want.size && least >= 0.5 * want.size {
@@ -1888,6 +1910,12 @@ fn room(piece: &Piece, look: &dyn Fn(P3) -> (f64, P3), at: P3, ways: [P3; 2], mo
     if much <= 0.0 || r >= most * much {
         return None;
     }
+    // what a round leaves of an outside edge is only the side of the ball between the two walls: behind that may be a hole
+    let [a, b] = ways.map(|w| dot(w, out));
+    let square = dot(ways[0], ways[1]);
+    if piece.outside && (a - square * b).min(b - square * a) < -1e-6 {
+        return None;
+    }
     // the last step can end a hair below 0
     let r = r.max(0.0);
     Some((r / much, add(c, scale(out, r)), out))
@@ -1999,6 +2027,89 @@ fn between(
     between(a, middle, size, deep + 1, look, all);
     all.push(middle);
     between(middle, b, size, deep + 1, look, all);
+}
+
+/// Where something is the smallest between two places.
+fn smallest(mut a: f64, mut b: f64, of: &dyn Fn(f64) -> f64) -> f64 {
+    for _ in 0..40 {
+        let [x, y] = [a + (b - a) / 3.0, b - (b - a) / 3.0];
+        if of(x) < of(y) { b = y } else { a = x }
+    }
+    0.5 * (a + b)
+}
+
+/// Where things that lie close to each other hold it back, as a row of holes does, it has one size along all of them: growing again after
+/// each, its border would be wavy. At an end that is near it doesn't grow again either.
+fn level_out(places: &mut Vec<(f64, f64)>, size: f64, closed: bool) {
+    let whole = places[places.len() - 1].0;
+    // a closed one begins where it is smallest, so that nothing goes on over its ends
+    let first = match closed {
+        true => (1..places.len()).fold(0, |a, i| if places[i].1 < places[a].1 { i } else { a }),
+        false => 0,
+    };
+    if first > 0 {
+        places.pop();
+        places.rotate_left(first);
+        let many = places.len() - first;
+        places[many..].iter_mut().for_each(|p| p.0 += whole);
+        places.push((places[0].0 + whole, places[0].1));
+    }
+    let n = places.len();
+    let fine = 1e-6 * size;
+    for _ in 0..n {
+        // from where to where it is as small as nowhere beside that
+        let mut lows: Vec<[usize; 2]> = vec![];
+        let (mut a, mut falls) = (0, true);
+        for i in 1..=n {
+            let more = if i < n {
+                places[i].1 - places[a].1
+            } else {
+                f64::INFINITY
+            };
+            if more.abs() > fine {
+                if falls && more > 0.0 && is_held(places[a].1, size) {
+                    lows.push([a, i - 1]);
+                }
+                (a, falls) = (i, more < 0.0);
+            }
+        }
+        let mut pairs: Vec<[usize; 2]> = lows.windows(2).map(|w| [w[0][1], w[1][0]]).collect();
+        if let (false, Some([a, _]), Some([_, b])) = (closed, lows.first(), lows.last()) {
+            pairs.extend([[0, *a], [*b, n - 1]]);
+        }
+        let mut changes = false;
+        for [a, b] in pairs {
+            let (from, to) = (places[a], places[b]);
+            let between = &mut places[a..=b];
+            let most = between.iter().fold(0.0, |m: f64, p| m.max(p.1));
+            let least = from.1.min(to.1);
+            if to.0 - from.0 > SHORT * size || least < 0.5 * most {
+                continue;
+            }
+            // an end is no low place itself
+            let is_low = |i: usize| lows.iter().any(|l| l.contains(&i));
+            let [x, y] = [
+                if is_low(a) { from.1 } else { least },
+                if is_low(b) { to.1 } else { least },
+            ];
+            for p in between {
+                let even = x + (y - x) * (p.0 - from.0) / (to.0 - from.0).max(1e-300);
+                if p.1 > even + fine {
+                    (p.1, changes) = (even, true);
+                }
+            }
+        }
+        if !changes {
+            break;
+        }
+    }
+    if first > 0 {
+        places.pop();
+        let many = places.len() - first;
+        places[many..].iter_mut().for_each(|p| p.0 -= whole);
+        places.rotate_right(first);
+        places.push((whole, places[0].1));
+    }
 }
 
 /// Which places are enough, from the one after `a` up to `b`: the others lie between them, and so does their size.
