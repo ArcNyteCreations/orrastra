@@ -556,6 +556,7 @@ pub(crate) fn lamp(light: &Light, in_front: &InFront, frame: &Matrix, pictures: 
         Slide {
             picture: numbered(picture, pictures),
             before: slide.before,
+            focus: slide.focus,
             size,
             middle,
             turn: slide.turn,

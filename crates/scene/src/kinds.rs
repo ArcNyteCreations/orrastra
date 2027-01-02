@@ -313,6 +313,7 @@ impl Scene {
             "gel_strength" => driven.contains(&"gel") || !is("gel", "none", &["none"]),
             "pattern_image" => is("pattern", "none", &["picture"]),
             "pattern_distance" => pattern && no_sun,
+            "pattern_focus" => pattern && of(&["point", "spot"]),
             "ies_file" | "barn_doors" => no_sun,
             "ies_strength" => no_sun && (driven.contains(&"ies_file") || has("ies_file")),
             _ if setting.starts_with("pattern_") => pattern,

@@ -23,7 +23,7 @@ use front::{Doors, Profile, Slide};
 pub const LIGHT: &str = "light";
 
 pub(crate) const CODES: &[NodeCode] = &[NodeCode {
-    version: 3,
+    version: 4,
     ..file(
         LIGHT,
         &[Reads::File("ies_file"), Reads::File("pattern_image")],
@@ -159,12 +159,14 @@ impl Light {
     pub fn slide(&self) -> Option<Slide> {
         let mut slide = self.slide?;
         let wide = |at_it: f64, tan: f64| at_it + 2.0 * slide.before * tan;
+        // in focus the light comes from its middle
+        let ball = |radius: f64| 2.0 * radius * (1.0 - slide.focus);
         let tan = |degrees: f64| (degrees.to_radians() / 2.0).tan().clamp(0.0, 1.0);
         let usual = match self.shape {
             Shines::Sun { .. } => [3.0; 2],
-            Shines::Point { radius } => [wide(2.0 * radius, 1.0); 2],
+            Shines::Point { radius } => [wide(ball(radius), 1.0); 2],
             Shines::Spot { radius, angle, .. } => {
-                [wide(2.0 * radius, (angle.to_radians() / 2.0).tan().clamp(0.0, 20.0)); 2]
+                [wide(ball(radius), (angle.to_radians() / 2.0).tan().clamp(0.0, 20.0)); 2]
             }
             Shines::Area { size, spread, .. } => size.map(|size| wide(size, tan(spread) * 0.5)),
         };

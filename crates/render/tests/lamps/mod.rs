@@ -602,7 +602,7 @@ fn passes(front: &Front, half: [f64; 2], pictures: &[Arc<LightPicture>], from: V
     light
 }
 
-/// A slide, a profile and barn doors let through what they would as real things: sharp or soft by how large the lamp is.
+/// A slide, a profile and barn doors let through what they would as real things: sharp or soft by how large the lamp is. A lens makes it sharp.
 #[test]
 fn what_stands_in_front_of_a_lamp_shapes_its_light() {
     let mut turn = turn();
@@ -630,6 +630,7 @@ fn what_stands_in_front_of_a_lamp_shapes_its_light() {
     let slide = Slide {
         picture: 0,
         before: 0.5,
+        focus: 0.0,
         size: [0.5, 0.4],
         middle: [0.05, -0.02],
         turn: 20.0,
@@ -657,6 +658,12 @@ fn what_stands_in_front_of_a_lamp_shapes_its_light() {
     let all = [
         ("a point behind a slide", point, slid(slide)),
         ("a sheet behind a slide", sheet, slid(slide)),
+        // as sharp as from a point, which is as bright on the floor
+        (
+            "a large ball with its slide in focus",
+            LampKind::Point { at, radius: 0.2 },
+            slid(Slide { focus: 1.0, ..slide }),
+        ),
         (
             "half of a slide that repeats, inverted",
             sheet,
