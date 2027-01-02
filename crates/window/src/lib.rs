@@ -9,6 +9,7 @@ mod bars;
 mod bevels;
 mod brushing;
 mod cameras;
+mod compare;
 mod cutting;
 mod dragging;
 mod drawn;
@@ -19,12 +20,14 @@ mod files;
 mod form;
 mod gizmo;
 mod grab;
+mod kit;
 mod layout;
 mod left;
 mod list;
 mod looping;
 mod many;
 mod many_marks;
+mod masking;
 mod material;
 mod measuring;
 mod memory;
@@ -52,6 +55,8 @@ mod search;
 mod side;
 mod sight;
 mod simulations;
+mod slot_pen;
+mod slots;
 mod snapping;
 mod solid;
 mod sooner;
@@ -71,8 +76,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Adding, Answers, Args, Ask, Brushes, Command, Desk, Editor, Job, Kit, Look, Navigation, Preferences, Run, Speeds,
-    State, Urgency, Ways, Where, adding, command, commands, plain_name,
+    Adding, Answers, Args, Ask, Brushes, Command, Desk, Editor, Job, Kit, Look, Navigation, Preferences, RenderAsk,
+    Run, SLOTS, Speeds, State, Urgency, Ways, Where, adding, command, commands, plain_name,
 };
 use orrastra_nodes::{Data, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, V3, Value};
@@ -124,6 +129,8 @@ pub struct Picture {
     views: Vec<(Shown, [u32; 2])>,
     /// What the frame shows at the places after the view's.
     thumbnails: Vec<Arc<thumbnail::Thumbnail>>,
+    /// The pictures of render windows, after those.
+    slots: Vec<slot_pen::ShownSlots>,
     wanted: Option<Arc<thumbnail::Wanted>>,
     /// A hand did something for it. Without, it is drawn because work came in or a clock went on.
     hand: bool,
@@ -176,6 +183,8 @@ pub enum File {
     OpenScript,
     SaveScript,
     SaveOutput,
+    /// The picture of a render.
+    SaveRender,
     Addon,
     /// A drawing to cut with.
     Drawing,
@@ -214,6 +223,7 @@ struct Inside {
     surfaces: Worked<Surfaces>,
     /// For the views that are rendered.
     rendering: rendering::Prepared,
+    slots: slots::SlotPictures,
     /// The window that is being described, and the one that shows what lies over a window: search, forms, questions.
     window: u32,
     front: u32,
@@ -235,6 +245,7 @@ struct Inside {
     /// How many objects the pattern that is being typed finds.
     counted: Worked<usize>,
     nodes: Nodes,
+    looked: slots::Looked,
     sheet: SettingsSheet,
     steps: StepList,
     made: Made,
@@ -266,6 +277,7 @@ struct Inside {
     brushing: brushing::Brushing,
     /// Looks for the edge that loops are cut across.
     loops: Option<looping::Looping>,
+    masking: masking::Masking,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
     faults: faults::Faults,
@@ -357,6 +369,7 @@ struct Inside {
     /// What waits because it would take away a scene that may not be saved.
     leaving: Option<Leaving>,
     recover: recover::Recover,
+    kit: kit::Kit,
     sight: sight::Sight,
     /// The 3D views this window has drawn in this picture: from where, and in which part of it.
     seen: Vec<(orrastra_core::Camera, Rect)>,
@@ -706,10 +719,12 @@ impl Window {
                 cameras_wanted: None,
                 surfaces,
                 rendering: Default::default(),
+                slots: Default::default(),
                 clock: time::Clock::default(),
                 told: Worked::default(),
                 counted: Worked::default(),
                 nodes: Nodes::default(),
+                looked: Default::default(),
                 hand: navigate::Hand::default(),
                 on: None,
                 drag: None,
@@ -723,6 +738,7 @@ impl Window {
                 bridging: None,
                 brushing: brushing::Brushing::default(),
                 loops: None,
+                masking: masking::Masking::default(),
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
                 faults: faults::Faults::default(),
@@ -801,6 +817,7 @@ impl Window {
                 seen: vec![],
                 given_up: None,
                 recover: Default::default(),
+                kit: Default::default(),
                 closed: false,
                 speeds: Speeds::default(),
                 now,
@@ -1005,6 +1022,7 @@ impl Window {
             (File::OpenScript, Some(path)) => inside.with_file("open_script", path),
             (File::SaveScript, Some(path)) => inside.with_file("save_script_as", path),
             (File::SaveOutput, Some(path)) => inside.with_file("save_output", path),
+            (File::SaveRender, Some(path)) => inside.save_render(path),
             (File::Addon, Some(path)) => inside.with_file("install_addon", path),
             (_, None) => {}
         }
@@ -1136,13 +1154,23 @@ impl Window {
             inside.desk.prefer([Preferences::keep_swatch(color, on)]);
         }
         let (thumbnails, wanted) = inside.recover.thumbnails(!views.is_empty());
-        let (frame, access) = ui.end(&inside.title(window));
+        let slots = std::mem::take(&mut inside.slots.drawn);
+        let (mut frame, access) = ui.end(&inside.title(window));
+        let others = (views.len().max(1) + thumbnails.len()) as u32;
+        for quad in frame
+            .quads
+            .iter_mut()
+            .filter(|q| q.kind == 3 && q.image >= slots::PLACES)
+        {
+            quad.image = quad.image - slots::PLACES + others;
+        }
         self.forget_windows();
         let frame = Arc::new(frame);
         let picture = Picture {
             frame,
             views,
             thumbnails,
+            slots,
             wanted,
             hand,
         };
@@ -1231,6 +1259,11 @@ impl Inside {
                 Run::Window(run) => run(&mut self.look, &args),
                 _ => {}
             }
+        }
+        self.render_asks(ui);
+        self.slots_rest();
+        if self.window == 0 {
+            self.render_opens();
         }
         if std::mem::take(&mut self.look.run_selection) {
             self.run_page(true);
@@ -1562,7 +1595,7 @@ impl Inside {
     /// The same when nothing can be lost any more.
     fn go_now(&mut self, ui: &mut Ui, command: &'static Command) {
         match (command.id, command.run) {
-            (id, _) if self.files_do(ui, id) => {}
+            (id, _) if self.files_do(ui, id) || self.slots_do(ui, id) => {}
             ("paste" | "paste_place", _) => (self.pastes, self.pastes_place) = (true, command.id == "paste_place"),
             (id, _) if self.go_script(id) => ui.again(0.0),
             (_, Run::Window(run)) if command.inputs.is_empty() => {
@@ -1724,18 +1757,22 @@ impl Inside {
         let at = match self.here(ui) {
             Some((_, Editor::Nodes)) => Where::Nodes,
             Some((_, Editor::View)) => Where::View,
+            Some((_, Editor::Render)) => Where::Render,
             _ => Where::Anywhere,
         };
         self.shape_key(ui, at == Where::View && !drags);
         self.mirror_keys(ui, at == Where::View && !drags);
         self.origins_key(ui, at == Where::View && !drags);
         let chosen = self.chosen.clone();
-        for &command in commands() {
+        // what a key means in the render window goes first there
+        let (own, others): (Vec<&Command>, Vec<_>) = commands().iter().partition(|c| at == Where::Render && c.at == at);
+        for command in own.into_iter().chain(others) {
             if ["tool_shape", "toggle_only_origins"].contains(&command.id) {
                 continue; // they can be held
             }
             // The view's keys also work where nothing else wants them.
-            let here = command.at == Where::Anywhere || command.at == at || at == Where::Anywhere;
+            let mut here = command.at == Where::Anywhere || command.at == at;
+            here |= at == Where::Anywhere && command.at != Where::Render;
             let here = here && (!self.on_page() || stays(command));
             // while a tool is dragged only the view goes on
             let moves = matches!(command.menu, Some(("View" | "Navigate", _))) && matches!(command.run, Run::Window(_));
@@ -1743,7 +1780,7 @@ impl Inside {
                 continue;
             }
             let digits = self.look.navigation.digits && at == Where::View;
-            let numbers = command.keys.len() == 10; // a key for each number
+            let numbers = command.keys.len() >= SLOTS; // a key for each number
             if numbers && digits {
                 continue; // they turn the view
             }
@@ -1760,6 +1797,10 @@ impl Inside {
             };
             match (command.refuses)(&self.now) {
                 Some(why) => self.desk.tell(&format!("{}: {why}", plain_name(command)), true),
+                None if numbers && command.at == Where::Render => {
+                    self.look.render.push(RenderAsk::Show(key));
+                    self.render_asks(ui);
+                }
                 None if numbers => {
                     self.desk.run(command.id, [("number", (key as i64 + 1).into())]);
                 }

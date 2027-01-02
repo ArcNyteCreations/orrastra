@@ -121,6 +121,11 @@ fn tries(edit: &Edit, side: f64) -> Vec<(&'static str, Vec<(&'static str, Value)
     let on = ("on", parts(std::slice::from_ref(&top)));
     // nothing about these is the same on the left and on the right
     let drawn = r#"[[-0.1, -0.1], [0.25, -0.05], [0.05, 0.2, 0.3]]"#;
+    // a low box, and a high one in one corner of it
+    let piece = r#"{"graph": {"nodes": {
+        "a": {"type": "field_box", "params": {"size": [0.3, 0.2, 0.05], "center": [0, 0, 0.025]}},
+        "b": {"type": "field_box", "params": {"size": [0.1, 0.05, 0.1], "center": [0.1, 0.07, 0.05]}}},
+        "objects": {"a": {"node": "a"}, "b": {"node": "b"}}}}"#;
     let here = |more: Vec<(&'static str, Value)>| [there(edit, at(TOP)).to_vec(), vec![on.clone()], more].concat();
     vec![
         (
@@ -143,6 +148,10 @@ fn tries(edit: &Edit, side: f64) -> Vec<(&'static str, Vec<(&'static str, Value)
                 ("depth", 0.1.into()),
                 ("places", "[[0, 0], [0.2, 0.05], [0.1, -0.2]]".into()),
             ]),
+        ),
+        (
+            "put_kit_piece",
+            here(vec![("piece", piece.into()), ("turn", 25.0.into())]),
         ),
         (
             "extrude",

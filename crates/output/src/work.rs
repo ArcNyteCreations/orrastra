@@ -25,6 +25,7 @@ use orrastra_scene::{Name, Scene};
 use crate::ahead::{Coming, Meshes, Ready};
 use crate::beside::{AROUND, Beside, Steadier, parts, step};
 use crate::pictures::{How, Picture, is_other};
+use crate::shown::{Showing, Shown, Shows};
 use crate::sums::{Kept, Pace, SumsFiles};
 use crate::video::Video;
 use crate::words::About;
@@ -101,6 +102,7 @@ struct Work<'a> {
     row: Row,
     writer: Writer,
     sums: SumsWriter,
+    shown: Shown,
     saves: Duration,
     /// Told one by one, as they came.
     notes: Vec<String>,
@@ -171,9 +173,11 @@ pub fn work(finals: &Finals, id: &str) -> Result<()> {
         let failed = desk.run_with_final(&one, "before_render");
         let scene = desk.now().scene.clone();
         let every = Duration::from_secs_f64(one.every.max(0.0));
+        let shown = Shown::start(finals, &one)?;
         let mut work = Work {
             how: How::of(&scene),
-            writer: Writer::start(finals.clone(), Arc::new(one.clone()))?,
+            writer: Writer::start(finals.clone(), Arc::new(one.clone()), shown.shows())?,
+            shown,
             saves: SAVES.min(every),
             sums: SumsWriter::start(finals.clone(), id, every)?,
             finals,
@@ -817,6 +821,7 @@ impl Work<'_> {
         let (from, mut told) = (tracer.done(), tracer.done());
         let (mut working, mut asked, mut hands) = (Duration::ZERO, Instant::now(), Instant::now());
         let mut last = Instant::now();
+        self.shown.begins();
         let mut coming = Duration::ZERO; // how long it had worked when the sums on their way were asked for
         let mut ending: Option<Option<Break>> = None;
         let mut ends = None;
@@ -894,6 +899,18 @@ impl Work<'_> {
                 } else if self.looked.elapsed() > LOOKS {
                     ending = self.looks("Renders")?.map(Some);
                 }
+            }
+            if let Some(light) = self.shown.looks(tracer, ending.is_some()) {
+                let seen = Seen {
+                    size: picture,
+                    samples: (self.now.samples * 100.0).round() / 100.0,
+                    clean: false,
+                    spent: time,
+                    view,
+                    shot: ready.shot.as_ref(),
+                };
+                let showing = self.showing(frame, &seen);
+                self.shown.offer(showing, light);
             }
             if ending.is_some() || asked.elapsed() > self.saves {
                 coming = time;
@@ -1119,7 +1136,16 @@ impl Work<'_> {
                 long(made.spent.as_secs_f64())
             ),
         );
-        let mut about = self.about(frame, &made);
+        let seen = Seen {
+            size: made.saved.size(),
+            samples: made.samples(),
+            clean: made.clean.is_some() || made.steady.is_some(),
+            spent: made.spent,
+            view: &made.view,
+            shot: made.shot.as_ref(),
+        };
+        let showing = self.showing(frame, &seen);
+        let mut about = self.about(frame, &seen);
         let burned = self.how.burn.as_ref().map(|burn| burn.words(&about));
         if self.scene.render_setting("metadata") != &true.into() {
             about.retain(|(name, _)| *name == "Note");
@@ -1132,6 +1158,7 @@ impl Work<'_> {
             frame,
             place,
             made,
+            showing,
             about,
             words: burned.unwrap_or_default(),
             layers: exr && is("layers"),
@@ -1154,31 +1181,23 @@ impl Work<'_> {
     }
 
     /// All there is to say about a picture.
-    fn about(&self, frame: i64, made: &Made) -> About {
-        let [width, height] = made.saved.size();
+    fn about(&self, frame: i64, seen: &Seen) -> About {
+        let [width, height] = seen.size;
         let [date, time] = now_in_words();
         let mut about = vec![
             ("Software", format!("Orrastra {}", env!("CARGO_PKG_VERSION"))),
             ("Scene", self.one.title.to_string()),
             ("Frame", frame.to_string()),
             ("Size", format!("{width} x {height}")),
-            ("Samples", made.samples().to_string()),
-            (
-                "Denoised",
-                if made.clean.is_some() || made.steady.is_some() {
-                    "yes"
-                } else {
-                    "no"
-                }
-                .into(),
-            ),
-            ("RenderTime", long(made.spent.as_secs_f64())),
+            ("Samples", seen.samples.to_string()),
+            ("Denoised", if seen.clean { "yes" } else { "no" }.into()),
+            ("RenderTime", long(seen.spent.as_secs_f64())),
             ("Date", date),
             ("Time", time),
         ];
-        if let Some((shot, name)) = &made.shot {
-            let [width, height] = made.view.part.map_or([width, height], |part| part.whole).map(f64::from);
-            let lens = (shot.lens.focal(width * made.view.pixel / height) * 10.0).round() / 10.0;
+        if let Some((shot, name)) = seen.shot {
+            let [width, height] = seen.view.part.map_or([width, height], |part| part.whole).map(f64::from);
+            let lens = (shot.lens.focal(width * seen.view.pixel / height) * 10.0).round() / 10.0;
             about.push(("Camera", name.to_string()));
             about.push(("Lens", format!("{lens} mm")));
             // a camera that has everything sharp is focused nowhere
@@ -1191,6 +1210,22 @@ impl Work<'_> {
             about.push(("Note", note.into()));
         }
         about
+    }
+
+    /// What goes with a picture into the render window.
+    fn showing(&mut self, frame: i64, seen: &Seen) -> Showing {
+        let about = self.about(frame, seen).into_iter();
+        let camera = seen.shot.map(|(_, name)| name.clone());
+        let part = seen.view.part;
+        Showing {
+            frame,
+            size: seen.size,
+            whole: part.map_or(seen.size, |part| part.whole),
+            begin: part.map_or([0; 2], |part| part.begin),
+            pixel: seen.view.pixel,
+            about: about.map(|(name, text)| (name.to_owned(), text)).collect(),
+            made: self.shown.how_made(&self.scene, camera),
+        }
     }
 
     /// Looks at what somebody wants, and says how far it is.
@@ -1256,6 +1291,7 @@ impl Work<'_> {
         let did = did.and_then(|d| wrote.map(|()| d));
         let did = did.or_else(|e| e.downcast::<Break>().map(Some));
         self.sums.finish();
+        self.shown.finish();
         self.now.kept = self.sums.wrote();
         self.say();
         self.finals.log(
@@ -1366,6 +1402,18 @@ struct Made {
     shot: Option<(Shot, Name)>,
 }
 
+/// What there is to say of a picture, finished or not.
+struct Seen<'a> {
+    size: [u32; 2],
+    /// For each pixel, on the whole.
+    samples: f64,
+    /// Its grain is out.
+    clean: bool,
+    spent: Duration,
+    view: &'a View,
+    shot: Option<&'a (Shot, Name)>,
+}
+
 struct Clean {
     all: Vec<Cleaned>,
     /// Empty unless the file is to have it.
@@ -1384,6 +1432,7 @@ struct Next {
     frame: i64,
     place: PathBuf,
     made: Made,
+    showing: Showing,
     about: About,
     words: Vec<String>,
     layers: bool,
@@ -1414,13 +1463,13 @@ fn lock<T>(what: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Writer {
-    fn start(finals: Finals, one: Arc<Final>) -> Result<Writer> {
+    fn start(finals: Finals, one: Arc<Final>, shows: Arc<Shows>) -> Result<Writer> {
         let (to, from) = sync_channel::<Next>(IN_LINE - 1);
         let says = Arc::<Mutex<WriterSays>>::default();
         let mine = says.clone();
         let run = move || {
             for next in from {
-                if let Err(e) = write(&finals, &one, next, &mine) {
+                if let Err(e) = write(&finals, &one, next, &mine, &shows) {
                     let mut says = lock(&mine);
                     match e.downcast_ref::<Break>() {
                         Some(asked) => says.asked = Some(*asked),
@@ -1530,11 +1579,12 @@ fn with_room(
 }
 
 /// Writes one picture. A drive without room is waited for: nothing that was rendered is lost.
-fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>) -> Result<()> {
+fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>, shows: &Shows) -> Result<()> {
     let Next {
         frame,
         place,
         made,
+        showing,
         about,
         words,
         layers,
@@ -1568,10 +1618,17 @@ fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>) -> 
         about,
         words,
     };
+    let depth = match shows.wants(frame) {
+        true => Some(made.saved.given().iter().map(|g| g.depth).collect()),
+        false => None,
+    };
     drop(made.saved); // the sums of a large picture are a gigabyte
     let folder = place.parent().unwrap_or(&place);
     with_room(finals, one, says, folder, || picture.write(&place, &one.id, &how))?;
     with_room(finals, one, says, finals.folder(), || finals.has_made(&one.id, frame))?;
+    if let Some(depth) = depth {
+        shows.finished(showing, &picture.light, depth);
+    }
     let mut says = lock(says);
     says.newest = Some(place);
     if dark {

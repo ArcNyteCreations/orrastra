@@ -160,6 +160,10 @@ fn what_a_newer_orrastra_wrote_is_kept_and_what_does_not_fit_falls_back() {
     }
 }
 
+fn with(now: &Preferences, key: &str) -> Vec<&'static str> {
+    now.with_key(key).map(|c| c.id).collect()
+}
+
 #[test]
 fn one_key_never_means_two_things_in_one_place() {
     let desk = Desk::open(|| {});
@@ -172,7 +176,8 @@ fn one_key_never_means_two_things_in_one_place() {
     desk.prefer(now.swap(cube, 0, "Home"));
     let now = desk.preferences();
     assert_eq!((now.key(cube), now.key(hide)), ("Home", ""));
-    assert_eq!(now.with_key("Home").map(|c| c.id).collect::<Vec<_>>(), ["add_cube"]);
+    // the render window has keys of its own
+    assert_eq!(with(&now, "Home"), ["add_cube", "picture_fit"]);
     // a key of one's own also stays when only that is written down, as after an update that brings a new one
     let taken = Preferences::default().bind(cube, 0, "Ctrl+Shift+F12").unwrap();
     desk.prefer([
@@ -205,7 +210,7 @@ fn a_key_of_two_places_is_taken_from_both() {
     assert_eq!(owners.len(), 2);
     desk.prefer(now.swap(anywhere, 0, "X"));
     let now = desk.preferences();
-    assert_eq!(now.with_key("X").map(|c| c.id).collect::<Vec<_>>(), ["preferences"]);
+    assert_eq!(with(&now, "X"), ["swap_slots", "preferences"]);
     for c in owners {
         assert_eq!(now.key(c), had, "both can have what it gave up");
     }

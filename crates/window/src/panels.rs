@@ -15,6 +15,7 @@ use crate::layout::{Border, FULL, GAP, Layout, ONLY, Panel, Side, Spot};
 use crate::list::List;
 use crate::nodes::Nodes;
 use crate::side::SettingsSheet;
+use crate::slots::Looked;
 use crate::steps::StepList;
 
 /// How much an editor leaves free at the left of its first line, where the panel's button is.
@@ -33,6 +34,7 @@ pub struct Kept {
     sheet: SettingsSheet,
     steps: StepList,
     pin: Option<Pin>,
+    pub(crate) looked: Looked,
 }
 
 /// What the settings of a panel show, whatever is picked.
@@ -152,6 +154,7 @@ pub fn title(editor: Editor) -> &'static str {
         Editor::Python => "Python",
         Editor::Addons => "Add-ons",
         Editor::Ai => "AI",
+        Editor::Render => "Render",
     }
 }
 
@@ -166,6 +169,7 @@ fn icon(editor: Editor) -> &'static str {
         Editor::Python => "console",
         Editor::Addons => "add",
         Editor::Ai => "info",
+        Editor::Render => "restrict_render_off",
     }
 }
 
@@ -251,6 +255,7 @@ impl Inside {
         std::mem::swap(&mut self.sheet, &mut kept.sheet);
         std::mem::swap(&mut self.steps, &mut kept.steps);
         std::mem::swap(&mut self.pin, &mut kept.pin);
+        std::mem::swap(&mut self.looked, &mut kept.looked);
     }
 
     /// Draws all panels of this window into `area`.
@@ -309,6 +314,7 @@ impl Inside {
                 Editor::Python => self.python(ui, r),
                 Editor::Addons => self.addons(ui, r),
                 Editor::Ai => self.ai_panel(ui, r),
+                Editor::Render => self.render_panel(ui, r),
             });
             let full = self.layout.room(self.window).is_some_and(|r| r.full.is_some());
             let lit = touch.hover || touch.down || ui.is_open(me);
@@ -677,6 +683,7 @@ impl Inside {
             sheet: SettingsSheet::default(),
             steps: StepList::default(),
             pin: kept.pin.clone(),
+            looked: kept.looked.clone(),
         };
         self.kept.insert(new, kept);
     }
@@ -766,6 +773,7 @@ impl Inside {
         let (id, window) = (self.last, self.layout.window_of(self.last).unwrap_or(0));
         let all = &mut self.layout;
         match what {
+            Arrange::Toggle(Editor::Render) => self.toggle_render()?,
             Arrange::Toggle(editor) => {
                 let on = !all.shows(editor);
                 anyhow::ensure!(all.show(&[editor], on), ONLY);
@@ -917,6 +925,7 @@ impl Inside {
             "toggle_python" => of(Editor::Python),
             "toggle_addons" => of(Editor::Addons),
             "toggle_ai" => of(Editor::Ai),
+            "toggle_render_window" => Some(!self.panels_of(Editor::Render).is_empty()),
             "panel_view" => here(Editor::View),
             "panel_objects" => here(Editor::Objects),
             "panel_settings" => here(Editor::Settings),
@@ -926,6 +935,7 @@ impl Inside {
             "panel_python" => here(Editor::Python),
             "panel_addons" => here(Editor::Addons),
             "panel_ai" => here(Editor::Ai),
+            "panel_render" => here(Editor::Render),
             // Called while the panel is drawn, when what it remembers is in place.
             "panel_pin" => Some(match last {
                 Some(Editor::Nodes) => self.nodes.pinned,

@@ -156,6 +156,7 @@ impl Inside {
         self.solid_box(ui, whole);
         self.history_box(ui, whole);
         self.collection_box(ui, whole);
+        self.kit_box(ui, whole);
         self.files_box(ui, whole);
         self.color_menu(ui);
         self.report_box(ui, whole);

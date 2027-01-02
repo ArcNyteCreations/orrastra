@@ -54,6 +54,14 @@ pub(crate) struct Block {
     pub moved: Vec<[f32; 3]>,
     /// What such a brush added besides, or how far the nearest ball or cube of *Boolean* is.
     pub added: Vec<f32>,
+    /// How much the mask lets a brush do. Empty where all of it.
+    pub free: Vec<f32>,
+}
+
+impl Block {
+    pub fn free(&self, i: usize) -> f64 {
+        self.free.get(i).map_or(1.0, |free| f64::from(*free))
+    }
 }
 
 pub(crate) type Blocks = FxHashMap<Slot, Arc<Block>>;

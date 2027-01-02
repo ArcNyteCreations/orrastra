@@ -29,7 +29,15 @@ use crate::{Edit, State};
 const PATTERN: &str = "pattern";
 /// Steps that only join something to the shape or cut it out, so it can be done again elsewhere, and others after them change nothing
 /// of that.
-const JOINS: [&str; 6] = ["cut", "extrude_faces", BRIDGE, "field_boolean", "hardware", PATTERN];
+const JOINS: [&str; 7] = [
+    "cut",
+    "extrude_faces",
+    BRIDGE,
+    "field_boolean",
+    "hardware",
+    super::kit::KIND,
+    PATTERN,
+];
 
 pub(super) fn list() -> Vec<Command> {
     let own = kind(PATTERN).expect("it is in our own list");
@@ -235,7 +243,7 @@ fn stands(scene: &Scene, id: &Name) -> Option<Stands> {
     let list = |name: &str| node.setting(name).and_then(Value::list).and_then(<[_]>::first);
     let three = |name: &str| node.setting(name).and_then(Value::numbers::<3>).unwrap_or_default();
     match &*node.kind {
-        "cut" | "hardware" | PATTERN => {
+        "cut" | "hardware" | super::kit::KIND | PATTERN => {
             let on = list("on");
             let center = three("center");
             let face = on.and_then(|on| Anchor::read(on).ok());

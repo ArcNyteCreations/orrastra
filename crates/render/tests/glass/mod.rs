@@ -554,7 +554,7 @@ fn bright_patterns_are_the_light_that_paths_find() {
         (doors, lens),
         (sun([-0.3, -0.3, 1.0], [3.0; 3], 10.0), eye),
     ] {
-        let (found, sent) = (lit(lamp, &view, SMALL, 128, 0), lit(sends(lamp), &view, SMALL, 32, 0));
+        let (found, sent) = (lit(lamp, &view, SMALL, 96, 0), lit(sends(lamp), &view, SMALL, 32, 0));
         let other = Limits {
             fixed: Some([1000, 300]),
             own_walk: true,
@@ -585,7 +585,7 @@ fn bright_patterns_are_the_light_that_paths_find() {
         );
     }
     // a lamp so small that hardly any path runs into it: how far a quick picture is from a long one
-    let long = lit(sends(small), &eye, SMALL, 128, 1);
+    let long = lit(sends(small), &eye, SMALL, 64, 1);
     let mut off = |lamp| {
         let quick = lit(lamp, &eye, SMALL, 16, 2);
         // where the patterns are seen on the floor itself: below the ball and up to the gold

@@ -7,6 +7,7 @@ mod beside;
 mod frames;
 mod pictures;
 mod process;
+mod shown;
 mod sums;
 mod video;
 mod words;
@@ -14,4 +15,5 @@ mod work;
 
 pub use orrastra_core::is_whole;
 pub use process::{Awake, render_here};
+pub use shown::save_kept;
 pub use work::work;
