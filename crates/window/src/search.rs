@@ -204,13 +204,6 @@ impl Inside {
                 "",
                 None,
             ),
-            FoundKind::Later(why) => (
-                Id::of(("found later", &*f.name)),
-                "",
-                "Tool, not here yet".into(),
-                "",
-                Some(*why),
-            ),
             FoundKind::Preference(p) => (
                 Id::of(("found preference", &*p.setting.id)),
                 "",
@@ -305,7 +298,6 @@ impl Inside {
                 self.add_type(&kind.id, self.search_in_nodes);
             }
             FoundKind::Asset(of) => self.add_type(of, self.search_in_nodes),
-            FoundKind::Later(why) => self.desk.tell(&format!("{} is not here yet. {why}", f.name), true),
             FoundKind::Brush(kit, name) => {
                 self.look.preferences = false;
                 let takes = match kit {

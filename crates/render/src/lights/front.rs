@@ -23,8 +23,10 @@ pub struct Front {
 pub struct Slide {
     /// Which of the subject's light pictures. All that is beside it is dark.
     pub picture: u32,
-    /// How far before the lamp it stands. The farther from a large lamp, the sharper it falls.
+    /// How far before the lamp it stands. Without focus, the farther from a large lamp, the sharper it falls.
     pub before: f64,
+    /// 0 is a card that only stands there. 1 is thrown sharp by a lens: each place sees it from the middle of the lamp. Not for a sun.
+    pub focus: f64,
     /// How wide and high it is.
     pub size: [f64; 2],
     /// Where its middle is, to the right and up for who looks along with the light.
@@ -86,6 +88,9 @@ impl Front {
                 LampKind::Point { .. } | LampKind::Spot { .. } => slide.before.max(half[0]),
                 _ => slide.before.max(0.0),
             } as f32;
+            if !matches!(lamp, LampKind::Sun { .. } | LampKind::Sky { .. }) {
+                made.focus = slide.focus.clamp(0.0, 1.0) as f32;
+            }
             made.strength = slide.strength.clamp(0.0, 1.0) as f32;
             made.on_slide = [rows[0][0], rows[0][1], rows[1][0], rows[1][1]].map(|x| x as f32);
             made.shift = rows.map(|[x, y]| (0.5 - x * a - y * b) as f32);

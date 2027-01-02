@@ -218,7 +218,7 @@ shared!(FrontOnCard {
     aside: [f32; 4],
     ahead: [f32; 4],
     long: f32,
-    spare: u32,
+    focus: f32,
     /// Two [`LightPictureOnCard`]; 0: none.
     slide: u64,
     profile: u64,

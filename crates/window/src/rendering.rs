@@ -229,6 +229,10 @@ impl RenderPen {
                 ready: load.ready,
                 slow: load.slow,
             }),
+            (Heard::Waits, Some(desk)) => desk.tell(
+                "Your graphics card gets ready for this picture. The first time that takes up to half a minute",
+                false,
+            ),
             (Heard::NoRoomToCalm(why), Some(desk)) => {
                 desk.tell(
                     &format!("A rendered view keeps its grain while it moves: {why:#}"),

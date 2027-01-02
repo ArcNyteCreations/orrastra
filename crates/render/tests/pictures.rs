@@ -12,7 +12,7 @@ mod lens;
 mod moving;
 mod strands;
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 use orrastra_color::{Check, Colors, Grade, Output, looks, views};
@@ -23,7 +23,7 @@ use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within
 use orrastra_render::{
     Bend, Doors, Finder, Follows, Form, Front, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Looks, Material,
     Mixed, Mixture, Object, Order, Pane, Part, Plainly, Point, Principled, Projection, Quality, Renderer, Rows, Saved,
-    Shown, Sight, Slide, Slot, Subject, Thing, ToScreen, Tracer, View,
+    Shown, Sight, Slide, Slot, Subject, Thing, ToScreen, Tracer, View, Wanted,
 };
 
 use exact::Exact;
@@ -44,15 +44,31 @@ struct Stage {
     made: [Tracer; 2],
 }
 
-/// The tests take turns: each of them keeps all of the software driver busy. Side by side on a slow machine one of them got nothing done
-/// for a minute, which counts as a lost card.
-fn turn() -> MutexGuard<'static, Option<Stage>> {
-    static TURN: Mutex<Option<Stage>> = Mutex::new(None);
-    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+/// The tests work side by side on the one card: one alone keeps under half of the processor busy where there is no graphics card. A test that
+/// opens a card of its own has the others wait (`alone`): Vulkan's checker on Linux can fall over when a card opens or closes while another is
+/// asked.
+static CARDS: RwLock<()> = RwLock::new(());
+
+type Turn = RwLockReadGuard<'static, ()>;
+
+/// To be held while the shared card is asked.
+fn turn() -> Turn {
+    CARDS.read().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn stage(turn: &mut Option<Stage>) -> &Stage {
-    turn.get_or_insert_with(|| {
+/// For a test that opens a card.
+fn alone() -> RwLockWriteGuard<'static, ()> {
+    CARDS.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The shared card and its programs. Only with a turn: the first to ask opens the card.
+fn stage(_: &mut Turn) -> &'static Stage {
+    made()
+}
+
+fn made() -> &'static Stage {
+    static STAGE: OnceLock<Stage> = OnceLock::new();
+    STAGE.get_or_init(|| {
         let card = card();
         let one = &|own_walk| {
             let mut tracer = Tracer::new(&card, Limits { own_walk, ..SMALL }).unwrap();
@@ -809,8 +825,8 @@ fn a_clip_start_inside_of_a_solid_shows_it_from_inside() {
 /// A picture that went on from its sums on another card is the one that was never stopped.
 #[test]
 fn a_picture_goes_on_on_another_card() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let _alone = alone();
+    let stage = made();
     let scene = trials::yard();
     let size = [90, 57];
     let whole = sums(&mut stage.began(SMALL, &scene, size, 6));
@@ -1413,7 +1429,7 @@ fn no_ray_meets_the_thin_plate_it_starts_on() {
 /// While something moves, orders come much quicker than pictures. Whole pictures come all the same, one after the other.
 #[test]
 fn the_thread_shows_what_moves() {
-    let _turn = turn();
+    let _alone = alone();
     let (tell, heard) = std::sync::mpsc::channel();
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
     let card = card();
@@ -1484,11 +1500,79 @@ fn the_thread_shows_what_moves() {
     assert!(seen > 0, "no first picture has one sample of each pixel");
 }
 
+/// Glass and the patterns it throws have programs that a driver makes for long. Meanwhile the views go on.
+#[test]
+fn the_thread_draws_while_programs_are_made() {
+    let _alone = alone();
+    let (tell, heard) = std::sync::mpsc::channel();
+    let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
+    let card = card();
+    let _lent = renderer.use_card(&card);
+    let (mut subject, view) = trials::yard();
+    let order = |subject: &Arc<Subject>| Order {
+        subject: subject.clone(),
+        view,
+        size: [32, 24],
+        quality: quality(1),
+        follows: Follows::None,
+    };
+    let said = std::cell::Cell::new(0);
+    let next = || match heard.recv_timeout(Duration::from_secs(180)).expect("it does not come") {
+        Heard::Failed(_, why) | Heard::NotDrawn(_, _, why) => panic!("{why:#}"),
+        Heard::Waits => said.set(said.get() + 1),
+        _ => (),
+    };
+    let plain = Arc::new(subject.clone());
+    let draws = |side: f64| {
+        let view = View {
+            at: [view.at[0] + side, view.at[1], view.at[2]],
+            ..view
+        };
+        let plainly = Plainly {
+            subject: plain.clone(),
+            view,
+            looks: Looks::default(),
+        };
+        let wanted = Wanted {
+            plainly,
+            size: [32, 24],
+            lit: false,
+            calm: false,
+        };
+        let number = renderer.view(0, Some(wanted));
+        while renderer.drawn(0).is_none_or(|d| d.number < number) {
+            next();
+        }
+    };
+    let light = |number| renderer.newest().is_some_and(|s| s.order == number && s.samples > 0.0);
+    let number = renderer.render(order(&plain));
+    while !light(number) {
+        next();
+    }
+    draws(0.0);
+    subject.materials[1] = glass::clear(1.5, [1.0; 3]);
+    subject.objects = vec![Object {
+        throws: true,
+        ..Default::default()
+    }];
+    subject.lamps[0].throws = true;
+    let mut times = 0;
+    let number = renderer.render(order(&Arc::new(subject)));
+    while !light(number) {
+        times += 1;
+        draws(0.01 * f64::from(times));
+    }
+    // not how long one of them took: Mesa's driver for no card makes the last part of a program as it first runs, and all waits for that
+    println!("{times} views");
+    assert!(times > 20, "only {times} views came");
+    assert_eq!(said.get(), 1, "it says once that it waits");
+}
+
 /// The engine's own thread: a picture comes, a new order takes its place, and after a lost card the same picture goes on, to the same bits
 /// as one that was never disturbed. Taking a card away leaves nothing on it.
 #[test]
 fn the_thread_goes_on_when_the_card_is_lost() {
-    let _turn = turn();
+    let _alone = alone();
     let (tell, heard) = std::sync::mpsc::channel();
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
     let scene = trials::yard();
@@ -1638,7 +1722,7 @@ fn the_card_shows_the_colors_that_are_read_off() {
 /// pixel is its light, whichever way it is shown.
 #[test]
 fn the_thread_never_restarts_a_picture_for_exposure_or_view() {
-    let _turn = turn();
+    let _alone = alone();
     let (tell, heard) = std::sync::mpsc::channel();
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
     let made = std::cell::Cell::new(0);
@@ -1717,7 +1801,7 @@ fn the_thread_never_restarts_a_picture_for_exposure_or_view() {
 /// After a rest the subject is still on the card: only the eye has moved, and the first picture comes at once.
 #[test]
 fn the_thread_does_not_build_everything_anew_after_a_rest() {
-    let _turn = turn();
+    let _alone = alone();
     let (tell, heard) = std::sync::mpsc::channel();
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
     let card = card();

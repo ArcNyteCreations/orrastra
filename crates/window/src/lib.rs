@@ -52,6 +52,7 @@ mod same;
 mod script;
 mod sculpting;
 mod search;
+mod sectioning;
 mod side;
 mod sight;
 mod simulations;
@@ -168,6 +169,8 @@ pub enum File {
     Link,
     /// A model file of another program.
     Model,
+    /// The same, for its materials alone.
+    Material,
     /// A picture of a sky.
     Sky,
     /// Where a made-up town goes.
@@ -277,6 +280,7 @@ struct Inside {
     brushing: brushing::Brushing,
     /// Looks for the edge that loops are cut across.
     loops: Option<looping::Looping>,
+    sections: Option<sectioning::Sectioning>,
     masking: masking::Masking,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
@@ -738,6 +742,7 @@ impl Window {
                 bridging: None,
                 brushing: brushing::Brushing::default(),
                 loops: None,
+                sections: None,
                 masking: masking::Masking::default(),
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
@@ -1005,6 +1010,7 @@ impl Window {
             (File::Drawing, Some(path)) => inside.with_file("cut_like_file", path),
             (File::Link, Some(path)) => inside.with_file("link_scene", path),
             (File::Model, Some(path)) => inside.import_model(path),
+            (File::Material, Some(path)) => inside.import_material(path),
             (File::Sky, Some(path)) => inside.sky_picture(path),
             (File::Town, Some(path)) => {
                 let command = orrastra_core::command("make_town").expect("one of ours");
@@ -1557,6 +1563,7 @@ impl Inside {
         match (command.id, command.run) {
             ("pull", _) => self.pulls_picked(ui),
             ("loop_cut", _) => self.begins_loops(ui),
+            ("add_section", _) => self.begins_sections(ui),
             ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces" | "bridge_faces", _) => {
                 self.extrudes(ui, command.id)
             }
@@ -1753,6 +1760,7 @@ impl Inside {
         let drags = self.drag.is_some();
         if !drags {
             self.loop_keys(ui);
+            self.section_keys(ui);
         }
         let at = match self.here(ui) {
             Some((_, Editor::Nodes)) => Where::Nodes,

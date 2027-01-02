@@ -695,3 +695,72 @@ fn the_end_of_an_extruded_face_gets_bevels() {
         }
     }
 }
+
+/// Where a tilted top goes down past the floor of a pocket, that is gone. With a bevel on the rim a post stood there once, and the upright
+/// corners got the bevel too.
+#[test]
+fn no_post_is_left_where_a_beveled_top_goes_under_a_pocket() {
+    let places = [-0.8, -0.3, 0.3, 0.8].map(|x| [-0.8, 0.0, 0.8].map(|y| [x, y]));
+    let pockets = |lift: f64| {
+        let all = places.as_flattened().iter().map(|[x, y]| {
+            format!(r#"{{"shape": "circle", "center": [{x}, {y}, 0.15], "size": [0.09, 0.09], "depth": 0.1, "lift": {lift}}}"#)
+        });
+        all.collect::<Vec<_>>()
+    };
+    let bevels = |top: &str, tilt: f64, middle: f64| {
+        let (by, side) = top.split_once(' ').unwrap();
+        let steep = tilt.to_radians().tan();
+        let all = [("+x", 1.0, 0.0), ("-x", -1.0, 0.0), ("+y", 0.4, 1.0), ("-y", 0.4, -1.0)].map(|(way, x, y)| {
+            let z = 0.15 - steep * x;
+            format!(
+                r#"{{"kind": "edge", "of": [{{"shape": "{by}", "face": "{side}"}}, {{"shape": "block", "face": "{way}"}}],
+                    "rest": [{x}, {y}, {}], "at": [{x}, {y}, {z}]}}"#,
+                z - middle
+            )
+        });
+        format!(r#"{{"edges": [{}], "size": 0.1}}"#, all.join(", "))
+    };
+    let names: Vec<_> = (0..12).map(|i| format!("cut{i}")).collect();
+    let with = |block: &str, lid: Option<String>, lift: f64, last: &[(&str, &str, String)]| {
+        let mut all = vec![("block", "field_box", block.to_string())];
+        all.extend(lid.map(|lid| ("lid", "cut", lid)));
+        all.extend(
+            names
+                .iter()
+                .zip(pockets(lift))
+                .map(|(id, cut)| (id.as_str(), "cut", cut)),
+        );
+        all.extend(last.iter().cloned());
+        made(&all)
+    };
+    let top = face("block", "+z", [0.05, 0.05, 0.15]);
+    for tilt in [3.0, 8.0, 15.0] {
+        let lid =
+            format!(r#"{{"center": [0, 0, 0.15], "rotation": [0, {tilt}, 0], "size": [8, 8], "depth": 0, "lift": 2}}"#);
+        let want = with(
+            r#"{"size": [2, 2, 1.3], "center": [0, 0, 0.5]}"#,
+            Some(lid),
+            0.5,
+            &[("bevel", "field_edge_bevel", bevels("lid -z", tilt, 0.5))],
+        );
+        let is = with(
+            r#"{"size": [2, 2, 0.3]}"#,
+            None,
+            0.01,
+            &[
+                ("bevel", "field_edge_bevel", bevels("block +z", 0.0, 0.0)),
+                ("go", "move_faces", format!(r#"{{"tilt_y": {tilt}, "faces": [{top}]}}"#)),
+            ],
+        );
+        let [is, want] = [is, want].map(|shape| Gauge::new(&shape));
+        let (mut is, mut want, mut dice) = (is.probe(), want.probe(), Dice(5));
+        for _ in 0..20_000 {
+            let p = [dice.roll(-1.01, 1.01), dice.roll(-1.01, 1.01), dice.roll(-0.16, 0.5)];
+            let (a, b) = (is.value(p), want.value(p));
+            assert!(
+                (a < 0.0) == (b < 0.0) || a.abs().min(b.abs()) < 1e-6,
+                "{tilt}: {a}, not {b}, at {p:?}"
+            );
+        }
+    }
+}
