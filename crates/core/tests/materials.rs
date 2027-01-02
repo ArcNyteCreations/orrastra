@@ -3,8 +3,8 @@
 
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Desk, Folders, Start, State};
-use orrastra_scene::{Material, Name, Value};
+use orrastra_core::{Desk, Folders, Start, State, command};
+use orrastra_scene::{Kind, Material, Name, Value};
 use orrastra_strokes::{Brush, Point, Stroke};
 
 const SCENE: &str = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
@@ -102,6 +102,35 @@ fn a_cable_from_the_add_menu() {
             let long = node.setting("length").unwrap().number().unwrap();
             assert!(long > 5.0 && long < 5.5, "{long}");
         }
+    }
+}
+
+/// One object with its parts in it. All of it gets brighter with the frame.
+#[test]
+fn each_ready_window_from_the_add_menu() {
+    let bench = Bench::new();
+    let command = command("create_window").unwrap();
+    let Kind::Choice(kinds) = &command.inputs.iter().find(|i| &*i.id == "kind").unwrap().kind else {
+        panic!("no choice")
+    };
+    for kind in kinds {
+        let before = bench.0.now().scene.objects().iter().count();
+        bench.run("create_window", [("kind", (&**kind).into()), ("title", "Mine".into())]);
+        let now = bench.0.now();
+        assert_eq!(
+            now.scene.objects().iter().count(),
+            before + 1,
+            "{kind}: {:?}",
+            bench.0.notice().map(|n| n.text.clone())
+        );
+        let window = now.nodes.iter().next().unwrap();
+        assert_eq!(
+            now.scene.nodes().get(window).unwrap().setting("title"),
+            Some(&"Mine".into())
+        );
+        assert_eq!(now.scene.wires_in(window).count() == 0, &**kind == "empty");
+        let lights: Vec<&Name> = now.scene.wires_out(window).map(|w| &w.to).collect();
+        assert_eq!(lights.len(), 6, "five layers, and what else stands in it");
     }
 }
 

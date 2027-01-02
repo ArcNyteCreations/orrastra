@@ -3,7 +3,7 @@
 
 /// How one letter is written.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Mark {
+pub(crate) struct Mark {
     pub bold: bool,
     pub italic: bool,
     pub under: bool,
@@ -52,7 +52,14 @@ fn tag(text: &str) -> Option<Tag<'_>> {
     })
 }
 
-fn put(mark: &mut Mark, name: &str) -> bool {
+/// The number of the first style that has a name.
+pub(crate) const NAMED: usize = 10;
+
+fn put(mark: &mut Mark, name: &str, styles: &[&str]) -> bool {
+    if let Some(i) = styles.iter().position(|style| *style == name) {
+        mark.style = (NAMED + i) as i64;
+        return true;
+    }
     match (name, name.strip_prefix('c').and_then(|n| n.parse().ok())) {
         ("b", _) => mark.bold = true,
         ("i", _) => mark.italic = true,
@@ -65,8 +72,9 @@ fn put(mark: &mut Mark, name: &str) -> bool {
 }
 
 /// A text without its marks, and how each letter is written: `[b]bold[/b]`, `[i]`, `[u]` underlined, `[sc]` small capitals, `[c1]` to
-/// `[c9]` a style, `[k=0.1]` room after the letter before it, and `[/]` ends the last one. Other brackets stay as they are.
-pub(super) fn read(text: &str) -> (Vec<char>, Vec<Mark>) {
+/// `[c9]` a style, `[k=0.1]` room after the letter before it, and `[/]` ends the last one. Other brackets stay as they are. `styles`
+/// are marks too, and count on from [`NAMED`].
+pub(crate) fn read(text: &str, styles: &[&str]) -> (Vec<char>, Vec<Mark>) {
     let (mut letters, mut marks) = (vec![], vec![]);
     let mut on: Vec<&str> = vec![];
     let mut now = Mark::default();
@@ -90,7 +98,7 @@ pub(super) fn read(text: &str) -> (Vec<char>, Vec<Mark>) {
                 }
                 Tag { number: Some(_), .. } => false,
                 Tag { ends: false, name, .. } => {
-                    let known = put(&mut Mark::default(), name);
+                    let known = put(&mut Mark::default(), name, styles);
                     if known {
                         on.push(name);
                     }
@@ -104,7 +112,7 @@ pub(super) fn read(text: &str) -> (Vec<char>, Vec<Mark>) {
             if known {
                 now = Mark::default();
                 on.iter().for_each(|name| {
-                    put(&mut now, name);
+                    put(&mut now, name, styles);
                 });
                 rest = &rest[long..];
             }
@@ -120,7 +128,7 @@ pub(super) fn read(text: &str) -> (Vec<char>, Vec<Mark>) {
 }
 
 /// The text with its marks again.
-pub(super) fn write(letters: &[char], marks: &[Mark]) -> String {
+pub(crate) fn write(letters: &[char], marks: &[Mark]) -> String {
     let mut text = String::new();
     let mut on: Vec<String> = vec![];
     for (letter, mark) in letters.iter().zip(marks) {
@@ -161,10 +169,10 @@ mod tests {
     /// What is no mark stays, marks can cross, and what doesn't fit a box goes on with its marks.
     #[test]
     fn marks_come_out_as_they_went_in() {
-        let (letters, marks) = read("[Skill] a[b]b[i]c[/b]d[/][k=0.1]e[]é[c3]f[/x][=1][k]");
+        let (letters, marks) = read("[Skill] a[b]b[i]c[/b]d[/][k=0.1]e[]é[c3]f[/x][=1][k]", &[]);
         assert_eq!(String::from_iter(&letters), "[Skill] abcde[]éf[/x][=1][k]");
         assert!(marks[9].bold && marks[10].bold && marks[10].italic && !marks[11].bold && marks[11].italic);
         assert_eq!((marks[11].apart, marks[12], marks[16].style), (0.1, Mark::default(), 3));
-        assert_eq!(read(&write(&letters, &marks)), (letters, marks));
+        assert_eq!(read(&write(&letters, &marks), &[]), (letters, marks));
     }
 }

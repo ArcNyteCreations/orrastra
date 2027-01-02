@@ -121,6 +121,7 @@ public struct AllLamps : ILamps
         if (taken <= 0.0) return none;
         OneLamp lamp = lamp_at(l, i, time);
         Sent s = ask_one(lamp, at, u);
+        s.light *= through(lamp, at, s.to, s.far);
         if (!any(s.light > 0.0)) return none;
         // of this lamp alone, also where suns stand in front of each other: each comes to its light by itself
         float chance = s.chance * taken;
@@ -136,7 +137,7 @@ public struct AllLamps : ILamps
             worked++;
             OneLamp sun = lamp_at(l, i, o.time);
             Sent s = comes_from(sun, o.way);
-            if (any(s.light > 0.0)) light += s.light * counts(l, sun, o, s.chance);
+            if (any(s.light > 0.0)) light += s.light * through(sun, o.at, o.way, s.far) * counts(l, sun, o, s.chance);
         }
         if (l.lamps_many == l.suns_many || (o.from_camera() ? (l.seen & 2) == 0 : !worth(o.chance))) return light;
         Search search = search_in(l.tree);
@@ -145,7 +146,7 @@ public struct AllLamps : ILamps
         {
             OneLamp lamp = lamp_at(l, i, o.time);
             Sent s = hit(lamp, o.at, o.way);
-            if (any(s.light > 0.0) && s.far > o.near && s.far <= o.far) light += s.light * counts(l, lamp, o, s.chance);
+            if (any(s.light > 0.0) && s.far > o.near && s.far <= o.far) light += s.light * through(lamp, o.at, o.way, s.far) * counts(l, lamp, o, s.chance);
         }
         return light;
     }

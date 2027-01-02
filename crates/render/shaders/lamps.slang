@@ -19,7 +19,26 @@ static const uint SKY = 5;
 public static const uint ALONE = 1;      // only who asks it gets its light, but for mirrors and clear things: what it gives depends on the kind of surface, or it has no shadow
 public static const uint NO_SHADOW = 2;
 public static const uint SEEN = 4;       // by the camera itself
-public static const uint THROWN = 8;     // it sends light out through chosen things: see thrown.slang
+public static const uint THROWN = 16;    // it sends light out through chosen things: see thrown.slang
+public static const uint COVERED = 8;    // something stands in front of it
+
+// What stands in front of a lamp, in the lamp's own space: it shines along -z.
+public struct Front
+{
+    public float3 at; public uint has;       // the flags below
+    public float3 x; public float before;    // how far before its middle the slide stands
+    public float3 y; public float strength;  // of the slide: 0 is as if it was not there
+    public float3 z; public float much;      // what the profile is multiplied by
+    public float4 on_slide;                  // from a place in the slide's plane to one on its picture: two rows, and what is added
+    public float2 shift, half_;              // half_: of the sheet or the ball that the doors hang on
+    public float4 aside, ahead;              // how each door goes on from there: left, right, lower, upper
+    public float long_; public uint spare;
+    public LightPicture* slide;
+    public LightPicture* profile;
+};
+
+static const uint REPEATS = 1;
+static const uint TURNED_ROUND = 2;          // light where its picture is dark
 
 public struct Lamp
 {
@@ -32,15 +51,18 @@ public struct Lamp
     public uint number;                      // its place in Subject::lamps
     public uint flags;
     public float3 shares;                    // of its light, for what scatters it, for what shines and for what lets it through
-    public uint moves;                       // where among all lamps it stands once more for each moment that it is known at. 0: it stands still. Of the first of those how many they are
+    public uint moves;                       // where among all lamps it stands once more for each moment that it is known at. 0: it stands still. Of the first of those how many they are; of one that was worked out, how far it is to the next, as a float
     public LightPicture* picture;            // of a sky
+    public Front* front;                     // with COVERED
 };
 
 // A lamp at a moment of the shutter: worked out where some move, and else right where it lies.
 #ifdef MOVES
 public typealias OneLamp = Lamp;
+typealias OneFront = Front;
 #else
 public typealias OneLamp = Lamp*;
+typealias OneFront = Front*;
 #endif
 
 public Lamp mixed(Lamp* a, Lamp* b, float share)
@@ -59,7 +81,37 @@ public Lamp mixed(Lamp* a, Lamp* b, float share)
     l.light = lerp(a.light, b.light, share);
     l.edge = lerp(a.edge, b.edge, share);
     l.soft = lerp(a.soft, b.soft, share);
+    l.moves = asuint(share);
     return l;
+}
+
+// What stands in front of a lamp, as it stands at the lamp's moment.
+OneFront front_of(OneLamp l)
+{
+#ifdef MOVES
+    Front f = *l.front;
+    float share = asfloat(l.moves);
+    if (!(share > 0.0)) return f;
+    Front* b = l.front + 1;                  // one for each moment
+    f.at = lerp(f.at, b.at, share);
+    f.z = normalize(lerp(f.z, b.z, share));
+    float3 x = lerp(f.x, b.x, share);
+    f.x = normalize(x - f.z * dot(x, f.z));
+    float3 y = lerp(f.y, b.y, share);
+    f.y = normalize(y - f.z * dot(y, f.z) - f.x * dot(y, f.x));
+    f.before = lerp(f.before, b.before, share);
+    f.strength = lerp(f.strength, b.strength, share);
+    f.much = lerp(f.much, b.much, share);
+    f.on_slide = lerp(f.on_slide, b.on_slide, share);
+    f.shift = lerp(f.shift, b.shift, share);
+    f.half_ = lerp(f.half_, b.half_, share);
+    f.aside = lerp(f.aside, b.aside, share);
+    f.ahead = lerp(f.ahead, b.ahead, share);
+    f.long_ = lerp(f.long_, b.long_, share);
+    return f;
+#else
+    return l.front;
+#endif
 }
 
 // The way to a place on a lamp.
@@ -296,6 +348,49 @@ public Sent hit(OneLamp l, float3 at, float3 to)
     s.chance = 1.0 / (inside ? 4.0 * PI : 2.0 * PI * wide_of(r2 / d2));
     s.light = l.kind == SPOT ? l.light * in_cone(l, -to) : l.light;
     return s;
+}
+
+// Whether a door is in the way from `at`, which goes `to` a lamp that is `far`.
+bool by_door(OneFront f, float3 at, float3 to, float far)
+{
+    for (uint i = 0; i < 4; i++)
+    {
+        uint k = i / 2;
+        float side = (i & 1) == 0 ? -1.0 : 1.0, sin_ = f.aside[i], cos_ = f.ahead[i];
+        // across the edge it hangs on, from there
+        float a = at[k] * side - f.half_[k], da = to[k] * side;
+        float t = -(a * cos_ + at.z * sin_) / (da * cos_ + to.z * sin_);
+        if (!(t > 0.0 && t < far)) continue;
+        float along = (a + da * t) * sin_ - (at.z + to.z * t) * cos_;
+        if (along >= 0.0 && along <= f.long_ && abs(at[1 - k] + to[1 - k] * t) <= f.half_[1 - k]) return true;
+    }
+    return false;
+}
+
+// How much of a lamp's light gets to `at` by this way through what stands in front of it. Nothing of that is ever seen itself.
+public float3 through(OneLamp l, float3 at, float3 to, float far)
+{
+    if ((l.flags & COVERED) == 0) return 1.0;
+    OneFront f = front_of(l);
+    float3 off = at - f.at, q = { dot(off, f.x), dot(off, f.y), dot(off, f.z) }, w = { dot(to, f.x), dot(to, f.y), dot(to, f.z) };
+    float3 light = 1.0;
+    if (f.profile != nullptr) light = shines_from(f.profile, q / max(length(q), 1.0e-20)) * f.much;
+    if (f.slide == nullptr && f.long_ <= 0.0) return light;
+    if (!(w.z > 0.0)) return 0.0;            // all of it comes out in front
+    if (f.slide != nullptr)
+    {
+        // also for a place before the slide, as if that stood closer: so nothing in between is lit otherwise
+        float2 p = q.xy - w.xy * ((f.before + q.z) / w.z);
+        float2 on = { dot(f.on_slide.xy, p) + f.shift.x, dot(f.on_slide.zw, p) + f.shift.y };
+        float3 passes = 0.0;
+        if ((f.has & REPEATS) != 0 || all(on >= 0.0) && all(on <= 1.0))
+        {
+            passes = on_picture(f.slide, frac(on), (f.has & REPEATS) != 0);
+            if ((f.has & TURNED_ROUND) != 0) passes = max(1.0 - passes, 0.0);
+        }
+        light *= lerp(1.0, passes, f.strength);
+    }
+    return f.long_ > 0.0 && by_door(f, q, w, far) ? 0.0 : light;
 }
 
 public Sent ask_one(OneLamp l, float3 at, float2 u)

@@ -109,6 +109,7 @@ public void one_throw<W : IWalk>(Told told, uint i)
     OneLamp lamp = lamp_at(lights, aim.lamp, time);
     float3 at = somewhere_on(aim, which.y, chance.two(0, IN_PIXEL));
     Sent from = ask_one(lamp, at, chance.two(0, ON_LAMP));
+    from.light *= through(lamp, at, from.to, from.far);
     if (!any(from.light > 0.0)) return;
     bool is_sun = aim.lamp < lights.suns_many;
     float3 way = -from.to;
@@ -144,6 +145,7 @@ public void one_throw<W : IWalk>(Told told, uint i)
     float full = max(p.through.x, max(p.through.y, p.through.z));
     Fell fell = {};
     bool ends = false;
+    float dense = 0.0; // the IOR of what the lamp is in
     // Paths and looks from the eye take turns, so what follows a ray and what works a surface out are in here once: both are long
     for (uint k = 0; k < 2 * PASSES_MOST && (fell.waits || !ends); k++)
     {
@@ -183,6 +185,7 @@ public void one_throw<W : IWalk>(Told told, uint i)
         {
             sides = sides_of(s, p.inside, false, 0.0, spot);
             p.inside = sides.same ? sides.beyond : sides.before;
+            if (dense == 0.0) dense = s.materials.clear[top(sides.before)].ior;
         }
         Little way_there = {};
         if (sides.same)
@@ -206,7 +209,10 @@ public void one_throw<W : IWalk>(Told told, uint i)
                     fell.light * seen * (abs(dot(spot.up, a.way)) / comes * fell.takes * share));
                 continue;
             }
-            if (bounce > 0) fell = { true, p.through, sides.color, a.way, spot, sides.before, sides.beyond, 0.0, 0, bounce };
+            // Light is bundled closer in what is denser. Paths from the eye leave that out, as Cycles does, so a lake is as bright as the air
+            // above it, and what is sent has to be as bright as what they find
+            float closer = dense / s.materials.clear[top(sides.before)].ior;
+            if (bounce > 0) fell = { true, p.through * (closer * closer), sides.color, a.way, spot, sides.before, sides.beyond, 0.0, 0, bounce };
             bool scatters = s.shapes.things[met.thing].throws == 0;
             ends = bounce + 1 >= e.bounces_most;
             if (ends) continue;

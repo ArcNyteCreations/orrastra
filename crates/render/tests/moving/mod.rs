@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What moves while the shutter is open, held to many pictures of single moments added up.
 
+use std::sync::LazyLock;
+
+use super::lamps::{cross, unit};
 use super::*;
 use orrastra_render::{Exposure, Lines, Moves, Rolling};
 
@@ -79,9 +82,29 @@ fn at(t: f64) -> (Subject, View) {
             ..Object::default()
         })
         .collect();
-    let lamp = LampKind::Point {
-        at: [-2.5 + 2.0 * t, -2.0, 2.5],
-        radius: 0.05,
+    // bars that turn in front of it, and doors that close
+    let from = [-2.5 + 2.0 * t, -2.0, 2.5];
+    let lamp = LampKind::Point { at: from, radius: 0.05 };
+    let z = unit([from[0] - t, from[1], from[2]]);
+    let x = unit(cross([0.0, 1.0, 0.0], z));
+    let front = Front {
+        at: from,
+        axes: [x, cross(z, x), z],
+        slide: Some(Slide {
+            picture: 0,
+            before: 0.5,
+            size: [0.6, 0.6],
+            middle: [0.0; 2],
+            turn: 30.0 * t,
+            strength: 1.0,
+            repeats: true,
+            inverted: false,
+        }),
+        profile: None,
+        doors: Some(Doors {
+            long: 0.3,
+            open: [70.0 - 30.0 * t, 60.0, 50.0, 80.0],
+        }),
     };
     let subject = Subject {
         forms: [floor, ours, Arc::new(wing), Arc::new(bar), plate].into(),
@@ -93,12 +116,22 @@ fn at(t: f64) -> (Subject, View) {
             glows([0.1, 0.3, 0.6]),
             glass::clear(1.5, [0.2, 0.05, 0.05]),
         ],
-        lamps: vec![Lamp::new([150.0; 3], lamp)],
+        lamps: vec![Lamp {
+            front: Some(front),
+            ..Lamp::new([150.0; 3], lamp)
+        }],
+        light_pictures: vec![BARS.clone()],
         sky: [0.05; 3],
         ..Subject::default()
     };
     (subject, look([0.3 * t, -6.0, 1.5], [0.2 * t, 0.0, 0.1], 0.45))
 }
+
+static BARS: LazyLock<Arc<LightPicture>> = LazyLock::new(|| {
+    let bar = |i: usize| [0.5 - 0.5 * (f64::from(i as u32 % 16) * std::f64::consts::TAU / 16.0).cos() as f32; 4];
+    let dots = (0..256).map(bar).collect();
+    Arc::new(LightPicture::new(&Picture::new(16, Dots::Reals(dots)), false, 1.0))
+});
 
 /// The same while the shutter is open from `from` to `to`, known at so many moments.
 fn open(from: f64, to: f64, many: u32) -> (Subject, View, Vec<View>) {

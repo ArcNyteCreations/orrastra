@@ -24,13 +24,13 @@ pub(super) struct Round {
 }
 
 /// Bits of a line from one of its points to another that lie on a circle.
-struct Bow {
-    first: usize,
-    many: usize,
-    round: Round,
+pub(super) struct Bow {
+    pub first: usize,
+    pub many: usize,
+    pub round: Round,
     /// Where it begins, and how far it turns. Above 0 to the left.
-    from: f64,
-    turn: f64,
+    pub from: f64,
+    pub turn: f64,
 }
 
 /// A line with few points, their names, and the cylinders that make its round pieces. Where that could take or leave something that it
@@ -97,7 +97,7 @@ pub(super) fn round(rim: &Rim) -> (Vec<P2>, Vec<Arc<str>>, Vec<Round>) {
 }
 
 /// The runs of bits beside one side of one solid that lie on a circle.
-fn arcs(rim: &Rim) -> Vec<Bow> {
+pub(super) fn arcs(rim: &Rim) -> Vec<Bow> {
     let n = rim.points.len();
     let mut all = vec![];
     let mut first = 0;

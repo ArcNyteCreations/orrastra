@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Lights: one node with all settings, shown by an object that says where it stands. It shines along the -Z of that object.
 
+pub mod front;
+mod patterns;
+
 use std::f64::consts::{FRAC_PI_4, PI};
 
 use orrastra_scene::{
@@ -11,19 +14,28 @@ use crate::camera::CAMERA;
 use crate::channels::setting_at;
 use crate::sky::SKY;
 use crate::values::colors::glowing;
-use crate::values::quick;
-use crate::{Data, NodeCode, places};
+use crate::values::pictures::file;
+use crate::{Data, NodeCode, Reads, places};
+
+use front::{Doors, Profile, Slide};
 
 /// The type of node that an object shows when it is a light.
 pub const LIGHT: &str = "light";
 
 pub(crate) const CODES: &[NodeCode] = &[NodeCode {
-    version: 3,
-    ..quick(LIGHT, |call| {
-        Ok(vec![Data::Light(Light::of(&|id| call.setting(id).clone()))])
-    })
+    version: 4,
+    ..file(
+        LIGHT,
+        &[Reads::File("ies_file"), Reads::File("pattern_image")],
+        |call| {
+            let light = Light::of(&|id| call.setting(id).clone());
+            Ok(vec![Data::Light(Box::new((light, front::in_front(call)?)))])
+        },
+    )
 }];
 
+/// Lumens in a watt of white light, as candela for a square meter are counted everywhere.
+const LUMENS: f64 = 683.0;
 /// As the picture engine has it: a light without any size still shines.
 const LEAST: f64 = 1e-4;
 
@@ -32,9 +44,13 @@ const LEAST: f64 = 1e-4;
 pub struct Light {
     /// Of its light, with its temperature in it. White is 1, 1, 1.
     pub color: V3,
+    /// What the gel in front of it lets through.
+    pub gel: V3,
     /// In watts, and for a sun in watts for each square meter that faces it, with its exposure in it. Where it is not `normalized`, for
     /// each square meter of the light.
     power: f64,
+    /// What its exposure makes of it.
+    brighter: f64,
     normalized: bool,
     pub shape: Shines,
     /// Whether things stand in the way of its light.
@@ -45,6 +61,8 @@ pub struct Light {
     pub seen: bool,
     /// How much of it counts for what scatters light, for what shines and for what lets it through.
     pub shares: [f32; 3],
+    slide: Option<Slide>,
+    pub doors: Option<Doors>,
 }
 
 /// The form of a light. Lengths are in meters, angles in degrees from side to side.
@@ -71,7 +89,11 @@ impl Light {
         let shape = shape.text().unwrap_or_default();
         Light {
             color,
+            gel: front::gel(setting),
             power: number(if of == "sun" { "strength" } else { "power" }) * number("exposure").exp2(),
+            brighter: number("exposure").exp2(),
+            slide: front::slide(setting),
+            doors: front::doors(setting),
             normalized: of == "sun" || on("normalize"),
             shadow: on("cast_shadow"),
             caustics: on("caustics"),
@@ -105,7 +127,11 @@ impl Light {
         let node = scene.nodes().get(id)?;
         let light = Light::of(&|name| value(scene, id, node, name, time));
         Some(match node.muted() {
-            true => Light { power: 0.0, ..light },
+            true => Light {
+                power: 0.0,
+                brighter: 0.0,
+                ..light
+            },
             false => light,
         })
     }
@@ -130,6 +156,51 @@ impl Light {
         }
         let turn: Turn = flipped(&[side, across(back, side), back]);
         (light, Matrix { turn, at: at.at })
+    }
+
+    /// The pattern in front of it, with its real size. Where none is said it is as wide as the light is there, and of a sun 3 meters.
+    pub fn slide(&self) -> Option<Slide> {
+        let mut slide = self.slide?;
+        let wide = |at_it: f64, tan: f64| at_it + 2.0 * slide.before * tan;
+        let tan = |degrees: f64| (degrees.to_radians() / 2.0).tan().clamp(0.0, 1.0);
+        let usual = match self.shape {
+            Shines::Sun { .. } => [3.0; 2],
+            Shines::Point { radius } => [wide(2.0 * radius, 1.0); 2],
+            Shines::Spot { radius, angle, .. } => {
+                [wide(2.0 * radius, (angle.to_radians() / 2.0).tan().clamp(0.0, 20.0)); 2]
+            }
+            Shines::Area { size, spread, .. } => size.map(|size| wide(size, tan(spread) * 0.5)),
+        };
+        for (size, usual) in slide.size.iter_mut().zip(usual) {
+            if *size <= 0.0 {
+                *size = usual.max(LEAST);
+            }
+        }
+        Some(slide)
+    }
+
+    /// How much of its light the gel takes, in stops.
+    pub fn gel_takes(&self) -> f64 {
+        const SEEN: V3 = [0.2126, 0.7152, 0.0722];
+        let before = dot(self.color, SEEN);
+        let after = dot(std::array::from_fn(|k| self.color[k] * self.gel[k]), SEEN);
+        if before > 0.0 && after > 0.0 {
+            (before / after).log2()
+        } else {
+            0.0
+        }
+    }
+
+    /// The same with the strength that the file of a profile says, where that counts.
+    pub fn with(&self, profile: Option<&Profile>) -> Light {
+        match profile.filter(|p| p.counts) {
+            Some(profile) => Light {
+                power: profile.lumens / LUMENS * self.brighter,
+                normalized: true,
+                ..*self
+            },
+            None => *self,
+        }
     }
 
     /// In watts, or for a sun in watts for each square meter that faces it.
@@ -184,8 +255,6 @@ impl Measure {
 impl Light {
     /// Its light as others measure it: a sun in lux, all else in lumens, in candela straight ahead and in nits of its surface.
     fn measures(&self) -> Vec<(&'static str, f64)> {
-        /// Lumens in a watt of white light, as candela for a square meter are counted everywhere.
-        const LUMENS: f64 = 683.0;
         let seen = dot(self.color, [0.2126, 0.7152, 0.0722]);
         // one that gives no light still has numbers, those of a white one
         let much = self.watts() * LUMENS * if seen > 0.0 { seen } else { 1.0 };

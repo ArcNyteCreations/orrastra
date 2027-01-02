@@ -2,7 +2,7 @@
 //! Clear things that touch and reach into each other, held to how much light gets through a stack of plates, which is known, and to Cycles.
 
 use super::*;
-use orrastra_render::{GlassShadow, Iris, OpenPbr};
+use orrastra_render::{Doors, Front, GlassShadow, Iris, OpenPbr};
 
 /// A wide plate: from where to where it goes up, its IOR, its color and its priority.
 #[derive(Clone, Copy)]
@@ -537,9 +537,21 @@ fn bright_patterns_are_the_light_that_paths_find() {
         light(&mut tracer)
     };
     let sends = |lamp: Lamp| Lamp { throws: true, ..lamp };
+    // one of its doors keeps part of the light off the ball
+    let mut doors = Lamp::new([70.0; 3], down);
+    doors.front = Some(Front {
+        at,
+        axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        slide: None,
+        profile: None,
+        doors: Some(Doors {
+            long: 0.4,
+            open: [60.0, 5.0, 60.0, 60.0],
+        }),
+    });
     for (lamp, view) in [
         (Lamp::new([200.0; 3], LampKind::Point { at, radius: 0.3 }), eye),
-        (Lamp::new([70.0; 3], down), lens),
+        (doors, lens),
         (sun([-0.3, -0.3, 1.0], [3.0; 3], 10.0), eye),
     ] {
         let (found, sent) = (lit(lamp, &view, SMALL, 128, 0), lit(sends(lamp), &view, SMALL, 32, 0));
@@ -585,6 +597,39 @@ fn bright_patterns_are_the_light_that_paths_find() {
     println!("{without} {with}");
     assert!(with < 0.25 * without, "{without} {with}");
     assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// A floor under water, with an eye in the water, and a lamp over it. Light is bundled closer in water, and paths from the eye leave that out.
+#[test]
+fn patterns_under_water_are_as_bright_as_paths_find_them() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let floor = Material::new(Look::Principled(Principled {
+        base_color: [0.6; 3],
+        specular_ior_level: 0.0,
+        ..Default::default()
+    }));
+    let places = [(0, upright([0.0, 0.0, -0.5], 1.0)), (1, upright([0.0, 0.0, 0.4], 1.0))];
+    let shapes = [block([4.0, 4.0, 0.5]), block([1.5, 1.5, 0.6])];
+    let mut subject = trials::subject(&shapes, &places, sun([0.2, 0.1, 1.0], [3.0; 3], 20.0));
+    subject.materials = vec![floor, clear(WATER, WHITE)];
+    subject.objects = vec![Object::default(); 2];
+    subject.sky = [0.0; 3];
+    for thing in &mut subject.things {
+        thing.object = thing.id;
+    }
+    subject.objects[1].throws = true;
+    let view = look([0.0, 0.0, 0.9], [0.0, 1e-4, 0.0], 0.4);
+    let mut mean = |throws, samples| {
+        subject.lamps[0].throws = throws;
+        let mut tracer = stage.tracer(SMALL);
+        tracer
+            .begin(&subject, false, &view, [48, 48], quality(samples), None)
+            .unwrap();
+        light(&mut tracer).iter().map(|c| c[1]).sum::<f32>() / 2304.0
+    };
+    let (found, sent) = (mean(false, 64), mean(true, 64));
+    assert!((found - sent).abs() < 0.12 * found, "{found} {sent}");
 }
 
 /// A picture says when its glass is darker than it should be for want of bounces, and when a path is in more clear things than it can keep.

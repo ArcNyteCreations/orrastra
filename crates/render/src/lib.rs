@@ -37,7 +37,7 @@ pub mod trials;
 
 pub use calm::Calm;
 pub use camera::{Bend, Iris, Part, Projection, Ray, View};
-pub use lights::{Lamp, LampKind};
+pub use lights::{Doors, Front, Lamp, LampKind, Slide};
 pub use matcap::{MATCAPS, MatCap};
 pub use material::{
     Column, GlassShadow, KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot,

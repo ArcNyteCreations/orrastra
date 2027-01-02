@@ -171,6 +171,8 @@ pub enum File {
     Folder,
     /// Any file, in place of a missing one.
     Other,
+    /// Any file, for a setting that names one.
+    Setting,
     OpenScript,
     SaveScript,
     SaveOutput,
@@ -260,6 +262,7 @@ struct Inside {
     strips: strip::Strips,
     sooner: sooner::Sooner,
     face_room: extruding::FaceRoom,
+    bridging: Option<extruding::Bridging>,
     brushing: brushing::Brushing,
     /// Looks for the edge that loops are cut across.
     loops: Option<looping::Looping>,
@@ -286,6 +289,8 @@ struct Inside {
     /// What was asked for with the last form, until it is done.
     sent: Option<Form>,
     file: Option<File>,
+    /// The node and the setting that [`File::Setting`] is for.
+    file_for: Option<(Name, Name)>,
     files: Files,
     pastes: bool,
     /// It is asked for as a place.
@@ -714,6 +719,7 @@ impl Window {
                 strips: strip::Strips::default(),
                 sooner: sooner::Sooner::default(),
                 face_room: Default::default(),
+                bridging: None,
                 brushing: brushing::Brushing::default(),
                 loops: None,
                 snaps: snapping::Snaps::default(),
@@ -745,6 +751,7 @@ impl Window {
                 form: None,
                 sent: None,
                 file: None,
+                file_for: None,
                 files: Files::default(),
                 pastes: false,
                 pastes_place: false,
@@ -991,6 +998,7 @@ impl Window {
                 inside.desk.run("find_files", [("folder", folder.as_ref().into())]);
             }
             (File::Other, Some(path)) => inside.relinked(path),
+            (File::Setting, Some(path)) => inside.file_chosen(path),
             (File::Import | File::Export, Some(path)) => inside.preferences_file(file, path),
             (File::OpenScript, Some(path)) => inside.with_file("open_script", path),
             (File::SaveScript, Some(path)) => inside.with_file("save_script_as", path),
@@ -1427,6 +1435,7 @@ impl Inside {
         if !self.view_is_here() && !self.on_page() && !ui.is_typing() && !ui.something_open() {
             self.run_tool(ui, None);
         }
+        self.bridge_comes(ui);
         self.shortcuts(ui);
         if self.window == self.front {
             self.leave(ui, whole);
@@ -1504,7 +1513,9 @@ impl Inside {
         match (command.id, command.run) {
             ("pull", _) => self.pulls_picked(ui),
             ("loop_cut", _) => self.begins_loops(ui),
-            ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces", _) => self.extrudes(ui, command.id),
+            ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces" | "bridge_faces", _) => {
+                self.extrudes(ui, command.id)
+            }
             ("pattern", _) => self.repeats(ui),
             // Blender has I for both: with faces in the hand it is about them
             ("insert_key", _) if self.grabs().is_some() && self.now.parts.iter().any(pulling::is_face) => {
