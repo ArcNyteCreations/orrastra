@@ -425,6 +425,15 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             vec![("O", "outset", SWITCH), ("T", "together", SWITCH)],
             vec!["depth", "together"],
         ),
+        of_faces(
+            "bridge_faces",
+            &[
+                ("height", Follows::Out, 0.0, None),
+                ("roundness", Follows::Wheel, 1.0, None),
+            ],
+            vec![],
+            vec!["roundness"],
+        ),
         of_faces("offset_faces", &[("distance", Follows::Out, 0.0, None)], vec![], vec![]),
         of_faces(
             "tilt_faces",
