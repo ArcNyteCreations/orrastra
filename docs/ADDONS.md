@@ -12,6 +12,7 @@ For people who write them. What each tool takes is in the app: *Tool Help* in th
   frame: `app.insert_key(objects=cube, frame=12)`. `app.get_frame()` says which is shown.
 - All of a script is one step to undo. When it fails or is stopped, the scene is as it was. Files it wrote stay.
 - `app.get_data(node=..., attribute="P")` gives a whole column at once, to read, as a `memoryview`. `numpy.asarray` of it copies nothing.
+  A shape that lacks a step, because that one can't be done, is refused with the reason: what you make of it would pass for whole.
 - `app.progress(done, total, "text")` shows how far it is. `app.version()` says which tools there are.
 - A script in the folder `startup` of your Orrastra folder runs at each start. *Keep Script in Scene* puts one into the scene; where it runs by itself, the
   person who opens the scene is asked first, and asked again when the script has changed.

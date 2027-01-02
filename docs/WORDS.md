@@ -141,6 +141,7 @@ wrong way costs a reader more than no name at all.
 | key, `nodes::Key` | Stands for a result: everything it depends on, in one sum | A key on the keyboard; a key of an animation |
 | want, `nodes::Want` | A node whose result someone asks for | |
 | wrong, `nodes::Wrong` | Why a node has no result: it failed, is not here yet, or waits for another | |
+| left out, `core::LeftOut` | Of a step: it can't be done, so its object is shown without it. `Outcome::without` has all that a shape lacks | Muted, or off: a person wanted that. *lost*: what it hangs on is gone |
 | given, `nodes::Given` | What takes the place of a node when a graph is worked out in part | |
 | block, `store::Block` | Data that never changes, known by its sum | |
 | pack, `store::PackFile` | A file of blocks, one after the other | A scene packed into one file to send: that is `scene::one_file` |

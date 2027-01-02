@@ -457,7 +457,7 @@ fn many_blurs_over_strokes_are_refused() {
     let results = ground.works.work(&scene, ["b1", "b3", "b5"]);
     given(&results, "b1");
     for refused in ["b3", "b5"] {
-        let why = format!("{:?}", results.all[&want(refused)].wrong);
+        let why = format!("{:?}", works::refused(&results, refused));
         assert!(
             why.contains("Too many of Blur") || why.contains("Waits"),
             "{refused}: {why}"

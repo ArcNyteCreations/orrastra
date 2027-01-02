@@ -777,7 +777,8 @@ impl Manager {
                     let _ = std::fs::write(told, ""); // else it is said again at the next start, no more
                     self.seen.retain(|s| s != id);
                     if stage != Stage::Stopped {
-                        self.desk.tell(&one.ended(), stage == Stage::Failed);
+                        let is_bad = stage == Stage::Failed || !one.now.lacks.is_empty();
+                        self.desk.tell(&one.ended(), is_bad);
                     }
                 }
                 _ => {}
@@ -798,8 +799,32 @@ impl Manager {
 }
 
 impl FinalNow {
+    /// What is missing in its pictures. None when they are whole, as far as it got.
+    pub fn lacks(&self) -> Option<String> {
+        const MOST: usize = 3;
+        let some = self.now.lacks.iter().take(MOST);
+        let some: Vec<String> = some
+            .map(|(what, frame)| match self.of.frames.len() {
+                1 => what.clone(),
+                _ => format!("{what} (from frame {frame})"),
+            })
+            .collect();
+        let more = match self.now.lacks.len().saturating_sub(MOST) {
+            0 => String::new(),
+            more => format!(", and {more} more"),
+        };
+        (!some.is_empty()).then(|| format!("NOT WHOLE: {}{more}", some.join(". ")))
+    }
+
     /// What there is to say at its end.
     pub fn ended(&self) -> String {
+        match self.lacks() {
+            Some(lacks) => format!("{}. {lacks}", self.came_to()),
+            None => self.came_to(),
+        }
+    }
+
+    fn came_to(&self) -> String {
         let (one, now) = (&self.of, &self.now);
         let place = match (&one.video, one.frames.len()) {
             (Some(video), _) if !one.renders => video.clone(),
@@ -899,6 +924,8 @@ pub(crate) fn to_value(one: &FinalNow) -> Value {
         .failed
         .iter()
         .map(|(frame, why)| Value::List([(*frame).into(), why.as_str().into()].into()));
+    let lacks = now.lacks.iter();
+    let lacks = lacks.map(|(what, frame)| Value::List([what.as_str().into(), (*frame).into()].into()));
     let all = [
         ("id", one.of.id.as_ref().into()),
         ("scene", one.of.title.as_ref().into()),
@@ -919,6 +946,7 @@ pub(crate) fn to_value(one: &FinalNow) -> Value {
         ("part", one.part().into()),
         ("left", now.left.map_or(Value::Null, Value::from)),
         ("why", now.why.as_str().into()),
+        ("lacks", Value::List(lacks.collect())),
     ];
     Value::Map(all.into_iter().map(|(name, value)| (name.into(), value)).collect())
 }

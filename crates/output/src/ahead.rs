@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use orrastra_core::{Desk, Final, Job, State, Urgency};
+use orrastra_core::{Desk, Final, Job, State, Urgency, left_out};
 use orrastra_nodes::camera::{self, Shot};
 use orrastra_nodes::{Data, Results, Want, Wrong};
 use orrastra_render::Subject;
@@ -180,7 +180,7 @@ fn work_out(
             (Some((shot, name.clone())), shutter)
         }
     };
-    let mut wrong = wrongs(&state.scene, &results.wrong);
+    let mut wrong = wrongs(&state.scene, &results);
     let (engine, scene) = (engine.clone(), state.scene.clone());
     let known = meshes.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let made = |at: Time, results: Arc<Results>, known: Arc<Surfaces>, old: Parts, only: Option<Arc<HashSet<Name>>>| {
@@ -252,6 +252,8 @@ fn work_out(
             .is_some_and(|(_, why)| more.iter().any(|m| m.ends_with(why)))
     });
     wrong.extend(more);
+    let without = left_out(&state.scene, &results);
+    wrong.splice(0..0, without.iter().map(|left| left.said(&state.scene)));
     Ok(Ready {
         subject,
         wrong,
@@ -280,9 +282,13 @@ fn in_words(scene: &Scene, node: &Name, wrong: &Wrong) -> Option<String> {
     }
 }
 
-fn wrongs(scene: &Scene, all: &std::collections::HashMap<orrastra_scene::Name, Wrong>) -> Vec<String> {
-    let mut all: Vec<String> = all
+/// Of all but the steps that are left out of a shape, which [`left_out`] says with their objects.
+fn wrongs(scene: &Scene, results: &Results) -> Vec<String> {
+    let steps: HashSet<&Name> = results.all.values().flat_map(|o| o.without.iter()).collect();
+    let mut all: Vec<String> = results
+        .wrong
         .iter()
+        .filter(|(node, _)| !steps.contains(node))
         .filter_map(|(node, wrong)| in_words(scene, node, wrong))
         .collect();
     all.sort();

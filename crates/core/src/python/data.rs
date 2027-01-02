@@ -9,14 +9,14 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_geometry::{Column, ColumnKind, Domain, Geometry, Ids};
-use orrastra_nodes::{Data, Measure, Time, Want, Wrong, at, camera, places, weight};
+use orrastra_nodes::{Data, Measure, Outcome, Results, Time, Want, Wrong, at, camera, places, weight};
 use orrastra_scene::{Name, Scene, Value};
 use orrastra_store::Block;
 
 use super::Host;
 use super::shared::Shared;
 use crate::commands::{Args, rulers_on};
-use crate::{Desk, Job, Urgency};
+use crate::{Desk, Job, Urgency, why_not};
 
 /// Objects whose distances to each other are measured: every one to every other.
 const PAIRS: usize = 30;
@@ -321,7 +321,7 @@ pub(crate) fn worked_out(desk: &Desk, scene: &Scene, time: Time, want: Want, nam
                 round = ask();
                 continue;
             }
-            let Some(data) = outcome.data.filter(|_| outcome.wrong.is_none()) else {
+            let Some(data) = outcome.data.as_ref().filter(|_| outcome.wrong.is_none()) else {
                 bail!(match outcome.wrong {
                     Some(Wrong::Failed(why)) => format!("{name} could not be worked out: {why}"),
                     Some(Wrong::NotYet(kind)) => format!("{name} needs {kind}, which Orrastra can't work out yet"),
@@ -334,10 +334,22 @@ pub(crate) fn worked_out(desk: &Desk, scene: &Scene, time: Time, want: Want, nam
                     None => format!("{name} has nothing to read"),
                 });
             };
+            // a script can't see that something is missing, and what it makes of it would pass for whole
+            ensure!(outcome.without.is_empty(), "{}", lacks(scene, &results, &outcome, name));
             return Ok(data.first().cloned().unwrap_or(Data::Nothing));
         }
         std::thread::sleep(Duration::from_micros(200));
     }
+}
+
+/// Why a shape can't be taken as it is shown: steps are left out of it.
+pub(crate) fn lacks(scene: &Scene, results: &Results, outcome: &Outcome, name: &str) -> String {
+    let Some(step) = outcome.without.first() else {
+        return String::new();
+    };
+    let (title, why) = (scene.title(step), results.wrong.get(step));
+    let why = why.map_or(String::new(), |why| format!(": {}", why_not(scene, why)));
+    format!("{name} is without {title}, which is left out{why}. Mend that step or switch it off first")
 }
 
 /// Nobody wants it any more: what was worked out may go.

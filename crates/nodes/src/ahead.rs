@@ -7,6 +7,7 @@ use std::sync::Arc;
 use orrastra_geometry::Bench;
 use orrastra_scene::{Map, Name, Scene, Setting, User};
 
+use crate::left_out::Came;
 use crate::plan::{How, Plan, Spec, Within};
 use crate::{Data, Engine, Sort, Time};
 
@@ -27,7 +28,7 @@ struct Step {
 
 enum Input {
     /// It stays as it is during the drag.
-    There(Arc<[Data]>),
+    There(Came),
     /// What this step of the way made.
     Step(usize),
 }
@@ -96,13 +97,13 @@ impl Ahead {
         for step in rest {
             made.push(self.work(&step.spec, &step.inputs, &made, bench)?);
         }
-        made.pop()
+        made.pop().map(|came| came.data)
     }
 
-    fn work(&self, spec: &Spec, inputs: &[Input], made: &[Arc<[Data]>], bench: &Bench) -> Option<Arc<[Data]>> {
+    fn work(&self, spec: &Spec, inputs: &[Input], made: &[Came], bench: &Bench) -> Option<Came> {
         let inputs = inputs.iter().map(|input| match input {
-            Input::There(data) => data.clone(),
-            Input::Step(step) => made[*step].clone(),
+            Input::There(came) => Ok(came.clone()),
+            Input::Step(step) => Ok(made[*step].clone()),
         });
         self.engine.work_out(spec, &inputs.collect::<Vec<_>>(), bench).ok()
     }

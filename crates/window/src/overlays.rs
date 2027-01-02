@@ -156,7 +156,13 @@ impl Inside {
             });
         }
         let failed = failed.into_iter().flatten().chain(late).map(|line| (line, t::WARNING));
-        for (i, (line, color)) in lines.chain(failed).chain(self.view_signs(i)).enumerate() {
+        let all: Vec<_> = lines.chain(failed).chain(self.view_signs(i)).collect();
+        let end = area.y + top + all.len() as f32 * 17.0 + 8.0;
+        if i == self.look.at && self.words_end != end {
+            self.words_end = end;
+            ui.again(0.0);
+        }
+        for (i, (line, color)) in all.into_iter().enumerate() {
             let y = area.y + top + i as f32 * 17.0;
             ui.write(area.x + 19.0, y + 1.0, &line, Face::Plain, t::SMALL, t::APP.thin(0.8));
             ui.write(area.x + 18.0, y, &line, Face::Plain, t::SMALL, color);

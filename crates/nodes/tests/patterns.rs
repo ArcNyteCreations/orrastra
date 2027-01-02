@@ -39,7 +39,7 @@ fn made(steps: &[(&str, &str, &str)]) -> Result<Arc<Shape>, String> {
     let (results, last) = (Works::new(2, 1 << 30, &[]), steps.last().unwrap().0);
     let results = results.work(&scene(steps), [last]);
     let outcome = &results.all[&want(last)];
-    if let Some(wrong) = &outcome.wrong {
+    if let Some(wrong) = works::refused(&results, last) {
         return Err(format!("{wrong:?}"));
     }
     match &outcome.data.as_ref().unwrap()[0] {

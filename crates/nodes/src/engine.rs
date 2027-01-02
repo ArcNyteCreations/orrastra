@@ -13,6 +13,7 @@ use orrastra_store::{Lost, NoRoom, Store, Sum, TooMuch};
 
 use crate::call::muted;
 use crate::kept::{self, LONG, blocks, geometries};
+use crate::left_out::{self, Came, Left};
 use crate::plan::{Codes, How, Plan, Spec, Within};
 use crate::runs::Runs;
 use crate::{Attribute, Call, Data, Facts, Key, NodeCode, Run, Sort, Time, Upstream};
@@ -66,6 +67,8 @@ pub struct Outcome {
     /// At these frames of the same scene it is the same one.
     pub frames: Frames,
     pub wrong: Option<Wrong>,
+    /// The steps that are left out of `data` because they can't be done, the first one first. `Results::wrong` says why.
+    pub without: Arc<[Name]>,
     /// How long the node took when it was last worked out, with the nodes inside an asset. None when its result was kept on the
     /// disk.
     pub took: Option<Duration>,
@@ -87,7 +90,7 @@ pub struct Results {
     /// The same number means that `all` and `wrong` are the same, though they may be for another frame.
     pub changes: u64,
     pub all: Arc<HashMap<Want, Outcome>>,
-    /// The nodes that have no result, among those that something wanted hangs on.
+    /// The nodes that have no result or were left out, among those that something wanted hangs on.
     pub wrong: Arc<HashMap<Name, Wrong>>,
     /// How many nodes had to be worked out for this version.
     pub worked: usize,
@@ -173,15 +176,17 @@ pub(crate) struct Made {
     bytes: u64,
 }
 
-pub(crate) type Did = Result<Arc<[Data]>, Broke>;
+pub(crate) type Did = Result<Came, Broke>;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Broke {
     Here(Wrong),
-    /// Something that comes into it.
-    Before,
+    /// Something that comes into it: that, and why it can't be made. None when it is to be tried again.
+    Before(Option<Box<Left>>),
     /// Not its own fault: the disk was full, or the person stopped it. The next version tries again.
     Outside(Wrong),
+    /// It needs more memory than it may have. The next version tries again too, but a step can be left out meanwhile.
+    TooMuch(Wrong),
     /// Not over yet: it has to begin once more.
     Again(Again),
 }
@@ -199,8 +204,8 @@ pub(crate) enum Again {
 impl std::fmt::Display for Broke {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            Broke::Here(why) | Broke::Outside(why) => why.fmt(f),
-            Broke::Before | Broke::Again(_) => f.write_str("something it needs is not there"),
+            Broke::Here(why) | Broke::Outside(why) | Broke::TooMuch(why) => why.fmt(f),
+            Broke::Before(_) | Broke::Again(_) => f.write_str("something it needs is not there"),
         }
     }
 }
@@ -222,7 +227,10 @@ impl Broke {
                 Some(Broke::Outside(_)) => return Broke::Outside(why()),
                 _ => {}
             }
-            if e.is::<std::io::Error>() || e.is::<TooMuch>() {
+            if e.is::<TooMuch>() {
+                return Broke::TooMuch(why());
+            }
+            if e.is::<std::io::Error>() {
                 return Broke::Outside(why());
             }
         }
@@ -585,7 +593,9 @@ impl Engine {
             ends.began = Instant::now();
             let bench = ends.engine.bench(job);
             let did = match kept {
-                true => kept::read(&bench.store, &ends.key).map_err(|_| Broke::Again(Again::Gone)),
+                true => kept::read(&bench.store, &ends.key)
+                    .map(Came::from)
+                    .map_err(|_| Broke::Again(Again::Gone)),
                 false => inputs.and_then(|inputs| {
                     bench.store.make_room().map_err(|e| Broke::of(&e))?;
                     ends.engine.work_out(&spec, &inputs, &bench)
@@ -667,7 +677,7 @@ impl Engine {
     }
 
     /// What came of something, if that is kept.
-    pub(crate) fn known(&self, key: &Key) -> Option<Arc<[Data]>> {
+    pub(crate) fn known(&self, key: &Key) -> Option<Came> {
         let mut state = self.state();
         state.count += 1;
         let now = state.count;
@@ -676,45 +686,97 @@ impl Engine {
         made.data.as_ref().ok().cloned()
     }
 
-    pub(crate) fn keep(&self, key: Key, data: &Arc<[Data]>, took: Duration) {
+    pub(crate) fn keep(&self, key: Key, came: &Came, took: Duration) {
         let mut state = self.state();
-        state.keep(key, Ok(data.clone()), took);
+        state.keep(key, Ok(came.clone()), took);
         let gone = state.sweep(self.0.store.budget().most(), 1); // a zone makes many before its own job ends
         drop(state);
         drop(gone);
     }
 
     /// Works something out in this thread.
-    pub(crate) fn work_out(&self, spec: &Spec, inputs: &[Arc<[Data]>], bench: &Bench) -> Did {
-        let did = catch_unwind(AssertUnwindSafe(|| self.data(spec, inputs, bench)));
-        did.unwrap_or_else(|_| Err(Broke::Here(Wrong::Failed("Something in it broke".into()))))
+    pub(crate) fn work_out(&self, spec: &Spec, inputs: &[Result<Came, Left>], bench: &Bench) -> Did {
+        match &spec.how {
+            How::Kept(kept) => self.0.runs.get(&self.0.store, kept).map(Came::from),
+            How::Code {
+                within: Some(within), ..
+            } => {
+                let did = catch_unwind(AssertUnwindSafe(|| self.with_all_before(spec, within, bench)));
+                did.unwrap_or_else(|_| broke())
+            }
+            _ => left_out::work_out(spec, inputs, |come| {
+                let did = catch_unwind(AssertUnwindSafe(|| self.data(spec, come, bench)));
+                did.unwrap_or_else(|_| broke()).map(|data| (data, vec![]))
+            }),
+        }
     }
 
-    fn data(&self, spec: &Spec, inputs: &[Arc<[Data]>], bench: &Bench) -> Did {
-        let come = spec.inputs.iter().zip(inputs);
-        let come = come.map(|((to, _, out), data)| (*to, data.get(*out).cloned().unwrap_or(Data::Nothing)));
-        let come: Vec<(usize, Data)> = come.collect();
+    fn data(&self, spec: &Spec, come: &[(usize, Data)], bench: &Bench) -> Result<Vec<Data>, Broke> {
         let did = match &spec.how {
             How::There(data) => Ok(data.clone()),
-            How::Through => Ok(come.into_iter().map(|(_, data)| data).collect()),
+            How::Through => Ok(come.iter().map(|(_, data)| data.clone()).collect()),
             How::Cannot(why) => return Err(Broke::Here(why.clone())),
-            How::Kept(kept) => return self.0.runs.get(&self.0.store, kept),
             How::Facts => come.iter().map(|(_, data)| facts(data, bench)).collect(),
-            How::Code { kind, within, shot, .. } => {
-                let upstream = within.as_deref().map(|within| Upstream {
-                    plan: Plan::new(self.codes(), within.clone()).into(),
-                    engine: self,
-                    bench,
-                    within,
-                    node: &spec.node,
-                    kind,
-                    shot,
-                });
-                by_code(spec, &come, bench, upstream)
-            }
+            How::Code { .. } => by_code(spec, come, bench, None),
+            How::Kept(_) => unreachable!("it is looked up"),
         };
-        did.map(Arc::from).map_err(|e| Broke::of(&e))
+        did.map_err(|e| Broke::of(&e))
     }
+
+    /// For a type that has what comes before it worked out itself. A zone that can't be done is left out from its start to its end.
+    fn with_all_before(&self, spec: &Spec, within: &Within, bench: &Bench) -> Did {
+        let How::Code { kind, shot, .. } = &spec.how else {
+            unreachable!("only such have all before them");
+        };
+        let without = Arc::<Mutex<Vec<Left>>>::default();
+        let upstream = Upstream {
+            plan: Plan::new(self.codes(), within.clone()).into(),
+            engine: self,
+            bench,
+            within,
+            node: &spec.node,
+            kind,
+            shot,
+            without: without.clone(),
+        };
+        let did = by_code(spec, &[], bench, Some(upstream)).map_err(|e| Broke::of(&e));
+        let mut without = std::mem::take(&mut *lock(&without));
+        let (why, again) = match did {
+            Ok(data) => {
+                return Ok(Came {
+                    data: data.into(),
+                    left_out: None,
+                    without: without.into(),
+                });
+            }
+            Err(Broke::Here(why)) => (why, false),
+            Err(Broke::TooMuch(why)) => (why, true),
+            Err(broke) => return Err(broke),
+        };
+        let zone = kind.inputs.iter().position(|i| *i.carries == *"zone");
+        let start = zone.and_then(|zone| spec.inputs.iter().find(|(into, ..)| *into == zone));
+        let before = start.and_then(|(_, start, _)| {
+            let How::Code { kind, .. } = &start.how else {
+                return None;
+            };
+            let main = left_out::main_input(kind)?;
+            start.inputs.iter().find(|(into, ..)| *into == main)
+        });
+        let fails = |why| Err(if again { Broke::Outside(why) } else { Broke::Here(why) });
+        let Some((_, before, out)) = before else {
+            return fails(why);
+        };
+        let came = crate::upstream::came(self, bench, before, &mut HashMap::new()).map_err(|e| Broke::of(&e))?;
+        left_out::add(&mut without, &came.without);
+        match came.get(*out) {
+            Some(main) => Ok(left_out::instead(spec, main.clone(), without, why, again)),
+            None => fails(why),
+        }
+    }
+}
+
+fn broke<T>() -> Result<T, Broke> {
+    Err(Broke::Here(Wrong::Failed("Something in it broke".into())))
 }
 
 /// What the code of a node makes of what comes in. Nothing for a node without code.
@@ -1144,22 +1206,29 @@ impl State {
         }
     }
 
-    fn inputs(&self, key: &Key) -> Result<Vec<Arc<[Data]>>, Broke> {
+    /// What came of each input, or what it could not be for. Fails while one is to be tried again.
+    fn inputs(&self, key: &Key) -> Result<Vec<Result<Came, Left>>, Broke> {
         let task = self.tasks.get(key).filter(|task| task.spec.waits() && !task.kept);
         let Some(Task { spec, .. }) = task else {
             return Ok(vec![]);
         };
-        let made = spec
-            .inputs
-            .iter()
-            .map(|(into, from, out)| match self.made.get(&from.key) {
-                Some(Made { data: Ok(data), .. }) => Ok(data.clone()),
-                // not when it is to be tried again, but an asset goes ahead and is made anew then
-                Some(_) if spec.keeps_places(*into) && (spec.is_through() || !self.outside.contains(&from.key)) => {
-                    Ok(from.lost(*out))
+        let made = spec.inputs.iter().map(|(into, from, _)| {
+            let did = self.made.get(&from.key).map(|made| &made.data);
+            match did {
+                Some(Ok(came)) => Ok(Ok(came.clone())),
+                Some(Err(Broke::Here(why))) => Ok(Err(Left::of(from, why.clone()))),
+                Some(Err(Broke::Before(Some(left)))) => Ok(Err((**left).clone())),
+                // an asset goes ahead and is made anew then
+                Some(Err(broke)) if spec.is_through() && spec.keeps_places(*into) => {
+                    let why = match broke {
+                        Broke::Outside(why) => why.clone(),
+                        _ => Wrong::Waits(from.node.clone()),
+                    };
+                    Ok(Err(Left::of(from, why)))
                 }
-                _ => Err(Broke::Before),
-            });
+                _ => Err(Broke::Before(None)),
+            }
+        });
         made.collect()
     }
 
@@ -1205,9 +1274,9 @@ impl State {
         let of_inputs = || task.spec.inputs.iter().map(|(_, from, _)| &from.key);
         let again = match &did {
             Err(Broke::Outside(_)) => true,
-            Ok(_) => of_inputs().any(|key| self.outside.contains(key)), // an asset without all of its outputs
+            Ok(came) => came.is_for_now() || of_inputs().any(|key| self.outside.contains(key)), // an asset without all of its outputs
             // what it waited for is to be tried again, or was thrown away to do so
-            Err(Broke::Before) => of_inputs().any(|key| self.outside.contains(key) || !self.made.contains_key(key)),
+            Err(Broke::Before(_)) => of_inputs().any(|key| self.outside.contains(key) || !self.made.contains_key(key)),
             _ => false,
         };
         if again {
@@ -1504,6 +1573,7 @@ impl State {
             return who.results.clone();
         };
         let (mut wrong, mut has) = (HashMap::new(), round.version);
+        let none = Arc::<[Name]>::default();
         let all = round.wants.iter().map(|(want, spec)| {
             let shown = who.shown.get(want);
             let broke = matches!(self.made.get(&spec.key), Some(Made { data: Err(_), .. }));
@@ -1511,11 +1581,16 @@ impl State {
             if !broke && (old || shown.is_none()) {
                 has = has.min(shown.map_or(0, |good| good.version));
             }
+            let lacks = matches!(self.made.get(&spec.key), Some(Made { data: Ok(came), .. }) if !came.is_whole());
             let outcome = Outcome {
                 data: shown.map(|good| good.data.clone()),
                 old,
                 frames: spec.frames,
                 wrong: broke.then(|| reason(&self.made, spec, &mut wrong)),
+                without: match lacks {
+                    true => without(&self.made, spec, &mut wrong),
+                    false => none.clone(),
+                },
                 took: took(&self.made, spec),
             };
             (want.clone(), outcome)
@@ -1567,9 +1642,10 @@ impl Who {
     fn show(&mut self, made: &HashMap<Key, Made>) {
         for round in &self.rounds {
             for (want, spec) in &round.wants {
-                let Some(Made { data: Ok(data), .. }) = made.get(&spec.key) else {
+                let Some(Made { data: Ok(came), .. }) = made.get(&spec.key) else {
                     continue;
                 };
+                let data = &came.data;
                 match self.shown.get_mut(want) {
                     Some(good) if good.round > round.number => {}
                     Some(good) if good.key == spec.key && Arc::ptr_eq(&good.data, data) => {
@@ -1628,8 +1704,8 @@ fn reason(made: &HashMap<Key, Made>, spec: &Arc<Spec>, wrong: &mut HashMap<Name,
         }
         let mut before = here.inputs.iter().map(|(_, s, _)| s).filter(|s| broke(s).is_some());
         let why = match broke(here) {
-            Some(Broke::Here(why) | Broke::Outside(why)) => why,
-            Some(Broke::Before) if !seen => {
+            Some(Broke::Here(why) | Broke::Outside(why) | Broke::TooMuch(why)) => why,
+            Some(Broke::Before(_)) if !seen => {
                 path.push((here, true));
                 path.extend(before.map(|s| (s, false)));
                 continue;
@@ -1646,6 +1722,48 @@ fn reason(made: &HashMap<Key, Made>, spec: &Arc<Spec>, wrong: &mut HashMap<Name,
         wrong.insert(here.node.clone(), why);
     }
     wrong[&spec.node].clone()
+}
+
+/// The nodes that are left out of a result, the first one first. Notes why for each, and for what they wait for.
+fn without(made: &HashMap<Key, Made>, spec: &Arc<Spec>, wrong: &mut HashMap<Name, Wrong>) -> Arc<[Name]> {
+    let mut all: Vec<Name> = vec![];
+    let mut seen = HashSet::new();
+    let mut path = vec![spec];
+    while let Some(here) = path.pop() {
+        if !seen.insert(Arc::as_ptr(here)) {
+            continue;
+        }
+        let came = match made.get(&here.key).map(|made| &made.data) {
+            Some(Ok(came)) if came.is_whole() => continue,
+            Some(Ok(came)) => came,
+            Some(Err(_)) => {
+                reason(made, here, wrong);
+                all.push(here.node.clone());
+                continue;
+            }
+            None => continue,
+        };
+        // equal nodes share what came of them, so this one may go by another name there
+        if let Some(why) = &came.left_out {
+            wrong.entry(here.node.clone()).or_insert_with(|| why.clone());
+            all.push(here.node.clone());
+        }
+        if !here.waits() || here.inputs.iter().any(|(_, from, _)| !made.contains_key(&from.key)) {
+            for left in came
+                .without
+                .iter()
+                .filter(|left| Some(&left.why) != came.left_out.as_ref())
+            {
+                wrong.entry(left.node.clone()).or_insert_with(|| left.why.clone());
+                all.push(left.node.clone());
+            }
+        }
+        path.extend(here.inputs.iter().rev().map(|(_, from, _)| from));
+    }
+    all.reverse();
+    let mut names = HashSet::new();
+    all.retain(|node| names.insert(node.clone()));
+    all.into()
 }
 
 /// Takes a lock, also after a thread broke while it held it: what is kept under ours is whole at every step.

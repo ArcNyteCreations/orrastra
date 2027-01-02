@@ -5,12 +5,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_field::{HandleKind, Shape, Standing, Twin};
 use orrastra_nodes::{Anchor, Center, Data, Want, balance};
 use orrastra_scene::{Matrix, Name, STILL, Setting, Turn, V3, Value, flipped, minus, neat, plus, unit};
 
 use super::{Args, Command, PICKED, Run, maybe, objects, one_of, places, plain, text, three};
+use crate::python::lacks;
 use crate::{Ask, Desk, Edit, State, Urgency};
 
 const SIDES: [&str; 3] = ["LOW", "MIDDLE", "HIGH"];
@@ -224,6 +225,12 @@ pub(super) fn shown(desk: &Desk, state: &State, objects: Vec<Name>) -> Result<Ve
             let why = results.wrong.get(node).map(|why| why.to_string());
             bail!(why.unwrap_or_else(|| format!("{label} isn't worked out yet. Show it, and try again in a moment")));
         };
+        let outcome = &results.all[&want];
+        ensure!(
+            outcome.without.is_empty(),
+            "{}",
+            lacks(&state.scene, &results, outcome, &label)
+        );
         Ok((id, label, data))
     };
     objects.into_iter().map(one).collect()

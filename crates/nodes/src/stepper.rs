@@ -319,7 +319,12 @@ impl Stepper {
         plan.turn_to(plan.time().at(when));
         let mut made: Made = HashMap::new();
         for (into, spec, out) in plan.comes_into(part, act) {
-            new.data[into] = data(&self.engine, bench, &spec, out, &mut made)?;
+            let (came, without) = data(&self.engine, bench, &spec, out, &mut made)?;
+            // its frames are kept, and nobody would see in them that something is missing
+            if let Some(left) = without.first() {
+                bail!("{}: {}", left.title, left.why);
+            }
+            new.data[into] = came;
         }
         if let Data::Nothing = new.data[0] {
             new.data[0] = Geometry::empty().into();
@@ -337,7 +342,7 @@ impl Stepper {
             let spec = plan.spec(&node);
             let kind = self.scene.nodes().get(&node).and_then(|n| self.scene.kind(n));
             let behind = kind.map_or(0, |kind| kind.outputs.len());
-            if let Data::Geometry(kept) = data(&self.engine, bench, &spec, behind, &mut made)? {
+            if let Data::Geometry(kept) = data(&self.engine, bench, &spec, behind, &mut made)?.0 {
                 new.carried.insert(node, kept);
             }
         }

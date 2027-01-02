@@ -16,7 +16,7 @@ use orrastra_jobs::Urgency;
 use orrastra_nodes::{Call, Data, FILLING, Lobe, NodeCode, RAYS, Reads, Shader, Sort, TOGETHER, Time, codes};
 use orrastra_scene::{Action, Map, Node, Scene, Value};
 
-use works::{Works, muted, node, want, wire};
+use works::{Works, muted, node, refused, want, wire};
 
 const DOMAINS: [&str; 4] = ["point", "vertex", "prim", "detail"];
 const FAMILIES: [&str; 11] = [
@@ -258,7 +258,7 @@ fn point_code_does_what_it_did() {
         let time = Time { frame: 10.0, fps: 24.0 };
         let results = works.ask_at(&scene, time, vec![want("it")], Urgency::View);
         let outcome = &results.all[&want("it")];
-        let check = || match (case.map("result"), &outcome.wrong) {
+        let check = || match (case.map("result"), refused(&results, "it")) {
             (None, Some(_)) => Ok(()),
             (None, None) => Err(format!("the old app refused it: {:?}", case.get("refused"))),
             (Some(_), Some(why)) => Err(why.to_string()),
@@ -378,7 +378,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
     }
     let results = works.ask_at(&scene, time, vec![it.clone()], Urgency::View);
     let outcome = &results.all[&it];
-    let (result, made) = match (case.map("result"), &outcome.wrong) {
+    let (result, made) = match (case.map("result"), refused(&results, of)) {
         (None, Some(_)) => return Ok(None),
         (None, None) => {
             // the old app worked a value out to write its answer down, so that is where some fail

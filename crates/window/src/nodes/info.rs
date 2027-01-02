@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use orrastra_core::{CardKind, Job, NodeCard};
+use orrastra_core::{CardKind, Job, NodeCard, why_not};
 use orrastra_geometry::{Bench, Domain, First, Formula, Geometry, ValueKind};
 use orrastra_nodes::light::{Light, Shines};
 use orrastra_nodes::{Data, Facts, Outcome, Results, Want, Wrong};
@@ -126,7 +126,7 @@ impl Infos {
         let all: Vec<Duration> = results.all.values().filter_map(|o| o.took).collect();
         new.slow = Duration::from_millis(30).max(all.iter().sum::<Duration>() / 4);
         for (node, wrong) in results.wrong.iter() {
-            new.wrong.insert(node.clone(), (wrong.clone(), in_words(scene, wrong)));
+            new.wrong.insert(node.clone(), (wrong.clone(), why_not(scene, wrong)));
         }
         for card in cards {
             job.check()?;
@@ -195,14 +195,6 @@ impl Infos {
             new.all.insert(card.id.clone(), info.into());
         }
         Ok(new)
-    }
-}
-
-/// Why there is no result, with the names people see.
-pub fn in_words(scene: &Scene, wrong: &Wrong) -> String {
-    match wrong {
-        Wrong::Waits(id) => format!("Waits for {}", scene.title(id)),
-        _ => wrong.to_string(),
     }
 }
 

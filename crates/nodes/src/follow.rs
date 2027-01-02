@@ -14,9 +14,10 @@ use orrastra_jobs::Job;
 use orrastra_scene::{Frames, Map, Matrix, Name, Scene, Time, V3, Value};
 use orrastra_store::{Budget, Store};
 
-use crate::engine::by_code;
+use crate::engine::{Broke, by_code};
+use crate::left_out::{self, Came, Left};
 use crate::plan::{Codes, How, Plan, Spec, Within};
-use crate::{Anchor, Data, Key, Sort, codes};
+use crate::{Anchor, Data, Key, Sort, Wrong, codes};
 
 /// A part that something goes along with, as a file has it: an [`Anchor`], and beside it
 /// - `center`: it goes by the middle of a hole, not by the place on its wall;
@@ -55,7 +56,7 @@ struct Kept {
     plans: Vec<Plan>,
     /// The nodes that may be others in one of the two than in the other, when that is known.
     apart: Option<Vec<Name>>,
-    made: HashMap<Key, Option<Arc<[Data]>>>,
+    made: HashMap<Key, Result<Came, Left>>,
     /// The shapes that were asked about last, with what was found out about them.
     footings: VecDeque<Footing>,
 }
@@ -171,7 +172,7 @@ pub fn let_go() {
 }
 
 /// What the first output of a node gives. With a list of its own, for a chain can be longer than calls can be deep.
-fn shape_of(spec: &Arc<Spec>, made: &mut HashMap<Key, Option<Arc<[Data]>>>) -> Option<Arc<Shape>> {
+fn shape_of(spec: &Arc<Spec>, made: &mut HashMap<Key, Result<Came, Left>>) -> Option<Arc<Shape>> {
     let mut left = vec![spec];
     while let Some(next) = left.last().copied() {
         if made.contains_key(&next.key) {
@@ -187,7 +188,7 @@ fn shape_of(spec: &Arc<Spec>, made: &mut HashMap<Key, Option<Arc<[Data]>>>) -> O
             left.pop();
         }
     }
-    field(made.get(&spec.key)?.as_ref()?.first()?)
+    field(made.get(&spec.key)?.as_ref().ok()?.first()?)
 }
 
 fn field(data: &Data) -> Option<Arc<Shape>> {
@@ -197,34 +198,48 @@ fn field(data: &Data) -> Option<Arc<Shape>> {
     }
 }
 
-fn make(spec: &Spec, made: &HashMap<Key, Option<Arc<[Data]>>>) -> Option<Arc<[Data]>> {
-    let come = spec.inputs.iter().filter_map(|(into, from, out)| {
-        let all = made.get(&from.key)?.as_ref()?;
-        Some((*into, all.get(*out)?.clone()))
-    });
-    let come: Vec<(usize, Data)> = come.collect();
+fn make(spec: &Spec, made: &HashMap<Key, Result<Came, Left>>) -> Result<Came, Left> {
+    let inputs: Vec<_> = spec.inputs.iter().map(|(_, from, _)| made[&from.key].clone()).collect();
+    let none = |why| Err(Left::of(spec, why));
     match &spec.how {
-        How::There(data) => Some(data.clone().into()),
+        How::Kept(_) | How::Facts => return none(Wrong::Waits(spec.node.clone())),
+        // what takes longer is not worked out here: the shape before it stands for it
+        How::Code { code, muted: false, .. } if !matches!(code.sort, Sort::Quick) => {
+            let mut before = inputs.iter().flatten().zip(&spec.inputs);
+            let first = before.find_map(|(came, (_, _, out))| Some((field(came.get(*out)?)?, came)));
+            return first.map_or_else(
+                || none(Wrong::Waits(spec.node.clone())),
+                |(shape, came)| {
+                    Ok(Came {
+                        data: [Data::Field(shape)].into(),
+                        ..came.clone()
+                    })
+                },
+            );
+        }
+        _ => {}
+    }
+    let did = left_out::work_out(spec, &inputs, |come| match &spec.how {
+        How::There(data) => Ok((data.clone(), vec![])),
         // an asset: each output is what one wire brings
         How::Through => {
             let many = spec.inputs.iter().map(|(into, ..)| into + 1).max().unwrap_or(0);
             let mut all = vec![Data::Nothing; many];
-            come.into_iter().for_each(|(into, data)| all[into] = data);
-            Some(all.into())
+            come.iter().for_each(|(into, data)| all[*into] = data.clone());
+            Ok((all, vec![]))
         }
-        How::Code { code, muted, .. } => {
-            let quick = *muted || matches!(code.sort, Sort::Quick);
-            let did = quick.then(|| catch_unwind(AssertUnwindSafe(|| by_code(spec, &come, &BENCH, None))));
-            match did {
-                Some(Ok(Ok(all))) => Some(all.into()),
-                _ => {
-                    let first = come.iter().find_map(|(_, data)| field(data))?;
-                    Some(vec![Data::Field(first)].into())
-                }
-            }
-        }
-        How::Cannot(_) | How::Kept(_) | How::Facts => None,
-    }
+        How::Cannot(why) => Err(Broke::Here(why.clone())),
+        _ => match catch_unwind(AssertUnwindSafe(|| by_code(spec, come, &BENCH, None))) {
+            Ok(Ok(all)) => Ok((all, vec![])),
+            Ok(Err(e)) => Err(Broke::Here(Wrong::Failed(format!("{e:#}").into()))),
+            Err(_) => Err(Broke::Here(Wrong::Waits(spec.node.clone()))),
+        },
+    });
+    did.map_err(|broke| match broke {
+        Broke::Here(why) | Broke::Outside(why) | Broke::TooMuch(why) => Left::of(spec, why),
+        Broke::Before(Some(left)) => *left,
+        Broke::Before(None) | Broke::Again(_) => Left::of(spec, Wrong::Waits(spec.node.clone())),
+    })
 }
 
 impl Followed {

@@ -16,12 +16,13 @@ use orrastra_store::Sum;
 
 use crate::channels::{at, places};
 use crate::engine::Broke;
+use crate::left_out::Left;
 use crate::light::never_a_shape;
 use crate::plan::{Codes, Plan, Within};
 use crate::points::lost;
 use crate::shapes::to_mesh::{How, mesh};
-use crate::upstream::work_out;
-use crate::{Call, Data, Key, NodeCode, Reads, Sort, Time};
+use crate::upstream::came;
+use crate::{Call, Data, Key, NodeCode, Reads, Sort, Time, Wrong};
 
 const TYPE: &str = "linked_scene";
 /// Links in links in links. Copies of copies go no deeper.
@@ -275,6 +276,7 @@ fn work(call: &Call) -> Result<Vec<Data>> {
     all.iter()
         .zip(&whose)
         .for_each(|(stands, i)| labels[*i] = stands.label.clone());
+    let whose_is = labels.clone();
     let made = bench.job.share(specs.len(), move |i| {
         let how = How {
             cells,
@@ -282,24 +284,45 @@ fn work(call: &Call) -> Result<Vec<Data>> {
             quads: false,
             bounds: None,
         };
-        let made = work_out(&engine, &job, &specs[i]).and_then(|data| match data {
-            Some(Data::Geometry(geometry)) => Ok(Some(geometry)),
-            Some(Data::Field(shape)) => Ok(Some(Arc::new(mesh(&job, &shape, how)?))),
-            _ => Ok(None),
+        let mut without = None;
+        let made = came(&engine, &job, &specs[i], &mut HashMap::new()).and_then(|came| {
+            without = came.without.first().cloned();
+            let is_shown = |data: &&Data| matches!(data, Data::Geometry(_) | Data::Field(_));
+            match came.iter().find(is_shown) {
+                Some(Data::Geometry(geometry)) => Ok(Some(geometry.clone())),
+                Some(Data::Field(shape)) => Ok(Some(Arc::new(mesh(&job, shape, how)?))),
+                _ => Ok(None),
+            }
         });
-        match made {
+        let made = match made {
             Err(e) if matches!(Broke::of(&e), Broke::Here(_)) => {
                 job.job.check()?;
-                Ok(Some(Arc::new(lost(&job, &labels[i])?)))
+                Ok(Some(Arc::new(lost(&job, &whose_is[i])?)))
             }
             made => made,
-        }
+        };
+        Ok((made?, without))
     })?;
+    let missing = made
+        .iter()
+        .zip(&labels)
+        .filter_map(|((_, left), label)| Some((left.as_ref()?, label)));
+    let missing = missing.map(|(left, label)| format!("{label} in it lacks {}: {}", left.title, left.why));
+    if let Some(why) = missing.reduce(|all, one| format!("{all}. {one}")) {
+        upstream.lacks(&[Left {
+            node: upstream.node.clone(),
+            title: upstream.scene().title(upstream.node).into(),
+            why: Wrong::Failed(why.into()),
+            again: made
+                .iter()
+                .any(|(_, left)| left.as_ref().is_some_and(|left| left.again)),
+        }]);
+    }
     let (mut things, mut which, mut turns, mut place) = (vec![], vec![], Vec::<Turn>::new(), vec![]);
     let (mut ids, mut names) = (vec![], vec![]);
     let mut places = HashMap::new();
     for (stands, from) in all.iter().zip(whose) {
-        let Some(thing) = &made[from] else { continue };
+        let Some(thing) = &made[from].0 else { continue };
         which.push(*places.entry(from).or_insert_with(|| {
             things.push(thing.clone());
             things.len() as i64 - 1

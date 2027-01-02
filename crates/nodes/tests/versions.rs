@@ -110,9 +110,10 @@ fn answers(works: &Works, of: &str) -> String {
         let results = works.work(&scene, ["it", "geometry"]);
         let line = works::geometry(&results, "geometry");
         let outcome = &results.all[&want("it")];
-        writeln!(text, "{:?}", outcome.wrong).unwrap();
+        let refused = works::refused(&results, "it").cloned();
+        writeln!(text, "{refused:?}").unwrap();
         // one that failed still has what the type before it made
-        let made = outcome.data.iter().filter(|_| outcome.wrong.is_none());
+        let made = outcome.data.iter().filter(|_| refused.is_none());
         let sum = |formula: &Formula| {
             let made = line.set(&works.bench(), Domain::Point, &[("it", formula.clone())], None);
             made.map(|made| Sum::of(&bytes(&made))).map_err(|e| e.to_string())

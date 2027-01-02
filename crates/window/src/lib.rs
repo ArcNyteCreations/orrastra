@@ -21,6 +21,7 @@ mod gizmo;
 mod grab;
 mod layout;
 mod left;
+mod left_out;
 mod list;
 mod looping;
 mod many;
@@ -71,8 +72,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_core::{
-    Adding, Answers, Args, Ask, Brushes, Command, Desk, Editor, Job, Kit, Look, Navigation, Preferences, Run, Speeds,
-    State, Urgency, Ways, Where, adding, command, commands, plain_name,
+    Adding, Answers, Args, Ask, Brushes, Command, Desk, Editor, Job, Kit, LeftOut, Look, Navigation, Preferences, Run,
+    Speeds, State, Urgency, Ways, Where, adding, command, commands, left_out, plain_name, why_not,
 };
 use orrastra_nodes::{Data, Facts, Time, Want, Wrong};
 use orrastra_scene::{Name, Scene, V3, Value};
@@ -80,7 +81,6 @@ use orrastra_ui::accesskit::TreeUpdate;
 use orrastra_ui::{Button, Frame, Id, Input, Rect, Theme, Ui, rect, theme as t};
 use orrastra_view::{HOLD, Parts, Shown, Surfaces, reach};
 
-use crate::nodes::in_words;
 use crate::simulations::Simulation;
 
 use files::Files;
@@ -271,6 +271,8 @@ struct Inside {
     /// The keys and buttons that were down last, and when.
     pressed: (String, f64),
     view_area: Rect,
+    /// Where the words in its corner end.
+    words_end: f32,
     /// What each part of the last picture took to make, for the performance log.
     took: Vec<(&'static str, std::time::Duration)>,
     /// Where the mouse was at each window's last picture.
@@ -421,6 +423,7 @@ struct Told {
     sizes: HashMap<Name, [V3; 2]>,
     /// How many objects show how they were before a node failed, and how many don't show for want of a result.
     objects: [usize; 2],
+    left_out: Vec<LeftOut>,
     lacks: Lacks,
     /// That is only because frames are not simulated yet.
     waits_for_frames: bool,
@@ -519,7 +522,7 @@ impl Told {
         let sizes = sizes.collect();
         let wrong = view.wrong.iter().chain(picked.wrong.iter());
         let wrong = wrong
-            .map(|(node, wrong)| (node.clone(), (wrong.clone(), in_words(scene, wrong))))
+            .map(|(node, wrong)| (node.clone(), (wrong.clone(), why_not(scene, wrong))))
             .collect();
         let short = view.all.iter().filter(|(_, outcome)| outcome.wrong.is_some());
         let short: HashMap<&Name, bool> = short.map(|(want, o)| (&want.node, o.data.is_some())).collect();
@@ -533,6 +536,18 @@ impl Told {
                 .for_each(|old| objects[usize::from(!old)] += 1);
         }
         let waits = |wrong: &Wrong| matches!(wrong, Wrong::NotMade(_) | Wrong::Waits(_));
+        let is_left_out: HashSet<&Name> = view.all.values().flat_map(|o| o.without.iter()).collect();
+        let mut holds_up = view
+            .wrong
+            .iter()
+            .filter(|(node, _)| !is_left_out.contains(node))
+            .peekable();
+        // types of node that aren't here yet are said in one line for all
+        let is_known = |step: &Name| !matches!(view.wrong.get(step), Some(Wrong::NotYet(_)));
+        let steps = left_out(scene, &view)
+            .into_iter()
+            .filter(|left| is_known(&left.step))
+            .collect();
         Told {
             version: view.version,
             wrong,
@@ -540,7 +555,8 @@ impl Told {
             sizes,
             objects,
             lacks,
-            waits_for_frames: !view.wrong.is_empty() && view.wrong.iter().all(|(_, wrong)| waits(wrong)),
+            left_out: steps,
+            waits_for_frames: holds_up.peek().is_some() && holds_up.all(|(_, wrong)| waits(wrong)),
             simulations: simulations::simulations(scene, desk),
         }
     }
@@ -735,6 +751,7 @@ impl Window {
                 },
                 pressed: (String::new(), 0.0),
                 view_area: Rect::default(),
+                words_end: 0.0,
                 drawn: vec![],
                 number_area: Rect::default(),
                 took: vec![],

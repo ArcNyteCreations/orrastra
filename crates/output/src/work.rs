@@ -419,7 +419,7 @@ impl Work<'_> {
                         Err(e) => Err((e, true)),
                         Ok(ready) => {
                             for wrong in &ready.wrong {
-                                self.note(format!("Frame {frame} is without {wrong}"));
+                                self.lacks(wrong, frame);
                             }
                             if let Some(opens) = opens.take() {
                                 on_card = Some(self.opened(opens)?);
@@ -1227,6 +1227,14 @@ impl Work<'_> {
         let why = format!("{why:#}");
         self.finals.log(&self.one.id, &format!("Frame {frame} failed: {why}"));
         self.now.failed.push((frame, why));
+    }
+
+    /// Said with everything that is said of this render, and not only at its end: a picture without a hole looks whole.
+    fn lacks(&mut self, what: &str, frame: i64) {
+        if !self.now.lacks.iter().any(|(known, _)| known == what) {
+            self.finals.log(&self.one.id, &format!("From frame {frame}: {what}"));
+            self.now.lacks.push((what.to_owned(), frame));
+        }
     }
 
     fn note(&mut self, what: String) {
