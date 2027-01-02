@@ -77,6 +77,14 @@ impl Shine {
         }
     }
 
+    pub fn strong(&self) -> f64 {
+        self.strong
+    }
+
+    pub fn as_strong_as(&mut self, strong: f64) {
+        self.strong = strong;
+    }
+
     fn middle(&self, k: usize) -> f64 {
         0.5 * (self.low[k] + self.high[k])
     }

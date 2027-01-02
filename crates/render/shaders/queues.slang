@@ -9,6 +9,7 @@ import material;
 import subject;
 import camera;
 import engine;
+import groups;
 import grainy;
 
 [[vk::push_constant]] Told told;
@@ -60,6 +61,7 @@ void make(uint i : SV_DispatchThreadID)
         e.pixels.samples[place] = 0;
         for (uint k = 0; k < SUMS; k++)
             if (uint64_t(e.pixels.sums[k]) != 0) e.pixels.sums[k][place] = {};
+        for (uint k = 0; k < e.layers.many; k++) e.layers.all[k][place] = {};
     }
     Chance chance = chance_at(e, pixel, sample);
     float2 inside = chance.two(0, IN_PIXEL);
@@ -85,18 +87,25 @@ void make(uint i : SV_DispatchThreadID)
 
 float number(uint2 whole) { return float(whole.y) * 4096.0 + float(whole.x) / 1048576.0; }
 
+// `mixes` 0: the groups of lamps stay as they were rendered.
+struct Shows { Engine* engine; Mix* mix; uint mixes, newly; };
+[[vk::push_constant]] Shows shows;
+
 // The mean of every pixel whose samples are all in. The others stay as they were until theirs are: half a path's light is a wrong picture.
+// But when it is `newly` mixed they can't, and show what they have.
 [shader("compute")] [numthreads(8, 8, 1)]
 void show(uint2 at : SV_DispatchThreadID)
 {
-    Engine* e = told.engine;
+    Engine* e = shows.engine;
     uint2 size = e.pixels.size;
     if (any(at >= size)) return;
     uint64_t all_ = uint64_t(size.x) * size.y, begun = e.counts.begun;
     uint many = uint(begun / all_) + (turn_of(size, at) < uint(begun % all_) ? 1 : 0), i = at.y * size.x + at.x;
-    if (many == 0 || e.pixels.samples[i] != many) return;
+    if (many == 0 || e.pixels.samples[i] != many && shows.newly == 0) return;
+    if (shows.newly != 0) many = max(e.pixels.samples[i], 1);
     float3 light = 0.0;
-    for (uint k = 0; k < SUMS; k++)
+    if (shows.mixes != 0) light = mixed(&e.pixels, e.layers, shows.mix, i);
+    else for (uint k = 0; k < SUMS; k++)
     {
         if (uint64_t(e.pixels.sums[k]) == 0) continue;
         Sum* s = e.pixels.sums[k] + i;
@@ -105,7 +114,7 @@ void show(uint2 at : SV_DispatchThreadID)
     pictures[e.picture][at] = float4(min(light / float(many), 65000.0), 1.0); // more does not fit its halves
 }
 
-struct Sees { Engine* engine; float3* learned; Grainy* into; uint looks; };
+struct Sees { Engine* engine; float3* learned; Grainy* into; Mix* mix; uint looks, mixes; };
 [[vk::push_constant]] Sees sees;
 
 // What is to be known of every pixel before its grain is taken out. Of pictures that are finished.
@@ -126,7 +135,15 @@ void see(uint3 group : SV_GroupID, uint at : SV_GroupIndex)
     uint many = p.samples[i];
     light /= float(max(many, 1));
     other /= float(max(many / 2, 1));
-    float off = many < 2 ? UNKNOWN : dot(other - light, float3(0.212671, 0.715160, 0.072169));
+    float3 bright = { 0.212671, 0.715160, 0.072169 };
+    float off = many < 2 ? UNKNOWN : dot(other - light, bright);
+    if (sees.mixes != 0)
+    {
+        // layers don't keep the light of every other sample, so the grain counts as much of the light as it did
+        float before = dot(light, bright);
+        light = mixed(p, sees.engine.layers, sees.mix, i) / float(max(many, 1));
+        if (many >= 2 && before > 0.0) off *= dot(light, bright) / before;
+    }
     float3 up = sees.learned[2 * i] / sees.looks, color = sees.learned[2 * i + 1] / sees.looks;
     sees.into[i] = { light, off, { pack_half(up.xy), pack_half(float2(up.z, color.r)), pack_half(color.gb) } };
 }

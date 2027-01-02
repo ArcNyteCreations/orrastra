@@ -441,6 +441,12 @@ impl Material {
         all
     }
 
+    /// Whether what it looks like depends on how much light the lamps give, in another way than all light does.
+    pub(crate) fn asks_lamps(&self) -> bool {
+        let all: Vec<Formula> = self.clone().formulas().into_iter().map(|f| f.clone()).collect();
+        Formula::asks_lamps(&all)
+    }
+
     /// Has the forms it is put on say what these attributes are there: see [`crate::Form::with_columns`]. Of what is more than 16 threes of
     /// numbers the rest is left out.
     pub fn reads_columns(&mut self, columns: &[Column]) {

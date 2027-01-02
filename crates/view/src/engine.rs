@@ -591,6 +591,7 @@ pub(crate) fn lamp(light: &Light, in_front: &InFront, frame: &Matrix, pictures: 
         seen: light.seen,
         shares: light.shares,
         front: is_covered.then_some(front),
+        group: None,
     }
 }
 

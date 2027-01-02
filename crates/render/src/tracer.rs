@@ -14,6 +14,7 @@ use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::calm::{self, Calm, Grainy};
 use crate::camera::View;
+use crate::groups::{Groups, LAYER, LayersOnCard, Mix, mix_on_card};
 use crate::pace::Pace;
 use crate::paths::{
     Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, ShutterOnCard, SubjectOnCard, Told, USED,
@@ -194,6 +195,8 @@ struct PixelsThere {
     sums: [Option<Buffer>; SUMS],
     samples: Buffer,
     given: Buffer,
+    /// The light of each group of lamps that has a layer.
+    layers: Vec<Buffer>,
     /// Light, as far as it is known.
     picture: Image,
     /// The same of another size: a view that moves goes back and forth between two.
@@ -204,7 +207,7 @@ impl PixelsThere {
     /// Pictures down to this part of its size share the room of a larger one.
     const LEAST: u64 = 100;
 
-    fn new(card: &Arc<Card>, size: [u32; 2]) -> Result<PixelsThere> {
+    fn new(card: &Arc<Card>, size: [u32; 2], layers: usize) -> Result<PixelsThere> {
         let many = u64::from(size[0]) * u64::from(size[1]);
         let mut sums = [const { None }; SUMS];
         for i in USED {
@@ -216,19 +219,26 @@ impl PixelsThere {
             sums,
             samples: Buffer::new(card, many * 4, Memory::Card)?,
             given: Buffer::new(card, many * GIVEN, Memory::Card)?,
+            layers: (0..layers)
+                .map(|_| Buffer::new(card, many * LAYER, Memory::Card))
+                .collect::<Result<_>>()?,
             picture: Image::new(card, size, Format::Light)?,
             other: None,
         })
     }
 
-    /// The room for a picture of this size, out of `old` if that fits.
-    fn of(old: Option<PixelsThere>, card: &Arc<Card>, size: [u32; 2]) -> Result<PixelsThere> {
+    /// The room for a picture of this size with so many layers, out of `old` if that fits.
+    fn of(old: Option<PixelsThere>, card: &Arc<Card>, size: [u32; 2], layers: usize) -> Result<PixelsThere> {
         let many = u64::from(size[0]) * u64::from(size[1]);
         let fits = |p: &PixelsThere| (many..=many.saturating_mul(Self::LEAST)).contains(&p.room);
         // what doesn't fit goes first, or the card has to hold both
         let Some(mut there) = old.filter(fits) else {
-            return PixelsThere::new(card, size);
+            return PixelsThere::new(card, size, layers);
         };
+        there.layers.truncate(layers);
+        while there.layers.len() < layers {
+            there.layers.push(Buffer::new(card, there.room * LAYER, Memory::Card)?);
+        }
         if there.size != size {
             let known = there.other.take().filter(|i| i.size() == size);
             let picture = known.map_or_else(|| Image::new(card, size, Format::Light), Ok)?;
@@ -246,7 +256,8 @@ impl PixelsThere {
     /// Everything that has to outlive the card, and how many bytes of it each pixel has.
     fn all(&self) -> impl Iterator<Item = (&Buffer, u64)> {
         let sums = self.sums.iter().flatten().map(|b| (b, SUM));
-        sums.chain([(&self.samples, 4), (&self.given, GIVEN)])
+        let layers = self.layers.iter().map(|b| (b, LAYER));
+        sums.chain([(&self.samples, 4), (&self.given, GIVEN)]).chain(layers)
     }
 
     fn many(&self) -> u64 {
@@ -312,11 +323,14 @@ impl Saved {
         &self.all
     }
 
-    /// The same read back. None when the parts are not as long as they have to be for a picture of this size.
+    /// The same read back. None when the parts are not as long as they have to be for a picture of this size. After those that each picture has
+    /// come the layers.
     pub fn of(size: [u32; 2], samples: u64, parts: Vec<Vec<u8>>) -> Option<Saved> {
         let many = size.iter().map(|s| u64::from(*s)).product::<u64>();
         let long = Saved::lengths(many);
-        let fits = parts.len() == long.len() && parts.iter().zip(long).all(|(p, l)| p.len() as u64 == l);
+        let layers = parts.iter().skip(long.len()).map(|p| (p, many * LAYER));
+        let mut all = parts.iter().zip(long).chain(layers);
+        let fits = parts.len() >= long.len() && all.all(|(p, l)| p.len() as u64 == l);
         fits.then_some(Saved {
             size,
             begun: samples,
@@ -343,6 +357,25 @@ impl Saved {
                     .sum::<f64>()
             };
             [0, 1, 2].map(|k| (all(k) / ONE / f64::from(many.max(1))) as f32)
+        };
+        pixels.map(one).collect()
+    }
+
+    /// How many groups of lamps have a layer in it.
+    pub fn layers(&self) -> usize {
+        self.all.len() - (USED.len() + 2)
+    }
+
+    /// The light of one group in these pixels: see [`Tracer::groups`]. The same mean as in [`Saved::light`].
+    pub fn layer(&self, group: usize, pixels: Range<usize>) -> Vec<[f32; 3]> {
+        let (samples, layer) = (&self.all[USED.len()], &self.all[USED.len() + 2 + group]);
+        let one = |i: usize| {
+            let many = u32::from_le_bytes(samples[4 * i..][..4].try_into().expect("4 bytes"));
+            let whole = |k: usize| {
+                let at = i * LAYER as usize + 8 * k;
+                u64::from_le_bytes(layer[at..at + 8].try_into().expect("8 bytes"))
+            };
+            [0, 1, 2].map(|k| (whole(k) as f64 / ONE / f64::from(many.max(1))) as f32)
         };
         pixels.map(one).collect()
     }
@@ -449,6 +482,11 @@ pub struct Tracer {
     show_took: f32,
     /// For [`Tracer::grainy`], once somebody asked.
     see: Option<Compute>,
+    /// So many groups of lamps get a layer, in the pictures that begin from now on.
+    groups_most: usize,
+    /// None: as it was rendered. Whether the last picture that was shown was mixed otherwise.
+    mix: Option<Mix>,
+    newly: bool,
 }
 
 impl Tracer {
@@ -511,6 +549,9 @@ impl Tracer {
             exposure: Exposure::default(),
             show_took: 0.0,
             see: None,
+            groups_most: 0,
+            mix: None,
+            newly: false,
             card: card.clone(),
             limits,
             turns,
@@ -536,6 +577,33 @@ impl Tracer {
         self.exposure = exposure;
     }
 
+    /// Of how many groups of lamps the light is kept apart, in the pictures that begin from now on: the first ones of the subject
+    /// ([`crate::Lamp::group`], [`crate::Object::group`]). The light of all others can't be mixed. Each takes 24 bytes a pixel, and none is
+    /// there at first. What the picture shows is the same either way, but for its grain.
+    pub fn groups(&mut self, most: usize) {
+        self.groups_most = most;
+    }
+
+    /// How the picture is mixed when nothing is changed, with one entry for each group that has a layer. 0 stands where the group gives no
+    /// light of that color: what its layer has there is that of lamps with [`crate::AS_IF`] watts, or as much as they have of their strongest.
+    pub fn neutral(&self) -> Mix {
+        self.subject.as_ref().map(|s| s.groups.neutral()).unwrap_or_default()
+    }
+
+    /// Mixes this picture's groups otherwise from the next [`Tracer::show`] on: how many times as strong the light in each layer is. No path
+    /// begins anew, and the sums stay as they are. With the next picture it ends.
+    pub fn mix(&mut self, mix: Option<Mix>) {
+        let mix = mix.filter(|m| *m != self.neutral());
+        self.newly |= self.mix != mix;
+        self.mix = mix;
+    }
+
+    /// Bytes of the card's memory that the layers take.
+    pub fn layers_bytes(&self) -> u64 {
+        let layers = self.pixels.iter().flat_map(|p| &p.layers);
+        layers.map(Buffer::bytes).sum()
+    }
+
     /// Begins a picture: from nothing, or from where `saved` ends, and with a first look at what every pixel sees, without shadows. With
     /// `same` the subject is still the one of the picture before.
     pub fn begin(
@@ -559,6 +627,7 @@ impl Tracer {
         self.saving = None;
         self.saved = None;
         (self.stopped, self.still, self.once) = (false, false, false);
+        (self.mix, self.newly) = (None, false);
         self.picture += 1;
         let (known, wires) = self.placed(subject, same, view, size)?;
         self.speed = None;
@@ -568,7 +637,8 @@ impl Tracer {
         if !known {
             self.best = 0.0;
         }
-        self.pixels = Some(PixelsThere::of(self.pixels.take(), &self.card, size)?);
+        let layers = self.subject.as_ref().map_or(0, |s| s.groups.many);
+        self.pixels = Some(PixelsThere::of(self.pixels.take(), &self.card, size, layers)?);
         if self.pool.is_none() {
             self.pool = Some(Pool::new(&self.card, &mut self.turns, self.limits.paths)?);
         }
@@ -576,7 +646,7 @@ impl Tracer {
         let (there, pixels) = (there.expect("just made"), pixels.expect("just made"));
         let pool = pool.expect("just made");
         self.samples_all = pixels.many() * u64::from(quality.samples);
-        let saved = saved.filter(|s| s.size == size);
+        let saved = saved.filter(|s| s.size == size && s.layers() == layers);
         let mut told = view.on_card(there.middle, size);
         let views = self.exposure.views.iter().map(|v| v.on_card(there.middle, size));
         let views: Vec<ViewOnCard> = views.collect();
@@ -605,6 +675,16 @@ impl Tracer {
             rolling: self.exposure.rolling.map_or(0, |r| r.from as u32),
             line: self.exposure.rolling.map_or(1.0, |r| r.line.clamp(0.0, 1.0)),
             apart: apart.into(),
+        };
+        let [of_lamp, of_object] = there.group_lists;
+        // one more that may be read: shaders/groups.slang says why
+        let all = pixels.layers.iter().chain([&pixels.given]).map(Buffer::address);
+        let layers = LayersOnCard {
+            of_lamp,
+            of_object,
+            all: send(bytemuck::cast_slice(&all.collect::<Vec<u64>>()))?,
+            many: layers as u32,
+            spare: 0,
         };
         let engine = Engine {
             subject: SubjectOnCard {
@@ -636,6 +716,7 @@ impl Tracer {
             picture: pixels.picture.number(),
             inside: there.around(view.at),
             shutter,
+            layers: send(bytemuck::bytes_of(&layers))?,
         };
         self.counted = Counts {
             free: [0, pool.most],
@@ -709,11 +790,12 @@ impl Tracer {
                 middle == view.middle()
             }
         };
-        let fits = |s: &SubjectThere| counts(s.middle) && s.holds(&wires);
+        let groups = Groups::of(subject, self.groups_most);
+        let fits = |s: &SubjectThere| counts(s.middle) && s.holds(&wires) && s.groups == groups;
         if !same || !self.subject.as_ref().is_some_and(fits) {
             known = false;
             self.subject = None; // first, or the card has to hold two
-            let there = self.put(subject, view, size)?;
+            let there = self.put(subject, view, size, groups)?;
             self.subject = Some(there);
         }
         Ok((known, wires))
@@ -817,7 +899,7 @@ impl Tracer {
         let there = match known {
             Some(there) => there,
             None => {
-                let there = self.put(subject, view, size)?;
+                let there = self.put(subject, view, size, Groups::default())?;
                 let new = Arc::new(Placed {
                     of: subject.clone(),
                     there,
@@ -843,7 +925,7 @@ impl Tracer {
         Ok(())
     }
 
-    fn put(&mut self, subject: &Subject, view: &View, size: [u32; 2]) -> Result<SubjectThere> {
+    fn put(&mut self, subject: &Subject, view: &View, size: [u32; 2], groups: Groups) -> Result<SubjectThere> {
         SubjectThere::new(
             &self.card,
             &mut self.turns,
@@ -854,6 +936,7 @@ impl Tracer {
             view.middle(),
             self.limits.page,
             Wires::roomy(view, size),
+            groups,
         )
     }
 
@@ -884,7 +967,7 @@ impl Tracer {
             return Ok(());
         }
         if let (None, Some(marked)) = (&pane.marked, &looks.marked) {
-            let there = self.put(marked, view, pane.size())?;
+            let there = self.put(marked, view, pane.size(), Groups::default())?;
             pane.marked = Some(Placed {
                 of: marked.clone(),
                 there,
@@ -1140,11 +1223,15 @@ impl Tracer {
             self.show_took = took;
         }
         work.part("show");
-        work.compute(
-            &rest.show,
-            &told(&self.engine)?,
-            [size[0].div_ceil(8), size[1].div_ceil(8), 1],
-        );
+        let engine = self.engine.as_ref().context("no picture was begun")?.address();
+        let shows = Shows {
+            engine,
+            mix: mixed(&mut work, &self.subject, &self.mix)?,
+            mixes: self.mix.is_some().into(),
+            newly: self.newly.into(),
+        };
+        self.newly = false;
+        work.compute(&rest.show, &shows, [size[0].div_ceil(8), size[1].div_ceil(8), 1]);
         work.send()
     }
 
@@ -1266,14 +1353,16 @@ impl Tracer {
         let groups = u32::try_from(many.div_ceil(64))?;
         let mut work = begun_beside(&mut self.turns, &mut self.load)?;
         work.part("see");
+        let mix = mixed(&mut work, &self.subject, &self.mix)?;
         work.compute(
             self.see.as_ref().expect("just made"),
             &Sees {
                 engine,
                 learned: learned.address(),
                 into: into.address(),
+                mix,
                 looks,
-                spare: 0,
+                mixes: self.mix.is_some().into(),
             },
             [groups.min(1024), groups.div_ceil(1024), 1],
         );
@@ -1490,8 +1579,27 @@ struct Sees {
     engine: u64,
     learned: u64,
     into: u64,
+    /// As in [`Shows`].
+    mix: u64,
     looks: u32,
-    spare: u32,
+    mixes: u32,
+}
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct Shows {
+    engine: u64,
+    mix: u64,
+    /// 0: as it was rendered.
+    mixes: u32,
+    /// 1: what was shown last was mixed otherwise.
+    newly: u32,
+}
+
+/// Where this work finds how the groups are mixed.
+fn mixed(work: &mut Work, subject: &Option<SubjectThere>, mix: &Option<Mix>) -> Result<u64> {
+    let there = subject.as_ref().context("no picture was begun")?;
+    work.put(&mix_on_card(&there.groups, mix.as_deref().unwrap_or(&[])))
 }
 
 /// The same for what does not follow paths.

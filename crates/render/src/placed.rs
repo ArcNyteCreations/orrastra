@@ -12,6 +12,7 @@ use orrastra_field::V3;
 use orrastra_geometry::{Dots, LightPicture};
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, TriangleTree, Turns};
 
+use crate::groups::Groups;
 use crate::lights::Lamps;
 use crate::material::{Beside, Material, Packed, flags};
 use crate::paths::{
@@ -47,6 +48,9 @@ pub(crate) struct SubjectThere {
     pub has: Has,
     /// Whether it needs the program for all kinds of lamp, and not only the one for a lone sun.
     pub lamps: bool,
+    /// Whose light gets a layer of its own, and where on the card the lists of that are: of lamps, and of objects.
+    pub groups: Groups,
+    pub group_lists: [u64; 2],
     /// What is clear among triangles and balls, and whether it can be around the eye.
     clear: Vec<(Thing, Arc<Form>, u32)>,
     /// How thick lines and dots may get before their boxes are too small. None without any.
@@ -96,6 +100,7 @@ impl SubjectThere {
         middle: [f64; 3],
         most: usize,
         wires: Wires,
+        groups: Groups,
     ) -> Result<SubjectThere> {
         let mut held = vec![];
         let mut send = |turns: &mut Turns, what: &[u8]| -> Result<u64> {
@@ -268,7 +273,7 @@ impl SubjectThere {
         // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
         // one before it sees that no ray is left to ask for it.
         let skies = pictures.skies(card, turns, &subject.light_pictures)?;
-        let mut lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies);
+        let mut lamps = Lamps::of(subject, &groups, middle, &skies);
         if !lamps.fronts.is_empty() {
             lamps.hang(send(turns, bytemuck::cast_slice(&lamps.fronts))?);
         }
@@ -290,6 +295,12 @@ impl SubjectThere {
             skies_many: lamps.skies,
         };
         let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
+        let mut group_lists = [0; 2];
+        if groups.many > 0 {
+            for (at, list) in group_lists.iter_mut().zip(groups.on_card()) {
+                *at = send(turns, bytemuck::cast_slice(&list))?;
+            }
+        }
 
         // the ray hardware's trees, one a page
         let (mut trees, mut pages, mut one_box) = (vec![], vec![], None);
@@ -368,13 +379,16 @@ impl SubjectThere {
                 lights: lights_at,
             },
             middle,
-            lamps: !lamps.are_plain(),
+            lamps: groups.many > 0 || !lamps.are_plain(),
             has: Has {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject.has_pieces(),
                 glass: clear.len() > 1,
                 moves: !subject.moves.is_empty(),
+                layers: groups.many > 0,
             },
+            groups,
+            group_lists,
             clear: {
                 let all = subject.things.iter().map(|t| {
                     let form = &subject.forms[t.form as usize];

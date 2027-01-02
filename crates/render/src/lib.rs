@@ -12,6 +12,7 @@
 
 mod calm;
 mod camera;
+mod groups;
 pub mod judge;
 mod lights;
 mod matcap;
@@ -37,6 +38,7 @@ pub mod trials;
 
 pub use calm::Calm;
 pub use camera::{Bend, Iris, Part, Projection, Ray, View};
+pub use groups::{AS_IF, AS_IF_SUN, GROUPS_MOST, Mix, mix_for};
 pub use lights::{Doors, Front, Lamp, LampKind, Slide};
 pub use matcap::{MATCAPS, MatCap};
 pub use material::{Column, KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot};

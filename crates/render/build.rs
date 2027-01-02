@@ -14,6 +14,12 @@ pub fn main() {
         &[
             (&["FORMULAS", "GLASS", "MOVES", "PIECES", "PROBES"], &paths[..2]),
             (&["FORMULAS", "GLASS", "MOVES", "PIECES"], &paths),
+            // groups of lamps each in a layer: one for all such pictures, whatever else is in them
+            (
+                &["FORMULAS", "GLASS", "LAYERS", "MOVES", "PIECES", "PROBES"],
+                &paths[..2],
+            ),
+            (&["FORMULAS", "GLASS", "LAYERS", "MOVES", "PIECES"], &paths),
             (&["FORMULAS", "GLASS"], &paths[..2]),
             (&["FORMULAS", "PIECES", "PROBES"], &paths[..2]),
             (&["FORMULAS", "PROBES"], &paths[..2]),

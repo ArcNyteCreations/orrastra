@@ -71,6 +71,15 @@ public OneLamp lamp_at(Lights* l, uint i, float time)
 #endif
 }
 
+// What becomes of the light of lamps that a ray runs into, `lamp` by its place in Subject::lamps.
+public interface ITakes { [mutating] void take(float3 light, uint lamp); };
+
+public struct Together : ITakes
+{
+    public float3 light;
+    [mutating] public void take(float3 more, uint lamp) { light += more; }
+};
+
 // What a path asks of the lamps of a picture. There are two ways to go about it, and a program for each: on a real card everything that a
 // program has in it slows all its paths, also where none needs it, and all lamps together are a lot more than the sun.
 public interface ILamps
@@ -78,7 +87,7 @@ public interface ILamps
     // From a place that faces `up`. `which` chooses the lamp, `u` the place on it.
     static Asks ask(Lights* l, float3 at, float3 up, float which, float2 u, float time);
     // The light of the lamps that a ray runs into, each weighed against asking it.
-    static float3 met(Lights* l, Looks_out o);
+    static void met<T : ITakes>(Lights* l, Looks_out o, inout T to);
 };
 
 // For pictures with one sun and no other lamp, or with none at all. The same light as by `AllLamps`.
@@ -90,10 +99,10 @@ public struct LoneSun : ILamps
         return { around(l.sun, u, u.x * l.sun_wide), ENDLESS, sun_glows(l) / chance, chance, l.sun_number, 1.0 };
     }
 
-    public static float3 met(Lights* l, Looks_out o)
+    public static void met<T : ITakes>(Lights* l, Looks_out o, inout T to)
     {
-        if (!o.ends || o.from_camera() && (l.seen & 1) == 0) return 0.0;
-        return in_sun(l.sun, l.sun_wide, o.way) ? sun_glows(l) * weigh(o.chance, sun_chance(l.sun_wide)) : 0.0;
+        if (!o.ends || o.from_camera() && (l.seen & 1) == 0) return;
+        if (in_sun(l.sun, l.sun_wide, o.way)) to.take(sun_glows(l) * weigh(o.chance, sun_chance(l.sun_wide)), l.sun_number);
     }
 
     static float3 sun_glows(Lights* l) { return l.sunlight / (PI * l.sun_wide * (2.0 - l.sun_wide)); }
@@ -118,26 +127,25 @@ public struct AllLamps : ILamps
         return { s.to, (lamp.flags & NO_SHADOW) != 0 ? 0.0 : s.far, s.light / chance, alone ? ONLY_WAY : chance, lamp.number, lamp.shares };
     }
 
-    public static float3 met(Lights* l, Looks_out o)
+    public static void met<T : ITakes>(Lights* l, Looks_out o, inout T to)
     {
-        float3 light = 0.0;
         for (uint i = 0; o.ends && i < l.suns_many; i++)
         {
             worked++;
             OneLamp sun = lamp_at(l, i, o.time);
             Sent s = comes_from(sun, o.way);
-            if (any(s.light > 0.0)) light += s.light * through(sun, o.at, o.way, s.far) * counts(l, sun, o, s.chance);
+            if (any(s.light > 0.0)) to.take(s.light * through(sun, o.at, o.way, s.far) * counts(l, sun, o, s.chance), sun.number);
         }
-        if (l.lamps_many == l.suns_many || (o.from_camera() ? (l.seen & 2) == 0 : !worth(o.chance))) return light;
+        if (l.lamps_many == l.suns_many || (o.from_camera() ? (l.seen & 2) == 0 : !worth(o.chance))) return;
         Search search = search_in(l.tree);
         uint i;
         while (search.next(l.tree, o.at, o.way, o.far, i))
         {
             OneLamp lamp = lamp_at(l, i, o.time);
             Sent s = hit(lamp, o.at, o.way);
-            if (any(s.light > 0.0) && s.far > o.near && s.far <= o.far) light += s.light * through(lamp, o.at, o.way, s.far) * counts(l, lamp, o, s.chance);
+            if (any(s.light > 0.0) && s.far > o.near && s.far <= o.far)
+                to.take(s.light * through(lamp, o.at, o.way, s.far) * counts(l, lamp, o, s.chance), lamp.number);
         }
-        return light;
     }
 
     // How much of its light counts for a ray that ran into it. `chance`: that who asks this lamp asks this way.

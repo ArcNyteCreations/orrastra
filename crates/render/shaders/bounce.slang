@@ -20,6 +20,7 @@ import probes;
 import light;
 import camera;
 import engine;
+import groups;
 
 public Asked asked(Path p)
 {
@@ -137,6 +138,18 @@ void give_out(Engine* e, Given* given, Spot spot, Looks looks_, Chance chance)
     given.material = spot.material;
 }
 
+// Light of lamps that a path runs into, each given to its own group.
+struct Apart : ITakes
+{
+    Engine* e;
+    uint pixel, sample, bounce;
+    float3 through;
+    [mutating] void take(float3 light, uint lamp)
+    {
+        give(e, pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, through * light, group_of_lamp(e, lamp));
+    }
+};
+
 // What a path does with what it met. After it `p` is the path to the next surface, unless it `ends`, and `way_there` is what `sent` needs. True: `shadow` has to be followed.
 bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool ends, out Little way_there)
 {
@@ -159,7 +172,16 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     // The eye itself may be inside of something. That is a go of its own: what asks is long, and would be in the program twice
     bool places_eye = THERE_IS_GLASS && first && (p.sample_state & INSIDE) != 0 && (p.sum_links & EYE_PLACED) == 0;
     bool nothing_there = p.thing == NONE;
-    float3 lamps = L.met(lights, { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.near, p.far, nothing_there, a.time });
+    Looks_out looks_out = { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.near, p.far, nothing_there, a.time };
+#ifdef LAYERS
+    float3 lamps = 0.0;
+    Apart apart = { e, p.pixel, sample, bounce, p.through };
+    if (!places_eye) L.met(lights, looks_out, apart);
+#else
+    Together together = { 0.0 };
+    L.met(lights, looks_out, together);
+    float3 lamps = together.light;
+#endif
     if (nothing_there)
     {
         if (gives_out) { *given = {}; given.thing = NONE; given.material = NONE; }
@@ -199,11 +221,11 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     float3 light = p.through * given_on.light * lamp.light * (bounce + 1 >= e.bounces_most ? 1.0 : lamp.weight(given_on.chance));
     if (THERE_IS_GLASS && dot(spot.up, lamp.to) < 0.0) light *= sides.tint;
     float3 glow = p.through * glows(surface, spot);
-    if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow);
+    if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow, group_of_object(e, s.things[p.thing].object));
     bool asks_lamp = any(light > 0.0);
     if (asks_lamp && lamp.far == 0.0)
     {
-        give(e, p.pixel, sample, bounce, sum, light); // nothing can be in its way
+        give(e, p.pixel, sample, bounce, sum, light, group_of_lamp(e, lamp.lamp)); // nothing can be in its way
         asks_lamp = false;
     }
     if (asks_lamp)

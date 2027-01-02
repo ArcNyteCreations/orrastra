@@ -110,6 +110,8 @@ pub struct Object {
     pub index: f32,
     /// 0 to 1, another one for each object.
     pub random: f32,
+    /// Whose layer the light goes to that it gives itself: see [`crate::Lamp::group`].
+    pub group: Option<u32>,
 }
 
 impl Default for Object {
@@ -121,6 +123,7 @@ impl Default for Object {
             color: [1.0; 4],
             index: 0.0,
             random: 0.0,
+            group: None,
         }
     }
 }
@@ -191,5 +194,17 @@ impl Subject {
             && self.objects == other.objects
             && self.materials == other.materials
             && self.moves == other.moves
+    }
+
+    /// Whether all is the same but for its lamps, at any moment.
+    pub(crate) fn same_but_lamps(&self, other: &Subject) -> bool {
+        let [a, b] = [(self, other), (other, self)].map(|(one, other)| (&one.moves, &other.light_pictures));
+        let pictures = a.1.len() == b.1.len() && a.1.iter().zip(b.1).all(|(a, b)| Arc::ptr_eq(a, b));
+        let moves = (&a.0.things, &a.0.objects, &a.0.whiles) == (&b.0.things, &b.0.objects, &b.0.whiles);
+        let plain = Subject {
+            moves: self.moves.clone(),
+            ..other.clone()
+        };
+        pictures && moves && self.sky == other.sky && self.same(&plain, false)
     }
 }

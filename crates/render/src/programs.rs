@@ -21,6 +21,8 @@ pub(crate) struct Has {
     pub glass: bool,
     /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
     pub moves: bool,
+    /// Light of groups of lamps is kept apart. Those programs have all the rest in them, and are only there for all kinds of lamps.
+    pub layers: bool,
 }
 
 /// Of its materials, whichever asks most.
@@ -42,12 +44,28 @@ impl Has {
             ..self
         }
     }
+
+    /// As much as what gives no light needs.
+    fn seeing(self) -> Has {
+        Has {
+            layers: false,
+            ..self.plainer()
+        }
+    }
 }
 
 /// How first rays are asked on this card, for pictures that have at most this.
 fn by(card: &Card, own: bool, has: Has) -> Code {
+    let probes = has.asks == Asks::Probes;
+    if has.layers {
+        return match (card.asks_rays() && !own, probes) {
+            (true, true) => orrastra_gpu::code!("by_rays_formulas_glass_layers_moves_pieces_probes"),
+            (true, false) => orrastra_gpu::code!("by_rays_formulas_glass_layers_moves_pieces"),
+            (false, true) => orrastra_gpu::code!("by_own_formulas_glass_layers_moves_pieces_probes"),
+            (false, false) => orrastra_gpu::code!("by_own_formulas_glass_layers_moves_pieces"),
+        };
+    }
     if has.moves || has.glass {
-        let probes = has.asks == Asks::Probes;
         return match (card.asks_rays() && !own, has.moves || has.pieces, probes) {
             (true, _, true) => orrastra_gpu::code!("by_rays_formulas_glass_moves_pieces_probes"),
             (true, true, _) => orrastra_gpu::code!("by_rays_formulas_glass_moves_pieces"),
@@ -74,6 +92,9 @@ fn by(card: &Card, own: bool, has: Has) -> Code {
 }
 
 fn slow(has: Has) -> Code {
+    if has.layers {
+        return orrastra_gpu::code!("slow_formulas_glass_layers_moves_pieces");
+    }
     if has.moves {
         return orrastra_gpu::code!("slow_formulas_glass_moves_pieces");
     }
@@ -86,7 +107,7 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 9]);
+pub(crate) struct Each<T>([OnceLock<T>; 11]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -105,6 +126,7 @@ impl<T> Each<T> {
     fn of(&self, has: Has) -> &OnceLock<T> {
         let plain = has.asks as usize + 3 * usize::from(has.pieces);
         &self.0[match has {
+            Has { layers: true, .. } => 9 + usize::from(has.asks == Asks::Probes),
             _ if !has.moves && !has.glass => plain,
             Has { asks: Asks::Probes, .. } => 8,
             Has { moves: true, .. } | Has { pieces: true, .. } => 7,
@@ -158,13 +180,13 @@ impl First {
 
     /// `own`: all rays take our own walk, as on a card without ray hardware.
     pub fn glance(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
-        let has = has.plainer();
+        let has = has.seeing();
         let make = || Compute::new(card, by(card, own, has), "glance");
         self.glance.get(has, make)
     }
 
     pub fn learn(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
-        let has = has.plainer();
+        let has = has.seeing();
         self.learn.get(has, || Compute::new(card, by(card, own, has), "learn"))
     }
 }
@@ -211,7 +233,7 @@ impl Rest {
             asks: Asks::Formulas,
             pieces,
             glass,
-            moves: false,
+            ..Default::default()
         };
         let plainer = has.plainer();
         let bounce = if lamps { "bounce_lamps" } else { "bounce" };

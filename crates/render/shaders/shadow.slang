@@ -45,7 +45,7 @@ public void arrives(Engine* e, uint path, float3 light)
 {
     ShadowRay* r = e.shadows + path;
     Path* p = e.paths + path;
-    give(e, r.pixel, sample_of(r.sample_sum), bounce_of(r.sample_sum), sum_of(r.sample_sum), light);
+    give(e, r.pixel, sample_of(r.sample_sum), bounce_of(r.sample_sum), sum_of(r.sample_sum), light, group_of_lamp(e, r.lamp));
     bool last = (p.sample_state & LAST) != 0;
     p.sample_state &= ~(SHADOW | LAST);
     if (last) end(e, path, p.pixel);

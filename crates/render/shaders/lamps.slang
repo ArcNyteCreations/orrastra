@@ -20,6 +20,17 @@ public static const uint ALONE = 1;      // only who asks it gets its light, but
 public static const uint NO_SHADOW = 2;
 public static const uint SEEN = 4;       // by the camera itself
 public static const uint COVERED = 8;    // something stands in front of it
+public static const uint DARK_RED = 16;  // it gives no red in truth, and is worked out as if it did for a layer alone: see groups.slang. Green and blue come after
+
+// What of its light is there for whoever asks outside of that.
+public float3 in_truth(uint flags)
+{
+#ifdef LAYERS
+    return select((uint3(flags) & uint3(DARK_RED, 2 * DARK_RED, 4 * DARK_RED)) != 0, 0.0, 1.0);
+#else
+    return 1.0;
+#endif
+}
 
 // What stands in front of a lamp, in the lamp's own space: it shines along -z.
 public struct Front
