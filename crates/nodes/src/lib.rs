@@ -69,6 +69,9 @@ pub use shapes::outline::{drawn as drawn_outline, drawn_names};
 pub use shapes::pattern::ROW;
 pub use shapes::sculpt::with_tiles;
 pub use shapes::sections::{AddedSection, all_sections, read_sections, write_sections};
+pub use shapes::spline::{
+    CURVE_KINDS, ControlPoint, HANDLE_KINDS, HandleSide, MOST_POINTS, Sample, Spline, fit as fit_curve, read_points,
+};
 pub use stepper::simulate;
 pub use upstream::{Given, Upstream};
 pub use values::{Curve, CurvePoint, Handle, Ramp, RampStop, in_light, is_for_the_eye, tangents};

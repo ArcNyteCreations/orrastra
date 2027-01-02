@@ -678,6 +678,8 @@ The old Slot, Panel Line and Plug as kinds of cut. Panel lines may stand as shad
 
 *A person can* draw and shape curves with one tool, on a plane or on a surface, with handles, thickness, tilt and caps.
 
+**Built:** the curve as points with handles, size and tilt, and all that is done to them, as commands (DESIGN.md, *What hangs*): the old app's answers, drawing a line that the hand made, adding and taking out points without a change of the curve, bending, splitting, joining, turning around, smoothing, laying flat. **Left:** the tool in the view; rounded and cut corners, offset, trim and mirror; ends that start or stop part way, a curve for the thickness; flat curves filled with holes; picking along a curve; curves that stay on a surface when it changes.
+
 *Passes if* a drawn curve stays within the width of a pixel of the hand at the detail chosen; joining, cutting and turning around keep handles, thickness and keys; the old curve commands give their answers.
 
 ### 13. Solids from outlines; hollow; bend

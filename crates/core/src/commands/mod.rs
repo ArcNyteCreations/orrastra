@@ -11,6 +11,7 @@ mod checks;
 mod collections;
 mod constraints;
 pub(crate) mod copies;
+mod curves;
 mod custom;
 mod cut;
 pub(crate) mod drops;
@@ -78,6 +79,7 @@ mod view;
 mod windows;
 
 pub use bevels::{BEVEL, bevel_of, beveled_by, is_left_over};
+pub use curves::{curve_of, read_curve};
 pub use custom::custom_values;
 pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
@@ -721,6 +723,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         expressions::list(),
         materials::list(),
         cables::list(),
+        curves::list(),
         windows::list(),
         paint::list(),
         layers::list(),

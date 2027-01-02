@@ -63,6 +63,8 @@ wrong way costs a reader more than no name at all.
 | tool, `tools::Tool` | What a hand does in the view with numbers of its own: move, turn, size. Runs as a `Drag` | A command, which people also find among the tools |
 | follows, `tools::Follows` | How a number of a tool goes with the hand: out of a face, along an axis, by the wheel | `Plan::follow`, a plan going on to another scene |
 | cut, `cut_*` | An outline taken out of a shape, or put on, as one step: the node `cut` and the command `draw_cut` | The command `cut`, which takes one object out of another |
+| control point, `nodes::ControlPoint` | A point that a curve by hand is drawn by, with its handles, size and tilt | A point of a geometry |
+| handle side, `nodes::HandleSide` | Which of a control point's two handles: the one before it or the one after | `field::Side`; a handle of a shape, `HandleKind` |
 | outline | The line a cut or a pulled solid goes by, seen along its depth | `core::Outline`, a box or lasso that picks |
 | band | A cut only along its outline, so wide | |
 | pattern, copy | A step that does others again in a row, a grid or a ring: the node `pattern`; one place where it does so. Copy 0 is the step itself | A copy of an object |

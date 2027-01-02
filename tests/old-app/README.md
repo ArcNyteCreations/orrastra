@@ -23,6 +23,8 @@ scenes, made by a script.
 | `answers/tables/*.jsonl` | Expressions, Point Code, key curves and random numbers, one case a line |
 | `answers/cameras.jsonl` | The ten `camera_*` node types with other settings and wires, the paths of shakes and rigs, which pixel a point lands on for each lens, and what the camera commands made, one case a line |
 | `cameras.py` | Wrote it, run by the old app's own Python |
+| `answers/curves.jsonl` | What the old app's `curve_edit` and `curve_split` leave of round and sharp curves, open, closed and NURBS, one case a line |
+| `curves.py` | Wrote it, run by the old app's own Python |
 | `answers/paint.jsonl` | The masks, rules, textures and layers of paint with other settings, at 24 places of a surface, one case a line |
 | `paint.py` | Wrote it, run by the old app's own Python |
 | `answers/commands.jsonl` | All 749 commands with their inputs |
