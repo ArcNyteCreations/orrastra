@@ -5,15 +5,10 @@
 
 /// How much larger than the one it learned from a work may be.
 const GROWS: u32 = 4;
-/// With fewer paths than this in a work a large card is mostly idle, and the work lasts as long as its longest path. In a full scene an
-/// RTX 4090 did 8,000 in 4 ms and 60,000 in 8.
-const FILLS: f64 = 65_536.0;
 
 pub(crate) struct Pace {
     /// How long a work should take, in milliseconds.
     wants: f32,
-    /// And how long it may take while it holds too few to fill a card.
-    bears: f32,
     /// What one is that nothing is known of, and what this card surely gets through in time: see [`Pace::surely`].
     first: u32,
     least: u32,
@@ -22,29 +17,14 @@ pub(crate) struct Pace {
 }
 
 impl Pace {
-    pub fn new([wants, bears]: [f32; 2], least: u32, most: u32) -> Pace {
+    pub fn new(wants: f32, least: u32, most: u32) -> Pace {
         let least = least.min(most);
         Pace {
             wants,
-            bears: bears.max(wants),
             first: least,
             least,
             most,
             now: least,
-        }
-    }
-
-    /// From now on.
-    pub fn bears(&mut self, bears: f32) {
-        self.bears = bears.max(self.wants);
-    }
-
-    /// How long a work like the next one may take.
-    pub fn time(&self) -> f32 {
-        if f64::from(self.now) < FILLS {
-            self.bears
-        } else {
-            self.wants
         }
     }
 
@@ -58,8 +38,7 @@ impl Pace {
             self.now = (4 * self.first).min(self.most);
             return;
         };
-        let in_time = |long: f32| f64::from(did) * f64::from(long) / f64::from(time.max(1e-4));
-        let fits = in_time(self.wants).max(in_time(self.bears).min(FILLS));
+        let fits = f64::from(did) * f64::from(self.wants) / f64::from(time.max(1e-4));
         // one that found little to do says nothing about how much would fit
         if did >= told / 2 || time > self.wants {
             let most = u64::from(told.max(self.least)) * u64::from(GROWS);
@@ -93,7 +72,7 @@ mod tests {
     #[test]
     fn works_grow_to_their_time_and_shrink_at_once() {
         // a card that does 100 a microsecond, with three works in line: what it learns is three works old
-        let mut pace = Pace::new([3.0; 2], 1000, 1 << 20);
+        let mut pace = Pace::new(3.0, 1000, 1 << 20);
         let mut line = std::collections::VecDeque::from([1000; 3]);
         let mut run = |pace: &mut Pace, cost: f32, times: usize| {
             for _ in 0..times {
@@ -113,7 +92,7 @@ mod tests {
     /// A render of a sculpted part with bevels came to a few thousand rays a second so: the card did 256 at a time.
     #[test]
     fn works_stay_large_where_one_path_alone_takes_too_long() {
-        let mut pace = Pace::new([1.0; 2], 256, 1 << 20);
+        let mut pace = Pace::new(1.0, 256, 1 << 20);
         for _ in 0..30 {
             pace.surely(10_000.0);
             pace.took(pace.many(), pace.many(), Some(3.0 + pace.many() as f32 * 1e-6));
@@ -121,21 +100,5 @@ mod tests {
         assert_eq!(pace.many(), 10_000);
         pace.again();
         assert_eq!(pace.many(), 256);
-    }
-
-    /// As in a full scene: its longest path takes 3.8 ms, and of all others the card does 13,000 in one.
-    #[test]
-    fn works_get_longer_only_to_fill_the_card() {
-        let run = |wants, longest: f32, each: f32| {
-            let mut pace = Pace::new(wants, 2048, 1 << 20);
-            for _ in 0..60 {
-                pace.took(pace.many(), pace.many(), Some(longest + pace.many() as f32 * each));
-            }
-            pace.many()
-        };
-        assert!(run([4.0, 4.0], 3.8, 1.0 / 13_000.0) < 4_000);
-        assert!(run([4.0, 8.0], 3.8, 1.0 / 13_000.0) > 50_000);
-        // one that is full without it stays as short as it was
-        assert_eq!(run([4.0, 8.0], 0.5, 1e-5), run([4.0, 4.0], 0.5, 1e-5));
     }
 }

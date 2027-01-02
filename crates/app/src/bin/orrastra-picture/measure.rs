@@ -210,7 +210,6 @@ pub fn measure(asked: &Asked, to: &PathBuf) -> Result<()> {
                 "works of 2 ms".into(),
                 Limits {
                     work: 2.0,
-                    patience: 2.0,
                     ..asked.limits
                 },
             ),

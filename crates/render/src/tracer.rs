@@ -127,8 +127,6 @@ pub struct Limits {
     pub in_line: usize,
     /// How long one may take, in milliseconds.
     pub work: f32,
-    /// And how long while it holds too few paths to fill the card: see [`Tracer::hurries`].
-    pub patience: f32,
     /// So many paths and slow rays in every work, instead of what fits its time.
     pub fixed: Option<[u32; 2]>,
     /// Things on one page of the ray hardware.
@@ -143,7 +141,6 @@ impl Default for Limits {
             paths: 1 << 20,
             in_line: 3,
             work: 4.0,
-            patience: 8.0,
             fixed: None,
             page: 1 << 20,
             own_walk: false,
@@ -152,12 +149,11 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// For a program that only renders. Windows belong to others, and the driver lets those in between, so works can be longer: the card does
-    /// up to five times as much in a full scene, and a tenth more in a light one.
+    /// For a program that only renders, and stops while a hand moves in a window. Works can be longer there, and in a full scene they have to:
+    /// one lasts as long as its longest path, and that alone took nearly all of 4 ms. An RTX 4090 did 5 times as much with 16.
     pub fn alone() -> Limits {
         Limits {
             work: 16.0,
-            patience: 16.0,
             ..Limits::default()
         }
     }
@@ -537,12 +533,8 @@ impl Tracer {
             counted: Counts::zeroed(),
             done: Done::default(),
             pace: [
-                Pace::new(
-                    [limits.work, limits.patience].map(|t| t * SHARES[0]),
-                    2048,
-                    limits.paths,
-                ),
-                Pace::new([limits.work, limits.patience].map(|t| t * SHARES[1]), 256, limits.paths),
+                Pace::new(limits.work * SHARES[0], 2048, limits.paths),
+                Pace::new(limits.work * SHARES[1], 256, limits.paths),
             ],
             speed: None,
             best: 0.0,
@@ -1026,8 +1018,6 @@ impl Tracer {
         };
         let mut told = told(&self.engine)?;
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
-        // how long this work may take, as `SHARES` cut it up
-        let long = self.pace[0].time() / SHARES[0];
         // after a rest the card is slow at first, and a work as large as the last one would hold it for long
         let mine = |s: &Sent| s.picture == self.picture;
         if self.slots.iter().any(|s| s.sent.as_ref().is_some_and(mine)) && self.line.free(true, Duration::ZERO)? {
@@ -1068,7 +1058,7 @@ impl Tracer {
                 if let Some(time) = time.filter(|t| *t > 0.05) {
                     let speed = every / time;
                     self.speed = Some(speed);
-                    self.best = if time > TOO_LONG * long {
+                    self.best = if time > TOO_LONG * self.limits.work {
                         0.5 * self.best
                     } else {
                         self.best.max(speed)
@@ -1106,7 +1096,9 @@ impl Tracer {
         [told.most, told.most_slow] = most;
         // much more than was expected: a part of the picture that costs far more than the last. The rest of it waits.
         // Never more than a fast card gets through in time, whatever was measured, and little as long as nothing was.
-        let much = |speed: f32| (speed.max(SURELY * self.best) * long * 1.25).clamp(1e5, SPENT_MOST * long);
+        let much = |speed: f32| {
+            (speed.max(SURELY * self.best) * self.limits.work * 1.25).clamp(1e5, SPENT_MOST * self.limits.work)
+        };
         told.spent_most = match self.limits.fixed {
             Some(_) => u32::MAX,
             None => self.speed.map_or(SPENT_FIRST, much) as u32,
@@ -1153,18 +1145,6 @@ impl Tracer {
 
     pub(crate) fn take(&mut self, rest: Rest) {
         self.rest = Some(Arc::new(rest));
-    }
-
-    /// A hand may move at any moment: then no work takes longer than it has to, even where the card is mostly idle so.
-    pub(crate) fn hurries(&mut self, hurries: bool) {
-        let bears = if hurries {
-            self.limits.work
-        } else {
-            self.limits.patience
-        };
-        for (pace, share) in self.pace.iter_mut().zip(SHARES) {
-            pace.bears(bears * share);
-        }
     }
 
     /// What [`Tracer::show`] took on the card lately, in milliseconds.

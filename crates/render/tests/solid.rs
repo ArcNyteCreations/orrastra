@@ -429,7 +429,6 @@ fn a_dragged_box_is_few_works() {
     // a card that is quick enough for all rows of a picture in one work
     let limits = Limits {
         work: 1e6,
-        patience: 1e6,
         ..Limits::default()
     };
     let mut tracer = Tracer::new(&card, limits).unwrap();
