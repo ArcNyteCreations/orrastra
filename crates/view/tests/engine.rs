@@ -1038,7 +1038,7 @@ fn a_light_shines_through_what_is_in_front_of_it() {
         let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
         (subject.lamps[0], subject.light_pictures.len(), wrong)
     };
-    let spot = r#"{"kind": "spot", "spot_angle": 90, "radius": 0, "pattern": "window", "pattern_distance": 2, "pattern_x": 0.5, "barn_doors": true}"#;
+    let spot = r#"{"kind": "spot", "spot_angle": 90, "radius": 2, "pattern": "window", "pattern_distance": 0.5, "pattern_x": 0.5, "barn_doors": true}"#;
     let (lamp, pictures, wrong) = light(spot);
     assert!(wrong.is_empty() && pictures == 1, "{wrong:?}");
     let front = lamp.front.unwrap();
@@ -1047,6 +1047,7 @@ fn a_light_shines_through_what_is_in_front_of_it() {
         (slide.size[0] - 4.0).abs() < 1e-9 && (slide.middle[0] - 2.0).abs() < 1e-9,
         "as wide as the cone is there: {slide:?}"
     );
+    assert_eq!(slide.focus, 1.0, "no large Radius blurs it");
     assert!(front.doors.is_some() && front.axes[2] == [0.0, 0.0, 1.0]);
 
     let (bare, _, _) = light(r#"{"power": 10}"#);
