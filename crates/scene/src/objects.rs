@@ -589,6 +589,12 @@ static SETTINGS: LazyLock<Vec<(&'static str, Vec<Setting>)>> = LazyLock::new(|| 
                     "Off: renders with Motion Blur show it sharp, as it is at the frame",
                     true,
                 ),
+                switch(
+                    "caustics",
+                    "Cast Caustics",
+                    "Glass and mirrors gather the light of lamps with Caustics on into bright patterns without grain. Renders take longer",
+                    false,
+                ),
                 switch("selectable", "Selectable", "Can be picked in the 3D view", true),
                 one(
                     "shown_as",

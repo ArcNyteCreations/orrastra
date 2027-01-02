@@ -336,10 +336,18 @@ jobs:
           # from being two minutes). A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass::'
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps::'
           - part: render glass
             crates: -p orrastra-render --test pictures
-            later: '-- glass::'
+            later: '-- glass:: --skip patterns'
+            pack: render
+          - part: render patterns  # the bright ones that glass throws
+            crates: -p orrastra-render --test pictures
+            later: '-- patterns'
+            pack: render
+          - part: render lamps
+            crates: -p orrastra-render --test pictures
+            later: '-- lamps::'
             pack: render
           - part: render blur  # many pictures of single moments and through single pinholes, added up
             crates: -p orrastra-render --test pictures
@@ -469,10 +477,18 @@ jobs:
             crates: -p orrastra-output
           - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass::'
+            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps::'
           - part: render glass
             crates: -p orrastra-render --test pictures
-            later: '-- glass::'
+            later: '-- glass:: --skip patterns'
+            pack: render
+          - part: render patterns  # the bright ones that glass throws
+            crates: -p orrastra-render --test pictures
+            later: '-- patterns'
+            pack: render
+          - part: render lamps
+            crates: -p orrastra-render --test pictures
+            later: '-- lamps::'
             pack: render
           - part: render blur  # many pictures of single moments and through single pinholes, added up
             crates: -p orrastra-render --test pictures
