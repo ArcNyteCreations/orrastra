@@ -43,7 +43,8 @@ fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
         Some(SIMULATE) => return simulate_here(),
         Some(RENDER) => return orrastra_output::render_here(),
-        _ => {}
+        Some(orrastra_render::MAKE) => return orrastra_render::make_here(),
+        _ => orrastra_render::can_make_elsewhere(),
     }
     std::panic::set_hook(Box::new(|what| {
         let trace = std::backtrace::Backtrace::force_capture();

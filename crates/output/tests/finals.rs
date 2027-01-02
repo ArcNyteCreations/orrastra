@@ -437,6 +437,7 @@ fn cameras(home: &Path) {
         ("output", "a_####.png".into()),
         ("metadata", false.into()),
         ("denoise_steady", false.into()), // a picture goes by others then, and a cut ends that
+        ("denoise", false.into()),        // it saves the programs once more
     ]);
     let file = home.join("shot.orrastra");
     fs::write(&file, scene.write()).unwrap();
@@ -486,6 +487,11 @@ fn cameras(home: &Path) {
         assert!(pixels(home.join(format!("a_{take}.png"))) == *same, "{take}");
     }
     assert!(home.join("a_Wide_0002.png").exists() && home.join("a_Near_0001.png").exists());
+    // those that only a scene asks for were made anew by each render, which took a minute and a half for smoke
+    let kept = fs::read_dir(home.join("local/programs")).unwrap().flatten();
+    let mut kept = kept.filter(|f| f.path().extension().is_some_and(|e| e == "bin"));
+    let has_glance = |f: fs::DirEntry| fs::read(f.path()).unwrap().windows(7).any(|w| w == b" glance");
+    assert!(kept.any(has_glance), "the scene's own programs are kept");
     desk.close();
 }
 

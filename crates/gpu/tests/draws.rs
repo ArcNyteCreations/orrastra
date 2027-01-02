@@ -247,7 +247,12 @@ fn programs_are_kept_for_the_next_start() {
         assert_eq!(card.mistakes(), 0);
         drawn
     };
-    let files = || -> Vec<_> { std::fs::read_dir(&folder).unwrap().map(|f| f.unwrap().path()).collect() };
+    let files = || -> Vec<_> {
+        let all = std::fs::read_dir(&folder).unwrap().map(|f| f.unwrap().path());
+        // beside it lie the names of what was wanted, and what two processes keep each other out with
+        all.filter(|f| f.extension().is_none_or(|e| e != "txt" && e != "lock"))
+            .collect()
+    };
     let first = start();
     let [file] = &files()[..] else {
         panic!("one file, not {:?}", files())
@@ -269,6 +274,56 @@ fn programs_are_kept_for_the_next_start() {
         assert_eq!(written(), then, "and a whole one: the next start takes it as it is");
     }
     assert_eq!(files().len(), 1);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// A driver holds on to memory for every program it ever made, so another process makes those that nobody wants yet. What it made is in the
+/// file then, beside what this one made, and the names of those that were wanted here outlive an update.
+#[test]
+fn another_process_makes_programs_ahead() {
+    const FOLDER: &str = "ORRASTRA_TEST_MAKES_IN";
+    let code = orrastra_gpu::code!("bright");
+    if let Some(folder) = std::env::var_os(FOLDER) {
+        return orrastra_gpu::make_for_another(folder.as_ref(), "", code, "bright").unwrap();
+    }
+    let folder = std::env::temp_dir().join(format!("orrastra-ahead-{}", std::process::id()));
+    let mut other = std::process::Command::new(std::env::current_exe().unwrap());
+    other
+        .args(["another_process_makes_programs_ahead", "--exact"])
+        .env(FOLDER, &folder);
+    let card = card();
+    assert!(
+        !card.make_elsewhere(code, "bright", &mut other, || true),
+        "nobody keeps it"
+    );
+    card.keep_programs(&folder);
+    assert!(
+        !card.make_elsewhere(code, "bright", &mut other, || false),
+        "it was ended"
+    );
+    let drawing = orrastra_gpu::code!("drawing");
+    assert!(card.make_elsewhere(code, "bright", &mut other, || true));
+    let wanted = card.wanted_before();
+    assert!(!wanted(code, "bright"), "nobody wanted it yet");
+    Compute::new(&card, code, "bright").unwrap();
+    card.save_programs();
+
+    let mut nothing = std::process::Command::new("no such program");
+    let next = self::card();
+    next.keep_programs(&folder);
+    assert!(
+        next.make_elsewhere(code, "bright", &mut nothing, || true),
+        "it is there already"
+    );
+    assert!(next.wanted_before()(code, "bright"));
+    for file in std::fs::read_dir(&folder).unwrap() {
+        std::fs::remove_file(file.unwrap().path()).unwrap();
+    }
+    assert!(
+        next.make_elsewhere(code, "bright", &mut nothing, || true),
+        "it was loaded at the start, so nobody reads the file again"
+    );
+    assert!(!next.make_elsewhere(drawing, "bright", &mut nothing, || true));
     std::fs::remove_dir_all(&folder).unwrap();
 }
 

@@ -49,6 +49,8 @@ pub(crate) enum Asks {
 #[derive(Clone, Copy)]
 enum More {
     Glass,
+    /// That, where materials send rays, as many worn and dirty ones do. Made in a third of the time of the one that has it all.
+    GlassAndProbes,
     Hair,
     All,
     AndProbes,
@@ -61,7 +63,8 @@ impl Has {
         Some(match self {
             _ if self.smoke => More::Smoke,
             _ if !self.moves && !self.glass && !self.hair => return None,
-            _ if self.asks == Asks::Probes => More::AndProbes,
+            _ if self.asks == Asks::Probes && (self.moves || self.hair || self.pieces) => More::AndProbes,
+            _ if self.asks == Asks::Probes => More::GlassAndProbes,
             _ if self.moves || self.glass && (self.pieces || self.hair) => More::All,
             _ if self.glass => More::Glass,
             _ => More::Hair,
@@ -105,21 +108,28 @@ impl Has {
 
 /// How first rays are asked on this card, for pictures that have at most this.
 fn by(card: &Card, own: bool, has: Has) -> Code {
+    asked_by(card.asks_rays() && !own, has)
+}
+
+/// `rays`: by the card's ray hardware.
+fn asked_by(rays: bool, has: Has) -> Code {
     if let Some(more) = has.more() {
-        return match (card.asks_rays() && !own, more) {
+        return match (rays, more) {
             (true, More::Glass) => orrastra_gpu::code!("by_rays_formulas_glass"),
+            (true, More::GlassAndProbes) => orrastra_gpu::code!("by_rays_formulas_glass_probes"),
             (true, More::Hair) => orrastra_gpu::code!("by_rays_formulas_hair_pieces"),
             (true, More::All) => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces"),
             (true, More::AndProbes) => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces_probes"),
             (true, More::Smoke) => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces_probes_smokes"),
             (false, More::Glass) => orrastra_gpu::code!("by_own_formulas_glass"),
+            (false, More::GlassAndProbes) => orrastra_gpu::code!("by_own_formulas_glass_probes"),
             (false, More::Hair) => orrastra_gpu::code!("by_own_formulas_hair_pieces"),
             (false, More::All) => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces"),
             (false, More::AndProbes) => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces_probes"),
             (false, More::Smoke) => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces_probes_smokes"),
         };
     }
-    match (card.asks_rays() && !own, has.asks, has.pieces) {
+    match (rays, has.asks, has.pieces) {
         (true, Asks::Numbers, false) => orrastra_gpu::code!("by_rays"),
         (true, Asks::Formulas, false) => orrastra_gpu::code!("by_rays_formulas"),
         (true, Asks::Probes, false) => orrastra_gpu::code!("by_rays_formulas_probes"),
@@ -158,7 +168,7 @@ fn deep(all: bool) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 15]);
+pub(crate) struct Each<T>([OnceLock<T>; 16]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -176,8 +186,8 @@ impl<T> Each<T> {
 
     fn of(&self, has: Has) -> &OnceLock<T> {
         &self.0[match has.more() {
-            _ if has.turned => 11 + if has.hair { 2 } else { usize::from(has.pieces) },
-            None if has.bevels => 14,
+            _ if has.turned => 12 + if has.hair { 2 } else { usize::from(has.pieces) },
+            None if has.bevels => 15,
             None => has.asks as usize + 3 * usize::from(has.pieces),
             Some(more) => 6 + more as usize,
         }]
@@ -267,6 +277,10 @@ impl Rest {
             Has {
                 glass: true,
                 ..has(Asks::Formulas, false)
+            },
+            Has {
+                glass: true,
+                ..has(Asks::Probes, false)
             },
         ] {
             let plainer = has.plainer();
@@ -414,6 +428,35 @@ pub(crate) fn side_by_side<const N: usize>(card: &Arc<Card>, what: [(Code, &str)
             .collect::<Result<_>>()
     })?;
     Ok(made.try_into().unwrap_or_else(|_| unreachable!("one for each")))
+}
+
+/// All programs that take a driver long, the longest first, each once.
+pub(crate) fn all() -> Vec<(Code, &'static str)> {
+    let mut all = vec![];
+    for bits in 0..1 << 6 {
+        let on = |bit: u32| bits >> bit & 1 != 0;
+        for asks in [Asks::Numbers, Asks::Formulas, Asks::Probes] {
+            let has = Has {
+                asks,
+                pieces: on(0),
+                glass: on(1),
+                hair: on(2),
+                moves: on(3),
+                smoke: on(4),
+                ..Has::default()
+            };
+            let code = asked_by(on(5), has);
+            all.extend(["bounce", "bounce_lamps", "throws", "glance", "shadows", "learn"].map(|name| (code, name)));
+            all.push((slow(has), "slow"));
+        }
+    }
+    all.extend([deep(false), deep(true)].map(|code| (code, "deep")));
+    all.extend(crate::solid::all());
+    all.extend(crate::solid::later(false));
+    all.retain(|(code, name)| code.has(name));
+    all.sort_by_key(|(code, name)| (std::cmp::Reverse(code.bytes()), code.name_of(name)));
+    all.dedup_by_key(|(code, name)| code.name_of(name));
+    all
 }
 
 /// A name that isn't there would only show by someone waiting for a program.

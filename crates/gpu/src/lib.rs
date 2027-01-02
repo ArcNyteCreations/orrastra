@@ -29,6 +29,7 @@ mod work;
 pub use bright::Bright;
 pub use card::{Card, Checker};
 pub use first::go_first;
+pub use kept::make_for_another;
 pub use painter::{News, Painter};
 pub use program::{Code, Compute, How, Paint};
 pub use rays::{BoxTree, Placed, PlacedTree, TriangleTree, Triangles};

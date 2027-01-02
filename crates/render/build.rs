@@ -18,6 +18,7 @@ pub fn main() {
             ),
             (&["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "PROBES"], &paths[..2]),
             (&["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES"], &paths),
+            (&["FORMULAS", "GLASS", "PROBES"], &paths[..2]),
             (&["FORMULAS", "HAIR", "PIECES"], &paths),
             (&["FORMULAS", "GLASS"], &paths[..2]),
             (&["FORMULAS", "PIECES", "PROBES"], &paths[..2]),

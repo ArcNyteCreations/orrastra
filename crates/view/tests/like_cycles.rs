@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use orrastra_core::{Desk, Urgency};
 use orrastra_nodes::Time;
-use orrastra_render::{Lamp, LampKind, Limits, Quality, Subject, Tracer, trials};
+use orrastra_render::{
+    self as render, Lamp, LampKind, Limits, Look, Principled, Quality, Subject, Thing, Tracer, trials,
+};
 use orrastra_scene::{DISPLACEMENT, Map, Material, Node, Object, SURFACE, Scene, Value, Wire, matter};
 use orrastra_view::{Parts, Subjects, Tells};
 use stage::made;
@@ -373,6 +375,33 @@ fn drawn_looks_show_what_they_say() {
     let room: Vec<_> = (60..180).map(|x| at(x, 14)[0]).collect();
     let (least, most) = room.iter().fold((f32::MAX, 0.0f32), |(a, b), &x| (a.min(x), b.max(x)));
     assert!(least > 0.02 && most > 3.0 * least, "sofas and walls: {least} to {most}");
+
+    // clear things need programs of their own, and change nothing where nobody sees them
+    let mut clear = one.clone();
+    let far = clear.things[0]
+        .place
+        .map(|row| [row[0], row[1], row[2], row[3] + 500.0]);
+    let glass = Principled {
+        transmission_weight: 1.0,
+        ..Default::default()
+    };
+    for color in [[1.0; 3], [0.5; 3]] {
+        clear.things.push(Thing {
+            place: far,
+            material: clear.materials.len() as u32,
+            ..clear.things[0]
+        });
+        let glass = Principled {
+            base_color: color,
+            ..glass
+        };
+        clear.materials.push(render::Material::new(Look::Principled(glass)));
+    }
+    let beside = drawn(&clear);
+    let both = beside.pixels().iter().zip(light.pixels());
+    let differ: Vec<_> = both.filter(|(a, b)| a != b).collect();
+    // another program may round another way, and right at an edge a ray then meets what is beside it
+    assert!(differ.len() < 10, "glass far away changed {differ:?}");
 
     // by the light of all lamps: two weak suns in one place are a strong one, and a second one from the other side lights the shade
     let mut all = Node::new("look_cel", Map::default(), [0.0; 2]);

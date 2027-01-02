@@ -15,29 +15,62 @@ use crate::{Card, Format};
 /// A Slang file compiled by the build script. Only [`code!`](crate::code) makes one, so nothing but what was built into
 /// Orrastra ever runs on the card.
 #[derive(Clone, Copy)]
-pub struct Code(&'static [u8]);
+pub struct Code {
+    /// Of its file, which tells it apart from all others, also in another build.
+    name: &'static str,
+    bytes: &'static [u8],
+}
 
 impl Code {
     /// # Safety
     /// These bytes come from the Slang compiler.
-    pub const unsafe fn new(bytes: &'static [u8]) -> Code {
-        Code(bytes)
+    pub const unsafe fn new(name: &'static str, bytes: &'static [u8]) -> Code {
+        Code { name, bytes }
+    }
+
+    /// What one of its programs is called in the file that keeps them.
+    pub fn name_of(&self, entry: &str) -> String {
+        format!("{} {entry}", self.name)
+    }
+
+    /// How long it is. The longer, the longer a driver takes for it.
+    pub fn bytes(&self) -> usize {
+        self.bytes.len()
     }
 
     /// Whether a program of this name is in there.
     pub fn has(&self, name: &str) -> bool {
+        const PROGRAM: u32 = 15; // in SPIR-V they are all told of near the front
+        const SETS_OF_PROGRAMS: u32 = 16;
+        let word = |at: usize| {
+            let four = self.bytes.get(4 * at..)?.first_chunk()?;
+            Some(u32::from_le_bytes(*four))
+        };
         let ends = [name.as_bytes(), &[0]].concat();
-        self.0.windows(ends.len()).any(|bytes| *bytes == *ends)
+        let mut at = 5;
+        while let Some(head) = word(at) {
+            let (kind, words) = (head & 0xffff, (head >> 16) as usize);
+            // behind what it is come what kind it is, a number and then its name
+            if kind == PROGRAM && self.bytes[4 * (at + 3)..].starts_with(&ends) {
+                return true;
+            }
+            if kind == SETS_OF_PROGRAMS || words == 0 {
+                break;
+            }
+            at += words;
+        }
+        false
     }
 }
 
 /// The compiled `NAME.slang` of this crate, from its build script's [`compile`](../orrastra_slang/fn.compile.html).
 #[macro_export]
 macro_rules! code {
-    ($name:literal) => {
+    ($name:literal) => {{
+        const NAME: &str = $name;
         // SAFETY: the build script put Slang's own output there.
-        unsafe { $crate::Code::new(include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".spv"))) }
-    };
+        unsafe { $crate::Code::new(NAME, include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".spv"))) }
+    }};
 }
 
 /// One program as it was asked for: where its code lies and how long it is, its functions, and how a [`Paint`] draws.
@@ -119,7 +152,7 @@ impl Compute {
     /// `code` is a compiled Slang file, `entry` one of its functions marked `[shader("compute")]`.
     pub fn new(card: &Arc<Card>, code: Code, entry: &str) -> Result<Compute> {
         let name = CString::new(entry)?;
-        let asked = (code.0.as_ptr().addr(), code.0.len(), entry.to_string(), None);
+        let asked = (code.bytes.as_ptr().addr(), code.bytes.len(), entry.to_string(), None);
         if let Some(pipeline) = card.reused.there(&asked) {
             let card = card.clone();
             return Ok(Compute {
@@ -128,7 +161,8 @@ impl Compute {
                 held: true,
             });
         }
-        let _alone = card.kept.alone(code.0.as_ptr().addr(), entry);
+        let kept_as = code.name_of(entry);
+        let _alone = card.kept.alone(&kept_as);
         with_module(card, code, |module| {
             let stage = vk::PipelineShaderStageCreateInfo::default()
                 .stage(vk::ShaderStageFlags::COMPUTE)
@@ -139,8 +173,9 @@ impl Compute {
                 .layout(card.table.layout)];
             // SAFETY: the module and the layout live through the call.
             let made = unsafe {
-                card.kept
-                    .with(|kept| card.ask(|d| d.create_compute_pipelines(kept, &info, None).map_err(|(_, e)| e)))
+                card.with_kept(&kept_as, |kept| {
+                    card.ask(|d| d.create_compute_pipelines(kept, &info, None).map_err(|(_, e)| e))
+                })
             };
             let pipeline = made.with_context(|| format!("the graphics card did not take the program {entry}"))?[0];
             Ok(Compute {
@@ -159,7 +194,7 @@ impl Paint {
         let names = [CString::new(corner)?, CString::new(color)?];
         let functions = format!("{corner} {color}"); // a name in Slang has no space
         let drawn = Some((how.into, how.over, how.sorts));
-        let asked = (code.0.as_ptr().addr(), code.0.len(), functions, drawn);
+        let asked = (code.bytes.as_ptr().addr(), code.bytes.len(), functions, drawn);
         if let Some(pipeline) = card.reused.there(&asked) {
             return Ok(Paint {
                 card: card.clone(),
@@ -243,8 +278,8 @@ impl Paint {
 }
 
 /// Runs `make` with the code loaded.
-fn with_module<T>(card: &Card, Code(code): Code, make: impl FnOnce(vk::ShaderModule) -> Result<T>) -> Result<T> {
-    let words: Vec<u32> = bytemuck::allocation::pod_collect_to_vec(code); // bytes built into the program may lie anywhere
+fn with_module<T>(card: &Card, code: Code, make: impl FnOnce(vk::ShaderModule) -> Result<T>) -> Result<T> {
+    let words: Vec<u32> = bytemuck::allocation::pod_collect_to_vec(code.bytes); // bytes built into the program may lie anywhere
     // SAFETY: `Code` is what the Slang compiler made, and the module is destroyed only after its last use.
     unsafe {
         let info = vk::ShaderModuleCreateInfo::default().code(&words);
