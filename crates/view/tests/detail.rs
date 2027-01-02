@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Camera, Desk, Preferences, Urgency};
-use orrastra_gpu::{Card, Turns};
+use orrastra_gpu::Turns;
 use orrastra_nodes::Time;
 use orrastra_scene::{Node, Object, Value, Wire};
 use orrastra_store::{CardMemory, Short};
@@ -59,7 +59,7 @@ fn rocks() -> orrastra_scene::Scene {
 #[test]
 fn it_looks_the_same_with_little_room() {
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let parts = made(&desk, &rocks(), &Parts::default()).0;
     let mut turns = Turns::new(&card).unwrap();
     let mut much = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
@@ -144,7 +144,7 @@ fn it_looks_the_same_with_little_room() {
 #[test]
 fn a_crowd_looks_as_dense_from_far_away() {
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let nodes = [
         ("box", "box_mesh", r#"{"size": [0.5, 0.5, 0.5]}"#),
         ("ground", "grid", r#"{"size": [400, 400, 0], "rows": 9, "columns": 9}"#),
@@ -341,7 +341,7 @@ fn value(desk: &Desk, i: u32, many: bool) -> Parts {
 #[test]
 fn a_drag_takes_no_more_of_the_card() {
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let mut turns = Turns::new(&card).unwrap();
     let room = CardMemory::new(1 << 30);
     let mut viewer = Viewer::new(&card, desk.jobs(), room.share()).unwrap();
@@ -363,7 +363,7 @@ fn a_drag_takes_no_more_of_the_card() {
 fn a_drag_shows_only_whole_shapes() {
     const SIZE: [u32; 2] = [800, 450];
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let mut turns = Turns::new(&card).unwrap();
     let mut picture = |viewer: &mut Viewer, shown: &Shown| {
         let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
@@ -424,7 +424,7 @@ fn a_drag_shows_only_whole_shapes() {
 #[test]
 fn a_value_that_comes_again_stays_whole() {
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let mut turns = Turns::new(&card).unwrap();
     let mut viewer = Viewer::new(&card, desk.jobs(), CardMemory::new(1 << 30).share()).unwrap();
     let mut camera = Camera::FIRST;
@@ -461,7 +461,7 @@ fn a_value_that_comes_again_stays_whole() {
 #[test]
 fn a_dragged_shape_is_there_after_a_few_pictures() {
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let mut turns = Turns::new(&card).unwrap();
     let mut viewer = Viewer::new(&card, desk.jobs(), CardMemory::new(1 << 30).share()).unwrap();
     let mut camera = Camera::FIRST;

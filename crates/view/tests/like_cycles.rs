@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use orrastra_core::{Desk, Urgency};
-use orrastra_gpu::Card;
 use orrastra_nodes::Time;
 use orrastra_render::{Lamp, LampKind, Limits, Quality, Subject, Tracer, trials};
 use orrastra_scene::{DISPLACEMENT, Map, Material, Node, Object, SURFACE, Scene, Value, Wire, matter};
@@ -200,7 +199,7 @@ fn same_values(told: &str, answers: &str, limit: f32) {
         sky: [0.0; 3],
         ..subject(&desk, &scene).1
     };
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     tracer.ready().unwrap();
     let view = trials::look(
@@ -329,7 +328,7 @@ fn drawn_looks_show_what_they_say() {
         lamps: vec![sun([-0.6, -0.48, 0.64], 3.0)],
         ..subject(&desk, &scene).1
     };
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     tracer.ready().unwrap();
     let view = trials::look([0.0, -14.0, 6.0], [0.0, 0.0, 0.5], 0.2);
