@@ -36,6 +36,7 @@ pub(super) fn bevels(call: &Call) -> Result<Vec<Data>> {
             flat: call.word("style") == "flat",
             ratio: call.number("ratio"),
             held: call.on("held"),
+            follow: call.on("follow"),
         };
         let places: Vec<_> = edges.iter().map(Anchor::place).collect();
         [fills, cuts] = solids(of.bevels(&places, want).all.clone(), call.id());

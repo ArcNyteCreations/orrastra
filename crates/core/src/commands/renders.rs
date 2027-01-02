@@ -133,7 +133,7 @@ pub(super) fn list() -> Vec<Command> {
                 "render_final",
                 "Render to Files",
                 menu(0),
-                "Renders these frames into files. A script goes on at once; renders(wait=True) waits for the files",
+                "Renders these frames into files. A script goes on at once; renders(wait=True) waits for the files, and a script that is stopped stops them",
                 outside(|d, s, a| render(d, s, "render_final", a)),
             )
         },

@@ -85,7 +85,7 @@ fn set(edit: &mut Edit, args: &Args) -> Result<()> {
     Ok(())
 }
 
-fn put(edit: &mut Edit, is_node: bool, id: &Name, param: &str, text: &str) -> Result<()> {
+pub(super) fn put(edit: &mut Edit, is_node: bool, id: &Name, param: &str, text: &str) -> Result<()> {
     let thing = Whose::of(edit, is_node, id)?;
     let channel = channel(&edit.state.scene, &thing, param)?;
     let number = thing.thing().number_without(&edit.state.scene, &channel);

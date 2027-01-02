@@ -3,8 +3,8 @@
 //! for it, which stays changeable and goes along with the face it was drawn on.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use orrastra_field::HandleKind;
 use orrastra_field::outline::{LinePoint, bounds};
+use orrastra_field::{Face, Handle, HandleKind};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{
     Kind, Map, Matrix, Name, Node, OutlinePoint, Range, Rotation, Scene, Setting, Turn, V3, Value, Wire, after,
@@ -278,6 +278,7 @@ fn cut(edit: &mut Edit, args: &Args) -> Result<()> {
     let depth = number(args, "depth");
     let mode = way_of(args.text("mode"), args.text("until"), depth);
     let (mut made, mut pieces): (Vec<Name>, Vec<Name>) = (vec![], vec![]);
+    let mut faces: Vec<(Name, Name)> = vec![];
     for object in &all {
         let first = on.as_ref().is_some_and(|a| a.object.as_ref() == Some(object));
         let Some(shape) = edit.object(object)?.node().cloned() else {
@@ -299,6 +300,9 @@ fn cut(edit: &mut Edit, args: &Args) -> Result<()> {
         if WITH_PIECE.contains(&mode) {
             pieces.push(piece(edit, object, &node)?);
         }
+        if mode == "face" {
+            faces.push((object.clone(), node.clone()));
+        }
         made.push(node);
     }
     if made.is_empty() {
@@ -307,8 +311,39 @@ fn cut(edit: &mut Edit, args: &Args) -> Result<()> {
     if !pieces.is_empty() {
         edit.pick(pieces);
     }
+    if mode == "face" {
+        // what was drawn is picked, to go on with it
+        let faces = faces.iter().map(|(object, node)| drawn_face(edit, object, node));
+        edit.state.parts = faces.collect::<Result<Vec<_>>>()?.into();
+    }
     edit.state.nodes = made.into();
     Ok(())
+}
+
+/// The face that a step has just drawn on an object, where it lies flat.
+fn drawn_face(edit: &Edit, object: &Name, step: &Name) -> Result<Anchor> {
+    let step = (step, edit.node(step)?);
+    let numbers = |name| step.1.setting(name).and_then(Value::numbers::<3>).unwrap_or_default();
+    let turn = step.1.setting("turn").and_then(Value::number).unwrap_or_default();
+    let axes = after(&turned(numbers("rotation")), &turned([0.0, 0.0, turn]));
+    let axes = flipped(&axes);
+    Ok(Anchor {
+        object: Some(object.clone()),
+        handle: Handle {
+            kind: HandleKind::Face,
+            of: vec![Face {
+                by: (&**step.0).into(),
+                solid: 0,
+                side: "+z".into(),
+                copies: vec![],
+            }],
+        },
+        on: 0,
+        rest: [0.0; 3],
+        at: numbers("center"),
+        axes: Some(axes),
+        out: Some(axes[2]),
+    })
 }
 
 /// An object that shows the piece of a cut, where it was cut from. Its origin is in the middle of it.
@@ -665,6 +700,10 @@ fn reaches(edit: &Edit, object: &Name, shape: &Name, outline: &Outline, args: &A
         };
     let edge = 1e-6 * wide;
     let beside = (0..2).all(|i| low[i] < wide - edge && high[i] > edge - wide);
+    if mode == "face" {
+        // one that the plane goes through may have no face there
+        return beside && high[2].abs() <= 1e-4 * wide;
+    }
     // what is added has to touch it, a cut to go into it
     beside && low[2] < top + if ["add", "make"].contains(&mode) { edge } else { -edge } && high[2] > bottom - edge
 }
