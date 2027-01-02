@@ -34,6 +34,10 @@ public struct Counts
     public uint cut;                             // paths that came to their last surface inside of glass or water: that looks darker than it is
     public uint crowded;                         // times that a path was inside of more clear things than it can keep
     public uint spent, slow_spent, shadow_spent;  // what the bounces, the slow rays and the shadow rays of this work cost: `spent` in cost.slang
+    public Ends deep;                            // paths under a surface, and as above
+    public uint deep_many, deep_from;
+    public uint deep_groups[3];
+    public uint deep_spent;
 };
 
 public struct Engine
@@ -55,6 +59,8 @@ public struct Engine
     public Shutter shutter;
     public Aim* aims;                // where chosen lamps send their light by themselves: see thrown.slang
     public uint aims_many; public uint spare;
+    public uint* deep;
+    public Under* unders;            // one for each path. 0 where light goes under no surface
 };
 
 public struct Told
@@ -131,6 +137,13 @@ public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, floa
 }
 
 public void put_ready(Engine* e, uint path) { uint at; InterlockedAdd(e.counts.ready.to, 1, at); e.ready[in_ring(e, at)] = path; }
+public void put_deep(Engine* e, uint path) { uint at; InterlockedAdd(e.counts.deep.to, 1, at); e.deep[in_ring(e, at)] = path; }
+// Where a path waits that is done with a surface.
+public void put_next(Engine* e, uint path)
+{
+    if ((e.paths[path].sum_links & UNDER) != 0) put_deep(e, path);
+    else put_ready(e, path);
+}
 public void put_slow(Engine* e, uint path) { uint at; InterlockedAdd(e.counts.slow.to, 1, at); e.slow[in_ring(e, at)] = path; }
 
 // The path is over, and its place is free.
