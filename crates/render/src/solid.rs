@@ -15,7 +15,7 @@ use crate::matcap::{self, MatCap};
 use crate::paths::{ShapesOnCard, SubjectOnCard, ViewOnCard};
 use crate::placed::SubjectThere;
 use crate::plain::Wires;
-use crate::programs::{Asks, Each, Has, side_by_side};
+use crate::programs::{Each, Has, side_by_side};
 use crate::subject::{Rows, Subject};
 use crate::tracer::{Load, begun_beside, took};
 
@@ -26,8 +26,9 @@ const LEFTS: u64 = 1 << 18;
 const LEFT: u64 = 32;
 /// What stands before them: how many groups, and how many rays.
 const HEAD: u64 = 16;
-/// Times that rays go on in one work, before anyone looks whether there are some left. One or two are enough for nearly every picture.
-const ROUNDS: usize = 4;
+/// Rays go on so many times in one work, before anyone looks whether there are some left, and each time may cost so much (`spent` in
+/// shaders/cost.slang). Little at first: 64 of them wait for the slowest one.
+const ROUNDS: [u32; 3] = [512, 4096, 16384];
 /// Rows of the first work of a new pane.
 const ROWS: u32 = 128;
 /// In place of an image, where there is none.
@@ -154,6 +155,8 @@ struct Told {
     again: u32,
     look: u64,
     faces: u64,
+    most: u32,
+    _rest: u32,
 }
 
 /// `Look` in shaders/studio.slang.
@@ -427,6 +430,7 @@ fn code(has: Has) -> Code {
         (true, _, true) => orrastra_gpu::code!("solid_pieces_turned"),
         (true, _, _) => orrastra_gpu::code!("solid_turned"),
         (_, true, _) => orrastra_gpu::code!("solid_hair_pieces"),
+        _ if has.bevels => orrastra_gpu::code!("solid_bevels"),
         (_, _, true) => orrastra_gpu::code!("solid_pieces"),
         _ => orrastra_gpu::code!("solid"),
     }
@@ -434,10 +438,11 @@ fn code(has: Has) -> Code {
 
 /// Every program there may be.
 pub(crate) fn all() -> impl Iterator<Item = (Code, &'static str)> {
-    let each = (0..1 << 3).map(|bits| Has {
+    let each = (0..1 << 4).map(|bits| Has {
         turned: bits & 1 != 0,
         hair: bits & 2 != 0,
         pieces: bits & 4 != 0,
+        bevels: bits & 8 != 0,
         ..Has::default()
     });
     each.flat_map(|has| ["blocks_begin", "see", "see_own", "go_on", "through"].map(|name| (code(has), name)))
@@ -455,9 +460,11 @@ pub(crate) fn later(own_walk: bool) -> Vec<(Code, &'static str)> {
         pieces: true,
         ..Has::default()
     };
+    let bevels = Has { bevels: true, ..pieces };
     let mut all = vec![(code(Has::default()), "through")];
-    all.extend(rays(own_walk, pieces)); // the first stroke of sculpting
     all.extend(crate::recipes::programs(true));
+    all.extend(rays(own_walk, bevels));
+    all.extend(rays(own_walk, pieces)); // the first stroke of sculpting
     all.push((code(pieces), "through"));
     all.push((orrastra_gpu::code!("look"), "deepen"));
     all.push((orrastra_gpu::code!("look"), "cavity"));
@@ -586,10 +593,16 @@ impl Solid {
             },
             ..Told::default()
         };
-        // no material is asked here
+        // only what `code` goes by: with glass or what moves named too, one program stood for shapes that it doesn't know
+        let Has {
+            pieces, hair, turned, ..
+        } = subject.has;
         let has = Has {
-            asks: Asks::Numbers,
-            ..subject.has
+            pieces,
+            bevels: subject.only_bevels && !turned && !hair,
+            hair,
+            turned,
+            ..Has::default()
         };
         let programs = self
             .follow
@@ -691,12 +704,13 @@ impl Solid {
                 work.copy(&self.left[0], 0, &self.counts, counts + HEAD, HEAD); // also those there was no room for
             }
             first = false;
-            for _ in 0..ROUNDS {
+            for most in ROUNDS {
                 let [from, to] = [&self.left[now], &self.left[1 - now]];
                 work.copy(&self.empty, 0, to, 0, HEAD);
                 let told = Told {
                     from: from.address(),
                     to: to.address(),
+                    most,
                     ..told
                 };
                 work.compute_by(go_on, &told, from, 0);

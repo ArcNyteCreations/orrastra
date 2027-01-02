@@ -637,15 +637,16 @@ fn bring(
             continue;
         }
         let heap: Vec<Arc<Form>> = made[from..=i].iter().flatten().cloned().collect();
-        let held = match heap.is_empty() {
-            true => None,
+        let (all, held) = match heap.is_empty() {
+            true => (vec![], None),
             false => {
                 let plain = plain::sent_there(card, turns, &heap.iter().collect::<Vec<_>>())?;
                 let plain = plain.into_iter().map(Some).collect();
-                Some(Arc::new(FormsThere::new(card, turns, &heap, plain, vec![])?))
+                let (all, held) = FormsThere::new(card, turns, &heap, plain, vec![])?.apart();
+                (all, Some(Arc::new(held)))
             }
         };
-        let mut all = held.iter().flat_map(|held| held.all.iter().cloned());
+        let mut all = all.into_iter();
         for (made, (_, branch)) in made[from..=i].iter().zip(&new[from..=i]) {
             let mesh = MeshThere {
                 forms: all.by_ref().take(made.len()).collect(),
@@ -731,5 +732,6 @@ fn stands(
         middle,
         pages,
         forms: held,
+        _trees: forms,
     })
 }

@@ -549,6 +549,10 @@ Leaves as cut-outs and as real shapes; the far average with its spread and its c
 
 *Passes if,* against the small forest rendered with no level of detail: the valley's brightness from far is within 2 in 100 and steady in motion; the light on the ground under the canopy is within 5 in 100 in every tile; so is the shadow that far trees throw on open ground; far trees in a mirror pass piece 2's limit for a shortcut. On the owner's PC, with leave and with the limits of *Tests first*: river and valley hold 60 pictures a second in the moving view at 3840 x 2160 with materials on, or the way out for leaf shadows is on and marked and the number without it is in the pull request; twice the plants costs detail and never the card. The samples of far trees and grass are sent; the piece does not wait for the answer, which is asked at the stage's end.
 
+**Built: the two woods.** *File > Forest* opens a river through a jungle or an open valley, 40 to 1,000 m across, or with twice as many plants, and with a camera in it. Everything in them is nodes, and every leaf is real triangles; the leaflets of ferns are cut out by a formula. 1,000 m of valley have 980,000 plants, and 1,960,000 at twice as many. `orrastra-picture woods.orrastra --flight --measure report.txt` flies through a scene in light and says how soon each picture came.
+
+**Still to come:** the trial on the owner's PC with every leaf, which says how much a far average has to save; plants in wind; the checks above. Tried and not good enough: of four far leaves one left, four times as large. Even at the same covering from every side, far tree tops came out up to 12 in 100 too bright. Probably one large leaf doesn't shade itself as four small ones shade each other; that isn't proven.
+
 ### 13. Glass and liquids
 
 *A person can* render a glass of water with ice, from outside and from inside.
@@ -613,7 +617,7 @@ Walks under the surface that stay inside thin and sharp shapes and inside their 
 
 *Passes if* the wood board against the plan's reference keeps its moving shine; a walk never leaves through a neighbor; shares of coats are within 1 in 100 of a reference at every distance.
 
-It comes in steps. **Built:** light that goes under the surface of wax, marble, milk and leaves, with *Radius*, *Scale* and *Anisotropy* in both models and in the *Subsurface* surface of the nodes: [DESIGN.md](DESIGN.md), *The picture engine*. Held to Cycles, to a plain walk through a plate, and to white wax in a white room, in which nobody must see it. **Next:** layers with a real thickness, so that oil lies on wood and paint on primer on metal; coats as shares; finishes; what a cut shows inside; several things that are one body.
+It comes in steps. **Built:** light that goes under the surface of wax, marble, milk and leaves, with *Radius*, *Scale* and *Anisotropy* in both models and in the *Subsurface* surface of the nodes: [DESIGN.md](DESIGN.md), *The picture engine*. Held to Cycles, to a plain walk through a plate, and to white wax in a white room, in which nobody must see it. Layers with a real thickness, coats as shares and finishes: paint on primer on metal with scratches as deep as they are, oil on wood, paint on a window that light comes through, steel that is brushed or polished. Held to shares of known stripes near and far, to Kubelka and Munk, and to white paint in a white room; the shine of wood moves under oil as it does without. **Next:** what a cut shows inside; several things that are one body.
 
 ### 18. Light groups and mixing
 

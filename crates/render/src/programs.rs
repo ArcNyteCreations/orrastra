@@ -17,6 +17,8 @@ pub(crate) struct Has {
     pub asks: Asks,
     /// Some of its shapes are of many pieces, or have bevels (`PIECES` in recipe.slang).
     pub pieces: bool,
+    /// Of those it has only bevels. Only plain views ask, which have programs for that (`BEVELS`).
+    pub bevels: bool,
     /// Some of them are clear and have an inside, or light goes under their surface. Those programs have formulas and pieces too. Only bounces ask what a path is in.
     pub glass: bool,
     /// Light goes under the surface of some. Then those for glass are taken: nothing else asks for more code in a bounce.
@@ -166,7 +168,7 @@ fn deep(all: bool) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 15]);
+pub(crate) struct Each<T>([OnceLock<T>; 16]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -185,6 +187,7 @@ impl<T> Each<T> {
     fn of(&self, has: Has) -> &OnceLock<T> {
         &self.0[match has.more() {
             _ if has.turned => 12 + if has.hair { 2 } else { usize::from(has.pieces) },
+            None if has.bevels => 15,
             None => has.asks as usize + 3 * usize::from(has.pieces),
             Some(more) => 6 + more as usize,
         }]

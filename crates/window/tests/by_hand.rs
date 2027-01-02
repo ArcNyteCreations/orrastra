@@ -204,6 +204,53 @@ fn a_material_is_found_by_the_filter() {
     assert!(s.find("Material").is_none(), "{}", read(&s));
 }
 
+/// Primer and paint are laid on by hand, stand as they lie, the topmost first, and change places and go by their buttons.
+#[test]
+fn layers_are_laid_on_by_hand() {
+    let mut s = stage();
+    cube(&mut s);
+    s.window.desk().run("new_material", [("stuff", "steel".into())]);
+    s.until(|n| n.scene.materials().len() == 1);
+    let side = s.place("Filter settings");
+    s.go([side[0], side[1] + 300.0]);
+    let scroll_to = |s: &mut Stage, what: &str| {
+        for _ in 0..60 {
+            if s.find(what).is_none() {
+                s.step(vec![Event::Wheel([0.0, -3.0])]);
+            }
+        }
+    };
+    scroll_to(&mut s, "Layers and Finishes");
+    Camera::new(&s).save(&mut s, "layers-closed");
+    s.click_on("Layers and Finishes");
+    s.go([side[0], side[1] + 300.0]);
+    scroll_to(&mut s, "Add Layer");
+    let layers = |s: &Stage| -> Vec<String> {
+        let now = s.now();
+        let (_, steel) = now.scene.material_of(now.scene.objects().get(&now.picked[0]).unwrap());
+        let of = steel.layers_of().map(|id| now.scene.materials().get(id).unwrap());
+        of.map(|m| m.label().unwrap().to_string()).collect()
+    };
+    for (new, many) in [("New Primer", 1), ("New Paint", 2)] {
+        s.click_on("Add Layer");
+        s.step(vec![]);
+        s.click_on(new);
+        s.until(|n| n.scene.materials().len() == many + 1);
+    }
+    assert_eq!(layers(&s), ["Primer", "Paint"]);
+    s.click_on("Add Finish");
+    s.step(vec![]);
+    s.click_on("Brushed");
+    s.until(|_| true);
+    Camera::new(&s).save(&mut s, "layers");
+    s.click_on("Farther in"); // that of the topmost
+    s.until(|_| true);
+    assert_eq!(layers(&s), ["Paint", "Primer"]);
+    s.click_on("Take it off");
+    s.until(|_| true);
+    assert_eq!(layers(&s), ["Paint"]);
+}
+
 /// The strip of a new thing closed after the first number, so its size could be typed but not its height.
 #[test]
 fn one_number_after_the_other_is_typed_in_the_strip() {

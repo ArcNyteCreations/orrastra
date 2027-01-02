@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_scene::{
     DIMENSIONS, Kind, Name, Node, NodeKind, Object, Range, Scene, Setting, Value, color_settings, constraint_of,
-    material_setting, neat, object_setting, object_settings, unit_settings,
+    material_setting, neat, object_setting, object_settings, on_top_setting, unit_settings,
 };
 
 use super::expressions::is_said;
@@ -179,7 +179,7 @@ pub(super) fn described(object: &Object, setting: &str) -> Option<&'static Setti
 /// The setting a script means, and which number of it: `location.x`, `constraints.<id>.offset.x`.
 pub(super) fn split(param: &str) -> (&str, Option<&str>) {
     // those of materials have a point in their names
-    if material_setting(param).is_some() {
+    if material_setting(param).or_else(|| on_top_setting(param)).is_some() {
         return (param, None);
     }
     if let Some((setting, _)) = param.rsplit_once('.')
@@ -213,7 +213,7 @@ pub(crate) fn set_name(command: &Command, args: &Args, before: &State) -> Option
             let object = || before.scene.objects().get(args.text("object"));
             let setting = match node {
                 Some(node) => before.scene.kind(node)?.setting(one),
-                None if command.id == "set_material_param" => material_setting(one),
+                None if command.id == "set_material_param" => material_setting(one).or_else(|| on_top_setting(one)),
                 None => object_setting(one).or_else(|| described(object()?, one)),
             };
             setting?.name.to_string()

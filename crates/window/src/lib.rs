@@ -1603,7 +1603,10 @@ impl Inside {
             ("render_view", _) => self.render_view(),
             ("align_to_view", _) => self.align_to_view(),
             (id, _) if self.list_does(ui, id) || self.steps_do(ui, id) => {}
-            ("new_scene" | "open_practice" | "open_panel" | "make_town" | "run_trial" | "load_scene", _) => {
+            (
+                "new_scene" | "open_practice" | "open_panel" | "open_forest" | "make_town" | "run_trial" | "load_scene",
+                _,
+            ) => {
                 self.leave_for(ui, Then::Do(command.id));
             }
             _ => self.go_now(ui, command),

@@ -18,7 +18,7 @@ mod expressions;
 mod extrude;
 mod face_lines;
 mod facing;
-mod files;
+pub(crate) mod files;
 mod fit;
 mod frames;
 mod groups;

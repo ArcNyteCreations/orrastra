@@ -206,7 +206,7 @@ fn read(made: &Material, under: &Under) -> Formula {
 }
 
 /// The formulas of so many numbers, where the material has some there.
-fn given(made: &Material, slot: Slot, many: usize) -> Option<Formula> {
+pub(crate) fn given(made: &Material, slot: Slot, many: usize) -> Option<Formula> {
     let one = |k: usize| {
         let mut all = made.given.iter().rev(); // the last one counts
         all.find(|(s, _)| *s == slot.part(k as u8)).map(|(_, f)| f.clone())
@@ -219,6 +219,6 @@ fn given(made: &Material, slot: Slot, many: usize) -> Option<Formula> {
     })
 }
 
-fn forget(made: &mut Material, slot: Slot, many: usize) {
+pub(crate) fn forget(made: &mut Material, slot: Slot, many: usize) {
     made.given.retain(|(s, _)| (0..many as u8).all(|k| *s != slot.part(k)));
 }

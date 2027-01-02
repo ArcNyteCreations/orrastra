@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the picture engine gets of what the view shows.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Instant;
@@ -173,9 +173,6 @@ impl Subjects {
         let (mut all, mut wrong): (Vec<(Left, Arc<Subject>)>, Vec<String>) = (vec![], vec![]);
         for (hidden, tells) in views {
             let plain = *tells == Tells::Plain;
-            if plain && parts.is_for_viewer(hidden) {
-                continue;
-            }
             let before = plain.then(|| (geometries.clone(), coats.clone()));
             let gathered = Gathered {
                 room: Some(if plain {
@@ -258,6 +255,22 @@ impl Parts {
         let materials = Materials::new(Some(results), Coats::default(), &old, &Tells::Lit);
         let (subject, used, _) = self.gathered(scene, materials, &hidden, Gathered::default(), bench)?;
         Ok((subject, used.wrong.into_iter().collect()))
+    }
+
+    /// The same for one plain view of it all, by someone who can wait: what smooth surfaces need is made here. For jobs only.
+    pub fn plain_subject(&self, scene: &Scene, bench: &Bench) -> Result<Subject> {
+        let mut surfaces = Surfaces::default();
+        while surfaces.lacks_tiles(self) {
+            surfaces = surfaces.with_tiles(self, bench)?;
+        }
+        let all = Gathered {
+            room: Some([THINGS, PLAIN_CORNERS]),
+            laid: Some(surfaces.laid.clone()),
+            ..Gathered::default()
+        };
+        let old = Coats::default();
+        let materials = Materials::new(None, Coats::default(), &old, &Tells::Plain);
+        Ok(self.gathered(scene, materials, &HashSet::new(), all, bench)?.0)
     }
 
     fn gathered<'a>(
@@ -388,17 +401,6 @@ impl Parts {
         Some((id, standing(&self.all[id as usize].place)))
     }
 
-    /// Whether a plain view is better left to `Viewer`: shapes with bevels are seen, with no sculpt over them, which take the engine seven times as
-    /// long, and it has them all by their recipes. Where it has only a mesh of one, such as a block with a tilted top, that is too rough for a small bevel.
-    fn is_for_viewer(&self, hidden: &HashSet<Name>) -> bool {
-        let has = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.is_slow());
-        let seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
-        let mut beveled = seen
-            .filter(|part| part.shape.drawn().recipes.iter().any(has))
-            .peekable();
-        beveled.peek().is_some() && beveled.all(|part| !part.shape.is_meshed())
-    }
-
     /// The lights of a scene, and for one that has none and no sky the sun that everything stands in. Having one that is hidden is having
     /// one: whoever hides a light wants it dark.
     fn lamps(&self, scene: &Scene, hidden: &HashSet<Name>, materials: &mut Materials, to: &mut Subject) {
@@ -508,6 +510,11 @@ impl Parts {
         let skies = skies(scene).filter_map(|id| sky_of(scene, scene.objects().get(id)?));
         let smokes = smokes(scene).filter_map(|id| smoke_of(scene, scene.objects().get(id)?));
         let fogs = fogs(scene).filter_map(|id| fog_of(scene, scene.objects().get(id)?));
+        let on_top = used.values().flat_map(|m| m.layers_of());
+        let on_top: Vec<_> = on_top
+            .filter_map(|id| Some((Some(scene.materials().full(id)?.0), &**scene.materials().get(id)?)))
+            .collect();
+        used.extend(on_top);
         let feeds = used.values().flat_map(|m| m.feeds()).map(|(_, node, _)| node);
         let paint = crate::parts::seen(scene, time, self.renders).filter_map(|(_, object)| object.paint());
         let outputs = scene.output_shaders().map(|node| &**node);
@@ -797,6 +804,8 @@ struct Drawable {
     forms: Vec<(usize, Arc<Form>)>,
     /// Its copies: of which of its things, and where that stands in it.
     copies: Vec<(usize, Matrix)>,
+    /// How many copies there are of each of its things. Counted once: a drag beside them asks for each picture.
+    used: BTreeMap<usize, u64>,
 }
 
 /// A geometry or a thing in one, however often it stands there.
@@ -864,7 +873,7 @@ impl std::error::Error for TooLarge {}
 
 impl std::fmt::Display for TooLarge {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("This scene is too large for a rendered view. Hide a part of it, or go on in Solid")
+        f.write_str("This scene is too large to draw like this. Hide a part of it, or go on in Solid")
     }
 }
 
@@ -1189,9 +1198,14 @@ impl Gathered {
                     Some(geometry) => columns::forms(geometry, levels.patches[0].middle, &key.2, bench)?,
                     None => whole(levels)?.into_iter().map(|form| (0, form)).collect(),
                 };
+                let (copies, mut used) = (copies(levels)?, BTreeMap::new());
+                for (thing, _) in &copies {
+                    *used.entry(*thing).or_default() += 1;
+                }
                 Arc::new(Drawable {
                     forms: forms.into_iter().map(|(part, form)| (part, Arc::new(form))).collect(),
-                    copies: copies(levels)?,
+                    copies,
+                    used,
                 })
             }
         };
@@ -1205,14 +1219,16 @@ impl Gathered {
         let materials = drawable.forms.iter().map(material).collect();
         self.geometries.all.insert(key, held);
         let mut things = vec![None; levels.things.len()];
-        let used: BTreeSet<usize> = drawable.copies.iter().map(|(thing, _)| *thing).collect();
-        for thing in used {
+        for &thing in drawable.used.keys() {
             let from = from.and_then(|geometry| geometry.things.get(thing));
             things[thing] = self.nest(&levels.things[thing], from, of, nests, bench)?;
         }
-        let copies = drawable.copies.iter().filter_map(|(thing, _)| things[*thing]);
-        let many = copies.fold(drawable.forms.len() as u64, |many, thing| {
-            many.saturating_add(nests.all[thing].many)
+        let copies = drawable
+            .used
+            .iter()
+            .filter_map(|(thing, copies)| Some((things[*thing]?, copies)));
+        let many = copies.fold(drawable.forms.len() as u64, |many, (thing, copies)| {
+            many.saturating_add(nests.all[thing].many.saturating_mul(*copies))
         });
         nests.all.push(Nest {
             drawable,

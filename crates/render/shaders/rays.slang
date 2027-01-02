@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a ray meets among all things, by the card's ray hardware. It finds the boxes, in no order that is known, and can't be stopped and
-// taken up again. So a ray that is too much for one go starts anew in our own walk.
+// taken up again. So a ray that is too much for one go starts anew in our own walk, or from as far as surely nothing is.
 module rays;
 import recipe;
 import cost;
@@ -15,6 +15,9 @@ import walk;
 
 static const uint BOXES_MOST = 192;                  // that one ray looks into
 static const uint SOLIDS_MOST = 2 * MARCH_SOLIDS;    // and may cost: `spent`
+
+// When `Hardware.meet` didn't come to an end: the ray surely meets nothing up to there.
+public static float free_to = 0.0;
 
 public struct Hardware : IWalk
 {
@@ -37,6 +40,7 @@ public struct Hardware : IWalk
         Shapes* s = &subject.shapes;
         stand = START;
         met = nothing(a.far);
+        free_to = 0.0;
         bool unsure = false;         // there may be something nearer than `met`, or in a shadow's way: a march did not end
         bool unseen = false;         // boxes of lines or dots were left
         uint before = spent(), boxes = 0;
@@ -117,6 +121,7 @@ public struct Hardware : IWalk
                 unsure = false;
             }
         }
+        if (unsure && !unseen) free_to = met.far;
         unsure = unsure || unseen;
         if (unsure) met = nothing(a.far);
         return !unsure;

@@ -77,7 +77,7 @@ const fn old(matter: Matter) -> Matter {
 
 /// Everything known, by kind. Densities are rounded from tables of engineers and minerals. The looks of what the old app had are
 /// the old app's.
-pub static MATTER: [Matter; 41] = [
+pub static MATTER: [Matter; 45] = [
     metal("steel", "Steel", 7850.0, [0.56, 0.57, 0.58], 0.3),
     metal("stainless_steel", "Stainless Steel", 7930.0, [0.63, 0.62, 0.61], 0.25),
     metal("cast_iron", "Cast Iron", 7200.0, [0.38, 0.37, 0.36], 0.6),
@@ -113,6 +113,11 @@ pub static MATTER: [Matter; 41] = [
     clear("ice", "Ice", 917.0, [0.962, 0.982, 1.0], [0.12, 1.31, 1.0]),
     clear("water", "Water", 1000.0, [1.0; 3], [0.0, 1.333, 1.0]),
     matt("wax", "Wax", 900.0, [0.90, 0.84, 0.70], 0.4),
+    // what things are coated with, dry
+    matt("paint", "Paint", 1300.0, [0.80, 0.80, 0.78], 0.35),
+    matt("primer", "Primer", 1500.0, [0.55, 0.34, 0.28], 0.8),
+    clear("varnish", "Varnish", 1050.0, [1.0; 3], [0.08, 1.5, 1.0]),
+    clear("oil", "Oil", 920.0, [1.0; 3], [0.15, 1.47, 1.0]),
     matt("moss", "Moss", 300.0, [0.24, 0.33, 0.12], 0.95),
     matt("frost", "Frost", 200.0, [0.90, 0.92, 0.95], 0.95),
     old(matt("rust", "Rust", 4160.0, [0.43, 0.20, 0.09], 0.9)),

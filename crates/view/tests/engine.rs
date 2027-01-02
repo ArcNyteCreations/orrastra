@@ -4,6 +4,7 @@
 
 mod stage;
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use orrastra_core::{Camera, Desk};
@@ -79,6 +80,11 @@ fn the_picture_engine_shows_the_same() {
             let none = Arc::default();
             let made = stage::next(&desk, &Subjects::default(), &parts, &scene, &none, &views);
             assert_eq!(views.map(|v| made.get(&v).is_some()), [false, true]);
+            // who can wait gets them all
+            let (all, of) = (parts.clone(), scene.clone());
+            let alone = stage::in_a_job(&desk, move |bench| all.plain_subject(&of, bench));
+            let seen: BTreeSet<u32> = alone.things.iter().map(|thing| thing.id).collect();
+            assert_eq!(seen.len(), parts.all.len());
         }
         let marched = |f: &Arc<Form>| !matches!(f.kind, Kind::Triangles(_) | Kind::Lines(_) | Kind::Dots(_));
         let marched = subject.forms.iter().filter(|f| marched(f)).count();
