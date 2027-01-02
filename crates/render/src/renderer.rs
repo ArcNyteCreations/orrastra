@@ -657,8 +657,9 @@ impl ViewThere {
 
     /// Its edges can still get smoother.
     fn has_steps(&self) -> bool {
-        let many = self.panes[0].as_ref().map_or(0, Pane::many);
-        self.light.is_none() && !self.is_old() && (1..SMOOTH).contains(&many)
+        // 0 after a picture of only a part
+        let can = self.panes[0].as_ref().is_some_and(|pane| pane.many() < SMOOTH);
+        self.light.is_none() && !self.is_old() && can
     }
 
     fn bytes(&self) -> u64 {

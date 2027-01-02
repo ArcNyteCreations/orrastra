@@ -379,12 +379,12 @@ impl Gauge {
         self.nodes.iter().any(|node| matches!(node, Node::Drawn(..)))
     }
 
-    /// Whether there is anything.
     /// What it measures.
     pub fn shape(&self) -> &Arc<Shape> {
         &self.shape
     }
 
+    /// Whether there is anything.
     pub fn is_empty(&self) -> bool {
         matches!(self.nodes[self.root], Node::Nothing)
     }

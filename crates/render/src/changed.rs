@@ -97,12 +97,14 @@ fn is_near(a: &Rows, b: &Rows) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use orrastra_field::{Change, Shape, ShapeKind, Tile, Tiles, Within, long};
     use orrastra_gpu::{Card, Format, Image, Turns};
 
     use super::*;
     use crate::trials::{self, NOON, block, look, round, upright};
-    use crate::{Limits, Looks, Pane, Plainly, Seen, Tracer};
+    use crate::{Limits, Looks, Pane, Plainly, Renderer, Seen, Tracer, Wanted};
 
     /// As strokes leave it: bumps of a radius and a height, each around a place on the shape.
     fn sculpted(of: &Arc<Shape>, bumps: &[([f64; 3], f64, f64)]) -> Arc<Shape> {
@@ -213,6 +215,38 @@ mod tests {
             old = Some((plainly, is));
         }
         assert_eq!(card.mistakes(), 0);
+    }
+
+    /// A picture of a part is none of those whose mean makes edges smooth: they all come after it.
+    #[test]
+    fn edges_get_smooth_after_a_stroke() {
+        let card = Arc::new(Card::open(None).unwrap());
+        let renderer = Renderer::start(Limits::default(), |_| {}).unwrap();
+        let _lent = renderer.use_card(&card);
+        let ball = round(1.0);
+        let view = look([0.5, -4.0, 1.5], [0.4, 0.0, 0.3], 0.2);
+        for shape in [ball.clone(), sculpted(&ball, &[([0.1, -0.95, 0.3], 0.25, 0.08)])] {
+            let subject = trials::subject(&[shape], &[(0, upright([0.0; 3], 1.0))], NOON);
+            let plainly = Plainly {
+                subject: Arc::new(subject),
+                view,
+                looks: Looks::default(),
+            };
+            let wanted = Wanted {
+                plainly,
+                size: [90, 60],
+                lit: false,
+                calm: false,
+            };
+            let (number, began) = (renderer.view(0, Some(wanted)), Instant::now());
+            while !renderer.drawn(0).is_some_and(|d| d.number == number && d.finished) {
+                assert!(
+                    began.elapsed() < Duration::from_secs(120),
+                    "picture {number} stays rough"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
     }
 
     /// What moved, or is another shape, may change any pixel.
