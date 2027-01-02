@@ -132,7 +132,10 @@ fn named(part: &Anchor, change: impl Fn(&mut Face)) -> Anchor {
 impl Under {
     /// Those at the end of this shape, for a step that hangs on these parts of it.
     pub fn of(edit: &Edit, shape: &Name, hangs: &[Anchor]) -> Under {
-        let scene = &edit.state.scene;
+        Under::at(&edit.state.scene, edit.time(), shape, hangs)
+    }
+
+    fn at(scene: &Scene, time: Time, shape: &Name, hangs: &[Anchor]) -> Under {
         let mut under = Under::default();
         let steps = Steps::of(scene, shape);
         let chain = &steps.chains[0].steps;
@@ -154,7 +157,7 @@ impl Under {
             if *node.kind != *MIRROR || i == 0 || meets {
                 break;
             }
-            let Some(plane) = footing(scene, id, edit.time()).mirror(id) else {
+            let Some(plane) = footing(scene, id, time).mirror(id) else {
                 break;
             };
             under.all.push(Over {
@@ -311,11 +314,23 @@ impl Under {
 
 /// How a mirrored part shows what stands on it, where the hand has it.
 #[derive(Clone, Default)]
-pub(super) struct Image(Vec<Plane>);
+pub struct Image(Vec<Plane>);
 
 impl Image {
+    /// Where a part of this object is that a step of it made.
+    pub fn of_part(scene: &Scene, time: Time, object: &str, part: &Anchor) -> Image {
+        let Some(shape) = scene.objects().get(object).and_then(|o| o.node()) else {
+            return Image::default();
+        };
+        let under = Under::at(scene, time, shape, std::slice::from_ref(part))
+            .all
+            .into_iter();
+        let all = under.filter(|over| is_image(part, &over.step) == Some(true));
+        Image(all.map(|over| over.plane).collect())
+    }
+
     /// Of what stands at `own` on a step of the shape, near to `near`. Both are in the shape's space.
-    pub fn of(edit: &Edit, shape: &Name, step: &Name, own: V3, near: V3) -> Image {
+    pub(super) fn of(edit: &Edit, shape: &Name, step: &Name, own: V3, near: V3) -> Image {
         let under = Under::of(edit, shape, &[]);
         let steps = Steps::of(&edit.state.scene, shape);
         let place = |id: &Name| steps.place(id).filter(|(chain, _)| *chain == 0).map(|(_, at)| at);

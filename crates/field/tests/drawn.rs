@@ -240,3 +240,35 @@ fn an_offset_leaves_a_drawn_face_its_own() {
         assert_eq!(face(0.05, -0.02 - 2.0 * by).side, "-z", "{by}");
     }
 }
+
+/// The edge of a drawn face ends at its corners. Once it lit up across the whole face below.
+#[test]
+fn an_edge_of_a_drawn_face_ends_at_its_corners() {
+    let square = drawn(plate(), "one", Contour::Box, [0.0; 2], [0.05, 0.04]);
+    let twin = Twin::new(&square);
+    for (x, y, called, long) in [
+        (0.05, 0.01, "+x", 0.08),
+        (-0.05, -0.02, "-x", 0.08),
+        (0.01, 0.04, "+y", 0.1),
+    ] {
+        let eye = Eye {
+            from: [0.0, 0.0, 1.0],
+            ahead: [0.0, 0.0, -1.0],
+            right: [1000.0, 0.0, 0.0],
+            up: [0.0, 1000.0, 0.0],
+            flat: true,
+        };
+        let edges = Kinds {
+            points: false,
+            edges: true,
+            faces: false,
+        };
+        let found = twin.under(&eye, [1000.0 * x, 1000.0 * y], 8.0, edges);
+        let edge = &found[0];
+        assert!(edge.handle.of.iter().any(|f| &*f.side == called), "{:?}", edge.handle);
+        let line = twin.line(edge, 1e-4);
+        let ends = [line[0], line[line.len() - 1]];
+        let is = (ends[0][0] - ends[1][0]).hypot(ends[0][1] - ends[1][1]);
+        assert!((is - long).abs() < 1e-5, "{called}: {is}, not {long}");
+    }
+}

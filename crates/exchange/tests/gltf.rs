@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use orrastra_exchange::{Form, Model, Outside, Piece, SeeThrough, picture};
+use orrastra_exchange::{Channel, Form, Gives, Lies, Model, Outside, Piece, SeeThrough, picture};
 use serde_json::{Value, json};
 
 /// A file in the making: what each list of numbers says of itself is kept in `json`.
@@ -352,4 +352,85 @@ fn a_material_comes_with_its_numbers_and_pictures() {
         gone,
         "No picture can be read from hull.glb: there is no picture Paint in it any more"
     );
+}
+
+/// What Khronos' extensions say, and what stays of it that nobody here can show.
+#[test]
+fn a_material_with_extensions_comes_whole() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut made = triangle();
+    made.json["images"] = json!([{"uri": "a.png"}, {"uri": "b.png"}]);
+    made.json["textures"] = json!([{"source": 0}, {"source": 1}]);
+    let lies = json!({"KHR_texture_transform": {"offset": [0.25, 0.5], "rotation": 0.5, "scale": [2, 3]}});
+    made.json["materials"] = json!([
+        {"name": "Cloth", "normalTexture": {"index": 0, "extensions": lies}, "extras": {"made by": "me"}, "extensions": {
+            "KHR_materials_sheen": {"sheenColorFactor": [1, 0.5, 0], "sheenRoughnessFactor": 0.5,
+                "sheenRoughnessTexture": {"index": 1}},
+            "KHR_materials_clearcoat": {"clearcoatFactor": 0, "clearcoatTexture": {"index": 1}},
+            "KHR_materials_specular": {"specularFactor": 0.5},
+            "KHR_materials_anisotropy": {"anisotropyStrength": 0.5, "anisotropyRotation": -std::f64::consts::FRAC_PI_2},
+            "EXT_moss": {"mossTexture": {"index": 1}, "deep": 2}}},
+        {"name": "Bubble", "extensions": {
+            "KHR_materials_transmission": {"transmissionFactor": 1},
+            "KHR_materials_iridescence": {"iridescenceFactor": 1, "iridescenceThicknessMinimum": 100,
+                "iridescenceThicknessMaximum": 500, "iridescenceThicknessTexture": {"index": 0}}}},
+        {"name": "Glass", "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1},
+            "KHR_materials_volume": {"thicknessFactor": 0.1, "attenuationColor": [1, 0, 0], "attenuationDistance": 1}}},
+        {"name": "Sign", "pbrMetallicRoughness": {"baseColorFactor": [0, 1, 0, 1]}, "extensions": {"KHR_materials_unlit": {}}},
+        {"name": "Old", "extensions": {"KHR_materials_pbrSpecularGlossiness":
+            {"diffuseFactor": [0, 0, 1, 1], "glossinessFactor": 0.75, "specularFactor": [0.5, 0.5, 0.5]}}},
+    ]);
+    let model = Model::open(&made.glb("all.glb", folder.path()), 24.0).unwrap();
+    let [cloth, bubble, glass, sign, old] = &model.materials[..] else {
+        panic!()
+    };
+    assert_eq!(
+        (cloth.sheen, cloth.sheen_roughness, cloth.specular),
+        ([1.0, 0.5, 0.0], 0.5, 0.5)
+    );
+    assert_eq!((cloth.brushed, cloth.brushed_turn), (0.5, 0.75));
+    let [rough] = &cloth.pictures[..] else {
+        panic!("no picture of a coat that isn't there")
+    };
+    assert_eq!(
+        (rough.gives, rough.by, rough.shown.channel),
+        (Gives::SheenRoughness, 0.5, Channel::Alpha)
+    );
+    assert_eq!(cloth.lost, ["EXT_moss"]);
+    let kept: Value = serde_json::from_str(cloth.kept.as_ref().unwrap()).unwrap();
+    assert_eq!(
+        kept,
+        json!({"extras": {"made by": "me"}, "extensions": {"EXT_moss": {"mossTexture": {"picture": "b.png"}, "deep": 2}}})
+    );
+
+    // the model's points lie as its bumps do, and what lies otherwise is turned from there
+    let normal = cloth.normal_picture.as_ref().unwrap();
+    assert_eq!(normal.lies, Lies::default());
+    let look = |lies: Lies, [u, v]: [f64; 2]| {
+        let ([x, y], (sin, cos)) = ([u * lies.size[0], v * lies.size[1]], lies.turn.sin_cos());
+        [cos * x - sin * y + lies.away[0], sin * x + cos * y + lies.away[1]]
+    };
+    let (sin, cos) = 0.5f64.sin_cos();
+    let is = |got: [f64; 2], down: [f64; 2]| {
+        let off = (got[0] - down[0]).abs() + (got[1] - (1.0 - down[1])).abs();
+        assert!(off < 1e-6, "{got:?} {down:?}");
+    };
+    for [u, v] in [[0.0, 0.0], [0.3, 0.8], [1.0, 0.1]] {
+        // as the extension says it, counted downward
+        let down = [
+            cos * 2.0 * u + sin * 3.0 * v + 0.25,
+            -sin * 2.0 * u + cos * 3.0 * v + 0.5,
+        ];
+        is(look(normal.lies_alone, [u, 1.0 - v]), down);
+        assert_eq!(rough.shown.lies_alone, Lies::default());
+    }
+
+    assert!(bubble.thin && !glass.thin);
+    assert_eq!((bubble.film, bubble.film_ior), (500.0, 1.3));
+    let film = &bubble.pictures[0];
+    assert_eq!((film.gives, film.by, film.plus), (Gives::Film, 400.0, 100.0));
+    assert_eq!(glass.lost, ["color that deepens with its thickness"]);
+    assert!(sign.unlit && sign.color == [0.0, 1.0, 0.0]);
+    assert_eq!((old.metallic, old.roughness, old.ior), (0.0, 0.25, 1000.0));
+    assert_eq!((old.color, old.specular_color), ([0.0, 0.0, 1.0], [0.5; 3]));
 }

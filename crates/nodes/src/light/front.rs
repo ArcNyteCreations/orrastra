@@ -18,6 +18,8 @@ use crate::values::pictures::{PROFILE, Space, candela, read, typed};
 pub struct Slide {
     /// In meters before the light, and for a sun nothing: it stands at the object.
     pub before: f64,
+    /// 1 is sharp as a lens throws it, 0 as soft as the light is large. Always 0 for an area and a sun, which have no lens.
+    pub focus: f64,
     /// 0 is as wide as the light is there, see [`super::Light::slide`].
     pub(super) size: [f64; 2],
     /// How far it is moved to the right and up, in parts of its size.
@@ -109,12 +111,17 @@ pub(super) fn gel(setting: &dyn Fn(&str) -> Value) -> V3 {
 pub(super) fn slide(setting: &dyn Fn(&str) -> Value) -> Option<Slide> {
     let number = |id| setting(id).number().unwrap_or_default();
     let on = |id| setting(id) == Value::Bool(true);
-    let is_sun = setting("kind").text() == Some("sun");
+    let kind = setting("kind");
+    let is_sun = kind.text() == Some("sun");
     (!["none", ""].contains(&setting("pattern").text().unwrap_or_default())).then(|| Slide {
         before: if is_sun {
             0.0
         } else {
             number("pattern_distance").max(0.0)
+        },
+        focus: match kind.text() {
+            Some("area" | "sun") => 0.0,
+            _ => number("pattern_focus").clamp(0.0, 1.0),
         },
         size: [number("pattern_width"), number("pattern_height")],
         moved: [number("pattern_x"), number("pattern_y")],

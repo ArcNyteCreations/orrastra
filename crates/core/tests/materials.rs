@@ -954,6 +954,98 @@ fn a_model_brings_a_picture_for_each_number() {
     );
 }
 
+/// A file's materials without its model: one goes on what is picked, and what can't be shown of it is kept and told.
+#[test]
+fn a_material_comes_without_its_model() {
+    let bench = Bench::new();
+    bench.run("add_model", [("path", "/m/ship.fbx".into())]);
+    let object = bench.0.now().picked[0].clone();
+    let materials = r#"{"Silk": {"look": {"sheen_weight": 1, "anisotropic": 0.5, "anisotropic_rotation": 0.25}, "lost": ["EXT_moss"], "kept": {"extensions": {"EXT_moss": {"deep": 2}}},
+        "pictures": {"sheen_tint": {"image": "/m/s.png", "move": [0.5, 0, 0], "turn": [0, 0, 90], "scale": [2, 2, 1]},
+            "brushed": {"image": "/m/b.png", "by": 0.5, "plus": 0.25},
+            "coat": {"image": "/m/c.png", "channel": "x", "by": 1}, "film_thickness": {"image": "/m/c.png", "channel": "y", "by": 400, "plus": 100}}}}"#;
+    let materials = Value::read(materials).unwrap();
+    bench.run(
+        "add_file_materials",
+        [("path", "/m/silk.glb".into()), ("materials", materials)],
+    );
+    let (_, silk) = bench.material(&object);
+    assert_eq!(silk.label().map(|l| &**l), Some("Silk"));
+    assert_eq!(silk.not_shown().collect::<Vec<_>>(), ["EXT_moss"]);
+    let kept = silk.all().map("from_file").and_then(|of| of.map("kept")).unwrap();
+    assert_eq!(
+        Value::Map(kept.clone()),
+        Value::read(r#"{"extensions": {"EXT_moss": {"deep": 2}}}"#).unwrap()
+    );
+    let said = bench.0.notice().unwrap().text.clone();
+    assert!(said.contains("silk.glb") && said.contains("EXT_moss"), "{said}");
+
+    let now = bench.0.now();
+    let (surface, _) = silk.fed("surface").unwrap();
+    let turned = now
+        .scene
+        .nodes()
+        .get(surface)
+        .unwrap()
+        .setting("anisotropy_rotation")
+        .cloned();
+    assert_eq!(turned, Some(0.25.into()));
+    assert_eq!(
+        comes(&now.scene, surface),
+        [
+            "anisotropy: value_math.value value_separate.z value_image.colour",
+            "anisotropy_rotation: value_math.value value_math.value value_math.value value_math.value value_separate.y value_image.colour",
+            "coat: value_separate.x value_image.colour",
+            "film_thickness: value_math.value value_math.value value_separate.y value_image.colour",
+            "sheen_tint: value_image.colour value_mapping.value look_place.uv",
+            "tangent: look_face.tangent",
+        ]
+    );
+}
+
+/// From the file on the disk to the material, in the words of the Principled BSDF.
+#[test]
+fn a_file_of_materials_alone_is_read() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("two.gltf");
+    let text = r#"{"asset": {"version": "2.0"}, "materials": [
+        {"name": "Brass", "pbrMetallicRoughness": {"roughnessFactor": 0.1}, "extensions": {"KHR_materials_anisotropy": {"anisotropyStrength": 0.25}}},
+        {"name": "Sign", "pbrMetallicRoughness": {"baseColorFactor": [0, 1, 0, 1]}, "extensions": {"KHR_materials_unlit": {}},
+            "emissiveFactor": [1, 0, 0], "emissiveTexture": {"index": 0}}],
+        "textures": [{"source": 0}], "images": [{"uri": "glow.png"}]}"#;
+    std::fs::write(&file, text).unwrap();
+    let many = bench.many();
+    bench.run("import_materials_of", [("path", file.to_str().unwrap().into())]);
+    bench.until(|now| now.scene.materials().iter().count() == many + 2);
+    let now = bench.0.now();
+    let of = |name: &str| now.scene.material_said(name).unwrap().1.clone();
+    let number = |of: &Material, id: &str| of.setting(id).and_then(Value::number).unwrap();
+    // as rough across the grain as the file says, and along it as much as glTF makes of that strength
+    let brass = of("Brass");
+    let (rough, much) = (
+        number(&brass, "principled.roughness"),
+        number(&brass, "principled.anisotropic"),
+    );
+    let longer = (1.0 - 0.9 * much).sqrt();
+    let (along, across) = (rough * rough / longer, rough * rough * longer);
+    assert!(
+        (across - 0.01).abs() < 1e-6 && (along - 0.071875).abs() < 1e-6,
+        "{along} {across}"
+    );
+    let sign = of("Sign");
+    assert_eq!(
+        sign.setting("principled.emission_color").unwrap(),
+        &[0.0, 1.0, 0.0].into()
+    );
+    assert_eq!(number(&sign, "principled.emission_strength"), 1.0);
+    assert!(
+        sign.fed("surface").is_none(),
+        "the picture of its glow is for who doesn't know that it needs no light"
+    );
+    assert_eq!(sign.setting("principled.base_color").unwrap(), &[0.0; 3].into());
+}
+
 /// Files hold numbers that a setting doesn't take. That must never keep the model out.
 #[test]
 fn a_model_with_odd_numbers_comes_in() {
