@@ -268,6 +268,13 @@ fn page_of(tile: I3) -> (I3, usize) {
     (tile.map(|x| x.div_euclid(PAGE)), ((x * PAGE + y) * PAGE + z) as usize)
 }
 
+/// The other way round.
+fn tile_in(page: I3, i: usize) -> I3 {
+    let i = i as i64;
+    let on = [i / (PAGE * PAGE), i / PAGE % PAGE, i % PAGE];
+    std::array::from_fn(|k| page[k] * PAGE + on[k])
+}
+
 impl Tiles {
     /// Corners along a side. Two tiles beside each other share theirs.
     pub const SIDE: usize = 8;
@@ -309,6 +316,46 @@ impl Tiles {
         self.pages.iter().map(of).sum()
     }
 
+    /// Boxes around all places where these give another value than the others, in the shape's space.
+    pub fn unlike(&self, other: &Tiles) -> Vec<[P3; 2]> {
+        let same = |of: &Tiles| (of.cell, of.times, of.stretch);
+        if same(self) != same(other) {
+            return [self, other].into_iter().flat_map(Tiles::boxes).collect();
+        }
+        let mut all = match (&self.ends, &other.ends) {
+            (None, None) => vec![],
+            (Some(a), Some(b)) => a.unlike(b),
+            (Some(one), None) | (None, Some(one)) => one.boxes(),
+        };
+        let nothing = Page::new();
+        let gone = other.pages.keys().filter(|at| !self.pages.contains_key(*at));
+        for at in self.pages.keys().chain(gone) {
+            let [a, b] = [self, other].map(|of| of.pages.get(at));
+            if a.zip(b).is_some_and(|(a, b)| Arc::ptr_eq(a, b)) {
+                continue;
+            }
+            let [a, b] = [a, b].map(|page| page.map_or(&nothing, |page| page));
+            let is_same = |a: &Option<Arc<Tile>>, b: &Option<Arc<Tile>>| match (a, b) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+                (a, b) => a.is_none() && b.is_none(),
+            };
+            let pairs = a.tiles.iter().zip(&b.tiles).enumerate();
+            let unlike = pairs.filter(|(_, (a, b))| !is_same(a, b));
+            all.extend(unlike.map(|(i, _)| self.box_of(tile_in(*at, i))));
+        }
+        all
+    }
+
+    fn boxes(&self) -> Vec<[P3; 2]> {
+        let ends = self.ends.iter().flat_map(|ends| ends.boxes());
+        self.iter().map(|(at, _)| self.box_of(at)).chain(ends).collect()
+    }
+
+    fn box_of(&self, tile: I3) -> [P3; 2] {
+        let size = self.stretch.map(|s| self.cell * Tiles::CELLS as f64 / s);
+        [0, 1].map(|end| std::array::from_fn(|k| (tile[k] + end) as f64 * size[k]))
+    }
+
     pub fn get(&self, tile: I3) -> Option<&Arc<Tile>> {
         let (page, i) = page_of(tile);
         self.pages.get(&page)?.tiles[i].as_ref()
@@ -344,11 +391,8 @@ impl Tiles {
     /// All there are, in no order.
     pub fn iter(&self) -> impl Iterator<Item = (I3, &Arc<Tile>)> {
         self.pages.iter().flat_map(|(page, all)| {
-            let place = |i: i64| [i / (PAGE * PAGE), i / PAGE % PAGE, i % PAGE];
-            let some = (0..)
-                .zip(&all.tiles)
-                .filter_map(move |(i, t)| Some((place(i), t.as_ref()?)));
-            some.map(|(on, t)| (std::array::from_fn(|k| page[k] * PAGE + on[k]), t))
+            let some = all.tiles.iter().enumerate();
+            some.filter_map(move |(i, t)| Some((tile_in(*page, i), t.as_ref()?)))
         })
     }
 

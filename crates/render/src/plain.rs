@@ -200,7 +200,12 @@ impl Form {
             _ => 0,
         };
         ensure!(EACH == right, "one of this kind has {right} corners, not {EACH}");
-        Ok(Some(Form { kind, low, high }))
+        Ok(Some(Form {
+            kind,
+            low,
+            high,
+            shape: None,
+        }))
     }
 }
 

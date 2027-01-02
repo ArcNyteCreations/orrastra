@@ -155,6 +155,7 @@ impl Form {
         let rows = order().flat_map(|i| [firsts[i], firsts[i] + 1]);
         let columns_there = rows.flat_map(|at| columns.iter().map(move |c| c[at]));
         Ok(Some(Form {
+            shape: None,
             kind: Kind::Strands(Plain {
                 points: points.into(),
                 corners: corners.into(),

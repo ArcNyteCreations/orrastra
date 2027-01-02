@@ -657,6 +657,43 @@ impl Shape {
         many
     }
 
+    /// Boxes around all places where this is not as the other, when they differ in nothing but their tiles, as after a stroke. None: they may
+    /// differ anywhere.
+    pub fn unlike(self: &Arc<Shape>, other: &Arc<Shape>) -> Option<Vec<[[f64; 3]; 2]>> {
+        if Arc::ptr_eq(self, other) {
+            return Some(vec![]);
+        }
+        let tiled = |shape: &Arc<Shape>| match &shape.kind {
+            ShapeKind::Changed {
+                of,
+                change: Change::Tiles { all, .. },
+            } if !shape.partly => Some((of.clone(), all.clone())),
+            _ => None,
+        };
+        // one without any is as if none of them lay over it
+        let bare = |shape: &Arc<Shape>| (shape.clone(), vec![]);
+        let ((below, mut old), (other_below, mut new)) = match (tiled(self), tiled(other)) {
+            (Some(_), Some(b)) if Arc::ptr_eq(&b.0, self) => (bare(self), b),
+            (Some(a), Some(_)) if Arc::ptr_eq(&a.0, other) => (a, bare(other)),
+            (Some(a), Some(b)) => (a, b),
+            (Some(a), None) => (a, bare(other)),
+            (None, Some(b)) => (bare(self), b),
+            (None, None) => return None,
+        };
+        let mut all = below.unlike(&other_below)?;
+        // those of one size belong together
+        let fits = |a: &(Within, Arc<Tiles>), b: &(Within, Arc<Tiles>)| {
+            (a.0, a.1.cell, a.1.stretch) == (b.0, b.1.cell, b.1.stretch)
+        };
+        while let Some(one) = old.pop() {
+            let none = || (one.0, Arc::new(Tiles::new(one.1.cell)));
+            let same = new.iter().position(|b| fits(&one, b)).map(|i| new.remove(i));
+            all.extend(one.1.unlike(&same.unwrap_or_else(none).1));
+        }
+        all.extend(new.iter().flat_map(|(_, tiles)| tiles.unlike(&Tiles::new(tiles.cell))));
+        Some(all)
+    }
+
     pub fn new(kind: ShapeKind, by: &Arc<str>) -> Arc<Shape> {
         Shape::made(kind, by, false)
     }

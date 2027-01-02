@@ -708,13 +708,20 @@ impl Parts {
         Ok(self)
     }
 
-    /// The same, but what shows this node shows what the node will make, before its scene and the results say so. None when that
+    /// The same, but these show what their node will make, before its scene and the results say so. None when that
     /// can't be drawn at once; then it comes with [`Parts::of`]. See [`Parts::by_steps`] for what the `Viewer` can't draw.
-    pub fn ahead(&self, node: &Name, makes: &[Data], number: u64, surfaces: &Surfaces, bench: &Bench) -> Option<Parts> {
+    pub fn ahead(
+        &self,
+        these: impl Fn(&Part) -> bool,
+        makes: &[Data],
+        number: u64,
+        surfaces: &Surfaces,
+        bench: &Bench,
+    ) -> Option<Parts> {
         let from = makes.iter().find_map(source_of)?;
         let mut all = self.all.to_vec();
         let (mut new, mut by_steps) = (None::<Arc<Bodies>>, self.ahead == Some(number) && self.by_steps);
-        for part in all.iter_mut().filter(|p| p.node == *node) {
+        for part in all.iter_mut().filter(|p| these(p)) {
             let shape = match &new {
                 Some(shape) => shape.clone(),
                 None => {
@@ -1194,11 +1201,6 @@ impl Bodies {
             drawn: OnceLock::from(drawn),
             ..self
         })
-    }
-
-    /// The `Viewer` has a mesh of some of its solids and cuts, not their recipe.
-    pub(crate) fn is_meshed(&self) -> bool {
-        !self.surfaces.is_empty()
     }
 
     /// Some of it is not ready yet.

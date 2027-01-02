@@ -10,12 +10,13 @@ use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::camera::{Iris, Projection, View};
+use crate::changed::OldPixels;
 use crate::masked::{Masked, MaskedOnCard, MaskedThere};
 use crate::matcap::{self, MatCap};
 use crate::paths::{ShapesOnCard, SubjectOnCard, ViewOnCard};
 use crate::placed::SubjectThere;
 use crate::plain::Wires;
-use crate::programs::{Asks, Each, Has, side_by_side};
+use crate::programs::{Each, Has, side_by_side};
 use crate::subject::{Rows, Subject};
 use crate::tracer::{Load, begun_beside, took};
 
@@ -26,8 +27,9 @@ const LEFTS: u64 = 1 << 18;
 const LEFT: u64 = 32;
 /// What stands before them: how many groups, and how many rays.
 const HEAD: u64 = 16;
-/// Times that rays go on in one work, before anyone looks whether there are some left. One or two are enough for nearly every picture.
-const ROUNDS: usize = 4;
+/// Rays go on so many times in one work, before anyone looks whether there are some left, and each time may cost so much (`spent` in
+/// shaders/cost.slang). Little at first: 64 of them wait for the slowest one.
+const ROUNDS: [u32; 3] = [512, 4096, 16384];
 /// Rows of the first work of a new pane.
 const ROWS: u32 = 128;
 /// In place of an image, where there is none.
@@ -154,6 +156,10 @@ struct Told {
     again: u32,
     look: u64,
     faces: u64,
+    low: [u32; 2],
+    high: [u32; 2],
+    most: u32,
+    _rest: u32,
 }
 
 /// `Look` in shaders/studio.slang.
@@ -214,6 +220,14 @@ pub(crate) struct Placed {
     pub there: SubjectThere,
 }
 
+/// What a pane's pixels are of.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Saw {
+    pub view: View,
+    /// As [`Aim::shift`].
+    pub shift: [f32; 2],
+}
+
 /// What is held for one view, from one picture of a [`crate::Tracer`] to its next.
 pub struct Pane {
     card: Arc<Card>,
@@ -240,8 +254,10 @@ pub struct Pane {
     mean: Option<Image>,
     /// Rows that fit the time of one work, as the last pictures had it.
     rows: Cell<u32>,
-    /// How many of them the last work had that asked for what every pixel sees, and for what is marked.
+    /// What every pixel sees, and what of the marked things: how many of them the last work had that asked for it, 0 when nothing was asked.
     last: [Cell<u32>; 2],
+    /// Of both. None: some pixels are of something else than the others.
+    saw: [Cell<Option<Saw>>; 2],
     /// A picture had rays left that took longer than what goes to the card at once: see [`Aim::hopes`].
     long: Cell<bool>,
     /// How many pictures that are, 0 for one that stands for itself, and how many of them have the line around what a click would pick now.
@@ -274,7 +290,8 @@ impl Pane {
             color: Image::new(card, size, Format::Color)?,
             mean: None,
             rows: Cell::new(ROWS),
-            last: [Cell::new(ROWS), Cell::new(ROWS)],
+            last: [Cell::new(0), Cell::new(0)],
+            saw: [Cell::new(None), Cell::new(None)],
             long: Cell::new(false),
             many: 0,
             hovered: 0,
@@ -308,9 +325,19 @@ impl Pane {
         !self.long.get()
     }
 
+    /// Nothing is asked yet for its next picture.
+    pub(crate) fn begins(&self) {
+        self.last.iter().for_each(|last| last.set(0));
+    }
+
     /// From here on it is found out anew.
     pub(crate) fn asks_again(&self) {
         self.long.set(false);
+    }
+
+    /// What all its pixels are of, and those of the marked things.
+    pub(crate) fn saw(&self) -> [Option<Saw>; 2] {
+        self.saw.each_ref().map(Cell::get)
     }
 
     /// How many pictures it is the mean of.
@@ -379,6 +406,8 @@ pub(crate) struct Aim<'a> {
     /// Nobody waits for the card to hear whether rays are left that have to go on: [`Solid::came`] says so when all is done. Waiting costs
     /// a card that saves power more than the rays do.
     pub hopes: bool,
+    /// Only these pixels, and the others keep what they saw.
+    pub only: Option<OldPixels>,
 }
 
 /// What a pane gets of a view.
@@ -427,6 +456,7 @@ fn code(has: Has) -> Code {
         (true, _, true) => orrastra_gpu::code!("solid_pieces_turned"),
         (true, _, _) => orrastra_gpu::code!("solid_turned"),
         (_, true, _) => orrastra_gpu::code!("solid_hair_pieces"),
+        _ if has.bevels => orrastra_gpu::code!("solid_bevels"),
         (_, _, true) => orrastra_gpu::code!("solid_pieces"),
         _ => orrastra_gpu::code!("solid"),
     }
@@ -444,9 +474,11 @@ pub(crate) fn later(own_walk: bool) -> Vec<(Code, &'static str)> {
         pieces: true,
         ..Has::default()
     };
+    let bevels = Has { bevels: true, ..pieces };
     let mut all = vec![(code(Has::default()), "through")];
-    all.extend(rays(own_walk, pieces)); // the first stroke of sculpting
     all.extend(crate::recipes::programs(true));
+    all.extend(rays(own_walk, bevels));
+    all.extend(rays(own_walk, pieces)); // the first stroke of sculpting
     all.push((code(pieces), "through"));
     all.push((orrastra_gpu::code!("look"), "deepen"));
     all.push((orrastra_gpu::code!("look"), "cavity"));
@@ -516,16 +548,19 @@ impl Solid {
     pub fn came(&self, turns: &mut Turns, aim: &Aim, pane: &Pane) -> Result<bool> {
         turns.finish()?;
         let counts = self.counts.read::<u32>();
-        let ways = if pane.marked.is_some() { 2 } else { 1 };
+        let asked = |way: &usize| pane.last[*way].get() > 0;
+        if !(0..2).any(|way| asked(&way)) {
+            return Ok(true);
+        }
         let is_over = |way: usize| counts[8 * way + 3] == 0 && u64::from(counts[8 * way + 7]) <= LEFTS;
-        let over = (0..ways).all(is_over);
+        let over = (0..2).filter(asked).all(is_over);
         pane.long.set(!over);
-        if over {
+        if over && aim.only.is_none() {
             // the longer of both says how many rows fit
             let times = turns.times()?;
             let took =
                 |way: usize| Some(took(&times, SEES[way])? * pane.rows.get() as f32 / pane.last[way].get() as f32);
-            if let Some(took) = (0..ways).filter_map(took).reduce(f32::max) {
+            if let Some(took) = (0..2).filter(asked).filter_map(took).reduce(f32::max) {
                 pane.learns_from(took, aim);
             }
         }
@@ -550,6 +585,11 @@ impl Solid {
         pane: &Pane,
         way: Way,
     ) -> Result<()> {
+        let [low, high] = aim.only.unwrap_or([[0; 2], pane.size]);
+        if !matches!(way, Way::Through(_)) {
+            pane.last[way.number()].set(0);
+            pane.saw[way.number()].set(None);
+        }
         let view = aim.view.on_card(subject.middle, pane.size);
         let shapes = ShapesOnCard {
             eye: view.at,
@@ -573,12 +613,20 @@ impl Solid {
                 Way::Seen => pane.faces.as_ref().map_or(0, Buffer::address),
                 _ => 0,
             },
+            low,
+            high,
             ..Told::default()
         };
-        // no material is asked here
+        // only what `code` goes by: with glass or what moves named too, one program stood for shapes that it doesn't know
+        let Has {
+            pieces, hair, turned, ..
+        } = subject.has;
         let has = Has {
-            asks: Asks::Numbers,
-            ..subject.has
+            pieces,
+            bevels: subject.only_bevels && !turned && !hair,
+            hair,
+            turned,
+            ..Has::default()
         };
         let programs = self
             .follow
@@ -591,19 +639,29 @@ impl Solid {
             _ => (SEES[way.number()], &programs[1]),
         };
         let mut again = false;
-        while self.round(
-            turns,
-            load,
-            (on_card, view),
-            aim,
-            pane,
-            &way,
-            (name, program),
-            programs,
-            told,
-            again,
-        )? {
+        let any = low[0] < high[0] && low[1] < high[1];
+        while any
+            && self.round(
+                turns,
+                load,
+                (on_card, view),
+                aim,
+                pane,
+                &way,
+                (name, program),
+                programs,
+                told,
+                again,
+            )?
+        {
             again = true;
+        }
+        if !matches!(way, Way::Through(_)) {
+            let saw = Saw {
+                view: *aim.view,
+                shift: aim.shift,
+            };
+            pane.saw[way.number()].set(Some(saw));
         }
         Ok(())
     }
@@ -623,13 +681,14 @@ impl Solid {
         told: Told,
         again: bool,
     ) -> Result<bool> {
-        let [w, h] = pane.size;
+        let ([_, top], [_, h]) = (told.low, told.high);
+        let w = told.high[0] - told.low[0];
         // in strips, as nobody knows how long this takes: it is another shape or view than the last time
-        let (mut strips, mut from, mut last) = (0, 0, 0);
+        let (mut strips, mut from, mut last) = (0, top, 0);
         while from < h {
             let mut work = begun_beside(turns, load)?;
             // before that the times are of something else
-            if strips >= 2 {
+            if strips >= 2 && aim.only.is_none() {
                 pane.learns(work.times(), name, 1.0, aim);
             }
             let rows = pane.rows.get();
@@ -646,11 +705,11 @@ impl Solid {
                 ..told
             };
             work.part(name);
-            if from == 0 && !matches!(way, Way::Through(_)) {
+            if from == top && !matches!(way, Way::Through(_)) {
                 work.copy(&self.empty, 0, &self.left[0], 0, HEAD);
             }
-            if from == 0 && !again && !matches!(way, Way::Through(_)) {
-                let blocks = [w, h].map(|s| s.div_ceil(SIDE).div_ceil(8));
+            if from == top && !again && !matches!(way, Way::Through(_)) {
+                let blocks = [0, 1].map(|k| (told.high[k].div_ceil(SIDE) - told.low[k] / SIDE).div_ceil(8));
                 work.compute(begin, &told, [blocks[0], blocks[1], 1]);
             }
             last = rows.min(h - from);
@@ -680,12 +739,13 @@ impl Solid {
                 work.copy(&self.left[0], 0, &self.counts, counts + HEAD, HEAD); // also those there was no room for
             }
             first = false;
-            for _ in 0..ROUNDS {
+            for most in ROUNDS {
                 let [from, to] = [&self.left[now], &self.left[1 - now]];
                 work.copy(&self.empty, 0, to, 0, HEAD);
                 let told = Told {
                     from: from.address(),
                     to: to.address(),
+                    most,
                     ..told
                 };
                 work.compute_by(go_on, &told, from, 0);
@@ -698,7 +758,7 @@ impl Solid {
             }
             work.send()?;
             turns.finish()?;
-            if last > 0 {
+            if last > 0 && aim.only.is_none() {
                 pane.learns(&turns.times()?, name, pane.rows.get() as f32 / last as f32, aim);
                 last = 0;
             }

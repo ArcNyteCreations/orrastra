@@ -33,6 +33,8 @@ struct Told
     uint rows, again;                        // `again`: only the pixels that the list had no room for
     Look* look;
     uint2* faces;                            // see `Look.faces`. 0: nobody wants them
+    uint2 low, high;                         // only pixels from here to before there are asked for
+    uint most;                               // what a ray that goes on may cost until it has to wait for the others again
 };
 [[vk::push_constant]] Told told;
 
@@ -68,8 +70,10 @@ void keep(uint2 at, Asked a, Met met)
 // In place of a thing: no room was left in the list, and this pixel is asked once more after it.
 static const uint NO_ROOM = 0xfffffffe;
 
-void leave_it(uint pixel, Stand stand, Met met)
+// `near`: nothing is nearer. It waits where the pixel's answer will stand.
+void leave_it(uint pixel, Stand stand, Met met, float near)
 {
+    told.seen[(pixel >> 16) * told.size.x + (pixel & 0xffff)].far = near;
     uint place;
     InterlockedAdd(told.to.many, 1, place);
     if (place >= LEFTS_MOST) { told.seen[(pixel >> 16) * told.size.x + (pixel & 0xffff)].id = NO_ROOM; return; }
@@ -81,9 +85,9 @@ void leave_it(uint pixel, Stand stand, Met met)
 bool asks(inout uint2 at, out Asked a)
 {
     outside_only = true;
-    at.y += told.rows;
+    at += uint2(told.low.x, told.rows);
     a = {};
-    if (any(at >= told.size) || told.again != 0 && told.seen[at.y * told.size.x + at.x].id != NO_ROOM) return false;
+    if (any(at >= told.high) || told.again != 0 && told.seen[at.y * told.size.x + at.x].id != NO_ROOM) return false;
     a = ray_of(at);
     a.near = max(a.near, told.begins[at.y / SIDE * blocks().x + at.x / SIDE]);
     return true;
@@ -98,7 +102,7 @@ void see(uint2 at : SV_DispatchThreadID)
     Met met = nothing(a.far);
     Stand stand = START;
     if (Hardware.meet(told.subject, a, met, stand)) keep(at, a, met);
-    else leave_it(at.x | at.y << 16, START, nothing(a.far));
+    else leave_it(at.x | at.y << 16, START, nothing(a.far), max(a.near, free_to));
 }
 
 [shader("compute")] [numthreads(8, 8, 1)]
@@ -109,7 +113,7 @@ void see_own(uint2 at : SV_DispatchThreadID)
     Met met = nothing(a.far);
     Stand stand = START;
     if (OwnWalk.meet(told.subject, a, met, stand)) keep(at, a, met);
-    else leave_it(at.x | at.y << 16, stand, met);
+    else leave_it(at.x | at.y << 16, stand, met, a.near);
 }
 
 [shader("compute")] [numthreads(64, 1, 1)]
@@ -120,8 +124,10 @@ void go_on(uint i : SV_DispatchThreadID)
     Left l = told.from.all[i];
     uint2 at = uint2(l.pixel & 0xffff, l.pixel >> 16);
     Asked a = ray_of(at);
-    if (walk(told.subject, a, l.met, l.stand, 512, 8 * MARCH_SOLIDS)) keep(at, a, l.met);
-    else leave_it(l.pixel, l.stand, l.met);
+    a.near = max(a.near, told.seen[at.y * told.size.x + at.x].far);
+    hurries = true;
+    if (walk(told.subject, a, l.met, l.stand, 512, told.most)) keep(at, a, l.met);
+    else leave_it(l.pixel, l.stand, l.met, a.near);
 }
 
 // How far all rays of a block surely meet nothing of a thing: `wide` to each side where they start, and `grows` more with each meter.
@@ -144,7 +150,8 @@ float clear_of(Shapes* s, uint n, Asked a, float wide, float grows, float enter)
 [shader("compute")] [numthreads(8, 8, 1)]
 void blocks_begin(uint2 block : SV_DispatchThreadID)
 {
-    if (any(block >= blocks())) return;
+    block += told.low / SIDE;
+    if (any(block * SIDE >= told.high)) return;
     Shapes* s = &told.subject.shapes;
     float share, far;
     Asked a = camera_ray(*told.view, block * SIDE + SIDE / 2, told.shift, 0.5, 0.0, share);

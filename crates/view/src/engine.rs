@@ -173,9 +173,6 @@ impl Subjects {
         let (mut all, mut wrong): (Vec<(Left, Arc<Subject>)>, Vec<String>) = (vec![], vec![]);
         for (hidden, tells) in views {
             let plain = *tells == Tells::Plain;
-            if plain && parts.is_for_viewer(hidden) {
-                continue;
-            }
             let before = plain.then(|| (geometries.clone(), coats.clone()));
             let gathered = Gathered {
                 room: Some(if plain {
@@ -402,17 +399,6 @@ impl Parts {
     pub(crate) fn placed(&self, object: &Name) -> Option<(u32, Rows)> {
         let id = *self.places.get(object)?;
         Some((id, standing(&self.all[id as usize].place)))
-    }
-
-    /// Whether a plain view is better left to `Viewer`: shapes with bevels are seen, with no sculpt over them, which take the engine seven times as
-    /// long, and it has them all by their recipes. Where it has only a mesh of one, such as a block with a tilted top, that is too rough for a small bevel.
-    fn is_for_viewer(&self, hidden: &HashSet<Name>) -> bool {
-        let has = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.is_slow());
-        let seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
-        let mut beveled = seen
-            .filter(|part| part.shape.drawn().recipes.iter().any(has))
-            .peekable();
-        beveled.peek().is_some() && beveled.all(|part| !part.shape.is_meshed())
     }
 
     /// The lights of a scene, and for one that has none and no sky the sun that everything stands in. Having one that is hidden is having

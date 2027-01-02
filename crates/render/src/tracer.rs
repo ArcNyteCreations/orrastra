@@ -14,6 +14,7 @@ use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::calm::{self, Calm, Grainy};
 use crate::camera::{Projection, View};
+use crate::changed::{OldPixels, pixels};
 use crate::detail::{Details, Eyes, Watched};
 use crate::pace::Pace;
 use crate::pages::Crowds;
@@ -805,34 +806,77 @@ impl Tracer {
     pub fn plain(&mut self, pane: &mut Pane, plainly: &Plainly, number: Option<u32>, into: &Image) -> Result<()> {
         // one that goes into a mean can't be made twice, and comes at rest
         let hopes = number.unwrap_or(0) == 0 && plainly.looks.clear.is_none() && pane.is_quick();
+        let aim = self.aim(&plainly.view, pane.size(), number);
         if hopes {
-            self.plain_at_once(pane, plainly, number, true, into)?;
-            let aim = self.aim(&plainly.view, pane.size(), number);
+            let aim = Aim { hopes, ..aim };
+            self.plain_at_once(pane, plainly, number, &aim, [None; 2], into)?;
             let solid = self.solid.as_ref().expect("made before");
             if solid.came(&mut self.turns, &aim, pane)? {
                 return Ok(());
             }
         }
         pane.asks_again();
-        self.plain_at_once(pane, plainly, number, false, into)
+        self.plain_at_once(pane, plainly, number, &aim, [None; 2], into)
     }
 
-    /// `hopes`: see [`Aim::hopes`].
+    /// The same where only a part of what the pane holds is old, as after a stroke. Gives false when that is not so, and nothing is drawn. The
+    /// picture stands for itself: one that goes into a mean needs all pixels.
+    pub fn plain_part(&mut self, pane: &mut Pane, plainly: &Plainly, into: &Image) -> Result<bool> {
+        let Some((shift, only)) = self.changed(pane, plainly) else {
+            return Ok(false);
+        };
+        let aim = Aim {
+            shift,
+            ..self.aim(&plainly.view, pane.size(), None)
+        };
+        if pane.is_quick() {
+            let aim = Aim { hopes: true, ..aim };
+            self.plain_at_once(pane, plainly, None, &aim, only, into)?;
+            let solid = self.solid.as_ref().expect("made before");
+            if solid.came(&mut self.turns, &aim, pane)? {
+                return Ok(true);
+            }
+        }
+        pane.asks_again();
+        self.plain_at_once(pane, plainly, None, &aim, only, into)?;
+        Ok(true)
+    }
+
+    /// How far beside the middle of its pixels the pane saw this view, and which of them see something else now: of all there is, and of what
+    /// is marked. None where that is all of them.
+    fn changed(&self, pane: &Pane, plainly: &Plainly) -> Option<([f32; 2], [Option<OldPixels>; 2])> {
+        let Plainly { subject, view, looks } = plainly;
+        let ([saw, saw_marked], was) = (pane.saw(), pane.there.as_ref()?);
+        let saw = saw.filter(|saw| saw.view == *view)?;
+        let newest = |p: &Placed| p.there.is_newest(self.details.as_ref());
+        if looks.clear.is_some() || looks.wires.is_some() || !newest(was) {
+            return None;
+        }
+        let all = pixels(&was.of, subject, view, pane.size())?;
+        let marked = pane.marked.as_ref().filter(|p| newest(p) && saw_marked == Some(saw));
+        let marked = marked.zip(looks.marked.as_ref());
+        let marked = marked.and_then(|(was, now)| pixels(&was.of, now, view, pane.size()));
+        Some((saw.shift, [Some(all), marked]))
+    }
+
+    /// `only`: see [`Aim::only`], of all there is and of what is marked.
     fn plain_at_once(
         &mut self,
         pane: &mut Pane,
         plainly: &Plainly,
         number: Option<u32>,
-        hopes: bool,
+        aim: &Aim,
+        only: [Option<OldPixels>; 2],
         into: &Image,
     ) -> Result<()> {
-        let Plainly { subject, view, looks } = plainly;
+        let Plainly { subject, looks, .. } = plainly;
+        let [seen, marked] = only.map(|only| Aim { only, ..*aim });
         pane.has_wires(looks.wires.is_some())?;
-        self.sees(pane, subject, view, number, hopes)?;
-        self.see_marked(pane, view, looks, number, hopes)?;
-        let aim = self.aim(view, pane.size(), number);
+        pane.begins();
+        self.sees(pane, subject, &seen)?;
+        self.see_marked(pane, looks, &marked)?;
         let solid = self.solid.as_ref().expect("made before");
-        solid.paint(&mut self.turns, &mut self.load, &aim, looks, pane, number, into)
+        solid.paint(&mut self.turns, &mut self.load, aim, looks, pane, number, into)
     }
 
     /// Hands over what was begun when something went wrong in the middle of it, so that it holds nothing back while nobody wants more.
@@ -843,8 +887,8 @@ impl Tracer {
     /// The last picture of [`Tracer::plain`] once more, where only what a click would pick is another thing.
     pub fn hover(&mut self, pane: &mut Pane, view: &View, looks: &Looks, into: &Image) -> Result<()> {
         let number = pane.many().checked_sub(1);
-        self.see_marked(pane, view, looks, number, false)?;
         let aim = self.aim(view, pane.size(), number);
+        self.see_marked(pane, looks, &aim)?;
         let solid = self.solid.as_ref().context("nothing was seen yet")?;
         solid.hover(&mut self.turns, &mut self.load, &aim, looks, pane, into)
     }
@@ -868,7 +912,7 @@ impl Tracer {
             solid.see(&mut self.turns, &mut self.load, there, &aim, pane)?;
             pane.there = None; // it sees another one now
         }
-        self.see_marked(pane, view, looks, None, false)?;
+        self.see_marked(pane, looks, &aim)?;
         let solid = self.solid.as_ref().context("nothing was seen yet")?;
         solid.lit(&mut self.turns, &mut self.load, &aim, looks, pane, light, into)
     }
@@ -923,19 +967,13 @@ impl Tracer {
 
     /// Works out what every pixel sees first, and waits for the card.
     pub fn see(&mut self, pane: &mut Pane, subject: &Arc<Subject>, view: &View, number: Option<u32>) -> Result<()> {
-        self.sees(pane, subject, view, number, false)
+        let aim = self.aim(view, pane.size(), number);
+        self.sees(pane, subject, &aim)
     }
 
-    fn sees(
-        &mut self,
-        pane: &mut Pane,
-        subject: &Arc<Subject>,
-        view: &View,
-        number: Option<u32>,
-        hopes: bool,
-    ) -> Result<()> {
+    fn sees(&mut self, pane: &mut Pane, subject: &Arc<Subject>, aim: &Aim) -> Result<()> {
         self.solid()?;
-        let (size, wires) = (pane.size(), Wires::of(view, pane.size()));
+        let (size, view, wires) = (pane.size(), aim.view, aim.wires);
         if self.details.is_none() && !subject.larges.is_empty() {
             self.watches(vec![Watched {
                 larges: subject.larges.clone(),
@@ -972,12 +1010,8 @@ impl Tracer {
                 new
             }
         };
-        let aim = Aim {
-            hopes,
-            ..self.aim(view, size, number)
-        };
         let solid = self.solid.as_ref().expect("just made");
-        solid.see(&mut self.turns, &mut self.load, &there.there, &aim, pane)?;
+        solid.see(&mut self.turns, &mut self.load, &there.there, aim, pane)?;
         pane.there = Some(there);
         Ok(())
     }
@@ -1005,18 +1039,8 @@ impl Tracer {
         )
     }
 
-    fn see_marked(
-        &mut self,
-        pane: &mut Pane,
-        view: &View,
-        looks: &Looks,
-        number: Option<u32>,
-        hopes: bool,
-    ) -> Result<()> {
-        let aim = Aim {
-            hopes,
-            ..self.aim(view, pane.size(), number)
-        };
+    fn see_marked(&mut self, pane: &mut Pane, looks: &Looks, aim: &Aim) -> Result<()> {
+        let view = aim.view;
         let fits = |p: &Placed| {
             let same = looks.marked.as_ref().is_some_and(|m| Arc::ptr_eq(&p.of, m));
             let newest = p.there.is_newest(self.details.as_ref());
@@ -1043,7 +1067,7 @@ impl Tracer {
             });
         }
         let solid = self.solid.as_ref().context("nothing was seen yet")?;
-        solid.see_behind(&mut self.turns, &mut self.load, &aim, pane)
+        solid.see_behind(&mut self.turns, &mut self.load, aim, pane)
     }
 
     /// Lets go of all that only pictures need that follow light, but not of its programs.
@@ -1059,6 +1083,7 @@ impl Tracer {
             wires: Wires::of(view, size),
             work: self.limits.work,
             hopes: false,
+            only: None,
         }
     }
 

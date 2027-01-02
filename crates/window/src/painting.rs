@@ -43,7 +43,7 @@ impl Lays for Paint {
                 ("id", Value::Text(self.id.clone())),
                 ("new", Value::Text(self.node.clone())),
             ];
-            drawn.ask(desk, "paint_stroke", args);
+            drawn.ask(desk, "paint_stroke", args, None);
         }
         Ok(hand.reached(drawn))
     }

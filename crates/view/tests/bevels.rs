@@ -14,10 +14,10 @@ use std::sync::Arc;
 use edges::{P3, beveled, cube, flat, joined, named, round};
 use orrastra_core::{Camera, Desk};
 use orrastra_field::{Gauge, Operation, Shape, ShapeKind, add, dot, scale, unit};
-use orrastra_gpu::{Format, Image, Turns};
+use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_render::{Limits, Pane, Tracer};
 use orrastra_scene::Scene;
-use orrastra_view::{Subjects, Tells, Viewer};
+use orrastra_view::{Parts, Shown, Subjects, Tells, Viewer};
 use stage::{parts, pixels, seen};
 
 const SIZE: [u32; 2] = [640, 360];
@@ -29,6 +29,7 @@ fn a_bevel_is_lit_as_it_faces() {
     let card = stage::card();
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     for (large, want) in [(0.3, round as fn(f64) -> _), (7.0, round), (0.3, flat)] {
         let by = |p: P3| scale(p, large);
         let plate = cube([0.0; 3], by([0.5, 0.4, 0.05]), "plate");
@@ -59,19 +60,28 @@ fn a_bevel_is_lit_as_it_faces() {
             spread: 0.27,
             ..Camera::FIRST
         };
-        let mut shown = seen(&parts(&desk, shape.clone()), &camera);
+        let parts = parts(&desk, shape.clone());
+        let mut shown = seen(&parts, &camera);
         shown.colors = false;
-        let picture = pixels(1, &mut turns, &mut viewer, &shown, SIZE);
-        let (all, off) = compared(&shape, &camera, &picture, large);
-        println!("{large} m: {off} of {all} are off");
-        assert!(
-            all > 3000 && off * 500 < all,
-            "{large} m: {off} of {all} pixels are lit wrongly"
-        );
+        let pictures = [
+            ("viewer", pixels(1, &mut turns, &mut viewer, &shown, SIZE)),
+            (
+                "engine",
+                by_engine(&desk, &card, &mut tracer, &mut turns, &parts, &shown),
+            ),
+        ];
+        for (who, picture) in pictures {
+            let (all, off) = compared(&shape, &camera, &picture, large);
+            println!("{large} m, {who}: {off} of {all} are off");
+            assert!(
+                all > 3000 && off * 500 < all,
+                "{large} m, {who}: {off} of {all} pixels are lit wrongly"
+            );
+        }
     }
 }
 
-/// The top of a block is tilted, so the `Viewer` has only a mesh of it. On that the bevel of a pocket's rim had teeth, and notches at its corners.
+/// The top of a block is tilted. Drawn as a mesh the bevel of a pocket's rim had teeth there, and notches at its corners.
 #[test]
 fn a_small_bevel_on_a_tilted_top_is_smooth() {
     let card = stage::card();
@@ -101,10 +111,6 @@ fn a_small_bevel_on_a_tilted_top_is_smooth() {
         .map(|[x, y]| (top(x, y), add(top(0.5 * x, 0.5 * y), [0.0, 0.0, 0.5])));
     let (shape, _) = beveled(&sharp, &edges, round(0.015), "bevel");
     let parts = parts(&desk, shape.clone());
-    let views = [(Arc::default(), Tells::Plain)];
-    let (scene, none) = (Scene::new(), Arc::default());
-    let subjects = stage::next(&desk, &Subjects::default(), &parts, &scene, &none, &views);
-    let subject = subjects.get(&views[0]).expect("the engine draws it");
     let camera = Camera {
         target: top(0.2, 0.2),
         distance: 0.4,
@@ -115,11 +121,28 @@ fn a_small_bevel_on_a_tilted_top_is_smooth() {
     };
     let mut shown = seen(&parts, &camera);
     shown.colors = false;
-    let mut pane = Pane::new(&card, SIZE).unwrap();
-    let into = Image::new(&card, SIZE, Format::Color).unwrap();
-    tracer.plain(&mut pane, &shown.plainly(subject), None, &into).unwrap();
-    let (all, off) = compared(&shape, &camera, &into.read(&mut turns).unwrap(), 0.3);
+    let picture = by_engine(&desk, &card, &mut tracer, &mut turns, &parts, &shown);
+    let (all, off) = compared(&shape, &camera, &picture, 0.3);
     assert!(all > 3000 && off * 1500 < all, "{off} of {all} pixels are lit wrongly");
+}
+
+/// What the picture engine shows of it.
+fn by_engine(
+    desk: &Desk,
+    card: &Arc<Card>,
+    tracer: &mut Tracer,
+    turns: &mut Turns,
+    parts: &Parts,
+    shown: &Shown,
+) -> Vec<u8> {
+    let views = [(Arc::default(), Tells::Plain)];
+    let (scene, none) = (Scene::new(), Arc::default());
+    let subjects = stage::next(desk, &Subjects::default(), parts, &scene, &none, &views);
+    let subject = subjects.get(&views[0]).expect("the engine draws it");
+    let mut pane = Pane::new(card, SIZE).unwrap();
+    let into = Image::new(card, SIZE, Format::Color).unwrap();
+    tracer.plain(&mut pane, &shown.plainly(subject), None, &into).unwrap();
+    into.read(turns).unwrap()
 }
 
 /// How many pixels were looked at, and how many of them are not lit as the shape faces there. `large`: about how large it is.

@@ -211,6 +211,28 @@ impl View {
         })
     }
 
+    /// Where a picture shows this point, in pixels from its upper left corner: the other way round of [`View::ray`]. `None` for one that isn't
+    /// before the eye, and for a picture that bends straight lines.
+    pub(crate) fn pixel(&self, size: [u32; 2], at: [f64; 3]) -> Option<[f64; 2]> {
+        let Part { whole: size, begin } = self.whole(size);
+        let [x, y, back] = self
+            .axes
+            .map(|a| (0..3).map(|k| a[k] * (at[k] - self.at[k])).sum::<f64>());
+        let (half, [x, y]) = match self.kind {
+            _ if self.bend != Bend::default() => return None,
+            Projection::Eye { half } if back < -1e-6 => (half, [x / -back, y / -back]),
+            Projection::Flat { half, .. } => (half, [x, y]),
+            _ => return None,
+        };
+        let high = self.high(size);
+        let p = [
+            x * high / half - 2.0 * self.shift[0],
+            y * high / half - 2.0 * self.shift[1],
+        ];
+        let place = [(p[0] + 1.0) / 2.0, (1.0 - p[1] / high) / 2.0];
+        Some([0, 1].map(|k| place[k] * f64::from(size[k]) - f64::from(begin[k])))
+    }
+
     /// How wide a pixel is at distance 1 or, without perspective, everywhere.
     pub(crate) fn pixel_wide(&self, size: [u32; 2]) -> f64 {
         self.on_card(self.middle(), size).grows.into()

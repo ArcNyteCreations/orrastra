@@ -30,6 +30,8 @@ pub struct Form {
     /// The box around it. It should be 100 to 1,000 units long: then the card's numbers are fine enough for it.
     pub low: V3,
     pub high: V3,
+    /// What it was written from.
+    pub(crate) shape: Option<Arc<Shape>>,
 }
 
 /// Each with what it alone needs.
@@ -61,11 +63,12 @@ impl Form {
                 }
     }
 
-    fn recipe(written: Written) -> Form {
+    fn recipe(written: Written, shape: &Arc<Shape>) -> Form {
         Form {
             low: written.low,
             high: written.high,
             kind: Kind::Recipe(Arc::new(written)),
+            shape: Some(shape.clone()),
         }
     }
 
@@ -80,7 +83,7 @@ impl Form {
         let (all, left_out) = Written::all(gauge);
         let form = |(written, spots): (Written, Vec<Spot>)| {
             let places = spots.iter().map(|spot| written.place(spot)).collect();
-            (Arc::new(Form::recipe(written)), places)
+            (Arc::new(Form::recipe(written, gauge.shape())), places)
         };
         (all.into_iter().map(form).collect(), left_out.is_empty())
     }
@@ -236,6 +239,12 @@ impl Subject {
     pub(crate) fn has_pieces(&self) -> bool {
         let has = |f: &Arc<Form>| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces());
         self.forms.iter().any(has) || self.crowds.iter().any(|c| c.crowd.forms.iter().any(has))
+    }
+
+    /// None of them is of many pieces, but some have bevels.
+    pub(crate) fn has_only_bevels(&self) -> bool {
+        let many = |f: &Arc<Form>| matches!(&f.kind, Kind::Recipe(written) if written.has_many_pieces());
+        self.has_pieces() && !self.forms.iter().any(many)
     }
 
     pub(crate) fn has_strands(&self) -> bool {

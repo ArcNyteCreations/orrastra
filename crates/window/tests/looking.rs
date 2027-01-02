@@ -6,7 +6,7 @@ mod stage;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Args, Desk, Job, Preferences, Urgency};
+use orrastra_core::{Args, Desk, Job, Preferences, State, Urgency};
 use orrastra_scene::Value;
 use orrastra_ui::{Button, Event};
 use orrastra_window::Window;
@@ -35,6 +35,20 @@ fn rest(s: &mut Stage) {
     std::thread::sleep(std::time::Duration::from_millis(300));
     s.step(vec![]);
     s.step(vec![]);
+}
+
+/// On the edge of this face and the top of the only cube. `cube`: as it was added.
+fn bevel(s: &mut Stage, cube: &State, face: &str, size: f64) {
+    let (object, held) = cube.scene.objects().iter().next().unwrap();
+    let cube = held.node().unwrap();
+    let edge = format!(
+        r#"{{"object": "{object}", "kind": "edge", "of": [{{"shape": "{cube}", "face": "{face}"}},
+            {{"shape": "{cube}", "face": "+z"}}]}}"#
+    );
+    let edge = Value::List([Value::read(&edge).unwrap()].into());
+    let before = s.now().version;
+    s.window.desk().run("bevel", [("parts", edge), ("size", size.into())]);
+    s.until(|n| n.version != before);
 }
 
 fn at(s: &Stage, object: usize) -> [f64; 3] {
@@ -192,6 +206,47 @@ fn views_come_back_with_the_scene() {
     let solid = other.window.look().views.iter().map(|v| v.solid.clone());
     assert_eq!(solid.collect::<Vec<_>>(), solids);
     assert!(!other.now().changed());
+}
+
+/// A part with a bevel keeps no view from its looks, and with them nothing comes up behind it.
+#[test]
+fn a_part_with_a_bevel_is_shown_as_solid_is_set() {
+    let mut s = Stage::new();
+    s.size = [800.0, 450.0]; // without a card the engine takes over a second for a large view of bevels
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 1);
+    let now = s.now();
+    bevel(&mut s, &now, "+x", 0.1);
+    s.window.desk().run("select_none", []);
+    s.until(|n| n.picked.is_empty());
+    rest(&mut s);
+    let mut camera = Camera::new(&s);
+    let picture = s.step(vec![]);
+    let was = camera.whole(&picture, s.size);
+    let orrastra_core::Run::Window(run) = orrastra_core::command("set_solid").unwrap().run else {
+        panic!("it is about the window");
+    };
+    let how = [
+        ("light", Value::from("matcap")),
+        ("matcap", "red wax".into()),
+        ("wires", true.into()),
+    ];
+    let how = how.into_iter().map(|(id, value)| (id.into(), value));
+    run(s.window.look(), &how.collect());
+    rest(&mut s);
+    let picture = s.step(vec![]);
+    let now = camera.whole(&picture, s.size);
+    camera.save(&mut s, "solid bevel");
+    let is_red = |p: &&[u8]| p[0] / 2 > p[1];
+    let red = now.chunks(4).filter(is_red).count();
+    assert!(red > 5_000, "only {red} pixels are of red wax");
+    // left of the cube there is only the ground
+    let wide = s.size[0] as usize;
+    let ground = |all: &[u8]| -> Vec<u8> {
+        let rows = (150..300).flat_map(|y| &all[(y * wide + 60) * 4..(y * wide + 100) * 4]);
+        rows.copied().collect()
+    };
+    assert!(ground(&was) == ground(&now), "something is behind it now");
 }
 
 /// The box with how Solid looks shows what counts, and what is set there is seen in the view once the engine draws it.
@@ -980,21 +1035,12 @@ fn a_camera_is_picked_by_its_lines_and_shows_its_numbers_and_guides() {
 #[test]
 fn a_view_gets_all_its_pixels_while_only_work_comes_in() {
     let mut s = Stage::new();
+    s.size = [800.0, 450.0]; // without a card the engine takes over a second for a large view of bevels
     s.window.desk().run("add_cube", []);
     s.until(|n| n.scene.objects().len() == 1);
     let now = s.now();
-    let (object, held) = now.scene.objects().iter().next().unwrap();
-    let (object, cube) = (object.clone(), held.node().unwrap().clone());
     for (i, face) in ["+x", "-x", "+y"].into_iter().enumerate() {
-        let edge = format!(
-            r#"{{"object": "{object}", "kind": "edge", "of": [{{"shape": "{cube}", "face": "{face}"}},
-                {{"shape": "{cube}", "face": "+z"}}]}}"#
-        );
-        let edge = Value::List([Value::read(&edge).unwrap()].into());
-        let args = [("parts", edge), ("size", Value::from(0.1 + 0.05 * i as f64))];
-        let before = s.now().version;
-        s.window.desk().run("bevel", args);
-        s.until(|n| n.version != before);
+        bevel(&mut s, &now, face, 0.1 + 0.05 * i as f64);
     }
     let mut camera = Camera::new(&s);
     let (picture, size) = (s.step(vec![]), s.size);
