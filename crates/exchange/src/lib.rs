@@ -104,6 +104,10 @@ pub struct Material {
     pub ior: f64,
     /// How much light goes through it, as through glass.
     pub clear: f64,
+    /// The color that is left of white light after so many meters of it. 0: it has no color of its own inside.
+    pub inside: ([f32; 3], f64),
+    /// How much it splits light into its colors, as glTF counts it: 20 through its Abbe number.
+    pub splits: f64,
     /// Without an inside: it bends nothing.
     pub thin: bool,
     /// How much of the light that is scattered comes out behind it, as of a leaf.
@@ -163,6 +167,8 @@ impl Default for Material {
             roughness: 0.5,
             ior: 1.5,
             clear: 0.0,
+            inside: ([1.0; 3], 0.0),
+            splits: 0.0,
             thin: false,
             behind: 0.0,
             specular: 1.0,

@@ -4,6 +4,7 @@
 
 mod stage;
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use orrastra_core::{Camera, Desk};
@@ -79,6 +80,11 @@ fn the_picture_engine_shows_the_same() {
             let none = Arc::default();
             let made = stage::next(&desk, &Subjects::default(), &parts, &scene, &none, &views);
             assert_eq!(views.map(|v| made.get(&v).is_some()), [false, true]);
+            // who can wait gets them all
+            let (all, of) = (parts.clone(), scene.clone());
+            let alone = stage::in_a_job(&desk, move |bench| all.plain_subject(&of, bench));
+            let seen: BTreeSet<u32> = alone.things.iter().map(|thing| thing.id).collect();
+            assert_eq!(seen.len(), parts.all.len());
         }
         let marched = |f: &Arc<Form>| !matches!(f.kind, Kind::Triangles(_) | Kind::Lines(_) | Kind::Dots(_));
         let marched = subject.forms.iter().filter(|f| marched(f)).count();
@@ -1012,7 +1018,8 @@ fn a_sky_is_what_is_around_a_scene() {
     );
 }
 
-/// Smoke is where the lines of its box are, as large as its settings and its object say, and hidden smoke is not there.
+/// Smoke is where the lines of its box are, as large as its settings and its object say, and hidden smoke is not there. Fog lies as high as its
+/// object, and one sees through it as far as its help says.
 #[test]
 fn smoke_stands_where_its_object_does() {
     let desk = Desk::open(|| {});
@@ -1026,8 +1033,16 @@ fn smoke_stands_where_its_object_does() {
         object.set("scale", [2.0, 1.0, 1.0].into());
         scene.set_object(id, object);
     }
+    scene.set_node("fog", shape("fog", r#"{"amount": 0.5, "height": 7}"#));
+    let mut object = Object::new("fog", Some("fog"));
+    object.set("location", [1.0, 2.0, 3.0].into());
+    scene.set_object("fog", object);
     let parts = made(&desk, &scene, &Parts::default()).0;
     let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+    let [fog] = &subject.fogs[..] else { panic!("one fog") };
+    assert_eq!((fog.level, fog.fades), (3.0, 7.0));
+    let left = (-40.0 * fog.thick).exp();
+    assert!((left - 0.02).abs() < 1e-4, "{left}");
     assert!(wrong.is_empty() && subject.smokes.len() == 2, "{wrong:?}");
     let one = &subject.smokes[0];
     assert!(

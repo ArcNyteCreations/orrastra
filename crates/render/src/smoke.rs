@@ -9,6 +9,7 @@ use orrastra_field::V3;
 use orrastra_geometry::{CELLS, IN_BRICK, Smoke as Bricks};
 use orrastra_gpu::{Buffer, Card, Turns};
 
+use crate::fog::Fog;
 use crate::lights::{Lit, fire};
 use crate::paths::{AirOnCard, SmokeOnCard};
 use crate::placed::{box_of, sent, turned_back};
@@ -60,12 +61,12 @@ struct SmokeThere {
 }
 
 impl Smokes {
-    /// All smokes of a subject as the card has them, or 0 without any, and the bricks that glow as lamps. `held` gets what has to stay there for it.
+    /// All smoke and fog of a subject as the card has it, or 0 without any, and the bricks that glow as lamps. `held` gets what has to stay there for it.
     pub fn ready(
         &mut self,
         card: &Arc<Card>,
         turns: &mut Turns,
-        wanted: &[Smoke],
+        (wanted, fogs): (&[Smoke], &[Fog]),
         middle: [f64; 3],
         held: &mut Vec<Arc<Buffer>>,
     ) -> Result<(u64, Vec<Lit>)> {
@@ -127,7 +128,8 @@ impl Smokes {
                 corners,
             });
         }
-        if all.is_empty() && fires.is_empty() {
+        let fogs: Vec<_> = fogs.iter().filter_map(|fog| fog.on_card(middle)).collect();
+        if all.is_empty() && fires.is_empty() && fogs.is_empty() {
             return Ok((0, fires));
         }
         let tree = Tree::new(&boxes, usize::MAX);
@@ -150,7 +152,8 @@ impl Smokes {
             nodes: send(bytemuck::cast_slice(&nodes))?,
             all: send(bytemuck::cast_slice(&all))?,
             nodes_many,
-            spare: 0,
+            fogs_many: fogs.len() as u32,
+            fogs: send(bytemuck::cast_slice(&fogs))?,
         };
         Ok((send(bytemuck::bytes_of(&air))?, fires))
     }

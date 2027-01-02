@@ -198,6 +198,12 @@ fn brushed(rough: f64, much: f64) -> (f64, f64) {
     ((along * across).powf(0.25), ((1.0 - across / along) / 0.9).min(1.0))
 }
 
+/// Its color comes from the way through it. Not where much of it is no glass, which has the same color here, or where a picture colors it.
+fn is_deep(of: &Theirs) -> bool {
+    let all = of.clear > 0.89 && !of.pictures.iter().any(|p| p.gives == Gives::Clear);
+    of.inside.1 > 0.0 && all && of.color_picture.is_none()
+}
+
 /// What a file says of a material: the settings that are not as usual, and its pictures. `with_model`: the texture coordinates are those
 /// of its model as that is read here.
 pub(super) fn described_as(of: &Theirs, with_model: bool) -> (Name, Value) {
@@ -231,7 +237,20 @@ pub(super) fn described_as(of: &Theirs, with_model: bool) -> (Name, Value) {
         ("anisotropic_rotation", of.brushed_turn),
     ];
     let color = |c: [f32; 3]| Value::from(c.map(f64::from));
-    look.set("base_color", color(if of.unlit { [0.0; 3] } else { of.color }));
+    // here glass has one color: at its surface, or from the way through it. Both of them meet at that depth
+    let (inside, far) = of.inside;
+    let base = if of.unlit { [0.0; 3] } else { of.color };
+    let base = match is_deep(of) {
+        true => {
+            look.set("transmission_depth", far.into());
+            std::array::from_fn(|k| base[k] * inside[k])
+        }
+        false => base,
+    };
+    look.set("base_color", color(base));
+    if of.splits > 0.0 {
+        look.set("transmission_dispersion_scale", of.splits.into()); // the usual Abbe number is 20
+    }
     look.set("specular_tint", color(of.specular_color.map(|x| x / brighter)));
     numbers.into_iter().for_each(|(name, x)| look.set(name, x.into()));
     if of.thin {
@@ -364,8 +383,12 @@ pub(super) fn described_as(of: &Theirs, with_model: bool) -> (Name, Value) {
     if !pictures.is_empty() {
         all.set("pictures", Value::Map(pictures));
     }
-    if !of.lost.is_empty() {
-        all.set("lost", Value::List(of.lost.iter().map(|l| l.as_str().into()).collect()));
+    let mut lost: Vec<Value> = of.lost.iter().map(|l| l.as_str().into()).collect();
+    if of.inside.1 > 0.0 && !is_deep(of) {
+        lost.push("color that deepens with its thickness".into());
+    }
+    if !lost.is_empty() {
+        all.set("lost", Value::List(lost.into()));
     }
     if let Some(kept) = of.kept.as_deref().and_then(|kept| Value::read(kept).ok()) {
         all.set("kept", kept);

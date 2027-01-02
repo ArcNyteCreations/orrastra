@@ -210,7 +210,8 @@ pub(crate) fn can_be_kept(data: &[Data]) -> bool {
         | Data::CameraPath(_)
         | Data::Light(..)
         | Data::Sky(_)
-        | Data::Smoke(_) => false,
+        | Data::Smoke(_)
+        | Data::Fog(_) => false,
     })
 }
 
