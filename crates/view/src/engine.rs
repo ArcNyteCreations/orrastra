@@ -259,6 +259,22 @@ impl Parts {
         Ok((subject, used.wrong.into_iter().collect()))
     }
 
+    /// The same for one plain view of it all, by someone who can wait: what smooth surfaces need is made here. For jobs only.
+    pub fn plain_subject(&self, scene: &Scene, bench: &Bench) -> Result<Subject> {
+        let mut surfaces = Surfaces::default();
+        while surfaces.lacks_tiles(self) {
+            surfaces = surfaces.with_tiles(self, bench)?;
+        }
+        let all = Gathered {
+            room: Some([THINGS, PLAIN_CORNERS]),
+            laid: Some(surfaces.laid.clone()),
+            ..Gathered::default()
+        };
+        let old = Coats::default();
+        let materials = Materials::new(None, Coats::default(), &old, &Tells::Plain);
+        Ok(self.gathered(scene, materials, &HashSet::new(), all, bench)?.0)
+    }
+
     fn gathered<'a>(
         &self,
         scene: &Scene,
@@ -855,7 +871,7 @@ impl std::error::Error for TooLarge {}
 
 impl std::fmt::Display for TooLarge {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("This scene is too large for a rendered view. Hide a part of it, or go on in Solid")
+        f.write_str("This scene is too large to draw like this. Hide a part of it, or go on in Solid")
     }
 }
 
@@ -1205,7 +1221,10 @@ impl Gathered {
             let from = from.and_then(|geometry| geometry.things.get(thing));
             things[thing] = self.nest(&levels.things[thing], from, of, nests, bench)?;
         }
-        let copies = drawable.used.iter().filter_map(|(thing, copies)| Some((things[*thing]?, copies)));
+        let copies = drawable
+            .used
+            .iter()
+            .filter_map(|(thing, copies)| Some((things[*thing]?, copies)));
         let many = copies.fold(drawable.forms.len() as u64, |many, (thing, copies)| {
             many.saturating_add(nests.all[thing].many.saturating_mul(*copies))
         });
