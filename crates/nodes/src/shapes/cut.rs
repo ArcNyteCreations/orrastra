@@ -14,7 +14,7 @@ use orrastra_field::{
 
 use super::extrude::One;
 use super::outline::{Line, along_lines, corner_limit, cut_corners, drawn, ends_apart, go_on, joined, open_lines};
-use super::{P3, ZERO, shape, straight};
+use super::{Footprint, P3, ZERO, shape, straight};
 use crate::{Anchor, Call, Data};
 
 type P2 = [f64; 2];
@@ -203,6 +203,38 @@ fn mirrored(call: &Call, mut solid: Arc<Shape>) -> Arc<Shape> {
         }
     }
     solid
+}
+
+/// See [`Footprint`]. A cut that leans, goes up to a face or round a wall looks at more.
+pub(super) fn footprint(call: &Call) -> Option<Footprint> {
+    let whole = ["cut", "add", "slice", "mark"].contains(&call.word("mode")) && call.word("until") != "face";
+    if !whole || call.on("wrap") || rate(call) != 0.0 {
+        return None;
+    }
+    let of = call.shape("field").ok()?;
+    let gap = call.number("gap");
+    let solid = outline(call, gap).ok()??;
+    let on = match call.on("stays") {
+        true => None,
+        false => face(call, &of, "on").ok()?,
+    };
+    let there = place(call, on.as_ref().map(|(anchor, now)| (anchor, now)));
+    // what a seam of its own takes along
+    let sunk = sinks(call).map_or(0.0, |seam| 4.0 * seam.size);
+    let more = 0.05 * solid.wide + gap + 2.0 * call.number("bevel") + sunk;
+    let first = [[f64::MAX; 2], [f64::MIN; 2]];
+    let [low, high] = solid.around(call, 0.0).into_iter().fold(first, |[a, b], p| {
+        [[0, 1].map(|k| a[k].min(p[k])), [0, 1].map(|k| b[k].max(p[k]))]
+    });
+    let [x, y] = solid.aside;
+    Some(Footprint {
+        face: on.map(|(_, now)| now),
+        there,
+        within: vec![[
+            [low[0] + x - more, low[1] + y - more],
+            [high[0] + x + more, high[1] + y + more],
+        ]],
+    })
 }
 
 /// The seam of a line that is as deep below the surface wherever that goes. None for a cut whose floor is a plane.
@@ -1018,7 +1050,11 @@ fn core(call: &Call, there: Spot, face: Option<&Stand>, ends: f64, wide: f64) ->
 /// Where it stands: Z points out of the face.
 pub(super) fn place(call: &Call, face: Option<(&Anchor, &Stand)>) -> Spot {
     let was = Spot::new(call.numbers("center"), call.numbers("rotation"), 1.0);
-    let Some((anchor, now)) = face else { return was };
+    face.map_or(was, |(anchor, now)| carried(was, anchor, now))
+}
+
+/// Where something is now that stood so when its face was written down.
+pub(crate) fn carried(was: Spot, anchor: &Anchor, now: &Stand) -> Spot {
     let axes = anchor.axes.unwrap_or(now.axes);
     let (then, here) = (square(axes), square(now.axes));
     // what pointed along an axis then points along the same one now

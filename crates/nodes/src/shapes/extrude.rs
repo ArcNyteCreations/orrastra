@@ -68,7 +68,7 @@ pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
 /// that, or something would be lost.
 fn beneath(call: &Call, of: &Arc<Shape>, picked: &[Anchor], many: usize, far: f64) -> Option<Arc<Shape>> {
     let all = planes(of, picked, far, [0.0; 2], Hinge::Middle);
-    let beneath = Beneath::of(of, &all, far < 0.0)?;
+    let beneath = Beneath::of(of, &all, far < 0.0, far < 0.0)?;
     let sides = all.iter().flat_map(|face| &face.rims.all).flat_map(|rim| &rim.sides);
     if all.len() < many || sides.into_iter().any(|side| side.leans.abs() > SQUARE) || beneath.loses(&all) {
         return None;

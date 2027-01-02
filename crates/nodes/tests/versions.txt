@@ -95,7 +95,7 @@ geometry_move 2 34e20c82809fd61e
 grid 1 216e3081c90ca0c4
 group_create 1 2e2aeb4124f99789
 hanging_cable 2 7294ac3f27e69671
-hardware 3 ad355fa7aa3d98e7
+hardware 4 bf9ed5f0e096c3db
 hold_frames 1 d90e2c47d24ac6f3
 instance_info 1 a169e05cf2c2954b
 instance_make 1 296b2d74847ee76b
@@ -105,7 +105,7 @@ instance_set_transform 1 1e088302ba119058
 instance_split 1 07f9453df46a3e30
 instance_to_points 1 aeb5ea41bee8ac4c
 instance_transform 1 3887b72ccc0f0441
-light 2 57522e3723f68e16
+light 3 c9817475ce05b7f4
 line 1 6c29e0e2c08f96cc
 linked_scene 1 e9ddda72fefec0f6
 list_count 1 556c442baf246205
@@ -163,7 +163,7 @@ mask_thin 1 b0ca811aa3bf7bcf
 material_change 1 647a8d16209c33f3
 material_info 1 dc375d1bf6f7e881
 merge_geometry 1 d90e2c47d24ac6f3
-move_faces 4 b4550d1a9855f571
+move_faces 5 b4550d1a9855f571
 near_accumulate 1 0e839047eb2494d2
 near_blur 1 59dc56f81bd5b7e0
 near_cluster 1 f7391ad4f772d07e

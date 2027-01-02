@@ -36,6 +36,7 @@ mod materials;
 mod mirrored;
 mod models;
 mod move_faces;
+mod move_on_face;
 mod naming;
 mod nearby;
 mod nodes;
@@ -717,6 +718,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         cut::list(),
         face_lines::list(),
         hardware::list(),
+        move_on_face::list(),
         pull::list(),
         extrude::list(),
         bridge::list(),

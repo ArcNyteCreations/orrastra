@@ -1179,6 +1179,49 @@ fn screws_are_dropped_on_a_face() {
     assert_eq!(screw.setting("what").and_then(Value::text), Some("screw"));
     let on = screw.setting("on").and_then(Value::list).unwrap();
     assert_eq!(on.len(), 1, "it hangs on the face");
+
+    // a click on it puts no other there but picks it, and G takes it along
+    s.key("Escape");
+    s.window.desk().run("select_nodes", [("nodes", Value::List([].into()))]);
+    s.until(|n| n.nodes.is_empty());
+    run(&mut s, "tool_cut_screw");
+    let there = at(&mut s, [0.2, 0.1, 1.0]);
+    s.go([there[0] + 1.0, there[1]]);
+    s.until(|_| true);
+    s.click([there[0] + 1.0, there[1]]);
+    s.until(|n| n.nodes == now.nodes);
+    assert_eq!(s.now().scene.nodes().len(), 2);
+    let center = |s: &Stage| -> [f64; 3] {
+        let now = s.now();
+        let screw = now.scene.nodes().get(&now.nodes[0]).unwrap();
+        screw.setting("center").and_then(Value::numbers).unwrap()
+    };
+    let (was, object) = (center(&s), now.scene.objects().get(&now.picked[0]).unwrap().transform());
+    s.key("G");
+    let to = at(&mut s, [-0.1, -0.2, 1.0]);
+    s.go([to[0] + 1.0, to[1]]);
+    s.until(|n| n.scene.write() != now.scene.write());
+    s.click([to[0] + 1.0, to[1]]);
+    s.until(|_| true);
+    let went: [f64; 3] = std::array::from_fn(|i| center(&s)[i] - was[i]);
+    let near = went.iter().zip([-0.3, -0.3, 0.0]).all(|(a, b)| (a - b).abs() < 0.02);
+    assert!(near, "{went:?}");
+    assert_eq!(s.now().scene.objects().get(&now.picked[0]).unwrap().transform(), object);
+    photo(&mut s, &mut camera, "screw-moved");
+    s.key("Ctrl+Z");
+    s.until(|_| true);
+    assert_eq!(center(&s), was);
+
+    // the Shape tool takes it along by its head
+    run(&mut s, "tool_shape");
+    s.go(there);
+    s.until(|_| true);
+    s.drag(there, to);
+    s.key("Return");
+    s.until(|_| true);
+    let went: [f64; 3] = std::array::from_fn(|i| center(&s)[i] - was[i]);
+    let near = went.iter().zip([-0.3, -0.3, 0.0]).all(|(a, b)| (a - b).abs() < 0.02);
+    assert!(near, "{went:?}");
     s.key("Escape");
 
     let (object, of) = (
@@ -1191,12 +1234,24 @@ fn screws_are_dropped_on_a_face() {
             .0,
     );
     let face = format!(
-        r#"[{{"object": "{object}", "kind": "face", "of": [{{"shape": "{of}", "face": "+x"}}], "rest": [0.5, 0, 0]}}]"#
+        r#"[{{"object": "{object}", "kind": "face", "of": [{{"shape": "{of}", "face": "+z"}}], "rest": [0.4, 0.4, 0.5]}}]"#
     );
     s.window
         .desk()
         .run("select_parts", [("parts", Value::read(&face).unwrap())]);
     s.until(|n| n.parts.len() == 1);
+    // the window of this asks nothing about vents, and all of it can be reached
+    s.key("F3");
+    s.write("Screws along Edges");
+    s.key("Return");
+    s.step(vec![]);
+    assert!(s.find("Spacing").is_some() && s.find("Slots").is_none() && s.find("Span Width").is_none());
+    let does = s.find("Cancel").unwrap().1;
+    assert!(does.bottom() < s.size[1], "{does:?}");
+    photo(&mut s, &mut camera, "screws-along-edges-asked");
+    s.key("Escape");
+    s.until(|_| true);
+    // it goes along the outside of the face, not around the screw in it
     let big = [
         ("inset", 0.12.into()),
         ("spacing", 0.25.into()),

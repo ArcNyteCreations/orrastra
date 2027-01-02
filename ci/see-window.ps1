@@ -111,7 +111,8 @@ foreach ($lose in "", "5 1") {
         [Win]::SetWindowPos($window, [IntPtr](-1), 40, 40, 720, 640, 0) | Out-Null
         Wait-For "the drawing did not follow the window's size" 30 { Test-Drawing $window "window$name-resized" }
         $app.CloseMainWindow() | Out-Null
-        if (-not $app.WaitForExit(15000)) { throw "it did not close" }
+        # as in see-window.sh: the software driver makes the engine's programs while it draws
+        if (-not $app.WaitForExit(60000)) { throw "it did not close" }
         if ($app.ExitCode -ne 0) { throw "it closed with code $($app.ExitCode)" }
         Write-Host "opened, drew, lost its card $losses times, followed its size and closed"
     } finally {

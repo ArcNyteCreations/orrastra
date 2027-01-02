@@ -2,12 +2,15 @@
 //! The short way for a drag: the shape as it is with other settings of one node, before the scene has them.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+use orrastra_field::{Shape, changed, moved_onto};
 use orrastra_geometry::Bench;
 use orrastra_scene::{Map, Name, Scene, Setting, User};
 
+use crate::engine::with_call;
 use crate::plan::{How, Plan, Spec, Within};
+use crate::shapes::{self, Footprint};
 use crate::{Data, Engine, Sort, Time};
 
 /// The way from one node to another that shows it, with all that comes in beside it. Made once, when a drag begins.
@@ -23,6 +26,26 @@ pub struct Ahead {
 struct Step {
     spec: Arc<Spec>,
     inputs: Vec<Input>,
+    /// What it gives without the move, once somebody asked and when it gives anything.
+    before: OnceLock<Option<Arc<[Data]>>>,
+    /// Where it looks at what comes in for that.
+    looked: OnceLock<Option<Footprint>>,
+}
+
+/// What a step gives with a move, and where that differs from before the drag.
+struct Moved {
+    made: Arc<[Data]>,
+    /// None: it isn't known, or there is nothing to compare it with.
+    apart: Option<Apart>,
+}
+
+/// Of a step with one shape for an output that counts.
+#[derive(Clone, Copy)]
+struct Apart {
+    /// A box round all that differs. None: nothing does.
+    within: Option<[[f64; 3]; 2]>,
+    /// The shape goes as far in every direction as it did.
+    as_far: bool,
 }
 
 enum Input {
@@ -68,7 +91,15 @@ impl Engine {
                     None => self.known(&s.key).map(Input::There),
                 });
                 let inputs = inputs.collect::<Option<_>>()?;
-                way.push(Step { spec, inputs });
+                let before = self
+                    .known(&spec.key)
+                    .map_or_else(OnceLock::new, |known| Some(known).into());
+                way.push(Step {
+                    spec,
+                    inputs,
+                    before,
+                    looked: OnceLock::new(),
+                });
                 Some(way.len() - 1)
             } else {
                 None
@@ -86,25 +117,81 @@ impl Engine {
 }
 
 impl Ahead {
-    /// What the last node gives when the held one has these settings: the same as the engine makes of the changed scene. None when it
+    /// What the last node gives when the held one has these settings: the same as the engine makes of the changed scene, but
+    /// for the last digits of what rays measure. None when it
     /// can't be, and then the engine says why.
     pub fn shown(&self, change: &Map, bench: &Bench) -> Option<Arc<[Data]>> {
-        let (held, rest) = self.way.split_first()?;
-        let mut made = Vec::with_capacity(self.way.len());
-        let changed = self.changed(&held.spec, change)?;
-        made.push(self.work(&changed, &held.inputs, &made, bench)?);
-        for step in rest {
-            made.push(self.work(&step.spec, &step.inputs, &made, bench)?);
+        let mut made: Vec<Moved> = Vec::with_capacity(self.way.len());
+        for (i, step) in self.way.iter().enumerate() {
+            let one = match i {
+                0 => self.worked(step, &self.changed(&step.spec, change)?, &made, bench)?,
+                _ => match self.stays(step, &made, bench) {
+                    Some(one) => one,
+                    None => self.worked(step, &step.spec, &made, bench)?,
+                },
+            };
+            made.push(one);
         }
-        made.pop()
+        made.pop().map(|last| last.made)
     }
 
-    fn work(&self, spec: &Spec, inputs: &[Input], made: &[Arc<[Data]>], bench: &Bench) -> Option<Arc<[Data]>> {
-        let inputs = inputs.iter().map(|input| match input {
+    fn worked(&self, step: &Step, spec: &Spec, made: &[Moved], bench: &Bench) -> Option<Moved> {
+        let inputs = step.inputs.iter().map(|input| match input {
             Input::There(data) => data.clone(),
-            Input::Step(step) => made[*step].clone(),
+            Input::Step(step) => made[*step].made.clone(),
         });
-        self.engine.work_out(spec, &inputs.collect::<Vec<_>>(), bench).ok()
+        let inputs: Vec<_> = inputs.collect();
+        let new = self.engine.work_out(spec, &inputs, bench).ok()?;
+        // nobody asks it of the last one
+        let apart = if made.len() + 1 < self.way.len() {
+            self.before(step, bench)
+                .and_then(|old| Some((field(old)?, field(&new)?)))
+                .map(|(old, new)| Apart {
+                    within: changed(old, new),
+                    as_far: old.hold() == new.hold(),
+                })
+        } else {
+            None
+        };
+        Some(Moved { made: new, apart })
+    }
+
+    /// What a step gives that is laid on a shape which only changed where it doesn't look: the same steps as before, on that shape. So a
+    /// wall with dozens of screws in it is not looked through anew for each of them. None when it has to be worked out.
+    fn stays(&self, step: &Step, made: &[Moved], bench: &Bench) -> Option<Moved> {
+        let ([Input::Step(on)], [(to, _, 0)]) = (&step.inputs[..], &step.spec.inputs[..]) else {
+            return None;
+        };
+        let apart = made[*on].apart.filter(|apart| apart.as_far)?;
+        let (old, new) = (field(self.before(&self.way[*on], bench)?)?, field(&made[*on].made)?);
+        let looks = |of: &Arc<Shape>| {
+            let come = [(*to, Data::Field(of.clone()))];
+            with_call(&step.spec, &come, bench, None, shapes::footprint).flatten()
+        };
+        let looked = step.looked.get_or_init(|| looks(old)).as_ref()?;
+        if apart.within.is_some_and(|within| looked.meets(within)) || looks(new).as_ref() != Some(looked) {
+            return None;
+        }
+        let all = self.before(step, bench)?.iter().map(|data| match data {
+            Data::Field(of) => moved_onto(of, old, new).map(Data::Field),
+            _ => None,
+        });
+        Some(Moved {
+            made: all.collect::<Option<_>>()?,
+            apart: Some(apart),
+        })
+    }
+
+    fn before<'s>(&self, step: &'s Step, bench: &Bench) -> Option<&'s Arc<[Data]>> {
+        let work = || {
+            let inputs = step.inputs.iter().map(|input| match input {
+                Input::There(data) => Some(data.clone()),
+                Input::Step(step) => self.before(&self.way[*step], bench).cloned(),
+            });
+            let inputs: Vec<_> = inputs.collect::<Option<_>>()?;
+            self.engine.work_out(&step.spec, &inputs, bench).ok()
+        };
+        step.before.get_or_init(work).as_ref()
     }
 
     fn changed(&self, spec: &Spec, change: &Map) -> Option<Spec> {
@@ -120,5 +207,12 @@ impl Ahead {
             settings[place] = value.clone();
         }
         Some(spec)
+    }
+}
+
+fn field(data: &[Data]) -> Option<&Arc<Shape>> {
+    match data.first()? {
+        Data::Field(shape) => Some(shape),
+        _ => None,
     }
 }

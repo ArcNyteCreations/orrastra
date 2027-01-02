@@ -126,7 +126,7 @@ fn is_own(line: &[LinePoint], first: [f64; 2]) -> bool {
 fn beside(among: &Among, at: V3, object: &Name, args: &Args) -> Result<Ask> {
     let mut best: Option<(f64, Item, Vec<LinePoint>, [V3; 4])> = None;
     let edges = among.picked.iter().any(|i| i.kind == HandleKind::Edge);
-    for (face, lines, plane) in face_lines::along(among, 0.0, Some(at))? {
+    for (face, lines, plane) in face_lines::along(among, 0.0, Some(at), true)? {
         let first = on_plane(plane, at);
         for line in lines.into_iter().filter(|line| !is_own(line, first)) {
             let far = far(&line, first);
@@ -140,10 +140,12 @@ fn beside(among: &Among, at: V3, object: &Name, args: &Args) -> Result<Ask> {
     // walking where the first stands, they are equally far apart round the corners too
     if inset > 1e-9 {
         let moved = match edges {
-            true => face_lines::along(among, inset, Some(at)).ok().and_then(|mut all| {
-                let lines = all.swap_remove(0).1.into_iter();
-                lines.min_by(|a, b| far(a, first).total_cmp(&far(b, first)))
-            }),
+            true => face_lines::along(among, inset, Some(at), true)
+                .ok()
+                .and_then(|mut all| {
+                    let lines = all.swap_remove(0).1.into_iter();
+                    lines.min_by(|a, b| far(a, first).total_cmp(&far(b, first)))
+                }),
             false => face_lines::beside(&line[..line.len() - 1], inset).ok(),
         };
         // one outside of the face stays beside the edge
@@ -153,7 +155,7 @@ fn beside(among: &Among, at: V3, object: &Name, args: &Args) -> Result<Ask> {
 }
 
 fn over(among: &Among, at: V3, object: &Name, args: &Args) -> Result<Ask> {
-    let all = face_lines::along(among, 0.0, Some(at))?;
+    let all = face_lines::along(among, 0.0, Some(at), true)?;
     let (face, lines, plane) = all
         .into_iter()
         .next()

@@ -267,8 +267,11 @@ impl SubjectThere {
         let materials_at = send(turns, bytemuck::bytes_of(&all))?;
         // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
         // one before it sees that no ray is left to ask for it.
-        let skies = pictures.skies(card, turns, &subject.skies)?;
-        let lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies);
+        let skies = pictures.skies(card, turns, &subject.light_pictures)?;
+        let mut lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies);
+        if !lamps.fronts.is_empty() {
+            lamps.hang(send(turns, bytemuck::cast_slice(&lamps.fronts))?);
+        }
         let lamps_all = lamps.all.iter().copied().chain([Zeroable::zeroed()]);
         let lamps_all: Vec<_> = lamps_all.chain(lamps.moments.iter().copied()).collect();
         let sun = lamps.strongest_sun();
@@ -394,7 +397,12 @@ impl SubjectThere {
                 .chain(packed.iter().flat_map(|m| &m.parts))
                 .flat_map(|m| &m.beside)
                 .map(|one| &pictures.known[&one.key()].dots)
-                .chain(subject.skies.iter().flat_map(|sky| &pictures.skies[&place_of(sky)].all))
+                .chain(
+                    subject
+                        .light_pictures
+                        .iter()
+                        .flat_map(|sky| &pictures.skies[&place_of(sky)].all),
+                )
                 .cloned()
                 .collect(),
             _box: one_box,

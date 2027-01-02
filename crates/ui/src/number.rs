@@ -22,6 +22,8 @@ pub struct Numeric<'a> {
     pub decimals: usize,
     pub whole: bool,
     pub unit: Unit<'a>,
+    /// What 0 says instead of itself, where it leaves the size to whoever reads it.
+    pub zero: &'a str,
     /// Several things show here, and they differ. The number is that of one of them.
     pub mixed: bool,
     /// Why it can't be changed.
@@ -200,6 +202,9 @@ impl Numeric<'_> {
     }
 
     pub fn show(&self, x: f64) -> String {
+        if x == 0.0 && !self.zero.is_empty() {
+            return self.zero.into();
+        }
         let (all, shown) = (self.places(), self.unit.out(x));
         // more than three places only where they say something
         let rough = (shown * 1000.0).round() / 1000.0;
