@@ -253,6 +253,49 @@ fn as_much_light_comes_through_as_by_the_plainest_walk() {
     assert_eq!(stage.card.mistakes(), 0);
 }
 
+/// Parts of one thing that are made of the same are one body: as much light comes through them as through one that was never parted, whether
+/// they only touch or reach into each other.
+#[test]
+fn light_goes_from_one_part_into_the_next() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let mut tracer = stage.tracer(SMALL);
+    let mut see = |plates: &[Plate], triangles: bool, one_thing: bool| {
+        let mut subject = stack(plates, |_| triangles);
+        subject.materials[0] = of(wax([0.9, 0.6, 0.8], [0.1, 0.05, 0.1], 1.0));
+        for (i, thing) in subject.things.iter_mut().enumerate().take(plates.len()) {
+            thing.material = 0;
+            thing.object = if one_thing { 0 } else { i as u32 };
+        }
+        subject.objects = vec![Default::default(); subject.things.len()];
+        let view = look([0.0, 0.0, 3.0], [0.0, 1e-4, 2.0], 1e-3);
+        tracer
+            .begin(&subject, false, &view, [32, 32], quality(64), None)
+            .unwrap();
+        mean(&light(&mut tracer))
+    };
+    let plate = |from: f64, to: f64| Plate(from, to, 1.5, WHITE, 0);
+    let whole = see(&[plate(-1.88, -1.68)], false, true);
+    let parted = [plate(-1.88, -1.8), plate(-1.8, -1.68)];
+    let crossed = [plate(-1.88, -1.76), plate(-1.82, -1.68)];
+    for (name, plates, triangles) in [
+        ("touching", &parted, false),
+        ("in each other", &crossed, false),
+        ("triangles", &crossed, true),
+    ] {
+        let is = see(plates, triangles, true);
+        println!("{name}: {is:?}, in one piece {whole:?}");
+        assert!(
+            (0..3).all(|k| (is[k] - whole[k]).abs() < 0.01),
+            "{name}: {is:?}, not {whole:?}"
+        );
+    }
+    // things of their own keep their light
+    let apart = see(&crossed, false, false);
+    assert!(apart[0] < 0.2 * whole[0], "{apart:?} beside {whole:?}");
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
 /// A block of wax and a leaf on a floor, the sun low behind them: the same as in `render.py`.
 fn wax_and_leaf() -> (Subject, View) {
     let chalk = Principled {

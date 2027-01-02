@@ -381,6 +381,17 @@ bool shade<L : ILamps>(Engine* e, uint path, inout Path p, out ShadowRay shadow,
     {
         // what stands on it gives back light as it does from its surface, and that goes in again right there
         Under* u = e.unders + path;
+        Thing* was_in = kept(s, u.thing);
+        Thing* is_in = kept(s, p.thing);
+        if (p.thing != u.thing && was_in.object == is_in.object && was_in.material == is_in.material && is_in.form.hollow == 0)
+        {
+            // no surface is between them, so that was no bounce
+            p.history -= DIFFUSE_ONE;
+            p.sample_state = sample | ((bounce - 1) << 18) | ASKS;
+            goes_into(u, p);
+            ends = false;
+            return false;
+        }
         if (p.thing != u.thing) p.through *= min(surface.color + surface.shining, 1.0);
         float most = max(p.through.x, max(p.through.y, p.through.z));
         ends = bounce + 1 >= e.bounces_most || chance.two(turn, WHICH_LAYER).y >= most;

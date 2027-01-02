@@ -99,6 +99,19 @@ public void goes_back(Under* u, inout Path p, float2 on)
     begins(u, p, in_ * sqrt(1.0 - on.x) + (x * cos(2.0 * PI * on.y) + cross(in_, x) * sin(2.0 * PI * on.y)) * r);
 }
 
+// What touches it there is a part of the same thing and made of the same, so both are one body. Light that is not stopped on its way to where
+// they meet goes on just so. `p` begins a hair past that place.
+public void goes_into(Under* u, inout Path p)
+{
+    u.thing = p.thing;
+    u.across = 0.0;
+    u.turns++;
+    p.way = u.went;
+    p.at = 0;
+    p.reached = 0.0;
+    p.sum_links = (p.sum_links & ~(CAME_OUT | TOUCHES)) | UNDER | GOES_ON_IN;
+}
+
 // Whether a path that came out of wax into the inside of something else did so because that touches the wax. Else both are in it, as in a
 // room: then there is no surface of it from there to where the path came to the wax at first.
 bool is_touched(Subject* s, Path p, Under* u, Form* f)
@@ -174,7 +187,7 @@ uint turn_further(Subject* s, inout Path p, Under* u, Thing t, Form* f, Chance c
     uint turn = turn_under(bounce_of(p.sample_state), u.turns);
     float time = float(p.time_wave & 0xffff) / 65535.0, leans = u.leans;
     float3 stopped = u.stopped, again = max(u.again, SCATTERED_LEAST);
-    bool first = u.turns == 0, even = u.turns > EVEN_AFTER || leans == 0.0;
+    bool first = u.turns == 0, straight = first || (p.sum_links & GOES_ON_IN) != 0, even = u.turns > EVEN_AFTER || leans == 0.0;
     if (even)
     {
         float3 scattered = stopped * again * (1.0 - leans);
@@ -183,7 +196,7 @@ uint turn_further(Subject* s, inout Path p, Under* u, Thing t, Form* f, Chance c
         leans = 0.0;
     }
     float least = least_of(stopped), free = 0.0;
-    if (f.kind == RECIPE && !first) free = free_inside((Recipe*)f.data, inward(t, p.from - t.at)) / longest(t);
+    if (f.kind == RECIPE && !straight) free = free_inside((Recipe*)f.data, inward(t, p.from - t.at)) / longest(t);
     if (even && free * least > NEAR)
     {
         float far = free - STAYS_OFF / least;
@@ -200,9 +213,9 @@ uint turn_further(Subject* s, inout Path p, Under* u, Thing t, Form* f, Chance c
         float2 which = chance.two(turn, WHICH_LAYER);
         float one = which.x < color.x ? stopped.x : which.x < color.x + color.y ? stopped.y : stopped.z;
         float dies = dies_over(most_of(again)).x, whole = log((dies + 1.0) / (dies - 1.0));
-        float guided = first ? 0.0 : even ? GUIDED : 1.0 - max(0.5, pow(abs(leans), 0.125));
+        float guided = straight ? 0.0 : even ? GUIDED : 1.0 - max(0.5, pow(abs(leans), 0.125));
         float out_ = 1.0, back = 1.0, far_side = 0.0, out_by = 0.0, back_by = 0.0;
-        if (!first)
+        if (!straight)
         {
             if (u.across > 0.0) far_side = 1.0 / (1.0 + exp(clamp((u.across - 2.0 * clamp(dot(u.from - p.from, up), 0.0, u.across)) * least / dies, -50.0, 50.0)));
             float2 sends = chance.two(turn, WHICH_LAMP), on = chance.two(turn, WHICH_WAY);
@@ -249,16 +262,19 @@ uint turn_further(Subject* s, inout Path p, Under* u, Thing t, Form* f, Chance c
             float beyond = far + 1.0e-2 / t.least;
             p.from += way * (far + beyond);
             p.way = pack_way(-way);
+            u.went = pack_way(way);
             p.near = 0.0;
             p.far = beyond;
             p.box = met.box;
             p.step = met.step;
+            p.sum_links &= ~GOES_ON_IN;
             return any(p.through > 0.0) ? COMES_OUT : IS_LOST;
         }
         p.from += way * far;
         p.way = pack_way(way);
     }
     u.turns++;
+    p.sum_links &= ~GOES_ON_IN;
     float stays = min(most_of(p.through) / LITTLE, 1.0);
     if (!(chance.two(turn, ON_LAMP).x < stays)) return IS_LOST;
     p.through /= stays;
