@@ -4,7 +4,7 @@
 use orrastra_field::V3;
 
 macro_rules! shared {
-    ($(#[$of:meta])* $name:ident { $($(#[$about:meta])* $field:ident: $kind:ty,)* }) => {
+    ($(#[$of:meta])* $name:ident { $($(#[$about:meta])* $field:ident: $kind:ty),* $(,)? }) => {
         $(#[$of])*
         #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
         #[repr(C)]
@@ -305,6 +305,8 @@ shared!(Engine {
     picture: u32,
     inside: [u32; 2],
     shutter: ShutterOnCard,
+    /// [`crate::groups::LayersOnCard`].
+    layers: u64,
     /// [`AimOnCard`].
     aims: u64,
     aims_many: u32,

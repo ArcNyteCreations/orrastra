@@ -461,6 +461,16 @@ impl Formula {
         steps(all).iter().filter_map(read).collect()
     }
 
+    /// Whether any of them asks how much light of lamps there is.
+    pub fn asks_lamps(all: &[Formula]) -> bool {
+        let asks = |f: &Formula| match &f.term.step {
+            Step::Row(RowMath::Rays(crate::Rays::Lit { .. }), _) => true,
+            Step::Attribute(name, _) => name.starts_with("lamp0_"),
+            _ => false,
+        };
+        steps(all).iter().any(asks)
+    }
+
     /// Whether it is what the first of these attributes says, longer or shorter, and how much so isn't told by any of them. Then it turns as
     /// they do.
     pub fn goes_along(&self, ways: &[&str]) -> bool {

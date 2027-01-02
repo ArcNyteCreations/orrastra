@@ -10,7 +10,9 @@ use orrastra_field::V3;
 use orrastra_geometry::LightPicture;
 use std::sync::Arc;
 
+use crate::groups::Groups;
 use crate::paths::{FrontOnCard, LampOnCard};
+use crate::subject::Subject;
 pub use front::{Doors, Front, Slide};
 pub(crate) use thrown::aims;
 use tree::Shine;
@@ -36,6 +38,8 @@ pub struct Lamp {
     pub throws: bool,
     /// A gel is no part of it: that is in `light`.
     pub front: Option<Front>,
+    /// The group it is in, counted from 0. Each can have a layer of its own: see [`crate::Tracer::groups`].
+    pub group: Option<u32>,
 }
 
 /// Places are in the world, in meters. Angles are in degrees, from side to side.
@@ -93,8 +97,9 @@ const SKY: u32 = 5;
 const ALONE: u32 = 1;
 const NO_SHADOW: u32 = 2;
 const SEEN: u32 = 4;
-const THROWN: u32 = 16;
+const THROWN: u32 = 128;
 const COVERED: u32 = 8;
+const DARK_RED: u32 = 16;
 
 /// The smallest a lamp gets on the card, in meters: too small to see in any shadow, and large enough for a card's numbers.
 const LEAST: f64 = 1e-4;
@@ -138,6 +143,7 @@ impl Lamp {
             shares: [1.0; 3],
             throws: false,
             front: None,
+            group: None,
         }
     }
 
@@ -273,6 +279,20 @@ fn moving(all: &[Lamp], middle: V, number: u32, kind: u32) -> Option<(Vec<LampOn
     Some((moments, shine))
 }
 
+/// The light of all skies, as if it came from everywhere alike.
+fn around(lamps: &[Lamp], skies: &[SkyThere]) -> V3 {
+    std::array::from_fn(|k| {
+        let of = |lamp: &Lamp| match lamp.kind {
+            LampKind::Sky { picture, .. } if lamp.shares[0] > 0.0 => {
+                let mean = skies.get(picture as usize).map_or(0.0, |(p, _)| p.mean()[k]);
+                lamp.light[k].max(0.0) * lamp.shares[0] * mean as f32
+            }
+            _ => 0.0,
+        };
+        lamps.iter().map(of).sum()
+    })
+}
+
 /// All lamps that give light, as the card has them.
 pub(crate) struct Lamps {
     /// Suns come first, the strongest before all, and then skies.
@@ -290,8 +310,29 @@ pub(crate) struct Lamps {
 }
 
 impl Lamps {
+    /// Those of a subject. Where `groups` has layers, some are worked out that give nothing, or nothing of some colors.
+    pub fn of(subject: &Subject, groups: &Groups, middle: V, skies: &[SkyThere]) -> Lamps {
+        let Some((lamps, moves)) = groups.lamps(subject) else {
+            return Lamps::new(&subject.lamps, &subject.moves.lamps, middle, skies);
+        };
+        let mut all = Lamps::made(&lamps, &moves, middle, skies, |i| groups.dark(i));
+        all.around = around(&subject.lamps, skies);
+        all
+    }
+
     /// `moves`: what [`crate::Moves`] says of them.
     pub fn new(lamps: &[Lamp], moves: &[(u32, Vec<Lamp>)], middle: V, skies: &[SkyThere]) -> Lamps {
+        Lamps::made(lamps, moves, middle, skies, |_| [false; 3])
+    }
+
+    /// `dark`: the colors of a lamp that only its layer gets.
+    fn made(
+        lamps: &[Lamp],
+        moves: &[(u32, Vec<Lamp>)],
+        middle: V,
+        skies: &[SkyThere],
+        dark: impl Fn(usize) -> [bool; 3],
+    ) -> Lamps {
         let order = |lamp: &Lamp| match lamp.kind {
             LampKind::Sun { .. } => 0,
             LampKind::Sky { .. } => 1,
@@ -312,16 +353,32 @@ impl Lamps {
                 })
             })
             .collect();
-        let strong = |l: &LampOnCard| l.light.iter().sum::<f32>() * l.half_x * (2.0 - l.half_x);
+        // the strongest of those that shine in truth
+        let truly = |l: &LampOnCard| {
+            let dark = dark(l.number as usize);
+            (0..3).filter(|k| !dark[*k]).map(|k| l.light[k]).sum::<f32>()
+        };
+        let strong = |l: &LampOnCard| truly(l) * l.half_x * (2.0 - l.half_x);
         let suns = made.iter().filter(|(l, ..)| l.kind == SUN).count();
         made[..suns].sort_by(|(a, ..), (b, ..)| strong(b).total_cmp(&strong(a)));
         let is_sky = made.iter().filter(|(l, ..)| l.kind == SKY).count();
         let suns = suns + is_sky;
+        // one that gives nothing is asked as often as the others are on the whole, or it would take all the paths from them
+        for part in [0..suns, suns..made.len()] {
+            let (out, lit): (Vec<_>, Vec<_>) = part.partition(|i| dark(made[*i].0.number as usize) == [true; 3]);
+            let mean = lit.iter().map(|i| made[*i].1.strong()).sum::<f64>() / lit.len() as f64;
+            out.into_iter()
+                .filter(|_| mean > 0.0)
+                .for_each(|i| made[i].1.as_strong_as(mean));
+        }
         let shines: Vec<_> = made.iter().map(|(_, shine, _)| *shine).collect();
         let tree = Tree::new(&shines, suns);
         let (mut all, mut moments, mut fronts) = (vec![], vec![], vec![]);
         for ((mut lamp, _, mut own), trail) in made.into_iter().zip(tree.trails) {
             lamp.trail = trail;
+            for k in (0..3).filter(|k| dark(lamp.number as usize)[*k]) {
+                lamp.flags |= DARK_RED << k;
+            }
             let of = &lamps[lamp.number as usize..][..1];
             let moved = moves.iter().find(|(of, _)| *of == lamp.number && !own.is_empty());
             let at_each = moved.map_or(of, |(_, all)| all);
@@ -345,16 +402,7 @@ impl Lamps {
             fronts,
             suns: suns as u32,
             skies: is_sky as u32,
-            around: std::array::from_fn(|k| {
-                let of = |lamp: &Lamp| match lamp.kind {
-                    LampKind::Sky { picture, .. } if lamp.shares[0] > 0.0 => {
-                        let mean = skies.get(picture as usize).map_or(0.0, |(p, _)| p.mean()[k]);
-                        lamp.light[k].max(0.0) * lamp.shares[0] * mean as f32
-                    }
-                    _ => 0.0,
-                };
-                lamps.iter().map(of).sum()
-            }),
+            around: around(lamps, skies),
             tree: tree.branches,
         }
     }
@@ -385,6 +433,7 @@ impl Lamps {
 
     /// For the first look, which has only that one.
     pub fn strongest_sun(&self) -> Option<&LampOnCard> {
-        self.all[..(self.suns - self.skies) as usize].first()
+        let first = self.all[..(self.suns - self.skies) as usize].first();
+        first.filter(|sun| (sun.flags / DARK_RED) & 7 != 7)
     }
 }

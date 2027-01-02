@@ -81,6 +81,7 @@ impl Bench {
             [0.0; 3],
             1 << 20,
             Wires::default(),
+            Default::default(),
         );
         let there = there.unwrap();
         let on_card = sent(card, turns, bytemuck::bytes_of(&there.told)).unwrap();

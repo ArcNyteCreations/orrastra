@@ -1827,6 +1827,7 @@ mod tests {
             [0.0; 3],
             64,
             wires,
+            Default::default(),
         )
         .unwrap();
         let told = sent(card, &mut turns, bytemuck::bytes_of(&there.told)).unwrap();

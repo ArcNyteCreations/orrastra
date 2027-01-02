@@ -20,6 +20,7 @@ import probes;
 import light;
 import camera;
 import engine;
+import groups;
 
 public Asked asked(Path p)
 {
@@ -156,6 +157,18 @@ void give_out(Engine* e, Given* given, Spot spot, Looks looks_, Chance chance)
     given.material = spot.material;
 }
 
+// Light of lamps that a path runs into, each given to its own group.
+struct Apart : ITakes
+{
+    Engine* e;
+    uint pixel, sample, bounce;
+    float3 through;
+    [mutating] void take(float3 light, uint lamp)
+    {
+        give(e, pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, through * light, group_of_lamp(e, lamp));
+    }
+};
+
 // What becomes of a path in the clear thing that the ray `a` was in. True: light is scattered there, and it goes on from that place.
 public bool on_the_way(Subject* s, inout Path p, Asked a, Chance chance, uint turn)
 {
@@ -229,15 +242,24 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     }
     bool nothing_there = p.thing == NONE, shaded = THERE_IS_GLASS && (p.sum_links & SHADED) != 0;
     bool gathered = THERE_IS_GLASS && (p.sum_links & THREW) != 0;
-    float3 lamps = L.met(lights, { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.near, p.far, nothing_there, a.time, gathered });
+    Looks_out looks_out = { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.near, p.far, nothing_there, a.time, gathered };
+#ifdef LAYERS
+    float3 lamps = 0.0;
+    Apart apart = { e, p.pixel, sample, bounce, p.through };
+    if (!places_eye && !shaded) L.met(lights, looks_out, apart);
+#else
+    Together together = { 0.0 };
+    L.met(lights, looks_out, together);
+    float3 lamps = together.light;
     if (shaded) lamps = 0.0;
+#endif
     if (nothing_there)
     {
         if (gives_out) { *given = {}; given.thing = NONE; given.material = NONE; }
-        give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * (from_sky(lights, a.way) + lamps));
+        give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * (from_sky(lights, a.way) + lamps), NO_GROUP);
         return false;
     }
-    if (any(lamps > 0.0) && !places_eye) give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * lamps);
+    if (any(lamps > 0.0) && !places_eye) give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * lamps, NO_GROUP);
     InterlockedAdd(e.counts.bounces, 1);
     float2 which = chance.two(turn, WHICH_LAMP);
     Spot spot = spot_of(s, a, { p.far, p.page, p.thing, p.box, p.step }, bounce, p.history, which.y);
@@ -286,11 +308,11 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
         if (gathered && lamp.thrown) light = 0.0;
     }
     float3 glow = p.through * glows(surface, spot);
-    if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow);
+    if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow, group_of_object(e, kept(s, p.thing).object));
     bool asks_lamp = any(light > 0.0);
     if (asks_lamp && lamp.far == 0.0)
     {
-        give(e, p.pixel, sample, bounce, sum, light); // nothing can be in its way
+        give(e, p.pixel, sample, bounce, sum, light, group_of_lamp(e, lamp.lamp)); // nothing can be in its way
         asks_lamp = false;
     }
     if (asks_lamp)

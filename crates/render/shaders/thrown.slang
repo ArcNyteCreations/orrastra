@@ -212,7 +212,7 @@ public void one_throw<W : IWalk>(Told told, uint i)
                 seen *= left_of(s, behind ? fell.below : fell.on_top, met.far - a.near);
                 if (behind) seen *= fell.color * s.materials.clear[min(top(fell.on_top), top(fell.below))].tint;
                 give(e, fell.pixel.x | (fell.pixel.y << 16), sample, fell.bounce, BOUNCED,
-                    fell.light * seen * (abs(dot(spot.up, a.way)) / comes * fell.takes * share));
+                    fell.light * seen * (abs(dot(spot.up, a.way)) / comes * fell.takes * share), group_of_lamp(e, lamp.number));
                 continue;
             }
             // Light is bundled closer in what is denser. Paths from the eye leave that out, as Cycles does, so a lake is as bright as the air

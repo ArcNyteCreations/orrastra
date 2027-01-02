@@ -199,7 +199,7 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
                 taken *= 0.25 * a2 / (low * low);
             }
             if (taken <= 0.0 || dot(a.way, h.faces) <= 0.0) continue;
-            to = falls_from(sun) * through(sun, h.at, a.way, ENDLESS) * (taken / PI);
+            to = falls_from(sun) * in_truth(sun.flags) * through(sun, h.at, a.way, ENDLESS) * (taken / PI);
             sum += to;
             a.from = off_from(h, a.way);
         }

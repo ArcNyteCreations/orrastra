@@ -6,6 +6,7 @@ import random;
 import shapes;
 import subject;
 import camera;
+import groups;
 import light;
 
 // A queue is a ring of path numbers. What is put in counts up `to`, what is taken `from`; both only grow. A ring has room for twice all
@@ -51,6 +52,7 @@ public struct Engine
     public uint picture;             // light, one image for all of it
     public uint2 inside;             // the clear things among triangles and balls that the eye is in: see inside.slang
     public Shutter shutter;
+    public Layers* layers;
     public Aim* aims;                // where chosen lamps send their light by themselves: see thrown.slang
     public uint aims_many; public uint spare;
 };
@@ -101,13 +103,22 @@ void add_whole(uint2* to, float v)
 public Chance chance_at(Engine* e, uint2 pixel, uint sample) { return chance_of(uint2(int2(pixel) + e.view.begin), sample, e.seed); }
 
 // Adds light to a pixel, in whole numbers: they come out the same in any order. What is left below 1 counts as 1 as often as it is large,
-// by the path's own random number.
-public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, float3 light)
+// by the path's own random number. `group`: whose light it is, in programs with LAYERS.
+public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, float3 light, uint group)
 {
     if (!all(light >= 0.0) || any(isinf(light))) { InterlockedAdd(e.counts.bad, 1); return; }
     if (all(light == 0.0)) return;
     if (any(light > MOST)) { InterlockedAdd(e.counts.capped, 1); light = min(light, MOST); }
     float3 v = floor(light * ONE + chance_at(e, pixel_of(pixel), sample).two(bounce, ROUNDING).x);
+#ifdef LAYERS
+    if (number_of(group) != NO_GROUP)
+    {
+        Layer* layer = e.layers.all[number_of(group)] + place_of(e, pixel);
+        for (uint i = 0; i < 3; i++)
+            if (v[i] != 0.0) add_whole(&layer.all[i], v[i]);
+        v *= shines_of(group);
+    }
+#endif
     Sum* to = e.pixels.sums[sum] + place_of(e, pixel);
     for (uint i = 0; i < 3; i++)
     {
@@ -115,6 +126,24 @@ public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, floa
         add_whole(&to.all[i], v[i]);
         if ((sample & 1) != 0) add_whole(&to.half_[i], v[i]);
     }
+}
+
+// The groups of a lamp, by its place in Subject::lamps, and of an object.
+public uint group_of_lamp(Engine* e, uint lamp)
+{
+#ifdef LAYERS
+    return e.layers.of_lamp[lamp];
+#else
+    return NO_GROUP;
+#endif
+}
+public uint group_of_object(Engine* e, uint object)
+{
+#ifdef LAYERS
+    return e.layers.of_object[object];
+#else
+    return NO_GROUP;
+#endif
 }
 
 public void put_ready(Engine* e, uint path) { uint at; InterlockedAdd(e.counts.ready.to, 1, at); e.ready[in_ring(e, at)] = path; }

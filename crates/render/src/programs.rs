@@ -25,6 +25,8 @@ pub(crate) struct Has {
     pub hair: bool,
     /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
     pub moves: bool,
+    /// Light of groups of lamps is kept apart. Those programs have all the rest in them, and are only there for all kinds of lamps.
+    pub layers: bool,
     /// It has crowds, which only plain views have (`TURNED` in shapes.slang). The programs for that have those for pieces in them.
     pub crowds: bool,
 }
@@ -68,9 +70,17 @@ impl Has {
         }
     }
 
+    /// As much as what gives no light needs.
+    fn seeing(self) -> Has {
+        Has {
+            layers: false,
+            ..self.plainer()
+        }
+    }
+
     /// What sends light out of chosen lamps: there is a program for plain glass and one for all else.
     fn thrown(self) -> Has {
-        match self.pieces || self.hair || self.moves {
+        match self.pieces || self.hair || self.moves || self.layers {
             true => Has {
                 asks: Asks::Probes,
                 ..self
@@ -79,10 +89,11 @@ impl Has {
         }
     }
 
-    /// What makes the bounces. `lamps`: there are more than a lone sun. Programs with glass in them have only the one for all lamps.
+    /// What makes the bounces. `lamps`: there are more than a lone sun. Programs with glass or layers in them have only the one for all
+    /// lamps.
     fn bounce(self, lamps: bool) -> &'static str {
         match self.more() {
-            None | Some(More::Hair) if !lamps => "bounce",
+            None | Some(More::Hair) if !lamps && !self.layers => "bounce",
             _ => "bounce_lamps",
         }
     }
@@ -90,6 +101,14 @@ impl Has {
 
 /// How first rays are asked on this card, for pictures that have at most this.
 fn by(card: &Card, own: bool, has: Has) -> Code {
+    if has.layers {
+        return match (card.asks_rays() && !own, has.asks == Asks::Probes) {
+            (true, true) => orrastra_gpu::code!("by_rays_formulas_glass_hair_layers_moves_pieces_probes"),
+            (true, false) => orrastra_gpu::code!("by_rays_formulas_glass_hair_layers_moves_pieces"),
+            (false, true) => orrastra_gpu::code!("by_own_formulas_glass_hair_layers_moves_pieces_probes"),
+            (false, false) => orrastra_gpu::code!("by_own_formulas_glass_hair_layers_moves_pieces"),
+        };
+    }
     if let Some(more) = has.more() {
         return match (card.asks_rays() && !own, more) {
             (true, More::Glass) => orrastra_gpu::code!("by_rays_formulas_glass"),
@@ -119,6 +138,9 @@ fn by(card: &Card, own: bool, has: Has) -> Code {
 }
 
 fn slow(has: Has) -> Code {
+    if has.layers {
+        return orrastra_gpu::code!("slow_formulas_glass_hair_layers_moves_pieces");
+    }
     match has.more() {
         None => (),
         Some(More::Hair) => return orrastra_gpu::code!("slow_formulas_hair_pieces"),
@@ -133,7 +155,7 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 12]);
+pub(crate) struct Each<T>([OnceLock<T>; 14]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -150,11 +172,13 @@ impl<T> Each<T> {
     }
 
     fn of(&self, has: Has) -> &OnceLock<T> {
-        &self.0[match has.more() {
+        let which = match has.more() {
+            _ if has.layers => 12 + usize::from(has.asks == Asks::Probes),
             _ if has.crowds => 10 + usize::from(has.hair),
             None => has.asks as usize + 3 * usize::from(has.pieces),
             Some(more) => 6 + more as usize,
-        }]
+        };
+        &self.0[which]
     }
 
     pub fn get(&self, has: Has, make: impl FnOnce() -> Result<T>) -> Result<&T> {
@@ -205,13 +229,13 @@ impl First {
 
     /// `own`: all rays take our own walk, as on a card without ray hardware.
     pub fn glance(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
-        let has = has.plainer();
+        let has = has.seeing();
         let make = || Compute::new(card, by(card, own, has), "glance");
         self.glance.get(has, make)
     }
 
     pub fn learn(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
-        let has = has.plainer();
+        let has = has.seeing();
         self.learn.get(has, || Compute::new(card, by(card, own, has), "learn"))
     }
 }
