@@ -1313,42 +1313,6 @@ fn a_line_is_pulled_point_by_point() {
     }
 }
 
-/// A screw is as large in the world as its size says, however the object is scaled, and the nut of a mirrored one is where it was put.
-#[test]
-fn hardware_is_as_large_in_any_object() {
-    for scale in [1.0, -0.5] {
-        let mut bench = Bench::new(
-            "field_box",
-            r#"{"size": [1, 1, 0.1]}"#,
-            [scale, scale.abs(), scale.abs()],
-        );
-        for name in ["location", "rotation"] {
-            bench.sets_object(name, [0.0; 3].into());
-        }
-        let all = [
-            ("location", [0.0, 0.0, 0.05 * scale.abs()].into()),
-            ("what", "screw".into()),
-            ("size", "M10".into()),
-            ("places", "[[0.1, 0.05], [-0.05, 0]]".into()),
-        ];
-        go(&mut bench.edit, "put_hardware", all);
-        let shape = bench.shape();
-        let gauge = Gauge::new(&shape);
-        let mut probe = gauge.probe();
-        let mut is = |x: f64, y: f64, over: f64| {
-            let world = [x, y, 0.05 * scale.abs() + over];
-            let own = [world[0] / scale, world[1] / scale.abs(), world[2] / scale.abs()];
-            probe.value(own) < 0.0
-        };
-        // the head is 16 mm across and 10 high
-        for (x, y) in [(0.1, 0.05), (-0.05, 0.0)] {
-            assert!(is(x + 0.0079, y, 0.004) && !is(x + 0.0081, y, 0.004));
-            assert!(is(x + 0.006, y, 0.0098) && !is(x + 0.006, y, 0.0102));
-        }
-        assert!(!is(-0.1, 0.05, 0.004));
-    }
-}
-
 /// A screw goes as far as told in the world: on a face that was tilted after it was put there, and around a round wall, facing out of it
 /// all the way.
 #[test]
@@ -1449,6 +1413,42 @@ fn a_screw_goes_along_its_face() {
             near(at, std::array::from_fn(|i| was[i] + goes[i]));
             near(still, faces);
         }
+    }
+}
+
+/// A screw is as large in the world as its size says, however the object is scaled, and the nut of a mirrored one is where it was put.
+#[test]
+fn hardware_is_as_large_in_any_object() {
+    for scale in [1.0, -0.5] {
+        let mut bench = Bench::new(
+            "field_box",
+            r#"{"size": [1, 1, 0.1]}"#,
+            [scale, scale.abs(), scale.abs()],
+        );
+        for name in ["location", "rotation"] {
+            bench.sets_object(name, [0.0; 3].into());
+        }
+        let all = [
+            ("location", [0.0, 0.0, 0.05 * scale.abs()].into()),
+            ("what", "screw".into()),
+            ("size", "M10".into()),
+            ("places", "[[0.1, 0.05], [-0.05, 0]]".into()),
+        ];
+        go(&mut bench.edit, "put_hardware", all);
+        let shape = bench.shape();
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        let mut is = |x: f64, y: f64, over: f64| {
+            let world = [x, y, 0.05 * scale.abs() + over];
+            let own = [world[0] / scale, world[1] / scale.abs(), world[2] / scale.abs()];
+            probe.value(own) < 0.0
+        };
+        // the head is 16 mm across and 10 high
+        for (x, y) in [(0.1, 0.05), (-0.05, 0.0)] {
+            assert!(is(x + 0.0079, y, 0.004) && !is(x + 0.0081, y, 0.004));
+            assert!(is(x + 0.006, y, 0.0098) && !is(x + 0.006, y, 0.0102));
+        }
+        assert!(!is(-0.1, 0.05, 0.004));
     }
 }
 
