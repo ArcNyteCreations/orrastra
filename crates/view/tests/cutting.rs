@@ -12,7 +12,7 @@ use orrastra_field::{
     Bend, Contour, Ends, Join, Lean, Operation, Outline, Place, Pulled, Recipe, Seam, SeamKind, Shape, ShapeKind,
     Solid, Spot, Step,
 };
-use orrastra_gpu::{Card, Format, Image, Turns};
+use orrastra_gpu::{Format, Image, Turns};
 use orrastra_nodes::Results;
 use orrastra_render::judge::{Limits, Picture, flip, write_png};
 use orrastra_render::{Limits as Works, Pane, Tracer};
@@ -229,7 +229,7 @@ fn drawn(desk: &Desk, turns: &mut Turns, tracer: &mut Tracer, shown: &Shown) -> 
 
 /// Draws some of the cases into this folder, and gives for each what it is called, as it moves and as it rests.
 fn draw(folder: &Path, wanted: impl Fn(usize) -> bool) -> Vec<(String, [Picture; 3])> {
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let mut tracer = Tracer::new(&card, Works::default()).unwrap();
     let mut all = vec![];

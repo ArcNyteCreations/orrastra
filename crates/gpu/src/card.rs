@@ -15,6 +15,7 @@ use raw_window_handle::RawDisplayHandle;
 
 use crate::awake::Awake;
 use crate::kept::Kept;
+use crate::program::Reused;
 use crate::table::{PLACES, Table};
 
 const VALIDATION: &CStr = c"VK_LAYER_KHRONOS_validation";
@@ -49,6 +50,7 @@ pub struct Card {
     memory: Mutex<Option<Allocator>>,
     pub(crate) table: Table,
     pub(crate) kept: Kept,
+    pub(crate) reused: Reused,
     fresh: Mutex<Vec<Fresh>>, // beside the queue, so images come and go while someone else holds that
     life: Mutex<Life>,
     done: vk::Semaphore, // counts the works the card has finished
@@ -246,6 +248,7 @@ impl Card {
             memory: Mutex::new(Some(memory)),
             table,
             kept: Kept::default(),
+            reused: Reused::default(),
             fresh: Mutex::default(),
             life: Mutex::default(),
             done,
@@ -696,6 +699,7 @@ impl Drop for Card {
         unsafe {
             self.table.destroy(&self.device);
             self.kept.destroy(&self.device);
+            self.reused.destroy(&self.device);
             self.device.destroy_semaphore(self.done, None);
             self.device.destroy_device(None);
         }
