@@ -1576,3 +1576,34 @@ fn a_face_drawn_on_a_round_wall_is_pulled() {
     assert_eq!(pulled.handle, drawn.handle);
     assert!((far(pulled.at) - 0.3).abs() < 1e-6, "{:?}", pulled.at);
 }
+
+/// A script that says only where on the face its screws are gets them on top. Once they were down at the middle of the world.
+#[test]
+fn a_screw_put_nowhere_is_on_top() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 1, 0.4]}"#, [1.0; 3]);
+    let world = bench.place();
+    let put = |places: &str| {
+        [
+            ("rotation", Rotation::of(&world.turn).into()),
+            ("places", places.into()),
+            ("what", "screw".into()),
+            ("size", "M24".into()),
+        ]
+    };
+    let wrong = args(put("[[0, -0.4, 1]]"));
+    let wrong = change(
+        &mut bench.edit,
+        "put_hardware",
+        &command("put_hardware").unwrap().ready(&wrong),
+    );
+    assert!(wrong.unwrap_err().to_string().contains("two numbers"));
+    go(&mut bench.edit, "put_hardware", put("[[0, -0.4]]"));
+    let (shape, over) = (bench.shape(), [0.0, -0.4, 0.201]);
+    assert!(Gauge::new(&shape).probe().value(over) < 0.0);
+    // and its head, 36 mm wide and 24 high, is all that it gets larger by
+    let [low, high] = Gauge::new(&shape).told();
+    assert!((high[2] - 0.224).abs() < 1e-3, "{high:?}");
+    for k in 0..2 {
+        assert!((high[k] - low[k] - 1.0).abs() < 1e-9, "{low:?} {high:?}");
+    }
+}
