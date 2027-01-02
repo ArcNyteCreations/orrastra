@@ -729,20 +729,50 @@ pub(crate) fn by_code(
         kind,
         settings,
         muted: is_muted,
+        ..
+    } = &spec.how
+    else {
+        return Ok(vec![]);
+    };
+    with_call(spec, come, bench, upstream, |call| {
+        if *is_muted {
+            return muted(call);
+        }
+        countable(kind, settings)?;
+        if let Sort::Whole(needs) = code.sort {
+            bench.needs(needs(call)?)?;
+        }
+        (code.work)(call)
+    })
+    .unwrap_or_else(|| Ok(vec![]))
+}
+
+/// Asks something of a node as its code would see it. None for a node without code.
+pub(crate) fn with_call<T>(
+    spec: &Spec,
+    come: &[(usize, Data)],
+    bench: &Bench,
+    upstream: Option<Upstream>,
+    asks: impl FnOnce(&Call) -> T,
+) -> Option<T> {
+    let How::Code {
+        kind,
+        settings,
         time,
         id,
         frame,
         files,
         camera,
         placed,
+        past,
         names,
         step,
         ..
     } = &spec.how
     else {
-        return Ok(vec![]);
+        return None;
     };
-    let call = Call {
+    Some(asks(&Call {
         bench,
         kind,
         settings,
@@ -753,19 +783,12 @@ pub(crate) fn by_code(
         files,
         camera: camera.as_deref(),
         placed,
+        past,
         names: names.as_deref(),
         upstream,
         step: step.as_ref(),
         node: &spec.node,
-    };
-    if *is_muted {
-        return muted(&call);
-    }
-    countable(kind, settings)?;
-    if let Sort::Whole(needs) = code.sort {
-        bench.needs(needs(&call)?)?;
-    }
-    (code.work)(&call)
+    }))
 }
 
 /// Nobody can type more than the most, but a damaged file can say it, and a count without end takes all memory.

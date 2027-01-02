@@ -337,6 +337,72 @@ pub fn in_pieces(points: &[LinePoint], turn: f64) -> Vec<P2> {
     all
 }
 
+/// In how many straight pieces a round line has to go, so long and turning by so much, for none to be more than `fine` off.
+pub(crate) fn pieces(long: f64, by: f64, fine: f64) -> usize {
+    (long * by / (8.0 * fine)).sqrt().ceil().max(1.0) as usize
+}
+
+/// The lines that are this far from one, below 0 inside of it, also round its corners, in straight pieces no more than `fine` off. Together
+/// they hold the end of all that is that near to it, and where it comes near itself more than that.
+pub(crate) fn lines_beside(points: &[LinePoint], far: f64, fine: f64) -> Vec<Vec<P2>> {
+    const HALF: f64 = std::f64::consts::PI;
+    let off = |[p, way]: [P2; 2], sign: f64| [p[0] - sign * far * way[1], p[1] + sign * far * way[0]];
+    let mut comes: Vec<bool> = vec![false; points.len()];
+    sides(points).for_each(|i| comes[after(points, i)] = true);
+    let mut all: Vec<Vec<P2>> = vec![];
+    for i in sides(points) {
+        let (ends, bend) = side(points, i);
+        let by = 4.0 * libm::atan(bend).abs();
+        let n = pieces(long(ends, bend) + far.abs() * by, by, fine);
+        let on = |k: usize| along(ends, bend, k as f64 / n as f64);
+        // whether its inside is on its left, at both of its ends. An open line has none
+        let (near, tiny) = ([0.02, 0.98], 1e-4 * long(ends, bend));
+        let left = near.map(|t| {
+            let [p, way] = along(ends, bend, t);
+            let beside = |by: f64| is_inside(points, [p[0] - by * way[1], p[1] + by * way[0]]);
+            [beside(tiny), beside(-tiny)]
+        });
+        let signs: &[f64] = match left {
+            [[true, false], [true, false]] => &[-1.0],
+            [[false, true], [false, true]] => &[1.0],
+            _ => &[1.0, -1.0],
+        };
+        let beside = |sign: &f64| (0..=n).map(|k| off(on(k), *sign)).collect();
+        all.extend(signs.iter().map(beside));
+        if far == 0.0 {
+            continue;
+        }
+        let mut round = |[p, from]: [P2; 2], by: f64, signs: &[f64]| {
+            let n = pieces(far.abs() * by.abs(), by.abs(), fine);
+            let way = |k: usize| {
+                let (sin, cos) = libm::sincos(by * k as f64 / n as f64);
+                [from[0] * cos - from[1] * sin, from[0] * sin + from[1] * cos]
+            };
+            let beside = |sign: &f64| (0..=n).map(|k| off([p, way(k)], *sign)).collect();
+            all.extend(signs.iter().map(beside));
+        };
+        let (next, end) = (after(points, i), on(n));
+        let by = match is_lifted(points[next][2]) {
+            true => HALF,
+            false => {
+                let (ends, bend) = side(points, next);
+                let ([a, b], [c, d]) = (end[1], along(ends, bend, 0.0)[1]);
+                libm::atan2(a * d - b * c, a * c + b * d)
+            }
+        };
+        // where it goes back the way it came it ends, as an open line does: from its left round to its right
+        match by.abs() > HALF - 1e-6 {
+            true => round(end, -HALF, &[1.0]),
+            false if by.abs() > 1e-9 => round(end, by, signs),
+            false => {}
+        }
+        if !comes[i] {
+            round(on(0), HALF, &[1.0]);
+        }
+    }
+    all
+}
+
 /// Which way the side that ends at a point comes there, and which way the next one goes on.
 pub fn ways(points: &[LinePoint], at: usize) -> [P2; 2] {
     let way = |i: usize, t: f64| {

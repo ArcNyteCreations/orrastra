@@ -12,11 +12,13 @@ use orrastra_field::{Gauge, Shape};
 use orrastra_geometry::{Bench, Dots, Geometry, LightPicture, Picture};
 use orrastra_gpu::Card;
 use orrastra_levels::{Levels, MeshKind};
-use orrastra_nodes::light::{Light, Shines, lights};
+use orrastra_nodes::light::front::{InFront, has_pictures};
+use orrastra_nodes::light::{Light, Shines, light_of, lights};
 use orrastra_nodes::sky::{Sky, skies, sky_of};
 use orrastra_nodes::{Data, Results, Time, Want};
 use orrastra_render::{
-    Crowd, CrowdPlaced, Form, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Subject, Thing, View,
+    Crowd, CrowdPlaced, Doors, Form, Front, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Slide, Subject,
+    Thing, View,
 };
 use orrastra_scene::{Matrix, Name, STILL, Scene, across, dot, unit};
 
@@ -363,9 +365,9 @@ impl Parts {
             crowds: all.crowds,
             objects,
             materials: std::mem::take(&mut materials.all),
-            lamps: self.lamps(scene, hidden),
             ..Subject::default()
         };
+        self.lamps(scene, hidden, &mut materials, &mut subject);
         self.skies(scene, hidden, &mut materials, &mut subject);
         Ok((subject, materials, all.geometries))
     }
@@ -383,17 +385,31 @@ impl Parts {
 
     /// The lights of a scene, and for one that has none and no sky the sun that everything stands in. Having one that is hidden is having
     /// one: whoever hides a light wants it dark.
-    fn lamps(&self, scene: &Scene, hidden: &HashSet<Name>) -> Vec<Lamp> {
-        let seen = self.empties.iter().filter(|e| !hidden.contains(&e.object));
-        let lamps: Vec<Lamp> = seen.filter_map(|e| Some(lamp(e.light.as_ref()?, &e.frame))).collect();
-        if !lamps.is_empty() || lights(scene).chain(skies(scene)).next().is_some() {
-            return lamps;
+    fn lamps(&self, scene: &Scene, hidden: &HashSet<Name>, materials: &mut Materials, to: &mut Subject) {
+        for empty in self.empties.iter().filter(|e| !hidden.contains(&e.object)) {
+            let Some(light) = &empty.light else { continue };
+            let in_front = match in_front(scene, &empty.object, materials) {
+                Ok(in_front) => in_front,
+                // it shines as it is, and that is told
+                Err(why) => {
+                    let object = scene.objects().get(&empty.object);
+                    let name = object.and_then(|o| o.label()).map_or("A light", |name| name);
+                    let said = format!("{name} shines without its pattern and its IES file for now: {why}");
+                    materials.wrong.insert(said);
+                    InFront::default()
+                }
+            };
+            let lamp = lamp(light, &in_front, &empty.frame, &mut to.light_pictures);
+            to.lamps.push(lamp);
+        }
+        if !to.lamps.is_empty() || lights(scene).chain(skies(scene)).next().is_some() {
+            return;
         }
         let kind = LampKind::Sun {
             to: [0.4, -0.3, 0.85],
             wide: 3.0,
         };
-        vec![Lamp::new([2.2; 3], kind)]
+        to.lamps.push(Lamp::new([2.2; 3], kind));
     }
 
     /// What comes from endlessly far away. A scene that has no sky has an even gray one. In a plain view nothing of it is seen.
@@ -439,7 +455,10 @@ impl Parts {
         let feeds = used.values().flat_map(|m| m.feeds()).map(|(_, node, _)| node);
         let paint = crate::parts::seen(scene, time, self.renders).filter_map(|(_, object)| object.paint());
         let outputs = scene.output_shaders().map(|node| &**node);
-        let nodes = feeds.chain(outputs).chain(paint.chain(skies).map(|p| &**p));
+        let lights = lights(scene).filter_map(|id| light_of(scene, scene.objects().get(id)?));
+        let lights = lights.filter(|id| scene.nodes().get(id).is_some_and(|node| has_pictures(scene, node)));
+        let nodes = feeds.chain(outputs);
+        let nodes = nodes.chain(paint.chain(skies).chain(lights).map(|p| &**p));
         let nodes = nodes.filter_map(|node| Some(scene.nodes().full(node)?.0));
         let nodes: BTreeSet<&Name> = nodes.collect();
         let want = |node: &Name| Want {
@@ -473,13 +492,7 @@ fn shines(sky: &Sky, frame: &Matrix, to: &mut Subject) {
     let mut add = |light, picture: &Option<Arc<LightPicture>>, turn: f64, seen, shares| {
         let (sin, cos) = turn.to_radians().sin_cos();
         let axes = [out([cos, sin, 0.0]), out([-sin, cos, 0.0]), out([0.0, 0.0, 1.0])];
-        let picture = picture.clone().unwrap_or_else(|| EVEN_LIGHT.clone());
-        let known = to.skies.iter().position(|s| Arc::ptr_eq(s, &picture));
-        let number = known.unwrap_or(to.skies.len());
-        if known.is_none() {
-            to.skies.push(picture);
-        }
-        let picture = number as u32;
+        let picture = numbered(picture.as_ref().unwrap_or(&EVEN_LIGHT), &mut to.light_pictures);
         to.lamps.push(Lamp {
             seen,
             shares,
@@ -513,12 +526,62 @@ static EVEN_LIGHT: LazyLock<Arc<LightPicture>> = LazyLock::new(|| {
     ))
 });
 
+/// What nodes say of the pictures in front of a light.
+pub(crate) fn in_front(scene: &Scene, object: &Name, materials: &Materials) -> Result<InFront, String> {
+    let node = scene.objects().get(object).and_then(|object| light_of(scene, object));
+    let is = |node: &&Name| scene.nodes().get(node).is_some_and(|node| has_pictures(scene, node));
+    match node
+        .filter(is)
+        .map_or(Ok(None), |node| materials.given(node, "light"))?
+    {
+        Some(Data::Light(light)) => Ok(light.1),
+        _ => Ok(InFront::default()),
+    }
+}
+
+/// The place of a picture among those of a subject.
+fn numbered(picture: &Arc<LightPicture>, all: &mut Vec<Arc<LightPicture>>) -> u32 {
+    let known = all.iter().position(|p| Arc::ptr_eq(p, picture));
+    let number = known.unwrap_or(all.len());
+    if known.is_none() {
+        all.push(picture.clone());
+    }
+    number as u32
+}
+
 /// A light as the engine has it, from where it stands with axes of length 1.
-pub(crate) fn lamp(light: &Light, frame: &Matrix) -> Lamp {
+///
+/// `pictures`: of its subject, and gets those that are in front of it.
+pub(crate) fn lamp(light: &Light, in_front: &InFront, frame: &Matrix, pictures: &mut Vec<Arc<LightPicture>>) -> Lamp {
+    let light = light.with(in_front.profile.as_ref());
     let axis = |i: usize| frame.turn.map(|row| row[i]);
     let (at, back, watts) = (frame.at, axis(2), light.watts());
+    let slide = light.slide().zip(in_front.slide.as_ref()).map(|(slide, picture)| {
+        let (size, middle) = slide.lies();
+        Slide {
+            picture: numbered(picture, pictures),
+            before: slide.before,
+            size,
+            middle,
+            turn: slide.turn,
+            strength: slide.strength,
+            repeats: slide.repeats,
+            inverted: slide.inverted,
+        }
+    });
+    let front = Front {
+        at,
+        axes: [axis(0), axis(1), back],
+        slide,
+        profile: in_front.profile.as_ref().map(|p| numbered(&p.picture, pictures)),
+        doors: light.doors.map(|d| Doors {
+            long: d.long,
+            open: d.open,
+        }),
+    };
+    let is_covered = front.slide.is_some() || front.profile.is_some() || front.doors.is_some();
     Lamp {
-        light: light.color.map(|c| (c * watts) as f32),
+        light: std::array::from_fn(|k| (light.color[k] * light.gel[k] * watts) as f32),
         kind: match light.shape {
             Shines::Sun { angle } => LampKind::Sun { to: back, wide: angle },
             Shines::Point { radius } => LampKind::Point { at, radius },
@@ -540,6 +603,7 @@ pub(crate) fn lamp(light: &Light, frame: &Matrix) -> Lamp {
         shadow: light.shadow,
         seen: light.seen,
         shares: light.shares,
+        front: is_covered.then_some(front),
     }
 }
 

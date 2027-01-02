@@ -144,6 +144,7 @@ pub fn cutter_says(cutter: &Map, unit: impl Fn(f64) -> String) -> String {
     };
     let depth = || unit(cutter.get("depth").and_then(Value::number).unwrap_or(0.02));
     let deep = match text("until") {
+        _ if text("mode") == "face" => "flat".into(),
         "through" => "through".into(),
         "wall" => "through the first wall".into(),
         "both" => format!("{} both ways", depth()),
@@ -155,6 +156,7 @@ pub fn cutter_says(cutter: &Map, unit: impl Fn(f64) -> String) -> String {
     };
     let mode = match text("mode") {
         "" | "cut" => String::new(),
+        "face" => ", a face of its own".into(),
         mode => format!(", {mode}"),
     };
     format!("{shape}{band}, {deep}{mode}")

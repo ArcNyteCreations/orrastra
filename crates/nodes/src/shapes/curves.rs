@@ -204,7 +204,7 @@ pub(super) fn spline(call: &Call) -> Result<Vec<Data>> {
         "custom" => {
             let points = pairs(call.word("shape"))?;
             ensure!(points.len() >= 3, "A profile of its own needs at least 3 points");
-            Profile::Drawn(points)
+            Profile::Drawn(straight_line(points))
         }
         _ => Profile::Round(call.number("radius")),
     };

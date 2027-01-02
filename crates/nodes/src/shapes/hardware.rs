@@ -6,13 +6,14 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use orrastra_field::{
-    Bend, Change, Contour, Ends, Gauge, Operation, Pulled, Seam, Shape, ShapeKind, Spot, Thread, dot, long, scale, sub,
+    Bend, Change, Contour, Ends, Gauge, Operation, Pulled, Seam, Shape, ShapeKind, Spot, Stand, Thread, dot, long,
+    scale, sub,
 };
 use orrastra_scene::Value;
 
 use super::cut::{OFF, OVER, air_at, face, place};
 use super::sizes::{Size, size_of};
-use super::{P3, plates, shape, straight};
+use super::{Footprint, P3, plates, shape, straight};
 use crate::{Call, Data};
 
 /// Heights are counted from the face, out of it.
@@ -38,36 +39,16 @@ pub(super) struct Here {
 
 pub(super) fn hardware(call: &Call) -> Result<Vec<Data>> {
     let of = call.shape("field")?;
-    let mut size = size_of(call.word("size"), call.number("diameter")).context("The diameter has to be above 0")?;
-    if call.number("pitch") > 0.0 {
-        size.pitch = call.number("pitch");
-        ensure!(
-            size.pitch < 0.5 * size.d,
-            "The pitch has to be less than half of the diameter"
-        );
-    }
-    let on = match call.on("stays") {
-        true => None,
-        false => face(call, &of, "on")?,
-    };
-    let times = call.number("scale");
-    ensure!(times > 0.0, "The scale has to be above 0");
-    let there = Spot {
-        size: times,
-        ..place(call, on.as_ref().map(|(anchor, now)| (anchor, now)))
-    };
-    let is_flat = on.as_ref().is_some_and(|(_, now)| now.flat);
-    let plate = ["vent", "panel", "handle"].contains(&call.word("what"));
-    let wide = match plate {
-        true => {
-            0.5 * {
-                let [x, y] = call.numbers("span");
-                libm::hypot(x, y)
-            }
-        }
-        false => widest(call, &size),
-    };
-    let sinks = match on.as_ref().and_then(|(_, now)| now.radius) {
+    let Stood {
+        size,
+        on,
+        there,
+        plate,
+        wide,
+    } = stood(call, &of)?;
+    let times = there.size;
+    let is_flat = on.as_ref().is_some_and(|now| now.flat);
+    let sinks = match on.as_ref().and_then(|now| now.radius) {
         Some(r) => r.abs() / times - ((r / times).powi(2) - wide * wide).max(0.0).sqrt(),
         None => 0.0,
     };
@@ -172,6 +153,66 @@ pub(super) fn hardware(call: &Call) -> Result<Vec<Data>> {
         }
     }
     Ok(vec![Data::Field(all)])
+}
+
+/// How large one is, and where the places are counted from.
+struct Stood {
+    size: Size,
+    on: Option<Stand>,
+    there: Spot,
+    /// It is as wide and high as its span.
+    plate: bool,
+    /// From its middle to the farthest of it.
+    wide: f64,
+}
+
+fn stood(call: &Call, of: &Arc<Shape>) -> Result<Stood> {
+    let mut size = size_of(call.word("size"), call.number("diameter")).context("The diameter has to be above 0")?;
+    if call.number("pitch") > 0.0 {
+        size.pitch = call.number("pitch");
+        ensure!(
+            size.pitch < 0.5 * size.d,
+            "The pitch has to be less than half of the diameter"
+        );
+    }
+    let on = match call.on("stays") {
+        true => None,
+        false => face(call, of, "on")?,
+    };
+    let times = call.number("scale");
+    ensure!(times > 0.0, "The scale has to be above 0");
+    let there = Spot {
+        size: times,
+        ..place(call, on.as_ref().map(|(anchor, now)| (anchor, now)))
+    };
+    let plate = ["vent", "panel", "handle"].contains(&call.word("what"));
+    let wide = match plate {
+        true => {
+            let [x, y] = call.numbers("span");
+            0.5 * libm::hypot(x, y)
+        }
+        false => widest(call, &size),
+    };
+    Ok(Stood {
+        size,
+        on: on.map(|(_, now)| now),
+        there,
+        plate,
+        wide,
+    })
+}
+
+/// See [`Footprint`].
+pub(super) fn footprint(call: &Call) -> Option<Footprint> {
+    let of = call.shape("field").ok()?;
+    let Stood { on, there, wide, .. } = stood(call, &of).ok()?;
+    let wide = 1.05 * wide;
+    let places = places(call.word("places")).ok()?.into_iter();
+    Some(Footprint {
+        face: on,
+        there,
+        within: places.map(|p| [p.map(|x| x - wide), p.map(|x| x + wide)]).collect(),
+    })
 }
 
 /// Where on the face: one in the middle when none are given.
