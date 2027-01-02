@@ -980,6 +980,7 @@ fn a_camera_is_picked_by_its_lines_and_shows_its_numbers_and_guides() {
 #[test]
 fn a_view_gets_all_its_pixels_while_only_work_comes_in() {
     let mut s = Stage::new();
+    s.size = [800.0, 450.0]; // without a card the engine takes over a second for a large view of bevels
     s.window.desk().run("add_cube", []);
     s.until(|n| n.scene.objects().len() == 1);
     let now = s.now();
