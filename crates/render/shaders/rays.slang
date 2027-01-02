@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a ray meets among all things, by the card's ray hardware. It finds the boxes, in no order that is known, and can't be stopped and
-// taken up again. So a ray that is too much for one go starts anew in our own walk.
+// taken up again. So a ray that is too much for one go starts anew in our own walk, or from as far as surely nothing is.
 module rays;
 import recipe;
 import cost;
@@ -15,6 +15,10 @@ import walk;
 
 static const uint BOXES_MOST = 192;                  // that one ray looks into
 static const uint SOLIDS_MOST = 2 * MARCH_SOLIDS;    // and may cost: `spent`
+
+// When `Hardware.meet` didn't come to an end: the ray surely meets nothing up to there. And whether only a program with bevels can go on.
+public static float free_to = 0.0;
+public static bool needs_bevels = false;
 
 public struct Hardware : IWalk
 {
@@ -37,6 +41,8 @@ public struct Hardware : IWalk
         Shapes* s = &subject.shapes;
         stand = START;
         met = nothing(a.far);
+        free_to = 0.0;
+        needs_bevels = false;
         bool unsure = false;         // there may be something nearer than `met`, or in a shadow's way: a march did not end
         bool unseen = false;         // boxes of lines or dots were left
         uint before = spent(), boxes = 0;
@@ -94,12 +100,12 @@ public struct Hardware : IWalk
                     continue;
                 }
                 float reached = 0.0;
-                Marched m = meet_thing(s, thing, a, looks_to(a, met), reached, MARCH_LOOKS, MARCH_SOLIDS);
+                Marched m = meet_thing(s, thing, a, looks_to(a, met), reached, MARCH_LOOKS, first_solids);
                 if (m.how == PASSED) continue;
                 Met now = { m.far, page, thing, 0, m.step };
                 if (a.any)
                 {
-                    if (m.how == PAUSED) { unsure = true; continue; }
+                    if (m.how != MET) { unsure = true; continue; }
                     bool ends = is_solid(subject.materials, material_of(s, now));
                     if (ends || is_nearer(m.far, thing, met)) met = now;
                     if (!ends) continue;
@@ -108,7 +114,8 @@ public struct Hardware : IWalk
                 }
                 if (!is_nearer(m.far, thing, met)) continue;
                 met = now;
-                unsure = m.how == PAUSED;
+                unsure = m.how != MET;
+                needs_bevels = m.how == BEVELED;
                 query.CommitProceduralPrimitiveHit(m.far);
             }
             if (triangle(subject, a, query, page, met))
@@ -117,6 +124,7 @@ public struct Hardware : IWalk
                 unsure = false;
             }
         }
+        if (unsure && !unseen) free_to = met.far;
         unsure = unsure || unseen;
         if (unsure) met = nothing(a.far);
         return !unsure;

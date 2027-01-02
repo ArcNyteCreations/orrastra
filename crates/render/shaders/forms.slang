@@ -77,7 +77,7 @@ public Marched meet_thing(Shapes* s, uint thing, Asked a, float most, inout floa
     m.far = (i.enter + m.far) / i.scale;
     // of two at the same place the first is met, so that one is not too far
     if (m.how == MET && m.far > most) m.how = PASSED;
-    if (m.how == PAUSED)
+    if (m.how == PAUSED || m.how == BEVELED)
     {
         // far away from its start a ray's numbers are too rough to tell the least steps apart
         float far = max(m.far, asfloat(asuint(max(abs(reached), 1.0e-9)) + 1));

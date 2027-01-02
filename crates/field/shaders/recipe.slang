@@ -50,6 +50,8 @@ public static const bool THERE_ARE_BEVELS = true;
 public static const bool THERE_ARE_BEVELS = false;
 #endif
 #endif
+// A program without bevels came to one: what it worked out is not to be used. The march stops before it, for a program that knows them.
+public static bool met_bevel = false;
 
 // The kinds of step: `Kind` in src/written.rs.
 public static const uint BOX = 0, CIRCLE = 1, SIDES = 2, DRAWN = 3, CONE = 4, TORUS = 5, HALF_SPACE = 6, REVOLVED = 7, TUBE = 8,
@@ -930,21 +932,11 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
         case EDGE: return edge(r, s, l);
         case RIM: return rim(s, l);
         case FACET: return facet(r, s, l);
-        case BEVEL:
-            if (!THERE_ARE_BEVELS) return FAR;
-            float off = bevel(r.data + uint(s.a), l, s.c);
-            if (was_quick) solids -= uint(s.cost) - 1;
-            return off;
-        case LEANED: if (THERE_ARE_BEVELS) return leaned(r, s, l); else return FAR;
+        case BEVEL: if (THERE_ARE_BEVELS) return bevel(r.data + uint(s.a), l, s.c); else { met_bevel = true; return FAR; }
+        case LEANED: if (THERE_ARE_BEVELS) return leaned(r, s, l); else { met_bevel = true; return FAR; }
         case LOFT: if (ALL && THERE_ARE_PIECES) return loft(r, s, l); else return FAR;
         default: return lattice(s, kind, l);
     }
-}
-
-// From how far on a solid doesn't matter to the value in hand. Only bevels ask, as they take long.
-float enough_of(Step* s, uint how, float now)
-{
-    return seam_of(s) != SHARP ? FAR : how == SUBTRACT ? -now : how == UNION ? now : FAR;
 }
 
 // How fast the value of a solid grows with the distance, at most.
@@ -1864,7 +1856,6 @@ Value simple(Recipe* r, uint first, uint many, float3 p, out uint owner)
         if (as_ == TURN) { now = opposite(now); continue; }
         Step* s = r.steps + i;
         uint how = as_ == AS_WRITTEN ? how_of(s) : BEGINS;
-        if (THERE_ARE_BEVELS) enough = enough_of(s, how, now.v);
         Value one = plain(solid<false>(r, s, p), steep(s));
         bool takes = true;
         if (how == BEGINS) now = as_ == OPPOSITE ? opposite(one) : one;
@@ -1952,11 +1943,7 @@ public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
                 two = plain(to_smooth(r, r.lists + first + k, steps, i, p, false, is_smooth && at_least, other), 1.0);
                 k += steps - 1;
             }
-            else
-            {
-                if (THERE_ARE_BEVELS) enough = enough_of(s, how, now.v);
-                two = plain(solid<true>(r, s, p), steep(s));
-            }
+            else two = plain(solid<true>(r, s, p), steep(s));
             if (how == BEGINS)
             {
                 if (k + 1 > steps && up < ASIDE) { aside[up] = now; owners[up] = owner; }
@@ -2061,7 +2048,6 @@ float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, 
             {
                 on_planes = !asks && (sides & bit) == 0;
                 is_beside = false;
-                if (THERE_ARE_BEVELS) enough = asks ? enough_of(s, how, now) : FAR;
                 b = solid<DEEP != 1>(r, s, p);
                 on_planes = false;
                 if (notes && k < BITS && is_beside) sides |= bit;
@@ -2198,10 +2184,10 @@ static const float LEAP = 0.05;
 // Less than this is as exact as the numbers are.
 public static const float OUTSIDE = 1.0e-4;
 
-public static const uint PASSED = 0, MET = 1, PAUSED = 2;
+public static const uint PASSED = 0, MET = 1, PAUSED = 2, BEVELED = 3;
 
 // How a march went. PASSED: there is nothing. MET: the surface is at `far`. PAUSED: it used up what it was allowed, there is nothing up
-// to `far`, and it can go on from there.
+// to `far`, and it can go on from there. BEVELED: the same, as this program doesn't know what comes there.
 public struct Marched { public uint how; public float far; public uint step; };
 
 // Follows a ray from outside to the surface, no farther than `most`: `looks_most` looks at most, and no new one once it worked out so many
@@ -2216,6 +2202,7 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
     way = select(abs(way) < 1.0e-9, float3(1.0e-9), way);
     uint before = solids;
     near_step = NUMBER;
+    met_bevel = false;
     float3 over = 1.0 / way, high = r.low + r.size * float3(r.count);
     float3 a = (r.low - from) * over, b = (high - from) * over, n = min(a, b), x = max(a, b);
     float far = max(begin, max(n.x, max(n.y, n.z))), leave = min(most, min(x.x, min(x.y, x.z)));
@@ -2281,6 +2268,7 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
         uint its;
         if (THERE_ARE_PIECES) { along = doing == LOOKS ? way : 0.0; to_jump = FAR; at_least = doing == LOOKS && !inside; }
         Value now = value(r, first, many, p, its);
+        if (!THERE_ARE_BEVELS && met_bevel) return { BEVELED, doing == LOOKS ? far + last - step : begun_far + last - begun_step, 0 };
         // as with a cell, no step leaves the part within which nothing jumps
         if (doing == LOOKS) stop = THERE_ARE_PIECES ? min(end, far + to_jump + 1.0e-3) : end;
         bool goes_on = false;

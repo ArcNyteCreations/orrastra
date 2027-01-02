@@ -27,6 +27,8 @@ pub struct Player {
     trial: Trial,
     /// The scene's version and the camera when this part began.
     was: Option<(u64, Camera)>,
+    /// Whether they were ever others in it. At its end the hand is back where it began, and so may be what it held.
+    moved: bool,
     part: Option<Part>,
     /// How many letters are typed in this part.
     typed: u32,
@@ -50,6 +52,7 @@ impl Player {
             },
             with,
             was: None,
+            moved: false,
             part: None,
             typed: 0,
             held: None,
@@ -70,13 +73,13 @@ impl Player {
         let goes_on = opens && (desk.behind() || !desk.jobs().now().is_empty());
         let version = desk.now().version;
         let camera = window.look().view().camera;
-        let moved = match (self.part, self.was) {
+        self.moved |= match (self.part, self.was) {
             (Some(Part::Cut(Cutting::Turn, _)), Some(was)) => was.1 != camera,
             (_, Some(was)) => was.0 != version,
             _ => false,
         };
         let desk = window.desk();
-        let Some((part, t)) = self.trial.now(clocks, goes_on, moved, desk.performance()) else {
+        let Some((part, t)) = self.trial.now(clocks, goes_on, self.moved, desk.performance()) else {
             self.let_go(hands); // no Escape here: it would close the report
             return Some(Ok(self.trial.report()));
         };
@@ -89,6 +92,7 @@ impl Player {
             self.before = None;
             self.begin(part, window, hands);
             self.was = Some((window.desk().now().version, window.look().view().camera));
+            self.moved = false;
             (self.part, self.typed, self.asked) = (Some(part), 0, false);
             return None; // the window shows what is new before a hand reaches for it
         }

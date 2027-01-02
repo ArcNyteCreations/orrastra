@@ -22,12 +22,13 @@ use crate::tracer::{Load, begun_beside, took};
 /// Pixels of a block each way: `SIDE` in shaders/solid.slang.
 const SIDE: u32 = 16;
 /// Rays there is a place for in a list of those that go on, and what each takes: `LEFTS_MOST` and `Left`.
-const LEFTS: u64 = 1 << 18;
+const LEFTS: u64 = 1 << 19;
 const LEFT: u64 = 32;
 /// What stands before them: how many groups, and how many rays.
 const HEAD: u64 = 16;
-/// Times that rays go on in one work, before anyone looks whether there are some left. One or two are enough for nearly every picture.
-const ROUNDS: usize = 4;
+/// Rays go on so many times in one work, before anyone looks whether there are some left, and each time may cost so much (`spent` in
+/// shaders/cost.slang). Little at first: 64 of them wait for the slowest one.
+const ROUNDS: [u32; 6] = [512, 1024, 2048, 4096, 8192, 16384];
 /// Rows of the first work of a new pane.
 const ROWS: u32 = 128;
 /// In place of an image, where there is none.
@@ -154,6 +155,8 @@ struct Told {
     again: u32,
     look: u64,
     faces: u64,
+    most: u32,
+    _rest: u32,
 }
 
 /// `Look` in shaders/studio.slang.
@@ -434,7 +437,11 @@ fn code(has: Has) -> Code {
 
 fn rays(own_walk: bool, has: Has) -> [(Code, &'static str); 3] {
     let code = code(has);
-    let see = if own_walk { "see_own" } else { "see" };
+    let see = match has.bevels {
+        _ if own_walk => "see_own",
+        true => "see_bevels",
+        false => "see",
+    };
     [(code, "blocks_begin"), (code, see), (code, "go_on")]
 }
 
@@ -583,6 +590,14 @@ impl Solid {
             bevels: subject.only_bevels && !subject.has.crowds && !subject.has.hair,
             ..subject.has
         };
+        let quick = (has.bevels && !self.own_walk && !matches!(way, Way::Through(_)))
+            .then(|| {
+                let has = Has::default();
+                self.follow
+                    .get(has, || side_by_side(&pane.card, rays(self.own_walk, has)))
+            })
+            .transpose()?
+            .map(|programs| &programs[1]);
         let programs = self
             .follow
             .get(has, || side_by_side(&pane.card, rays(self.own_walk, has)))?;
@@ -602,6 +617,7 @@ impl Solid {
             pane,
             &way,
             (name, program),
+            quick,
             programs,
             told,
             again,
@@ -612,6 +628,7 @@ impl Solid {
     }
 
     /// Asks for all pixels, or `again` for those that the list of rays that go on had no room for. Gives whether there still are some.
+    /// `quick`: the program without bevels, which goes first and leaves those that come to one to `program`.
     #[allow(clippy::too_many_arguments)]
     fn round(
         &self,
@@ -622,6 +639,7 @@ impl Solid {
         pane: &Pane,
         way: &Way,
         (name, program): (&'static str, &Compute),
+        quick: Option<&Compute>,
         [begin, _, go_on]: &[Compute; 3],
         told: Told,
         again: bool,
@@ -657,7 +675,9 @@ impl Solid {
                 work.compute(begin, &told, [blocks[0], blocks[1], 1]);
             }
             last = rows.min(h - from);
-            work.compute(program, &told, [w.div_ceil(8), last.div_ceil(8), 1]);
+            for program in quick.into_iter().chain([program]) {
+                work.compute(program, &told, [w.div_ceil(8), last.div_ceil(8), 1]);
+            }
             (strips, from) = (strips + 1, from + rows);
             if from < h || matches!(way, Way::Through(_)) {
                 work.send()?;
@@ -683,12 +703,13 @@ impl Solid {
                 work.copy(&self.left[0], 0, &self.counts, counts + HEAD, HEAD); // also those there was no room for
             }
             first = false;
-            for _ in 0..ROUNDS {
+            for most in ROUNDS {
                 let [from, to] = [&self.left[now], &self.left[1 - now]];
                 work.copy(&self.empty, 0, to, 0, HEAD);
                 let told = Told {
                     from: from.address(),
                     to: to.address(),
+                    most,
                     ..told
                 };
                 work.compute_by(go_on, &told, from, 0);

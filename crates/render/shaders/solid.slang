@@ -18,7 +18,8 @@ import table;
 static const uint SIDE = 16;                 // pixels of a block each way
 static const uint BOXES = 48;                // a block looks at so many at most
 static const uint STEPS = 64;                // shapes of more are not looked into for a block: only their box counts
-static const uint LEFTS_MOST = 1 << 18;           // rays there is a place for in `left`
+static const uint LEFTS_MOST = 1 << 19;           // rays there is a place for in `left`
+static const uint FIRST_SOLIDS = 256;        // what a ray may cost until it goes on among its like
 
 // A ray that goes on, and how far it is.
 struct Left { uint pixel; Stand stand; Met met; };
@@ -33,6 +34,7 @@ struct Told
     uint rows, again;                        // `again`: only the pixels that the list had no room for
     Look* look;
     uint2* faces;                            // see `Look.faces`. 0: nobody wants them
+    uint most;                               // what a ray that goes on may cost until it has to wait for the others again
 };
 [[vk::push_constant]] Told told;
 
@@ -65,11 +67,13 @@ void keep(uint2 at, Asked a, Met met)
     told.faces[at.y * told.size.x + at.x] = has ? uint2(met.thing, met.box) : uint2(NONE);
 }
 
-// In place of a thing: no room was left in the list, and this pixel is asked once more after it.
-static const uint NO_ROOM = 0xfffffffe;
+// In place of a thing: no room was left in the list, and this pixel is asked once more after it. Or only a program with bevels can go on.
+static const uint NO_ROOM = 0xfffffffe, BEVELS_COME = 0xfffffffd;
 
-void leave_it(uint pixel, Stand stand, Met met)
+// `near`: nothing is nearer. It waits where the pixel's answer will stand.
+void leave_it(uint pixel, Stand stand, Met met, float near)
 {
+    told.seen[(pixel >> 16) * told.size.x + (pixel & 0xffff)].far = near;
     uint place;
     InterlockedAdd(told.to.many, 1, place);
     if (place >= LEFTS_MOST) { told.seen[(pixel >> 16) * told.size.x + (pixel & 0xffff)].id = NO_ROOM; return; }
@@ -97,8 +101,36 @@ void see(uint2 at : SV_DispatchThreadID)
     if (!asks(at, a)) return;
     Met met = nothing(a.far);
     Stand stand = START;
+    first_solids = FIRST_SOLIDS;
+    bool done = Hardware.meet(told.subject, a, met, stand);
+    if (!THERE_ARE_BEVELS)
+    {
+        met_bevel = false;
+        if (done) keep(at, a, met);
+        // which way a surface faces may take a bevel beside it
+        if (done ? met_bevel : needs_bevels) { told.seen[at.y * told.size.x + at.x] = { done ? a.near : max(a.near, free_to), 0, BEVELS_COME, 0 }; return; }
+        if (done) return;
+    }
+    else if (done) { keep(at, a, met); return; }
+    leave_it(at.x | at.y << 16, START, nothing(a.far), max(a.near, free_to));
+}
+
+// After `see` of the program without bevels, in the one with them: the rays that came to one go on.
+[shader("compute")] [numthreads(8, 8, 1)]
+void see_bevels(uint2 at : SV_DispatchThreadID)
+{
+    outside_only = true;
+    at.y += told.rows;
+    if (any(at >= told.size)) return;
+    Seen s = told.seen[at.y * told.size.x + at.x];
+    if (s.id != BEVELS_COME) return;
+    Asked a = ray_of(at);
+    a.near = max(a.near, s.far);
+    Met met = nothing(a.far);
+    Stand stand = START;
+    first_solids = FIRST_SOLIDS;
     if (Hardware.meet(told.subject, a, met, stand)) keep(at, a, met);
-    else leave_it(at.x | at.y << 16, START, nothing(a.far));
+    else leave_it(at.x | at.y << 16, START, nothing(a.far), max(a.near, free_to));
 }
 
 [shader("compute")] [numthreads(8, 8, 1)]
@@ -109,7 +141,7 @@ void see_own(uint2 at : SV_DispatchThreadID)
     Met met = nothing(a.far);
     Stand stand = START;
     if (OwnWalk.meet(told.subject, a, met, stand)) keep(at, a, met);
-    else leave_it(at.x | at.y << 16, stand, met);
+    else leave_it(at.x | at.y << 16, stand, met, a.near);
 }
 
 [shader("compute")] [numthreads(64, 1, 1)]
@@ -120,8 +152,9 @@ void go_on(uint i : SV_DispatchThreadID)
     Left l = told.from.all[i];
     uint2 at = uint2(l.pixel & 0xffff, l.pixel >> 16);
     Asked a = ray_of(at);
-    if (walk(told.subject, a, l.met, l.stand, 512, 8 * MARCH_SOLIDS)) keep(at, a, l.met);
-    else leave_it(l.pixel, l.stand, l.met);
+    a.near = max(a.near, told.seen[at.y * told.size.x + at.x].far);
+    if (walk(told.subject, a, l.met, l.stand, 512, told.most)) keep(at, a, l.met);
+    else leave_it(l.pixel, l.stand, l.met, a.near);
 }
 
 // How far all rays of a block surely meet nothing of a thing: `wide` to each side where they start, and `grows` more with each meter.

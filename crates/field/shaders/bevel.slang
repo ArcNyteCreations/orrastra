@@ -168,30 +168,6 @@ float over_round(float before, float done)
     return 4.0 / 3.0 * (before - clamp(goes_by_one ? to_sides : min(to_sides, 30.0 * (done - before)), 0.0, max(before, 0.0))) - done;
 }
 
-// Whether a place is so far from an end's wall that the corner there is the edge between the two walls alone. `both_` leaves out a wall that lies
-// this far below the other, however they face, and so does a ball in a corner.
-bool is_idle(Seen a, Seen b, Seen c, bool in_all, float2 ab, float4 beside)
-{
-    float4 on = abs(beside);
-    float most = max(max(max(on.x, on.y), max(on.z, on.w)), max(abs(ab.x), abs(ab.y)));
-    float cross_ = dot(a.g, b.g), steep = 1.0 / sqrt(max(1.0 - cross_ * cross_, 1.0e-6));
-    // flat ones may go much farther on one wall than on the other
-    if (any(beside < 0.0) || ab.x < 0.0)
-    {
-        float2 low = float2(min(on.x, on.y), min(on.z, on.w)), high = float2(max(on.x, on.y), max(on.z, on.w));
-        float2 share = select(low > 0.0, high / low, 0.0);
-        steep = max(steep, 1.0 + 2.0 * max(share.x, share.y));
-    }
-    float far = steep * (max(abs(a.v), abs(a.real_)) + max(abs(b.v), abs(b.real_)) + 2.0 * most);
-    return in_all ? max(c.v, c.real_) < -far : min(c.v, c.real_) > far;
-}
-
-// What a bevel is joined to, as `join_to` says it: one that is at least this far away changes nothing, however far it is.
-public static float enough = 1.0e30;
-
-// Whether the last one was told by how near its edge is, which costs next to nothing.
-public static bool was_quick = false;
-
 // How far a place is from what a bevel changes, below 0 inside. Farther away than `deep` it says only how far that is at least.
 public float bevel(float4* rows, float3 p, float deep)
 {
@@ -213,11 +189,9 @@ public float bevel(float4* rows, float3 p, float deep)
         from = to;
     }
     float beside = sqrt(near) - second.x * size - second.y;
-    was_quick = true;
     if (size <= 0.0) return max(beside, 1.0e-6);
     // not closer than this, or what is only the reach of it would be taken for a surface
-    if (beside > deep + 0.25 * size || beside >= enough) return beside;
-    was_quick = false;
+    if (beside > deep + 0.25 * size) return beside;
     bool round_ = rows[3].w != 0.0 || rows[5].w != 0.0;
     float3 middle = p;
     Seen a, b;
@@ -243,70 +217,40 @@ public float bevel(float4* rows, float3 p, float deep)
     // far away it is enough to know how far it is at least
     float least = beside, most = max(beside, 0.0) + 0.5 * size;
     // What stands there with sharp edges, and the finished corner of each end. Both ends count everywhere, so nothing jumps between them.
-    // Where one end adds to the edge and the other takes away, the edge alone counts too. All round something it is only that.
-    float past = -1.0e30;
-    bool2 in_all = true;
-    // From some way off an end changes nothing, and its corner is the edge alone. Along most of an edge that is so at both.
-    bool2 idle = false;
-    Seen thirds[2], here[2];
+    // Where one end adds to the edge and the other takes away, the third time is the edge alone. All round something it is only that.
+    float past = -1.0e30, done = 0.0, sharp = 0.0;
+    bool before = false;
     float2 deepest = float2(deep_(a, b, own.y), deep_(a, b, own.x));
-    for (uint i = 0; i < 2 && !closed; i++)
+    for (uint i = closed ? 2 : 0; i < 3; i++)
     {
         float4* at = rows + (i == 1 ? 10 : 6);
-        uint kind = uint(i == 1 ? second.w : second.z);
-        in_all[i] = kind <= OVER_SECOND;
+        uint kind = i == 2 ? ALL : uint(i == 1 ? second.w : second.z);
+        bool in_all = kind <= OVER_SECOND;
         Seen c = wall(at, middle);
         c.v += dot(c.g, off);
         Seen here_c = wall(at, p);
         c.real_ = here_c.v;
-        thirds[i] = c;
-        here[i] = here_c;
-        deepest = max(deepest, float2(deep_(a, c, at[2].y), deep_(b, c, at[2].w)));
-        idle[i] = kind <= OR_THIRD && is_idle(a, b, c, in_all[i], own, at[2]);
-    }
-    bool mixed = in_all.x != in_all.y;
-    float2 done_ = 0.0, sharp_ = 0.0;
-    float alone = 0.0, edge_alone = max(a.real_, b.real_);
-    Seen none = a;
-    none.v = none.real_ = -1.0e30;
-    for (uint k = 0; k < (closed ? 1 : 3); k++)
-    {
-        uint i = k == 0 ? 2 : k - 1;
-        if (i == 2 && !closed && !mixed && !any(idle)) continue;
-        float4* at = rows + (i == 1 ? 10 : 6);
-        uint kind = i == 2 ? ALL : uint(i == 1 ? second.w : second.z);
-        Seen c = i == 2 ? none : thirds[i];
-        float now = alone, edge = edge_alone;
-        bool is_far = i < 2 && idle[i];
+        if (i == 2) c.v = c.real_ = -1.0e30;
         // where the third makes an inside edge with one of them, or with both, a round may lie in it: that is there before this one
-        float ac = a.real_, bc = b.real_;
-        if (i < 2 && kind >= OR_THIRD && !is_far)
+        float ac = 0.0, bc = 0.0;
+        if (i < 2 && kind >= OR_THIRD)
         {
-            Seen here_c = here[i];
             ac = -both_(turned_(here_a, true), turned_(here_c, true), at[2].xy).real_;
             bc = -both_(turned_(here_b, true), turned_(here_c, true), at[2].zw).real_;
         }
-        if (i < 2)
-        {
-            // along the edge that goes on there, until the round has the size it has on that
-            if (kind == ON_SECOND) x = min(x, max(ac - out_, min(a.v, a.real_) - on_around(own.x, at[2].x, at[2].w)));
-            else if (kind == ON_FIRST) y = min(y, max(bc - out_, min(b.v, b.real_) - on_around(own.y, at[2].z, at[2].y)));
-            else if (kind == OR_THIRD) { x = min(x, max(ac, bc) - past_); y = min(y, max(ac, bc) - past_); past = max(past, -c.real_ - into); }
-            else past = max(past, c.real_ - out_);
-        }
-        if (!is_far)
-        {
-            now = corner(kind, a, b, c, own, i == 2 ? 0.0 : at[2].xy, i == 2 ? 0.0 : at[2].zw, i == 2 ? 0.0 : at[3], p);
-            edge = kind == ON_SECOND ? max(ac, b.real_) : kind == ON_FIRST ? max(bc, a.real_) : kind == OR_THIRD ? max(ac, bc) : max(edge, c.real_);
-        }
-        if (i == 2) alone = now;
-        else { done_[i] = now; sharp_[i] = edge; }
+        // along the edge that goes on there, until the round has the size it has on that
+        if (kind == ON_SECOND) x = min(x, max(ac - out_, min(a.v, a.real_) - on_around(own.x, at[2].x, at[2].w)));
+        else if (kind == ON_FIRST) y = min(y, max(bc - out_, min(b.v, b.real_) - on_around(own.y, at[2].z, at[2].y)));
+        else if (kind == OR_THIRD) { x = min(x, max(ac, bc) - past_); y = min(y, max(ac, bc) - past_); past = max(past, -c.real_ - into); }
+        else past = max(past, c.real_ - out_);
+        float now = corner(kind, a, b, c, own, i == 2 ? 0.0 : at[2].xy, i == 2 ? 0.0 : at[2].zw, i == 2 ? 0.0 : at[3], p);
+        if (i < 2) deepest = max(deepest, float2(deep_(a, c, at[2].y), deep_(b, c, at[2].w)));
+        float edge = kind == ON_SECOND ? max(ac, b.real_) : kind == ON_FIRST ? max(bc, a.real_) : kind == OR_THIRD ? max(ac, bc) : max(max(a.real_, b.real_), c.real_);
+        if (i == 0) { done = now; sharp = edge; before = in_all; }
+        else if (i == 2) { done = closed ? now : done - now; sharp = closed ? edge : sharp - edge; }
+        else if (in_all != before) { done += now; sharp += edge; }
+        else { done = in_all ? max(done, now) : min(done, now); sharp = in_all ? max(sharp, edge) : min(sharp, edge); break; }
     }
-    float done, sharp;
-    if (closed) { done = alone; sharp = edge_alone; }
-    else if (mixed) { done = done_.x + done_.y - alone; sharp = sharp_.x + sharp_.y - edge_alone; }
-    else if (in_all.x) { done = max(done_.x, done_.y); sharp = max(sharp_.x, sharp_.y); }
-    else { done = min(done_.x, done_.y); sharp = min(sharp_.x, sharp_.y); }
     float all = max(max(max(x, y), past), max(-done, over_round(sharp - over, done)));
     // what the others beside it do farther along their own edges is theirs
     if (!closed) all = max(all, max(-max(a.v, a.real_) - deepest.x, -max(b.v, b.real_) - deepest.y) - 0.5 * over - (goes_by_one ? to_sides : 0.0));
