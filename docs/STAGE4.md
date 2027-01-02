@@ -134,7 +134,7 @@ The owner agreed on December 31, 2026 to these six. They were judged from pictur
   - A hover took 0.5 to 2.7 ms in the middle on one slow thread, but 1 in 100 took up to 5.4. So it runs beside the window, and the last answer stays until the new one is there.
   - Many misses are at slivers less than half a pixel thin. A handle that small isn't lit up at all; coming closer shows it.
 - **Only the solid that owns the handle becomes a cage,** never the whole object. Cuts before and after stay cuts. So no earlier step can change under a cage; what an earlier cut can lose is its face, and then the rule for red steps holds. When a face folds under a pocket, the pocket goes with the half its middle is on.
-- **A solid keeps its names when it changes its kind.** The step keeps its id. The box's six sides (`+x` to `-z`) become the first names of the outline's sides and of the cage's faces, and its corners' names, made of the three sides that meet, those of the points. So every cut, bevel, stroke, measure and pin that hangs on the box hangs on after the first pull. A face that folds stays **one** face with one name; its flat pieces are numbered inside it, and what hangs on it goes with the piece its middle lies on. When a loop cut or a knife splits a face, the half with the face's first point keeps the name, and the other gets a new one that says where it came from; what lies on that half moves over, because the place says so and it is no guess.
+- **A solid keeps its names when it changes its kind.** The step keeps its id. The box's six sides (`+x` to `-z`) become the first names of the outline's sides and of the cage's faces, and its corners' names, made of the three sides that meet, those of the points. So every cut, bevel, stroke, measure and pin that hangs on the box hangs on after the first pull. A face that folds stays **one** face with one name; its flat pieces are numbered inside it, and what hangs on it goes with the piece its middle lies on. When a loop cut, or an outline drawn on it, splits a face, the half with the face's first point keeps the name, and the other gets a new one that says where it came from; what lies on that half moves over, because the place says so and it is no guess.
 - **Numbers that are gone sleep.** A key, an expression or a wire on the box's width stays at the step, is marked, and does nothing while the solid has no width. *Back to a Box* wakes it. That way back gives the box with the size around what is there now; what hung on faces only the cage had turns red. The line that says "now a free shape" also says when something driven went to sleep.
 - **A cage that crosses itself is solid wherever its surface winds around a place, however often and either way around.** Only where it doesn't is air. So no hole opens where parts overlap, and a corner pulled out through the other side stays solid. Picture, cuts, weight, export and stage 5 all ask this one rule. The value is measured to the outside surface; sheets that lie inside the solid may make it smaller, never larger, until piece 7 takes them out. The crossing is marked red because seams near it can come out smaller.
 - **From giving to a cage.** A bend folds over itself when a corner goes past the middle of the solid. On one corner, giving makes a cage from the start, so there is no change under the hand. On a whole part it bends, and the bend holds at the place where it would fold, with a mark; *Make It a Cage* goes on from there.
@@ -148,7 +148,11 @@ The owner agreed on December 31, 2026 to these six. They were judged from pictur
 
   Round bevels on every hard edge add 0.4 to 4.2 ms. They were not run at 192 and 768; seen close, 768 with them will most likely miss.
 - **Only what is near the hand is worked out anew, from the start.** It helps neither turning nor a pull on a whole side. **There is no limit that stops the hand:** a bigger cage trails a little more. To make bigger ones quicker, in this order and none of it tried: one picture on its way at a time instead of two; one plane for a cell in which only one flat face passes; smaller cells; the card's own ray hardware for the first hit.
-- **Extrude, inset, loop cut, knife, bridge and merge** are steps on faces while the solid is one of numbers or outlines (an extruded face is a solid joined on, an inset one with a depth is a cut). On a cage they change its points and faces. The same key and the same strip in both cases.
+- **Extrude, inset and loop cut** are steps on faces while the solid is one of numbers or outlines (an extruded face is a solid joined on, an inset one with a depth is a cut). On a cage they change its points and faces. The same key and the same strip in both cases.
+- **No tool is there only to keep a mesh tidy** (the owner, Jan 1 2027). Our solids have no holes to close, no doubled points and no polygons to arrange, so these are out: fill and grid fill, merge points and auto merge, dissolving to clean up, subdivide, poke and triangulate, support loops, and quads and UV seams by hand. Three others have a good aim and get a way of their own, which leaves what is round or smooth as it is:
+  - *Bridge* is a true curve from one face to another, a step of its own that changes neither of the two. First between ends with the same outline, circles included, by exact bends in one plane. Ends that differ, or a twist on the way, wait for a solid that goes over from one outline to another.
+  - *The knife* belongs to the cutter: an outline drawn on a face, true circles included, splits the face and leaves it flat, and what is inside can be pulled.
+  - *Loop cut* stays as it is until *Add a Section* takes its place: a ring that is moved and sized, and the shape flows smoothly through it. It needs the same solid as unlike bridges.
 - **Soft shapes** are the same cage with a switch, smoothed, with a crease on each edge, drawn as stage 3's curved sheets. Fields and smooth cages join and cut like any two solids.
 
 ### Placing
@@ -189,7 +193,7 @@ The owner agreed on December 31, 2026 to these six. They were judged from pictur
 - **One import that looks at the file.** Dropping a file asks nothing that it can find out; size, axes and what was left out are said afterwards, and can be changed after the import. Everything that comes in keeps where from, so a newer version can take its place with materials and paint kept.
 - **What is brought in stays what it is.** A mesh is a mesh and can be cut; it becomes a field when somebody asks.
 - **An export is made from the recipe,** with sharp edges in it, by a size of error in millimeters and not by a resolution. It is written whole and then swapped in.
-- **UVs are made at export,** without being asked for. Seams, pins and packing by hand are there for who wants them, and imported UVs are never touched.
+- **UVs are made at export,** without being asked for. Nobody has to mark a seam or pack by hand, and imported UVs are never touched.
 
 ### "For real"
 
@@ -276,7 +280,7 @@ The lists are in the shared files, `orrastra/tool-details/` and, for L, `orrastr
 | 03 Files, list, library (54) | F-064 to F-080 to 8; F-094 to 15; F-159, F-162, F-166 to 21; F-003 to F-055, F-100 to F-107, F-110 to F-118, F-163 to F-165 to 24; F-109, F-119 to F-128 to 25; F-131 to F-138, F-160 to 26 |
 | 04 View, nodes (19) | V-193 to 1; V-024 to 2; V-038, V-168, V-189, V-195, V-200 to 6; V-181 to 9; V-062, V-072, V-073, V-197 to 16; V-066 to V-071, V-074, V-199 to 32 |
 | 05 Cutting (212) | C-168, C-193 to 1; C-013 to C-017, C-020, C-021, C-033 to C-036, C-039, C-040 to 2; C-001 to C-012, C-018, C-019, C-022 to C-032, C-037, C-038, C-041 to C-060, C-064 to C-078, C-080 to C-085, C-199, C-200, C-210, C-214, C-218 to 3; C-108 to C-136, C-179 to C-181 to 4; C-161 to C-167, C-213, C-219 to 5; C-089 to C-107, C-182, C-183, C-195 to C-197, C-217 to 6; C-061 to C-063, C-139 to C-147, C-209, C-212 to 10; C-079, C-086, C-087, C-148 to C-157, C-211, C-215, C-216 to 11; C-169 to C-178, C-201 to C-208 to 13; C-158 to C-160 to 14; C-088 to 15; C-185, C-220 to 16; C-189 to 20; C-187, C-188 to 22; C-186 to 23; C-198 to 26 |
-| 06 Points, faces, curves (138) | M-001 to M-003, M-007 to M-011, M-027, M-029 to M-031, M-033 to M-037, M-123 to 1; M-032, M-038 to 2; M-051, M-075 to 4; M-028, M-040, M-043, M-046, M-047, M-052, M-057, M-060, M-065, M-066, M-068, M-071 to M-073, M-080, M-082, M-137 to 5; M-004, M-097 to M-105, M-136 to 6; M-005, M-006, M-041, M-042, M-044, M-045, M-048 to M-050, M-053 to M-056, M-058, M-059, M-061, M-062, M-067, M-070, M-074 to 7; M-069, M-076, M-106, M-107 to 34; M-012 to M-026, M-039, M-081, M-124 to 9; M-064 to 10; M-083 to M-094, M-096, M-125 to M-128, M-138 to 12; M-063 to 13; M-095, M-129 to M-131 to 14; M-077 to M-079 to 16; M-119 to 26; M-108 to M-118, M-120 to M-122, M-132 to M-135 to 27 |
+| 06 Points, faces, curves (138) | M-001 to M-003, M-007 to M-011, M-027, M-029 to M-031, M-033 to M-037, M-123 to 1; M-032, M-038 to 2; M-051, M-075 to 4; M-028, M-040, M-043, M-046, M-047, M-052, M-057, M-060, M-065, M-066, M-068, M-071 to M-073, M-080, M-082, M-137 to 5; M-004, M-097 to M-105, M-136 to 6; M-005, M-006, M-041, M-042, M-044, M-048 to M-050, M-053, M-059, M-062, M-067, M-070, M-074, and of M-061 connecting two points, to 7; M-069, M-076, M-106, M-107 to 34; M-012 to M-026, M-039, M-081, M-124 to 9; M-064 to 10; M-083 to M-094, M-096, M-125 to M-128, M-138 to 12; M-063 to 13; M-095, M-129 to M-131 to 14; M-077 to M-079 to 16; M-119 to 26; M-108 to M-110, M-114, M-115, M-120 to M-122, M-133 to 27; out: M-045, M-054 to M-056, M-058, the rest of M-061, M-111 to M-113, M-116 to M-118, M-132, M-134, M-135 |
 | 07 Sculpt, paint, materials (169) | P-001 to P-021, P-023 to P-030, P-032 to P-035, P-071, P-074 to P-079, P-152 to P-158, P-163, P-179 to 17; P-022, P-031, P-036 to P-043, P-061, P-062, P-066 to P-068, P-073, P-080, P-164, P-165, P-167, P-168, P-178 to 18; P-044 to P-060, P-063 to P-065, P-166 to 19; P-082 to P-097, P-112, P-151, P-162 to 20; P-098 to P-110, P-159 to P-161, P-170 to P-172, P-176, P-177 to 21; P-142 to P-148 to 22; P-117 to P-140, P-173 to 23; P-111, P-116 to 25; P-113 to P-115, P-180 to 26; P-169 to 27; P-081 to 32 |
 | 08 Light, camera (52) | R-062 to R-092, R-094 to R-106 to 28; R-001 to R-042, R-045, R-061 to 29; R-043, R-044 to 30; R-093 to 31 |
 | L Lighting tools (40) | L-001 to L-029 to 29; L-030 to L-049 to 30; L-050 to L-062 to 31 |
@@ -628,13 +632,13 @@ The first two rows of the ladder and all tools on faces of solids: push, inset, 
 
 ### 7. Cages
 
-*A person can* pull any corner anywhere, and build with loop cuts, knife, bridge, fill and merge.
+*A person can* pull any corner anywhere, and build with loop cuts, outlines that split a face, and curved bridges.
 
 Flat cages. The first thing merged into it is one corner with the key for giving, the fold and the red crossing, because the owner's first tries need them.
 
 *Passes if* choices 1, 2 (that corner alone) and 6 do what they say, one test each; cuts, bevels, strokes, measures and pins on a box hang where they hung after it became an outline, a cage, and a box again; cuts and bevels after a cage measure what was typed; on chance cages with crossings, inside is what a slow count of windings says, in the picture, the cut, the weight and the export, and the crossing is red; every tool leaves a closed solid closed; on the 4090, the whole way with scene and nodes, a corner dragged in a cage with sharp edges stays within 25 ms in 99 of 100 pictures at 192 triangles, and at 768 within 25 in the middle and 33 in 99 of 100, turning the view too; a cage of 12,288 can still be pulled.
 
-**First part built:** a corner or an edge of a box or of a drawn outline goes alone with *G*, its faces fold and *F* turns the fold, a crossing is red, and *Back to a Box*. Points, edges and faces of a free shape are pulled alike. How it works: DESIGN.md, *Pulling*. **Then:** loop cut, by hand and in scripts. **Left:** knife, bridge, fill, merge, extrude and inset on a cage; only what is near the hand worked out anew; the speeds on the 4090; the old names for scripts.
+**First part built:** a corner or an edge of a box or of a drawn outline goes alone with *G*, its faces fold and *F* turns the fold, a crossing is red, and *Back to a Box*. Points, edges and faces of a free shape are pulled alike. How it works: DESIGN.md, *Pulling*. **Then:** loop cut, by hand and in scripts. **Left:** the curved bridge, splitting a face with the cutter, and Add a Section (see *No tool is there only to keep a mesh tidy*); extrude and inset on a cage; only what is near the hand worked out anew; the speeds on the 4090; the old names for scripts.
 
 ### 8. Origins, copies, order among objects
 
@@ -780,9 +784,9 @@ The old app's four places for a material become the one of stage 3's piece 5; he
 
 ### 27. UVs, quads, retopology
 
-*A person can* get clean quads and UVs without asking, and mark seams, pin, pack and draw quads by hand when they want to.
+*A person can* get clean quads and UVs in an export without asking. Nothing of it is done by hand.
 
-*Passes if* no UVs overlap; density is even within a named limit; quads follow sharp edges on the 20 parts of test 7; drawn quads stay on the surface.
+*Passes if* no UVs overlap; density is even within a named limit; quads follow sharp edges on the 20 parts of test 7.
 
 ### 28. Cameras by hand
 

@@ -365,6 +365,33 @@ fn a_rendered_view_has_what_nodes_say_of_a_material() {
     shows(&mut s, 0.25);
 }
 
+/// What nodes say of a sky is worked out for it, though no material asks a node.
+#[test]
+fn a_rendered_view_has_its_sky() {
+    let mut s = Stage::new();
+    s.window.desk().run("add_cube", []);
+    s.window.desk().run("add_sky", [("kind", "color".into())]);
+    s.until(|n| n.scene.objects().len() == 2);
+    let node = Value::Text(s.now().scene.nodes_typed("sky").next().unwrap().clone());
+    let red = [
+        ("node", node),
+        ("param", "color".into()),
+        ("value", [1.0, 0.0, 0.0].into()),
+    ];
+    s.window.desk().run("set_node_param", red);
+    s.click_on("Rendered");
+    let began = Instant::now();
+    loop {
+        let picture = s.step(vec![]);
+        let sky = picture.shown().unwrap().rendering.as_ref().map(|r| r.subject.sky);
+        if sky.is_some_and(|[red, green, blue]| red > 0.1 && green == 0.0 && blue == 0.0) {
+            return;
+        }
+        assert!(began.elapsed() < PATIENCE, "the sky is {sky:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// A smooth surface gets its tiles beside the window, and then the engine draws it in Solid too. Whoever changes it waits for nothing.
 #[test]
 fn a_smooth_surface_comes_to_the_engine() {

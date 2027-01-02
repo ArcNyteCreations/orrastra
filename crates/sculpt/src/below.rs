@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 
 use crate::blocks::{MANY, STEPS, between, number, on};
 use crate::clay::{P3, Slot, cell};
-use crate::distances::{Distances, Measured, at, toward};
+use crate::distances::{Distances, Measured, toward};
 
 /// The shape that strokes lie on, as the brushes see it: an object that was scaled unevenly is as long along each axis as it is in
 /// the world. So a cube made flat takes a stroke as a plate does that was made flat, and no cell is a thousand times as fine along
@@ -33,21 +33,40 @@ pub struct Below {
 #[derive(Clone)]
 pub(crate) struct Base {
     pub all: Arc<[f32]>,
-    /// Between them they go straight, as on a flat face.
-    is_plain: bool,
+    /// The cells between whose corners they go straight, as on a flat face: a bit for each.
+    straight: [u64; Tiles::CELLS],
 }
 
 impl Base {
-    fn new(all: Arc<[f32]>, cell: f64) -> Base {
+    pub fn new(all: Arc<[f32]>, cell: f64) -> Base {
         /// Of a cell.
-        const BENDS: f64 = 1e-3;
+        const BENDS: f64 = 1e-2;
         let bends = |i: usize, k: usize| {
             let [a, b, c] = [i - STEPS[k], i, i + STEPS[k]].map(|i| f64::from(all[i]));
             (a + c - 2.0 * b).abs() > BENDS * cell
         };
         let inner = |i: usize, k: usize| (1..Tiles::SIDE - 1).contains(&on(i)[k]);
-        let is_plain = !(0..MANY).any(|i| (0..3).any(|k| inner(i, k) && bends(i, k)));
-        Base { all, is_plain }
+        let mut straight = [u64::MAX; Tiles::CELLS];
+        for i in (0..MANY).filter(|i| (0..3).any(|k| inner(*i, k) && bends(*i, k))) {
+            let [x, y, z] = on(i).map(|x| x.saturating_sub(1)..=x.min(Tiles::CELLS - 1));
+            for x in x {
+                for y in y.clone() {
+                    z.clone().for_each(|z| straight[x] &= !(1 << (8 * y + z)));
+                }
+            }
+        }
+        Base { all, straight }
+    }
+
+    /// Whether they go straight everywhere so far around a place of the tile, in cells. None: it reaches out of the tile.
+    fn is_straight(&self, at: P3, around: f64) -> Option<bool> {
+        const CELLS: f64 = Tiles::CELLS as f64;
+        if !at.iter().all(|x| (around..=CELLS - around).contains(x)) {
+            return None;
+        }
+        let [x, y, z] = at.map(|x| [x - around, x + around].map(|x| (x as usize).min(Tiles::CELLS - 1)));
+        let all = |x: usize| (y[0]..=y[1]).all(|y| (z[0]..=z[1]).all(|z| self.straight[x] >> (8 * y + z) & 1 == 1));
+        Some((x[0]..=x[1]).all(all))
     }
 }
 
@@ -58,7 +77,7 @@ const EVEN: f64 = 0.01;
 const SOFT: f64 = 3.0;
 
 /// The numbers of so many tiles are kept, some 100 MB. Then it begins anew.
-const KEPT: usize = 50_000;
+pub(crate) const KEPT: usize = 50_000;
 
 impl Below {
     /// `world` is what a step in the shape is in the world when the first stroke begins. Later ones go by the same cells.
@@ -222,7 +241,7 @@ impl Look<'_> {
             let on = on(i);
             let all = beside[(0..3).map(|k| usize::from(on[k] == LAST) << k).sum::<usize>()].as_ref();
             let Some(all) = all else { return 0.0 };
-            let (far, value) = (f64::from(all[number(on.map(|x| x % LAST))]), f64::from(*base));
+            let (far, value) = (f64::from(all.all[number(on.map(|x| x % LAST))]), f64::from(*base));
             (toward(far, slot, || value) - value) as f32
         };
         base.iter().enumerate().map(one).collect()
@@ -239,22 +258,16 @@ impl Look<'_> {
     /// between the corners, and they would show teeth: `soft` from 0 to 1 makes them as soft as a cell.
     pub fn distance(&mut self, p: P3, fine: i32, soft: f64) -> f64 {
         let cell = cell(fine);
-        let (value, is_plain) = self.one(p, fine);
-        if soft == 0.0 || value.abs() > SOFT * cell {
-            return value;
-        }
-        let inside = |x: f64| {
-            (0.5 * soft..=Tiles::CELLS as f64 - 0.5 * soft).contains(&(x / cell).rem_euclid(Tiles::CELLS as f64))
-        };
-        if is_plain && p.into_iter().all(inside) {
+        let (value, is_straight) = self.one(p, fine, soft);
+        if soft == 0.0 || is_straight || value.abs() > SOFT * cell {
             return value; // the middle of them all
         }
         let corner = |i: usize| std::array::from_fn(|k| p[k] + ((i >> k & 1) as f64 - 0.5) * soft * cell);
-        (0..8).map(|i| self.one(corner(i), fine).0).sum::<f64>() / 8.0
+        (0..8).map(|i| self.one(corner(i), fine, 0.0).0).sum::<f64>() / 8.0
     }
 
-    /// And whether it goes straight everywhere in the tile there.
-    fn one(&mut self, p: P3, fine: i32) -> (f64, bool) {
+    /// And whether it goes straight all around, as far as `soft` says.
+    fn one(&mut self, p: P3, fine: i32, soft: f64) -> (f64, bool) {
         let slot = Slot::of(p, fine);
         if self.last.as_ref().is_none_or(|last| last.slot != slot) {
             self.last = Some(Last {
@@ -266,15 +279,23 @@ impl Look<'_> {
         let Some(last) = &self.last else {
             return (self.probe.value(p), false);
         };
-        match &last.measured {
-            Some(all) => (at(&mut self.probe, p, slot, all), false),
-            None if last.base.is_plain => {
-                let low = slot.low();
-                let on = std::array::from_fn(|k| (p[k] - low[k]) / slot.cell());
-                (between(on, |i| f64::from(last.base.all[i])), true)
-            }
-            None => (self.probe.value(p), false),
+        let numbers = last.measured.as_ref().unwrap_or(&last.base);
+        let low = slot.low();
+        let on = std::array::from_fn(|k| (p[k] - low[k]) / slot.cell());
+        let value = between(on, |i| f64::from(numbers.all[i]));
+        let around = numbers.is_straight(on, 0.5 * soft);
+        // measured ones may be off by a part of a cell, so on the surface the shape's own say where it is
+        let is_own = last.measured.is_some() && value.abs() <= slot.cell();
+        if value.abs() > (SOFT + 1.0) * slot.cell()
+            || !is_own && (around == Some(true) || numbers.is_straight(on, 0.0) == Some(true))
+        {
+            return (value, around == Some(true));
         }
+        let value = match last.measured {
+            Some(_) => toward(value, slot, || self.probe.value(p)),
+            None => self.probe.value(p),
+        };
+        (value, false)
     }
 }
 
