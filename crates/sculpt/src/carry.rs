@@ -3,13 +3,13 @@
 //! stays bends along.
 //!
 //! A place p of the surface that is free by w goes to T(w)·p. What is at a place afterwards is all that came there: every w for which
-//! T(w)⁻¹·p is free by just that much.
+//! T(w)⁻¹·p is free by just that much. Where a part folds over itself several come, and one of two comes turned inside out: `joined`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
-use orrastra_field::{Probe, Tiles, dot, long, scale, sub};
+use orrastra_field::{Probe, Tiles, long, scale, sub};
 use orrastra_jobs::Job;
 use orrastra_scene::{
     Map, Matrix, Rotation, STILL, Turn, V3, Value, after, back, lengths, minus, plus, unit, volume, way,
@@ -20,7 +20,7 @@ use crate::Below;
 use crate::below::Look;
 use crate::blocks::{MANY, STEPS, number, on as on_corner};
 use crate::clay::{After, Clay, Ground, I3, P3, Slot, cell, near, ways};
-use crate::mask::{Masked, nearest};
+use crate::mask::Masked;
 use crate::rules::FINES;
 
 /// Its brush's `does`, and where the brush has how.
@@ -458,8 +458,8 @@ fn passes(ground: &Ground, look: &mut Look, slot: Slot) -> Option<Source> {
     if let Some(same) = masked.same() {
         free = [same; 2];
     } else {
-        for (p, value) in &places {
-            let one = free_at(ground, look, &masked, *p, *value, slot.fine);
+        for (p, _) in &places {
+            let one = free_at(ground, look, &masked, *p, slot.fine);
             free = [free[0].min(one), free[1].max(one)];
         }
         // between the places that were asked it can be a little more or less
@@ -469,9 +469,19 @@ fn passes(ground: &Ground, look: &mut Look, slot: Slot) -> Option<Source> {
     Some(Source { slot, free, room })
 }
 
-fn free_at(ground: &Ground, look: &mut Look, masked: &Masked, p: P3, value: f64, fine: i32) -> f64 {
-    let step = cell(fine);
-    let slope = std::array::from_fn(|k| {
+/// How free a place is, in the shape as well as on its surface. This never jumps: where the nearest place of the surface is suddenly another one,
+/// as in the middle of a part, the nearest one's own freeness would, and what goes with it would tear.
+fn free_at(ground: &Ground, look: &mut Look, masked: &Masked, p: P3, fine: i32) -> f64 {
+    /// Slopes of less than this are in the middle between surfaces that face away from each other.
+    const SLOPE: f64 = 0.7;
+    if let Some(same) = masked.same() {
+        return same;
+    }
+    if !masked.asks_out() {
+        return ground.free_by(masked, [p, [0.0, 0.0, 1.0]], 0.0);
+    }
+    let step = ground.value(look, p, fine, 0.0).abs().max(cell(fine));
+    let slope: P3 = std::array::from_fn(|k| {
         let mut beside = |by: f64| {
             let mut p = p;
             p[k] += by;
@@ -479,34 +489,24 @@ fn free_at(ground: &Ground, look: &mut Look, masked: &Masked, p: P3, value: f64,
         };
         (beside(step) - beside(-step)) / (2.0 * step)
     });
-    ground.free_by(masked, nearest(p, value, slope), 0.0)
+    let counts = (long(slope) / SLOPE).min(1.0);
+    if counts < 1e-6 {
+        return 1.0;
+    }
+    1.0 - counts * (1.0 - ground.free_by(masked, [p, slope], 0.0))
 }
 
-/// The tiles in which something is another afterwards, with how free those are that come there. And what was there, cut up as they are.
+/// The tiles in which something is another afterwards. And what was there, cut up as they are.
 pub(crate) struct Landing {
-    pub slots: Vec<(Slot, [f64; 2])>,
+    pub slots: Vec<Slot>,
     pub clay: Clay,
 }
 
-/// A tile that is wanted.
-#[derive(Clone)]
-struct Want {
-    /// How free those are at least and at most that come there.
-    free: [f64; 2],
-    /// Where in it. Of eight finer ones in its place only those are wanted that have some of this.
-    rooms: Vec<[P3; 2]>,
-}
+/// Tiles that are wanted, by how fine they are.
+type Wanted = BTreeMap<i32, HashSet<I3>>;
 
-type Wanted = BTreeMap<i32, HashMap<I3, Want>>;
-
-fn want(wanted: &mut Wanted, slot: Slot, [low, high]: [f64; 2], room: [P3; 2]) {
-    let all = wanted.entry(slot.fine).or_default();
-    let want = all.entry(slot.at).or_insert(Want {
-        free: [low, high],
-        rooms: vec![],
-    });
-    want.free = [want.free[0].min(low), want.free[1].max(high)];
-    want.rooms.push(room);
+fn want(wanted: &mut Wanted, slot: Slot) {
+    wanted.entry(slot.fine).or_default().insert(slot.at);
 }
 
 impl Loose {
@@ -533,7 +533,7 @@ impl Loose {
             let room = [source.room[0].map(|x| x - more), source.room[1].map(|x| x + more)];
             // where all of it goes nothing fine is left
             let left = if low > 0.0 { slot.fine.min(self.fine) } else { slot.fine };
-            each_in(room, left, |slot| want(&mut wanted, slot, [1.0, 0.0], room));
+            each_in(room, left, |slot| want(&mut wanted, slot));
             let middle = slot.middle();
             let steps = if low == high {
                 0.0
@@ -558,11 +558,11 @@ impl Loose {
                     }
                 }
                 each_in(room, fine, |slot| {
-                    want(&mut wanted, slot, [free - step, free + step], room);
+                    want(&mut wanted, slot);
                 });
             }
             ensure!(
-                wanted.values().map(HashMap::len).sum::<usize>() <= MOST_AT_ONCE,
+                wanted.values().map(HashSet::len).sum::<usize>() <= MOST_AT_ONCE,
                 TOO_MUCH
             );
         }
@@ -587,7 +587,7 @@ fn fill(job: &Arc<Job>, ways_of: &Arc<Ways>, ground: &Arc<Ground>, wanted: &mut 
     let mut within: HashSet<Slot> = HashSet::new(); // all that have a wanted one in them
     for (fine, all) in wanted.iter() {
         finest = finest.max(*fine);
-        for at in all.keys() {
+        for at in all {
             let slot = Slot { fine: *fine, at: *at };
             let (low, size) = (slot.low(), slot.size());
             for k in 0..3 {
@@ -614,7 +614,7 @@ fn fill(job: &Arc<Job>, ways_of: &Arc<Ways>, ground: &Arc<Ground>, wanted: &mut 
     let base = wanted.keys().next().copied().unwrap_or(finest);
     let within = Arc::new(within);
     while !level.is_empty() {
-        let is_wanted = |slot: &Slot| wanted.get(&slot.fine).is_some_and(|all| all.contains_key(&slot.at));
+        let is_wanted = |slot: &Slot| wanted.get(&slot.fine).is_some_and(|all| all.contains(&slot.at));
         level.retain(|slot| !is_wanted(slot));
         let of: Arc<Vec<Slot>> = Arc::new(level);
         let (all, within, on, ways) = (of.clone(), within.clone(), ground.clone(), ways_of.clone());
@@ -652,10 +652,7 @@ fn fill(job: &Arc<Job>, ways_of: &Arc<Ways>, ground: &Arc<Ground>, wanted: &mut 
         for (slot, is) in of.iter().zip(found.into_iter().flatten()) {
             match is {
                 None => level.extend(slot.parts()),
-                Some(true) => {
-                    let low = slot.low();
-                    want(wanted, *slot, [0.0, 1.0], [low, low.map(|x| x + slot.size())]);
-                }
+                Some(true) => want(wanted, *slot),
                 Some(false) => {}
             }
         }
@@ -671,26 +668,21 @@ fn evenly(mut wanted: Wanted, mut clay: Clay) -> Landing {
         return Landing { slots: vec![], clay };
     };
     let cut = |wanted: &mut Wanted, clay: &mut Clay, slot: Slot| {
-        let of = wanted.get_mut(&slot.fine).and_then(|all| all.remove(&slot.at));
-        if let Some(of) = of {
-            for part in slot.parts() {
-                for room in of.rooms.iter().filter(|room| part.meets(**room)) {
-                    want(wanted, part, of.free, *room);
-                }
-            }
+        // all eight: in those without a surface can be nothing where something was
+        if wanted.get_mut(&slot.fine).is_some_and(|all| all.remove(&slot.at)) {
+            slot.parts().into_iter().for_each(|part| want(wanted, part));
         }
         clay.split(slot);
     };
     for fine in (coarsest + 1..=finest).rev() {
-        let here = wanted.get(&fine).into_iter().flat_map(|all| all.keys().copied());
-        let mut here: HashSet<I3> = here.collect();
+        let mut here = wanted.get(&fine).cloned().unwrap_or_default();
         // tiles of before that lie in a wanted one, or beside it
         let of_clay = clay.tiles().map(|(slot, _)| slot).filter(|slot| slot.fine == fine);
         let meets = |slot: &Slot| {
             (coarsest..=fine).any(|f| {
                 let Some(all) = wanted.get(&f) else { return false };
                 let own = slot.around(f);
-                all.contains_key(&own.at) || ways().any(|way| all.contains_key(&own.beside(way).at))
+                all.contains(&own.at) || ways().any(|way| all.contains(&own.beside(way).at))
             })
         };
         here.extend(of_clay.filter(meets).map(|slot| slot.at));
@@ -702,7 +694,7 @@ fn evenly(mut wanted: Wanted, mut clay: Clay) -> Landing {
                 let most = if way == [0; 3] { fine } else { fine - 1 };
                 for f in coarsest..most {
                     let large = beside.around(f);
-                    let has = wanted.get(&f).is_some_and(|all| all.contains_key(&large.at));
+                    let has = wanted.get(&f).is_some_and(|all| all.contains(&large.at));
                     if has || clay.get(large).is_some() {
                         cut(&mut wanted, &mut clay, large);
                     }
@@ -712,7 +704,7 @@ fn evenly(mut wanted: Wanted, mut clay: Clay) -> Landing {
     }
     let slots = wanted
         .into_iter()
-        .flat_map(|(fine, all)| all.into_iter().map(move |(at, want)| (Slot { fine, at }, want.free)));
+        .flat_map(|(fine, all)| all.into_iter().map(move |at| Slot { fine, at }));
     Landing {
         slots: slots.collect(),
         clay,
@@ -731,171 +723,209 @@ struct Coming<'a> {
     free: f64,
     way: Way,
     masked: Masked<'a>,
-    /// At some corners, what was where that comes from, and how free it was.
-    rough: Vec<[f64; 2]>,
+    /// At some corners, where that comes from.
+    from: Vec<P3>,
+    /// And how much freer that is.
+    over: Vec<f64>,
+    /// And what was there, once that is asked.
+    values: Option<Vec<f64>>,
 }
 
 /// The corners along a side that are asked for all: at most three apart.
 const SOME_CORNERS: [usize; 4] = [0, 2, 5, 7];
 const WIDE: usize = SOME_CORNERS.len();
+/// Between what stays and what goes all the way.
+const PARTS: u32 = 32;
 /// Farther from the surface than so many cells it is enough to know about how far.
 const NEAR: f64 = 3.0;
 
-impl Coming<'_> {
-    /// At a corner, between those that were asked.
-    fn about(&self, i: usize) -> [f64; 2] {
-        /// Each corner along a side: after which of those, and how far toward the next.
-        const LIES: [(usize, f64); Tiles::SIDE] = [
-            (0, 0.0),
-            (0, 0.5),
-            (1, 0.0),
-            (1, 1.0 / 3.0),
-            (1, 2.0 / 3.0),
-            (2, 0.0),
-            (2, 0.5),
-            (3, 0.0),
-        ];
-        let lies = on_corner(i).map(|x| LIES[x]);
-        let mut sum = [0.0; 2];
-        for j in 0..8usize {
-            let (mut at, mut by) = (0, 1.0);
-            for (k, (low, part)) in lies.iter().enumerate() {
-                let high = j >> k & 1;
-                at = at * WIDE + (low + high).min(WIDE - 1);
-                by *= if high == 1 { *part } else { 1.0 - part };
-            }
-            if by > 0.0 {
-                sum = [0, 1].map(|n| sum[n] + by * self.rough[at][n]);
-            }
+/// At a corner, between those that were asked: which of them lie around it, and how much each counts.
+fn about(i: usize) -> impl Iterator<Item = (usize, f64)> {
+    /// Each corner along a side: after which of those, and how far toward the next.
+    const LIES: [(usize, f64); Tiles::SIDE] = [
+        (0, 0.0),
+        (0, 0.5),
+        (1, 0.0),
+        (1, 1.0 / 3.0),
+        (1, 2.0 / 3.0),
+        (2, 0.0),
+        (2, 0.5),
+        (3, 0.0),
+    ];
+    let lies = on_corner(i).map(|x| LIES[x]);
+    let all = (0..8usize).map(move |j| {
+        let (mut at, mut by) = (0, 1.0);
+        for (k, (low, part)) in lies.iter().enumerate() {
+            let high = j >> k & 1;
+            at = at * WIDE + (low + high).min(WIDE - 1);
+            by *= if high == 1 { *part } else { 1.0 - part };
         }
-        sum
+        (at, by)
+    });
+    all.filter(|(_, by)| *by > 0.0)
+}
+
+/// Whether a place is freer than the way that leads here. What stays goes no way at all, and what goes all the way can't be freer than that.
+fn is_freer(over: f64, free: f64) -> bool {
+    over > 0.0 || over == 0.0 && free >= 1.0
+}
+
+/// How far the surface is from a place that these come to, each with what was where it comes from, and whether it comes as it was (1) or
+/// turned inside out (-1), as where a part folds over itself. There is always one more of the first. A place is inside when that holds of
+/// those that come out of the shape: two at a fold cancel each other, so nothing jumps where they come or go.
+fn joined(mut all: Vec<(f64, i32)>, cell: f64) -> f64 {
+    /// Two surfaces so little apart, in cells, are as good as none, as where a flat face slides along itself.
+    const SAME: f64 = 0.05;
+    /// Where a fold ends in an edge thinner than this, cells can't hold it: there it is cut off.
+    const THIN: f64 = 1.5;
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // if the surface lay farther out, or farther in: from where to where this place would be in the shape
+    let mut inside: Vec<[f64; 2]> = vec![];
+    let mut sum = 0;
+    for (value, turns) in all {
+        let was = sum > 0;
+        sum += turns;
+        match (was, sum > 0) {
+            (false, true) => match inside.last_mut() {
+                Some(last) if value - last[1] < SAME * cell => last[1] = f64::INFINITY,
+                _ => inside.push([value, f64::INFINITY]),
+            },
+            (true, false) => inside.last_mut().expect("it began")[1] = value,
+            _ => {}
+        }
     }
+    let far = inside
+        .iter()
+        .map(|[from, to]| from.max(-to).max(THIN * cell - (to - from)));
+    far.fold(f64::INFINITY, f64::min)
 }
 
 impl<'a> Arrival<'a> {
-    /// `start`: what was there, and `free`: how free that was. The least free and the freest that come here are so free.
-    pub fn lay(&mut self, slot: Slot, [low, high]: [f64; 2], start: &[f32], free: impl Fn(usize) -> f64) -> Vec<f32> {
-        /// Between what stays and what goes all the way.
-        const STEPS: f64 = 8.0;
-        let whole = self.comes(slot, 1.0);
-        let is_bent = low < high && low < 1.0 && high > 0.0;
-        let [low, high] = [low.max(0.0), high.min(1.0)];
-        let many = (STEPS * (high - low)).ceil().max(2.0) as u32;
-        let steps = if is_bent { 0..many + 1 } else { 0..0 };
-        let steps = steps.map(|i| low + (high - low) * f64::from(i) / f64::from(many));
-        let between: Vec<Coming> = steps.map(|free| self.comes(slot, free)).collect();
-        let near = NEAR * slot.cell();
+    /// What is at the corners of a tile afterwards.
+    pub fn lay(&mut self, slot: Slot) -> Vec<f32> {
+        let mut steps: Vec<Coming> = (0..=PARTS)
+            .map(|i| self.comes(slot, f64::from(i) / f64::from(PARTS)))
+            .collect();
         let mut all = Vec::with_capacity(MANY);
-        for (i, start) in start.iter().enumerate() {
+        for i in 0..MANY {
             let p = slot.corner(i);
-            // it may stay, go all the way, or bend
-            let mut least = (free(i) == 0.0).then_some(f64::from(*start));
-            let mut take = |value: f64| least = Some(least.map_or(value, |least| least.min(value)));
-            let [value, is] = whole.about(i);
-            if is > 1.0 - 1e-9 {
-                take(if value.abs() > near {
-                    value
-                } else {
-                    self.value(slot, &whole.way, p)
-                });
-            }
-            let abouts: Vec<[f64; 2]> = between.iter().map(|one| one.about(i)).collect();
-            for (j, of) in abouts.windows(2).enumerate() {
-                let over = [of[0][1] - between[j].free, of[1][1] - between[j + 1].free];
-                if over[0] * over[1] > 0.0 || over == [0.0; 2] {
-                    continue;
+            let around: Vec<(usize, f64)> = about(i).collect();
+            let mut found = vec![];
+            let mut last = true;
+            for j in 0..steps.len() {
+                let step = &steps[j];
+                let is = self.is_freer(slot, step, &around, p);
+                if j == 0 && !is {
+                    found.push((self.whole(slot, &mut steps[j], &around, p), 1)); // it stays
+                } else if is != last {
+                    let value = [j - 1, j].map(|j| self.about(slot, &mut steps[j], &around));
+                    let moves = (value[1] - value[0]).abs();
+                    let middle = 0.5 * (value[0] + value[1]);
+                    let value = if middle.abs() > NEAR * slot.cell() + moves {
+                        middle
+                    } else {
+                        self.meets(slot, p, [steps[j - 1].free, steps[j].free], last, &steps[j].masked)
+                    };
+                    found.push((value, if last { 1 } else { -1 }));
                 }
-                let part = over[0] / (over[0] - over[1]);
-                let value = of[0][0] + part * (of[1][0] - of[0][0]);
-                let moves = (of[1][0] - of[0][0]).abs();
-                take(if value.abs() > near + moves {
-                    value
-                } else {
-                    let ends = [(between[j].free, over[0]), (between[j + 1].free, over[1])];
-                    self.meets(slot, p, ends, Some(&between[j].masked))
-                });
+                last = is;
             }
-            let value = least.unwrap_or_else(|| self.meets(slot, p, [(0.0, 1.0), (1.0, -1.0)], None));
-            all.push(value as f32);
+            if last {
+                let end = steps.len() - 1;
+                found.push((self.whole(slot, &mut steps[end], &around, p), 1)); // it goes all the way
+            }
+            all.push(joined(found, slot.cell()) as f32);
         }
         all
     }
 
-    /// What is at a place afterwards.
-    fn at(&mut self, slot: Slot, p: P3) -> f64 {
-        const STEPS: u32 = 8;
-        let mut least = None::<f64>;
-        let mut last: Option<(f64, f64)> = None;
-        for i in 0..=STEPS {
-            let s = f64::from(i) / f64::from(STEPS);
-            let (value, over) = self.over(slot, &self.ways.at(s), s, p, None);
-            let here = match last {
-                _ if over == 0.0 => Some(value),
-                Some(last) if last.1 * over < 0.0 => Some(self.meets(slot, p, [last, (s, over)], None)),
-                _ => None,
-            };
-            least = least.into_iter().chain(here).reduce(f64::min);
-            last = Some((s, over));
+    fn whole(&mut self, slot: Slot, step: &mut Coming, around: &[(usize, f64)], p: P3) -> f64 {
+        let value = self.about(slot, step, around);
+        if value.abs() > NEAR * slot.cell() {
+            value
+        } else {
+            self.value(slot, &step.way, p)
         }
-        least.unwrap_or(f64::INFINITY)
     }
 
-    /// What was at the place that goes to this one when it is so free, and how much freer it is.
-    fn over(&mut self, slot: Slot, way: &Way, s: f64, p: P3, known: Option<&Masked>) -> (f64, f64) {
-        let from = way.back.point(p);
-        let value = self.ground.value(&mut self.look, from, slot.fine, 0.0);
-        let own;
-        let masked = match known {
-            Some(known) => known,
-            None => {
-                own = self.ground.masked(from, 1.5 * value.abs() + 2.0 * slot.cell());
-                &own
+    /// Whether the place that comes to this one on this way is freer than that. Near where that changes it is asked itself.
+    fn is_freer(&mut self, slot: Slot, step: &Coming, around: &[(usize, f64)], p: P3) -> bool {
+        /// Of the difference between two that lie around it.
+        const SURE: f64 = 0.5;
+        let all = || around.iter().map(|(at, _)| step.over[*at]);
+        let (low, high) = all().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), x| {
+            (low.min(x), high.max(x))
+        });
+        if low == high {
+            return is_freer(low, step.free);
+        }
+        let sure = SURE * (high - low);
+        if low > sure || high < -sure {
+            return low > 0.0;
+        }
+        let from = step.way.back.point(p);
+        is_freer(
+            free_at(self.ground, &mut self.look, &step.masked, from, slot.fine) - step.free,
+            step.free,
+        )
+    }
+
+    /// What was where a corner comes from, by those around it that were asked.
+    fn about(&mut self, slot: Slot, step: &mut Coming, around: &[(usize, f64)]) -> f64 {
+        let values = step.values.get_or_insert_with(|| {
+            let all = step.from.iter();
+            all.map(|p| self.ground.value(&mut self.look, *p, slot.fine, 0.0) * step.way.sizes[0])
+                .collect()
+        });
+        around.iter().map(|(at, by)| by * values[*at]).sum()
+    }
+
+    /// What is at a place afterwards.
+    fn at(&mut self, slot: Slot, p: P3) -> f64 {
+        let mut found = vec![];
+        let mut last = true;
+        for i in 0..=PARTS {
+            let s = f64::from(i) / f64::from(PARTS);
+            let way = self.ways.at(s);
+            let from = way.back.point(p);
+            let masked = self.ground.masked(from, way_between(self.ways, s, p));
+            let is = is_freer(free_at(self.ground, &mut self.look, &masked, from, slot.fine) - s, s);
+            if i == 0 && !is {
+                found.push((self.value(slot, &way, p), 1));
+            } else if is != last {
+                let value = self.meets(slot, p, [s - 1.0 / f64::from(PARTS), s], last, &masked);
+                found.push((value, if last { 1 } else { -1 }));
             }
-        };
-        let free = masked.same();
-        let free = free.unwrap_or_else(|| free_at(self.ground, &mut self.look, masked, from, value, slot.fine));
-        (value * way.sizes[0], free - s)
+            last = is;
+        }
+        if last {
+            found.push((self.value(slot, &self.ways.at(1.0), p), 1));
+        }
+        joined(found, slot.cell())
     }
 
     fn comes(&mut self, slot: Slot, free: f64) -> Coming<'a> {
         let way = self.ways.at(free);
-        let middle = way.back.point(slot.middle());
-        let half = 0.87 * slot.size() / way.sizes[0];
-        let far = self.ground.value(&mut self.look, middle, slot.fine, 0.0).abs() + half;
+        let middle = slot.middle();
         // and what comes a step later
-        let masked = self.ground.masked(middle, 2.0 * half + 1.5 * far + 2.0 * slot.cell());
+        let half = 0.87 * slot.size() / way.sizes[0] + way_between(self.ways, free, middle) + 2.0 * slot.cell();
+        let masked = self.ground.masked(way.back.point(middle), half);
         let places = (0..WIDE.pow(3)).map(|i| {
             let corner = [i / (WIDE * WIDE), i / WIDE % WIDE, i % WIDE].map(|x| SOME_CORNERS[x]);
             way.back.point(slot.corner(number(corner)))
         });
-        let places: Vec<P3> = places.collect();
-        let values = places
+        let from: Vec<P3> = places.collect();
+        let over = from
             .iter()
-            .map(|p| self.ground.value(&mut self.look, *p, slot.fine, 0.0));
-        let values: Vec<f64> = values.collect();
-        let same = masked.same();
-        let rough = (0..places.len()).map(|i| {
-            let free = same.unwrap_or_else(|| {
-                // the way to the surface by what is beside it: that is exact enough to know where to look
-                let mut sum = [0.0; 3];
-                for step in [1, WIDE, WIDE * WIDE] {
-                    let on = i / step % WIDE;
-                    let low = i - if on > 0 { step } else { 0 };
-                    let high = i + if on + 1 < WIDE { step } else { 0 };
-                    let far = sub(places[high], places[low]);
-                    let slope = (values[high] - values[low]) / dot(far, far);
-                    sum = std::array::from_fn(|k| sum[k] + far[k] * slope);
-                }
-                self.ground.free_by(&masked, nearest(places[i], values[i], sum), 0.0)
-            });
-            [values[i] * way.sizes[0], free]
-        });
-        let rough = rough.collect();
+            .map(|p| free_at(self.ground, &mut self.look, &masked, *p, slot.fine) - free);
+        let over = over.collect();
         Coming {
             free,
             way,
             masked,
-            rough,
+            from,
+            over,
+            values: None,
         }
     }
 
@@ -906,36 +936,32 @@ impl<'a> Arrival<'a> {
         self.ground.value(&mut self.look, from, slot.fine, soft) * way.sizes[0]
     }
 
-    /// The value where a place is just as free as the way says that leads here. That lies between these two, each with how much freer it is.
-    fn meets(&mut self, slot: Slot, p: P3, ends: [(f64, f64); 2], known: Option<&Masked>) -> f64 {
+    /// The value where a place is just as free as the way says that leads here. That lies between these two, and at the first one it is freer or not.
+    fn meets(&mut self, slot: Slot, p: P3, [mut a, mut b]: [f64; 2], first: bool, known: &Masked) -> f64 {
         /// Of a cell.
-        const NEAR: f64 = 0.05;
-        let [mut a, mut b] = ends;
-        let mut way = self.ways.at(a.0);
-        for i in 0..24 {
-            // where a straight line between them says, and every third time in the middle
-            let part = if i % 3 == 2 {
-                0.5
-            } else {
-                (a.1 / (a.1 - b.1)).clamp(0.02, 0.98)
-            };
-            let s = a.0 + part * (b.0 - a.0);
-            let last = way.back.point(p);
-            way = self.ways.at(s);
+        const NEAR: f64 = 0.02;
+        let mut ends = [a, b].map(|s| self.ways.at(s).back.point(p));
+        loop {
+            let s = 0.5 * (a + b);
+            let way = self.ways.at(s);
+            if long(sub(ends[0], ends[1])) < NEAR * slot.cell() || b - a < 1e-9 {
+                return self.value(slot, &way, p);
+            }
             let from = way.back.point(p);
-            if i > 0 && long(sub(from, last)) < NEAR * slot.cell() {
-                break;
-            }
-            let (_, over) = self.over(slot, &way, s, p, known);
-            if over == 0.0 {
-                break;
-            }
-            if over * a.1 > 0.0 {
-                a = (s, over);
+            let over = free_at(self.ground, &mut self.look, known, from, slot.fine) - s;
+            if is_freer(over, s) == first {
+                (a, ends[0]) = (s, from);
             } else {
-                b = (s, over);
+                (b, ends[1]) = (s, from);
             }
         }
-        self.value(slot, &way, p)
     }
+}
+
+/// How far apart the places are that go to this one, when they are so free and a step freer or less free.
+fn way_between(ways: &Ways, free: f64, p: P3) -> f64 {
+    let here = ways.at(free).back.point(p);
+    let step = 1.0 / f64::from(PARTS);
+    let beside = [free - step, free + step].map(|s| long(sub(ways.at(s.clamp(0.0, 1.0)).back.point(p), here)));
+    1.5 * beside[0].max(beside[1])
 }

@@ -716,14 +716,14 @@ impl Sculpting {
         let landing = loose.lands(&self.job, &ways, &began)?;
         let (clay, whole) = (landing.clay, began.whole.clone());
         let now = Now::new(&Arc::new(Ground { below, clay, whole }), &Arc::default());
-        self.reached = landing.slots.iter().map(|(slot, _)| slot.page()).collect();
+        self.reached = landing.slots.iter().map(|slot| slot.page()).collect();
         let last = self.last.as_ref().unwrap_or(&began.clay);
         self.reached.extend(last.reached());
         let mask = last.mask.with(stroke)?;
-        let slots: Arc<[(Slot, [f64; 2])]> = landing.slots.into();
+        let slots: Arc<[Slot]> = landing.slots.into();
         let (of, there, rule) = (slots.clone(), now.clone(), self.rule.clone());
         let blocks = self.job.share(slots.len(), move |i| {
-            let (slot, free) = of[i];
+            let slot = of[i];
             let mut look = there.ground.below.look();
             let (mut block, _) = Block::new(&there, slot, &mut look, &rule);
             let mut arrival = Arrival {
@@ -731,7 +731,7 @@ impl Sculpting {
                 ways: &ways,
                 look,
             };
-            block.now = arrival.lay(slot, free, &block.start, |i| block.free(i));
+            block.now = arrival.lay(slot);
             arrival.look.check()?;
             // most of those around an edge meet nothing
             let near = |all: &[f32]| all.iter().any(|v| f64::from(v.abs()) < settle::NEAR * slot.cell());
@@ -746,7 +746,7 @@ impl Sculpting {
             Ok(is.then(|| Arc::new(block)))
         })?;
         let blocks = slots.iter().zip(blocks);
-        let blocks: Blocks = blocks.filter_map(|((slot, _), block)| Some((*slot, block?))).collect();
+        let blocks: Blocks = blocks.filter_map(|(slot, block)| Some((*slot, block?))).collect();
         let slots: Arc<[Slot]> = blocks.keys().copied().collect();
         // where two of them meet the first one says how it is
         let (there, of) = (Arc::new(blocks), slots.clone());

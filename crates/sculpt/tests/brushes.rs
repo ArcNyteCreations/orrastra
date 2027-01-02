@@ -1190,6 +1190,87 @@ fn a_mask_goes_with_its_part() {
     same(reaches(&gauge, [0.0, 0.0, 0.25], [1.0, 0.0, 0.0]), 1.0, 1e-9);
 }
 
+/// A bend folds over itself on its inner side. There stood crumbs along the border of the mask, and pinholes in the faces that bend: places
+/// were missed from which something came, and the middle of the part tore.
+#[test]
+fn a_bend_has_no_crumbs_and_no_holes() {
+    let below = block([1.0, 0.25], 0.5, 0.04);
+    let was = Gauge::new(&below);
+    let paint: Map = [("mask".into(), 1.0.into())].into_iter().collect();
+    let settings = [
+        no_pen(),
+        ("paint", Value::Map(paint)),
+        ("strength", 1.0.into()),
+        ("hardness", 0.35.into()),
+        ("all_sides", true.into()),
+    ];
+    for (axis, degrees, wide, rough) in [(2, 71.0, 0.52, false), (0, 84.0, 0.43, true), (1, 61.0, 0.4, true)] {
+        let on = [[-0.9, 0.0, 0.5], [0.0, 0.0, 1.0]];
+        let mask = stroke("Draw", wide, &settings, [on].into_iter());
+        let pivot = [wide - 0.9, 0.0, 0.0];
+        let mut turn = [0.0; 3];
+        turn[axis] = degrees;
+        let goes = Carry {
+            pivot,
+            shift: [0.0; 3],
+            turn,
+            size: STILL,
+            rough,
+        };
+        let is = with(&below, &laid(&below, vec![mask.clone(), goes.stroke(&STILL)]));
+        let mask = mask.dabs(..).remove(0);
+        let (mut was, mut probe) = (was.probe(), is.probe());
+        // how far from the surface that was which comes here: what is as free as the part of the turn that leads here
+        let free = |p: P3| 1.0 - ((mask.reaches(p) - 0.002) / 0.996).clamp(0.0, 1.0);
+        let mut comes = |p: P3| {
+            let (mut last, mut least) = (1.0, f64::INFINITY);
+            for i in 0..=600 {
+                let part = f64::from(i) / 600.0;
+                let (sin, cos) = (degrees * part).to_radians().sin_cos();
+                let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+                let far: P3 = std::array::from_fn(|k| p[k] - pivot[k]);
+                let mut from = p;
+                from[a] = pivot[a] + cos * far[a] + sin * far[b];
+                from[b] = pivot[b] - sin * far[a] + cos * far[b];
+                let over = free(from) - part;
+                if over == 0.0 || (over < 0.0) != (last < 0.0) {
+                    least = was.value(from).abs().min(least);
+                }
+                last = over;
+            }
+            least
+        };
+        let near = if rough { 0.03 } else { 0.008 };
+        let mut wrong = vec![];
+        // none runs along the border of tiles
+        for i in 0..1600 {
+            let (a, b) = (-1.3013 + 0.025 * f64::from(i % 40), -0.5017 + 0.025 * f64::from(i / 40));
+            for (from, way) in [([a, b, 2.0], [0.0, 0.0, -1.0]), ([a, -2.0, b], [0.0, 1.0, 0.0])] {
+                let at = |far: f64| -> P3 { std::array::from_fn(|k| from[k] + far * way[k]) };
+                let steps = (0..800)
+                    .map(|n| 0.005 * f64::from(n))
+                    .find(|far| probe.value(at(*far)) < 0.0);
+                let hit = is.probe().hit(from, way, 4.0);
+                let far = hit
+                    .as_ref()
+                    .map(|hit| (0..3).map(|k| (hit.at[k] - from[k]) * way[k]).sum::<f64>());
+                // steps can go past something thin, never the ray
+                let is_same = steps.is_none_or(|steps| far.is_some_and(|far| far < steps + 1e-3));
+                let is_real = hit.is_none_or(|hit| comes(hit.at) < near && probe.value(hit.at).abs() < 1e-3);
+                if !is_same || !is_real {
+                    wrong.push((from, far, steps));
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "about axis {axis}, {} rays: {:?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(5)]
+        );
+    }
+}
+
 /// A large brush over an edge beside small strokes went through coarse and fine tiles. Where they met there were steps, and teeth
 /// along the edge.
 #[test]

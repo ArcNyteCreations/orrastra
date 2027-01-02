@@ -194,6 +194,11 @@ impl Masked<'_> {
         self.near.is_empty().then_some(if self.inverted { 0.0 } else { 1.0 })
     }
 
+    /// Whether it lies only on what faces a brush.
+    pub fn asks_out(&self) -> bool {
+        self.near.asks_out()
+    }
+
     /// The radius of the smallest dab near here, in the shape's own space.
     pub fn thin(&self) -> f64 {
         self.near.thin()

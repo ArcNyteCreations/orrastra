@@ -45,6 +45,11 @@ impl<'a> Near<'a> {
         self.0.is_empty()
     }
 
+    /// Whether it counts which way the surface faces.
+    pub fn asks_out(&self) -> bool {
+        self.0.iter().any(|one| one.laid.asks_out)
+    }
+
     /// The radius of the smallest dab of these strokes, in the shape's own space.
     pub fn thin(&self) -> f64 {
         self.0.iter().map(|one| one.laid.thin).fold(f64::INFINITY, f64::min)
