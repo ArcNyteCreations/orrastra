@@ -292,6 +292,9 @@ impl Scene {
             let billows = node.setting("billows").and_then(Value::number).unwrap_or(1.0);
             return match setting {
                 "billow_size" | "detail" | "seed" | "rise" | "change" => billows > 0.0 || driven.contains(&"billows"),
+                "temperature" | "fire_strength" => {
+                    driven.contains(&"fire") || node.setting("fire") == Some(&Value::Bool(true))
+                }
                 _ => true,
             };
         }

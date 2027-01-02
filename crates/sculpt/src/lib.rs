@@ -7,6 +7,7 @@
 mod apart;
 mod below;
 mod blocks;
+mod carry;
 mod clay;
 mod distances;
 mod grain;
@@ -20,8 +21,9 @@ mod sculpting;
 mod settle;
 
 pub use below::Below;
+pub use carry::{Carry, Middles, carries};
 pub use clay::Clay;
 pub use kept::{Strokes, clay, finished, keep};
-pub use mask::{Coated, Mask, clears, inverts, masks, masks_all};
+pub use mask::{Coated, Mask, clears, inverts, masks, whole};
 pub use rules::{brushes, pulls, sculpt_settings};
 pub use sculpting::{Sculpting, play};

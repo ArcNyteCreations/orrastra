@@ -6,7 +6,7 @@ mod stage;
 use std::sync::Arc;
 
 use orrastra_core::{Camera, Desk};
-use orrastra_gpu::{Card, Format, Image, Turns};
+use orrastra_gpu::{Format, Image, Turns};
 use orrastra_nodes::Results;
 use orrastra_render::{Limits, Pane, Tracer};
 use orrastra_scene::{Material, Name, Object, SURFACE, Scene, Wire, matter};
@@ -17,7 +17,7 @@ use stage::{made, pixels, seen, shape, wired};
 /// faces, and a view without perspective: only along edges, also those of stripes, is a pixel here and there another one.
 #[test]
 fn the_engine_draws_solid_as_before() {
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
@@ -89,7 +89,7 @@ fn the_engine_draws_solid_as_before() {
 /// A curve with a radius is as thick as it says, and a hair stays whole where it is far thinner than a pixel.
 #[test]
 fn a_hair_is_never_lost() {
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     let camera = Camera {
@@ -136,7 +136,7 @@ fn a_hair_is_never_lost() {
 /// A picked thing that lies exactly in the face of another one has the same line around it as a little before that face.
 #[test]
 fn what_is_picked_wins_in_the_face_of_another() {
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     let size = [300, 200];
@@ -179,7 +179,7 @@ fn what_is_picked_wins_in_the_face_of_another() {
 /// shape itself, its faces, a Material Output before it, or the scene for all. Where a picture or a pattern gives the color it is gray.
 #[test]
 fn shapes_have_the_color_of_their_material() {
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let mut scene = Scene::new();
     scene.set_node("box", shape("field_box", "{}"));
@@ -297,7 +297,7 @@ fn objects_have_colors_apart() {
 /// Focus Peaking marks a floor where the lens is sharp on it, and neither nearer nor farther.
 #[test]
 fn what_is_sharp_is_marked() {
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     let size = [120, 90];

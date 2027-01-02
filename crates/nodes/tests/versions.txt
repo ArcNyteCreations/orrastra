@@ -130,7 +130,7 @@ look_gas 1 a6e3ed6b32e4956e
 look_lamp 1 38d861e5b9c87dcf
 look_light 1 c2f970b27f3efda4
 look_lines 1 213814b7a10d9d61
-look_lobe 1 4579d3ea0e23ed26
+look_lobe 2 4579d3ea0e23ed26
 look_mix 1 3f8d38edf6384e64
 look_normal_map 1 eb3815fe53df9142
 look_object 1 802a5c671e2f8269
@@ -208,7 +208,7 @@ shape_sort 1 022fa4609665c677
 sim_begin 1 d90e2c47d24ac6f3
 sim_end 1 25261abdc4d0e69c
 sky 1 ea8c10ad6b93fb7e
-smoke 1 ba52a7439eb34844
+smoke 2 81ae3143891634f1
 sphere_mesh 1 9db9a0fd8a5f70db
 tex_blend 1 512b33cfe68effbb
 tex_bump 1 1ce72b4fd6500e72
