@@ -25,6 +25,8 @@ pub(crate) struct Has {
     pub hair: bool,
     /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
     pub moves: bool,
+    /// Its light is also kept in kinds, for a compositor. The programs for that have all the rest in them.
+    pub kinds: bool,
     /// It has crowds, which only plain views have (`TURNED` in shapes.slang). The programs for that have those for pieces in them.
     pub crowds: bool,
     /// There is smoke. The programs for that have everything in them, and only bounces ask about it.
@@ -69,8 +71,17 @@ impl Has {
         Has {
             asks: self.asks.min(Asks::Formulas),
             glass: self.straight,
+            kinds: false,
             smoke: false,
             ..self
+        }
+    }
+
+    /// As much as what follows shadow rays and slow rays needs: they give light too.
+    fn beside(self) -> Has {
+        Has {
+            kinds: self.kinds,
+            ..self.plainer()
         }
     }
 
@@ -88,6 +99,7 @@ impl Has {
     /// What makes the bounces. `lamps`: there are more than a lone sun. Programs with glass in them have only the one for all lamps.
     fn bounce(self, lamps: bool) -> &'static str {
         match self.more() {
+            _ if self.kinds => "bounce_lamps",
             None | Some(More::Hair) if !lamps => "bounce",
             _ => "bounce_lamps",
         }
@@ -96,6 +108,12 @@ impl Has {
 
 /// How first rays are asked on this card, for pictures that have at most this.
 fn by(card: &Card, own: bool, has: Has) -> Code {
+    if has.kinds {
+        return match card.asks_rays() && !own {
+            true => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces_probes_smokes_kinds"),
+            false => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces_probes_smokes_kinds"),
+        };
+    }
     if let Some(more) = has.more() {
         return match (card.asks_rays() && !own, more) {
             (true, More::Glass) => orrastra_gpu::code!("by_rays_formulas_glass"),
@@ -127,6 +145,9 @@ fn by(card: &Card, own: bool, has: Has) -> Code {
 }
 
 fn slow(has: Has) -> Code {
+    if has.kinds {
+        return orrastra_gpu::code!("slow_formulas_glass_hair_moves_pieces_kinds");
+    }
     match has.more() {
         None => (),
         Some(More::Hair) => return orrastra_gpu::code!("slow_formulas_hair_pieces"),
@@ -141,7 +162,7 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 13]);
+pub(crate) struct Each<T>([OnceLock<T>; 14]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -159,6 +180,7 @@ impl<T> Each<T> {
 
     fn of(&self, has: Has) -> &OnceLock<T> {
         &self.0[match has.more() {
+            _ if has.kinds => 13,
             _ if has.crowds => 11 + usize::from(has.hair),
             None => has.asks as usize + 3 * usize::from(has.pieces),
             Some(more) => 6 + more as usize,
@@ -182,6 +204,8 @@ pub(crate) struct First {
     glance: Each<Compute>,
     /// For [`crate::Tracer::grainy`], once somebody asks.
     learn: Each<Compute>,
+    /// For [`crate::Tracer::shows`]. There is one for all pictures.
+    tell: Each<Compute>,
     /// For [`crate::ToScreen`].
     pub screen: Arc<Compute>,
 }
@@ -207,6 +231,7 @@ impl First {
             sorting: Arc::new(Sorting::new([take, cut, share, settle])),
             glance: Each::default(),
             learn: Each::default(),
+            tell: Each::default(),
             screen: Arc::new(screen),
         })
     }
@@ -221,6 +246,14 @@ impl First {
     pub fn learn(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
         let has = has.plainer();
         self.learn.get(has, || Compute::new(card, by(card, own, has), "learn"))
+    }
+
+    pub fn tell(&self, card: &Arc<Card>, own: bool) -> Result<&Compute> {
+        let has = Has {
+            kinds: true,
+            ..Default::default()
+        };
+        self.tell.get(has, || Compute::new(card, by(card, own, has), "tell"))
     }
 }
 
@@ -323,7 +356,7 @@ impl Rest {
     /// Whether all is there that such a picture needs. `throws`: a lamp sends light out in it.
     pub fn are_there(&self, has: Has, lamps: bool, throws: bool) -> bool {
         self.bounces(has, lamps).of(has).get().is_some()
-            && self.beside.of(has.plainer()).get().is_some()
+            && self.beside.of(has.beside()).get().is_some()
             && (!throws || self.throws.of(has.thrown()).get().is_some())
     }
 
@@ -343,7 +376,7 @@ impl Rest {
     /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays. `lamps`: the
     /// picture has more of them than a lone sun. That program too is made only once a picture needs it.
     pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool) -> Result<[&Compute; 3]> {
-        let plainer = has.plainer();
+        let plainer = has.beside();
         let name = has.bounce(lamps);
         let bounces = self.bounces(has, lamps);
         let bounce = || {
@@ -383,6 +416,16 @@ pub(crate) fn side_by_side<const N: usize>(card: &Arc<Card>, what: [(Code, &str)
 fn what_is_made_for_later_is_there() {
     let card = Card::open(None).unwrap();
     for own in [false, true] {
+        let kinds = Has {
+            kinds: true,
+            ..Default::default()
+        };
+        assert!(
+            ["bounce_lamps", "shadows", "throws", "tell"]
+                .iter()
+                .all(|name| by(&card, own, kinds).has(name))
+                && slow(kinds).has("slow")
+        );
         for (code, name) in crate::solid::later(own).into_iter().chain(Rest::later(&card, own)) {
             assert!(code.has(name), "{name}");
         }

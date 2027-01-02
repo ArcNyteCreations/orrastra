@@ -429,7 +429,28 @@ static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
             switch(
                 "layers",
                 "Layers",
-                "An EXR also has the depth, the way surfaces face and the number of each object, under Blender's names",
+                "An EXR also has the depth, the place and the way surfaces face, and the numbers of objects and materials, under Blender's names",
+                false,
+            ),
+        ),
+        (
+            "Render File",
+            switch(
+                "light_passes",
+                "Light Passes",
+                "An EXR also has the light in parts that add up to the picture, under Blender's names: scattered, shining and let through, each \
+                 straight from lights and over other surfaces, with the colors of the surfaces, and what glows and what is behind everything. They \
+                 keep their grain, so with Denoise they add up to the noisy picture. Takes longer, and 200 MB of the graphics card's memory for each million pixels",
+                false,
+            ),
+        ),
+        (
+            "Render File",
+            switch(
+                "mattes",
+                "Cryptomatte",
+                "An EXR also has a mask of every object and every material, soft at the edges and where things are blurred, for a compositor to pick \
+                 them by a click. Those of the same name share one",
                 false,
             ),
         ),

@@ -223,7 +223,7 @@ impl SubjectThere {
         let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
 
         let mut smokes_held = vec![];
-        let air = pictures
+        let (air, smoke) = pictures
             .smokes
             .ready(card, turns, &subject.smokes, middle, &mut smokes_held)?;
 
@@ -276,6 +276,7 @@ impl SubjectThere {
             lamps: !lamps.are_plain() || aims_many > 0,
             aims: (aims_at, aims_many),
             has: Has {
+                kinds: false,
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject.has_pieces(),
                 hair: subject.has_strands(),
@@ -283,7 +284,7 @@ impl SubjectThere {
                 straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0),
                 moves: !subject.moves.is_empty(),
                 crowds: !subject.crowds.is_empty(),
-                smoke: air != 0,
+                smoke,
             },
             clear: {
                 let all = subject.things.iter().map(|t| {

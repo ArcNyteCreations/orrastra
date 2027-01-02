@@ -278,6 +278,8 @@ fn layers_are_stacked_by_hand() {
 
     s.go(row(&s, "Wear"));
     s.click(row(&s, "Wear"));
+    let wear = id(&s, "Wear");
+    s.until(|n| *n.nodes == [wear.clone()]); // the key goes by what the window shows as picked
     s.key("Delete");
     s.until(|n| n.scene.nodes().len() == 3);
     assert_eq!(names(&s), ["Ground", "Top"]);

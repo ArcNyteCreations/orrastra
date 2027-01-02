@@ -19,11 +19,12 @@ use orrastra_core::{
 use orrastra_denoise::{Cleaned, Denoiser, Grainy};
 use orrastra_gpu::Card;
 use orrastra_nodes::camera::Shot;
-use orrastra_render::{Done, Exposure, Limits, Part, Projection, Quality, Saved, Tracer, View};
+use orrastra_render::{Done, Exposure, Given, Limits, Part, Projection, Quality, Saved, Tracer, View};
 use orrastra_scene::{Name, Scene};
 
 use crate::ahead::{Coming, Meshes, Ready};
 use crate::beside::{AROUND, Beside, Steadier, parts, step};
+use crate::passes::Passes;
 use crate::pictures::{How, Picture, is_other};
 use crate::shown::{Showing, Shown, Shows};
 use crate::sums::{Kept, Pace, SumsFiles};
@@ -743,7 +744,7 @@ impl Work<'_> {
     /// Follows the paths of one picture until all are in, whatever becomes of the card meanwhile.
     fn trace(&mut self, frame: i64, ready: &Ready, on_card: &mut Option<OnCard>) -> Result<Result<Made, Break>> {
         let (view, picture, quality) = self.asked(frame, ready)?;
-        let of = self.print(frame, &view, picture, quality);
+        let of = self.print(frame, &view, picture, quality)?;
         let kept = self.sums.read(of, self.finals.waits_file(&self.one.id, frame));
         let mut spent = kept.as_ref().map_or(Duration::ZERO, |k| k.spent);
         if kept.is_some() {
@@ -808,6 +809,7 @@ impl Work<'_> {
             None => Exposure::default(),
         };
         tracer.exposes(exposure);
+        tracer.kinds(self.wants_light()?);
         let begin = tracer.begin(&ready.subject, false, view, picture, quality, saved.as_deref());
         begin.with_context(|| match tracer.card().memory_free() {
             free if free < 1 << 30 => format!(
@@ -867,6 +869,13 @@ impl Work<'_> {
                                 return Ok(Err(ends));
                             }
                         };
+                        let passes = match self.passes(there, ready)? {
+                            Ok(passes) => passes,
+                            Err(ends) => {
+                                self.sums.write_now(of, &new, *spent);
+                                return Ok(Err(ends));
+                            }
+                        };
                         // with what it had before going on, or the others would seem quick
                         self.took = (self.took.0 + time + began.elapsed(), self.took.1 + 1);
                         return Ok(Ok(Made {
@@ -874,6 +883,7 @@ impl Work<'_> {
                             of,
                             saved: new,
                             clean,
+                            passes,
                             steady: None,
                             spent: time,
                             done,
@@ -995,9 +1005,36 @@ impl Work<'_> {
         }
     }
 
+    fn is_exr_with(&self, setting: &str) -> Result<bool> {
+        Ok(Format::of(&self.one.output)? == Format::Exr && self.scene.render_setting(setting) == &true.into())
+    }
+
+    /// Whether the files have the light of the picture in its parts too.
+    fn wants_light(&self) -> Result<bool> {
+        self.is_exr_with("light_passes")
+    }
+
+    /// What the finished picture on the card shows, for the passes that want it. Their light comes with the sums.
+    fn passes(&mut self, there: &mut OnCard, ready: &Ready) -> Result<Result<Passes, Break>> {
+        let mut passes = Passes {
+            mattes: self.is_exr_with("mattes")?,
+            names: ready.names.clone(),
+            ..Passes::default()
+        };
+        if passes.mattes || self.wants_light()? {
+            let (mut ends, mut hands) = (None, Instant::now());
+            let goes = || self.goes_on(&mut hands, &mut ends, "Gathers the passes");
+            let did = there.tracer.shows(goes, |some| passes.shows.extend_from_slice(some))?;
+            if !did {
+                return Ok(Err(ends.expect("only that ends it")));
+            }
+        }
+        Ok(Ok(passes))
+    }
+
     /// Whether the files have the picture with its grain too, when that was taken out.
     fn keeps(&self) -> Result<bool> {
-        Ok(Format::of(&self.one.output)? == Format::Exr && self.scene.render_setting("denoising_data") == &true.into())
+        self.is_exr_with("denoising_data")
     }
 
     /// How long all of it still takes, from how it went so far. None as long as that says nothing.
@@ -1099,13 +1136,14 @@ impl Work<'_> {
     }
 
     /// One sum for everything the picture depends on. The scene is the final's own and never changes.
-    fn print(&self, frame: i64, view: &View, picture: [u32; 2], quality: Quality) -> [u8; 32] {
+    fn print(&self, frame: i64, view: &View, picture: [u32; 2], quality: Quality) -> Result<[u8; 32]> {
         let all = format!(
-            "{} {frame} {view:?} {picture:?} {quality:?} {}",
+            "{} {frame} {view:?} {picture:?} {quality:?} {} {}",
             self.one.id,
+            self.wants_light()?,
             env!("CARGO_PKG_VERSION")
         );
-        *blake3::hash(all.as_bytes()).as_bytes()
+        Ok(*blake3::hash(all.as_bytes()).as_bytes())
     }
 
     fn writes(&mut self, frame: i64, made: Made) -> Result<()> {
@@ -1154,7 +1192,7 @@ impl Work<'_> {
         }
         let is = |id| self.scene.render_setting(id) == &true.into();
         let fill = is("region") && !is("region_crop");
-        let exr = Format::of(&place)? == Format::Exr;
+        let layers = self.is_exr_with("layers")?;
         let how = self.how.clone();
         let next = Next {
             frame,
@@ -1163,7 +1201,7 @@ impl Work<'_> {
             showing,
             about,
             words: burned.unwrap_or_default(),
-            layers: exr && is("layers"),
+            layers,
             fill,
             how,
         };
@@ -1395,6 +1433,8 @@ struct Made {
     saved: Arc<Saved>,
     /// It without its grain, when that was taken out. In the row [`Beside`] has the pixels of it.
     clean: Option<Clean>,
+    /// But for the light in them, which is in the sums.
+    passes: Passes,
     /// Its light, when it goes by the pictures beside it too.
     steady: Option<Vec<[f32; 3]>>,
     spent: Duration,
@@ -1580,6 +1620,25 @@ fn with_room(
     Ok(())
 }
 
+/// Where in the world each of these pixels lies, and 0 where nothing is, as Blender has it.
+fn places(view: &View, size: [u32; 2], given: &[Given]) -> Vec<[f32; 3]> {
+    let mut all = vec![[0.0; 3]; given.len()];
+    let wide = size[0] as usize;
+    let many = std::thread::available_parallelism().map_or(1, usize::from);
+    let rows = (size[1] as usize).div_ceil(many) * wide; // a lens that bends takes a while to go through
+    std::thread::scope(|s| {
+        for (i, (all, given)) in all.chunks_mut(rows).zip(given.chunks(rows)).enumerate() {
+            s.spawn(move || {
+                for (k, (at, given)) in all.iter_mut().zip(given).enumerate() {
+                    let pixel = [k % wide, i * rows / wide + k / wide].map(|x| x as u32);
+                    *at = view.place(size, pixel, given).unwrap_or_default().map(|x| x as f32);
+                }
+            });
+        }
+    });
+    all
+}
+
 /// Writes one picture. A drive without room is waited for: nothing that was rendered is lost.
 fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>, shows: &Shows) -> Result<()> {
     let Next {
@@ -1607,6 +1666,9 @@ fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>, sho
         whole: size,
         begin: [0; 2],
     });
+    let given = if layers { made.saved.given() } else { vec![] };
+    let mut passes = made.passes;
+    passes.light = made.saved.kinds(0..(size[0] * size[1]) as usize).unwrap_or_default();
     let picture = Picture {
         size,
         part,
@@ -1616,7 +1678,9 @@ fn write(finals: &Finals, one: &Final, next: Next, says: &Mutex<WriterSays>, sho
         noisy,
         seen,
         layers,
-        given: if layers { made.saved.given() } else { vec![] },
+        at: places(&made.view, size, &given),
+        given,
+        passes,
         about,
         words,
     };

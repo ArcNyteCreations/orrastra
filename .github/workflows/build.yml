@@ -342,10 +342,14 @@ jobs:
           # from being two minutes). A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip smoke::'
-          - part: render glass
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip kinds:: --skip smoke::'
+          - part: render glass  # in two halves, each of six minutes; a new test lands in the first by itself
             crates: -p orrastra-render --test pictures
-            later: '-- glass:: --skip patterns'
+            later: '-- glass:: --skip patterns --skip glass::a_ --skip glass::c'
+            pack: render
+          - part: render clear  # the other half
+            crates: -p orrastra-render --test pictures
+            later: '-- glass::a_ glass::c'
             pack: render
           - part: render patterns  # the bright ones that glass throws
             crates: -p orrastra-render --test pictures
@@ -354,6 +358,10 @@ jobs:
           - part: render lamps
             crates: -p orrastra-render --test pictures
             later: '-- lamps::'
+            pack: render
+          - part: render passes  # they have programs of their own
+            crates: -p orrastra-render --test pictures
+            later: '-- kinds::'
             pack: render
           - part: render smoke
             crates: -p orrastra-render --test pictures
@@ -380,10 +388,14 @@ jobs:
           # Renders from start to file. Each is a process with a card of its own. A new test lands in the first one by itself.
           - part: files
             crates: -p orrastra-output
-            later: '-- --skip killed_again --skip pause_stop --skip an_animation --skip what_moves'
+            later: '-- --skip killed_again --skip pause_stop --skip an_animation --skip what_moves --skip a_compositor'
           - part: files stopped
             crates: -p orrastra-output --test finals
             later: '-- killed_again pause_stop an_animation what_moves'
+            pack: files
+          - part: files passes  # with programs of their own
+            crates: -p orrastra-output --test finals
+            later: '-- a_compositor'
             pack: files
           - part: core
             crates: -p orrastra-core -p orrastra-field
@@ -485,9 +497,14 @@ jobs:
             crates: -p orrastra -p orrastra-mcp
           - part: files  # renders into files
             crates: -p orrastra-output
+            later: '-- --skip a_compositor'
+          - part: files passes  # with programs of their own
+            crates: -p orrastra-output --test finals
+            later: '-- a_compositor'
+            pack: files
           - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip smoke::'
+            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip kinds:: --skip smoke::'
           - part: render glass
             crates: -p orrastra-render --test pictures
             later: '-- glass:: --skip patterns'
@@ -499,6 +516,10 @@ jobs:
           - part: render lamps
             crates: -p orrastra-render --test pictures
             later: '-- lamps::'
+            pack: render
+          - part: render passes  # they have programs of their own
+            crates: -p orrastra-render --test pictures
+            later: '-- kinds::'
             pack: render
           - part: render smoke
             crates: -p orrastra-render --test pictures

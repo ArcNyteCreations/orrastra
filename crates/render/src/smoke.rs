@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
+use bytemuck::Zeroable;
 use orrastra_field::V3;
 use orrastra_geometry::Smoke as Bricks;
 use orrastra_gpu::{Buffer, Card, Turns};
@@ -48,7 +49,8 @@ struct SmokeThere {
 }
 
 impl Smokes {
-    /// All smokes of a subject as the card has them, or 0 without any. `held` gets what has to stay there for it.
+    /// All smokes of a subject as the card has them, and whether there are any: the programs for passes ask in any case. `held` gets what has
+    /// to stay there for it.
     pub fn ready(
         &mut self,
         card: &Arc<Card>,
@@ -56,7 +58,7 @@ impl Smokes {
         wanted: &[Smoke],
         middle: [f64; 3],
         held: &mut Vec<Arc<Buffer>>,
-    ) -> Result<u64> {
+    ) -> Result<(u64, bool)> {
         let place_of = |smoke: &Smoke| Arc::as_ptr(&smoke.bricks).addr();
         // what is still shown elsewhere stays
         let is_used = |old: &SmokeThere| Arc::strong_count(&old.all[0]) > 1;
@@ -107,12 +109,16 @@ impl Smokes {
                 corners,
             });
         }
-        if all.is_empty() {
-            return Ok(0);
+        let any = !all.is_empty();
+        let mut nodes = vec![];
+        match any {
+            true => {
+                let tree = Tree::new(&boxes, usize::MAX);
+                all = tree.order.iter().map(|&i| all[i as usize]).collect();
+                nodes = tree.nodes;
+            }
+            false => all.push(Zeroable::zeroed()),
         }
-        let tree = Tree::new(&boxes, usize::MAX);
-        let all: Vec<_> = tree.order.iter().map(|&i| all[i as usize]).collect();
-        let mut nodes = tree.nodes;
         let nodes_many = nodes.len() as u32;
         // one more that counts for nothing, as in placed.rs
         nodes.push(Node {
@@ -132,7 +138,7 @@ impl Smokes {
             nodes_many,
             spare: 0,
         };
-        send(bytemuck::bytes_of(&air))
+        Ok((send(bytemuck::bytes_of(&air))?, any))
     }
 
     pub fn bytes(&self) -> u64 {

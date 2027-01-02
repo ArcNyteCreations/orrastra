@@ -362,6 +362,7 @@ public struct Surface
     public float3 open, glow;
     public float3 bend;          // added to the way of what goes straight on
     public float3 color, shining; public float rough;   // for `given_of`
+    public float3 beyond;        // of `shining`, what comes out at the other side
     public float3 sheen; public Facets sheen_frame; public float2 sheen_bend;
     public float3 coat; public Facets coat_facets; public float coat_ior;
     public Facets facets;
@@ -659,6 +660,7 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     o.parts[FLAT_PART] = mean(o.flat_);
     o.parts[FLAT_BEHIND_PART] = mean(o.flat_behind);
     o.parts[OPEN_PART] = mean(o.open);
+    o.beyond = glassy + o.behind;
     o.color = fuzzy + o.flat_ + o.flat_behind;
     o.shining = coated + shining + glassy + o.behind + o.open;
     float sum = 0.0;
@@ -809,6 +811,15 @@ Light lobes(Surface m, Spot spot, float3 to, uint maker, uint mirror, float asla
         if (maker == FLAT_BEHIND_PART) own = slant / PI;
     }
     return { sum, chance };
+}
+
+// What part of the light from `to` is scattered, and not sent on as by a mirror or let through. `all`: what `gives` says for the same way.
+public Split split_of(Surface m, Spot spot, float3 to, float3 shares, float3 all)
+{
+    Surface flat_ = m;
+    flat_.metal = flat_.shine = flat_.glass_off = flat_.glass_through = flat_.pane = flat_.coat = flat_.behind = 0.0;
+    float3 some = gives(flat_, spot, to, shares).light;
+    return { select(all > 0.0, some / max(all, 1.0e-30), 0.0), dot(spot.up, to) < 0.0, true, false, false };
 }
 
 // The light it gives by itself toward the eye. The path counts it whole, which is right as long as no lamp that is asked is a thing: the first

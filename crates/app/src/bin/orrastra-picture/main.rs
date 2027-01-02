@@ -243,7 +243,7 @@ fn subject_from(desk: &Desk, scene: Option<&PathBuf>) -> Result<(Subject, Grade)
     let after = move |made| drop(send.send(made));
     desk.jobs()
         .start("picture", "Making a picture", Urgency::View, work, after);
-    let (parts, (drawn, wrong)) = made.recv()??;
+    let (parts, (drawn, wrong, _)) = made.recv()??;
     wrong.iter().for_each(|why| println!("{why}"));
     let mut subject = Subject {
         lamps: vec![SUN],

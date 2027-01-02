@@ -192,6 +192,8 @@ impl SlotPen {
                 slot + 1
             );
             self.desk.tell(&text, true);
+            // nor is the one before shown in its place, as if it were this one
+            self.there.retain(|t| t.slot != slot);
             self.refused.push((slot, of));
         }
         // the one before of a slot stays until the new one can be seen
@@ -283,12 +285,16 @@ mod tests {
             lies: Lies::default(),
             size: [64, 64],
         }];
-        for _ in 0..3 {
+        // what was in the slot before doesn't stay there, as if it were the new one
+        let mut before = all.clone();
+        before[0].all[1] = Some((1, picture(30)));
+        for (all, there) in [(&before, 2), (&all, 1), (&all, 1)] {
             let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
-            pen.draw(&mut work, &all).unwrap();
+            pen.draw(&mut work, all).unwrap();
             work.send().unwrap();
+            assert_eq!(pen.there.len(), there);
         }
-        assert!(pen.there.len() == 1 && pen.there[0].shown().is_some());
+        assert!(pen.there[0].slot == 0 && pen.there[0].shown().is_some());
         let said = desk.notice().unwrap().text.to_string();
         assert!(said.contains("no room for the picture in slot 2"), "{said}");
         turns.finish().unwrap();

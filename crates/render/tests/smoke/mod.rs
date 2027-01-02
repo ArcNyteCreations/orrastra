@@ -9,7 +9,7 @@ use orrastra_render::Smoke;
 use super::*;
 
 /// A cube of this size around a place, turned a little, of so many bricks along each side.
-fn cube(at: [f64; 3], size: f64, bricks: usize, thick: f32, how: impl Fn([f64; 3]) -> f64) -> Smoke {
+pub fn cube(at: [f64; 3], size: f64, bricks: usize, thick: f32, how: impl Fn([f64; 3]) -> f64) -> Smoke {
     let cell = size / (8 * bricks) as f64;
     let (sin, cos) = 0.3f64.sin_cos();
     let turn = [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]];

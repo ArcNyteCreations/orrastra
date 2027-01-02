@@ -109,7 +109,7 @@ shared!(SubjectOnCard {
     /// [`MaterialsOnCard`] and [`LightsOnCard`].
     materials: u64,
     lights: u64,
-    /// [`AirOnCard`], or 0 where there is no smoke.
+    /// [`AirOnCard`].
     air: u64,
 });
 
@@ -305,7 +305,7 @@ shared!(ShutterOnCard {
 
 shared!(Pixels {
     size: [u32; 2],
-    spare: [u32; 2],
+    kinds: u64,
     sums: [u64; SUMS],
     samples: u64,
     coarse: u64,

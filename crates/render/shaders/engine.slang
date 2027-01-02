@@ -2,6 +2,7 @@
 // What all programs of a render share: where everything lies, the queues, and how light is added up (src/tracer.rs is the other half).
 module engine;
 import paths;
+import records;
 import random;
 import shapes;
 import subject;
@@ -102,6 +103,12 @@ void add_whole(uint2* to, float v)
 // By the pixel's place in the whole picture, so a part of it comes out as it does in there.
 public Chance chance_at(Engine* e, uint2 pixel, uint sample) { return chance_of(uint2(int2(pixel) + e.view.begin), sample, e.seed); }
 
+// Which of `Kinds` light belongs to that no surface has done anything with: one of the two seen themselves. For all else see `Split`.
+public struct Of { public Split split; public uint seen; };
+
+public Of off_first(Split split) { return { split, GLOWING }; }
+public Of seen_itself(uint seen) { return { {}, seen }; }
+
 // The most that light from a lamp that was asked may be at once, in limits of what is found by chance. Where glass gathers light it is strong,
 // but the picture is the mean of its samples: what is a speck among 64 of them is none among 1024. So the limit rises with the samples, one
 // of them never stands out, a quick picture is calm, and a long one keeps the light.
@@ -113,7 +120,7 @@ public static const float SENT_MOST = 1.0e30;
 
 // Adds light to a pixel, in whole numbers: they come out the same in any order. What is left below 1 counts as 1 as often as it is large,
 // by the path's own random number. `limits`: how many times the limit on bounced light it may be.
-public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, float3 light, float limits = 1.0)
+public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, float3 light, Of of, float limits = 1.0)
 {
     if (!all(light >= 0.0) || any(isinf(light))) { InterlockedAdd(e.counts.bad, 1); return; }
     if (all(light == 0.0)) return;
@@ -127,6 +134,17 @@ public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, floa
         if (v[i] == 0.0) continue;
         add_whole(&to.all[i], v[i]);
         if ((sample & 1) != 0) add_whole(&to.half_[i], v[i]);
+    }
+    if (!THERE_ARE_KINDS || uint64_t(e.pixels.kinds) == 0) return;
+    Kinds* kinds = e.pixels.kinds + place_of(e, pixel);
+    uint beside = of.split.again ? 1 : 0, rest = of.split.air ? IN_AIR : of.split.through ? PASSED_ON : SHINING;
+    for (uint i = 0; i < 3; i++)
+    {
+        // in steps that `v` can lose without rounding, so the two are `v` again to the last bit
+        float step = max(asfloat(asuint(v[i]) & 0x7f800000) / 8388608.0, 1.0);
+        float scattered = of.split.known ? floor(v[i] / step * of.split.scattered[i]) * step : 0.0;
+        if (scattered > 0.0) add_whole(&kinds.all[SCATTERED + beside][i], scattered);
+        if (v[i] > scattered) add_whole(&kinds.all[!of.split.known ? of.seen : rest + beside][i], v[i] - scattered);
     }
 }
 

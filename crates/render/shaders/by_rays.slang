@@ -19,9 +19,12 @@ void bounce(uint i : SV_DispatchThreadID) { one_bounce<Hardware, LoneSun>(told, 
 [shader("compute")] [numthreads(64, 1, 1)]
 void bounce_lamps(uint i : SV_DispatchThreadID) { one_bounce<Hardware, AllLamps>(told, i); }
 
-#ifndef PROBES // only bounces send rays for a material
+#if !defined(PROBES) || defined(KINDS) // only bounces send rays for a material. For passes there is one set for all
 [shader("compute")] [numthreads(64, 1, 1)]
 void shadows(uint i : SV_DispatchThreadID) { one_shadow<Hardware>(told, i); }
+#endif
+
+#ifndef PROBES
 
 [shader("compute")] [numthreads(8, 8, 1)]
 void glance(uint2 at : SV_DispatchThreadID) { one_glance<Hardware>(told, at); }
@@ -30,6 +33,13 @@ void glance(uint2 at : SV_DispatchThreadID) { one_glance<Hardware>(told, at); }
 
 [shader("compute")] [numthreads(8, 8, 1)]
 void learn(uint2 at : SV_DispatchThreadID) { one_learn<Hardware>(learns, at); }
+#endif
+
+#ifdef KINDS
+[[vk::push_constant]] Tells tells;
+
+[shader("compute")] [numthreads(8, 8, 1)]
+void tell(uint2 at : SV_DispatchThreadID) { one_tell<Hardware>(tells, at); }
 #endif
 
 #if defined(GLASS) && (defined(PROBES) || !defined(MOVES))

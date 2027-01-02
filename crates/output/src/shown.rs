@@ -14,6 +14,7 @@ use orrastra_core::{Final, Finals, Format, KeptPicture, how_made, is_whole};
 use orrastra_render::{Part, Tracer};
 use orrastra_scene::{Name, Scene, write_whole};
 
+use crate::passes::Passes;
 use crate::pictures::{How, Picture};
 
 /// A window that is looked at says so each second.
@@ -235,6 +236,8 @@ pub fn save_kept(picture: &KeptPicture, file: Option<&Path>, scene: &Scene, plac
         seen: vec![],
         layers: false,
         given: vec![],
+        at: vec![],
+        passes: Passes::default(),
         about: about.collect(),
         words: vec![],
     };

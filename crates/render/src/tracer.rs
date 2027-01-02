@@ -14,6 +14,7 @@ use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::calm::{self, Calm, Grainy};
 use crate::camera::{Projection, View};
+use crate::kinds::{KINDS, Kinds};
 use crate::pace::Pace;
 use crate::pages::Crowds;
 use crate::paths::{
@@ -214,6 +215,8 @@ struct PixelsThere {
     sums: [Option<Buffer>; SUMS],
     samples: Buffer,
     given: Buffer,
+    /// Its light in [`Kinds`], in whole numbers as the sums are, when that was asked for.
+    kinds: Option<Buffer>,
     /// Light, as far as it is known.
     picture: Image,
     /// The same of another size: a view that moves goes back and forth between two.
@@ -236,13 +239,24 @@ impl PixelsThere {
             sums,
             samples: Buffer::new(card, many * 4, Memory::Card)?,
             given: Buffer::new(card, many * GIVEN, Memory::Card)?,
+            kinds: None,
             picture: Image::new(card, size, Format::Light)?,
             other: None,
         })
     }
 
     /// The room for a picture of this size, out of `old` if that fits.
-    fn of(old: Option<PixelsThere>, card: &Arc<Card>, size: [u32; 2]) -> Result<PixelsThere> {
+    fn of(old: Option<PixelsThere>, card: &Arc<Card>, size: [u32; 2], kinds: bool) -> Result<PixelsThere> {
+        let mut there = PixelsThere::but_kinds(old, card, size)?;
+        there.kinds = match there.kinds {
+            Some(there) if kinds => Some(there),
+            None if kinds => Some(Buffer::new(card, there.room * KINDS, Memory::Card)?),
+            _ => None,
+        };
+        Ok(there)
+    }
+
+    fn but_kinds(old: Option<PixelsThere>, card: &Arc<Card>, size: [u32; 2]) -> Result<PixelsThere> {
         let many = u64::from(size[0]) * u64::from(size[1]);
         let fits = |p: &PixelsThere| (many..=many.saturating_mul(Self::LEAST)).contains(&p.room);
         // what doesn't fit goes first, or the card has to hold both
@@ -266,7 +280,8 @@ impl PixelsThere {
     /// Everything that has to outlive the card, and how many bytes of it each pixel has.
     fn all(&self) -> impl Iterator<Item = (&Buffer, u64)> {
         let sums = self.sums.iter().flatten().map(|b| (b, SUM));
-        sums.chain([(&self.samples, 4), (&self.given, GIVEN)])
+        let kinds = self.kinds.iter().map(|b| (b, KINDS));
+        sums.chain([(&self.samples, 4), (&self.given, GIVEN)]).chain(kinds)
     }
 
     fn many(&self) -> u64 {
@@ -335,7 +350,7 @@ impl Saved {
     /// The same read back. None when the parts are not as long as they have to be for a picture of this size.
     pub fn of(size: [u32; 2], samples: u64, parts: Vec<Vec<u8>>) -> Option<Saved> {
         let many = size.iter().map(|s| u64::from(*s)).product::<u64>();
-        let long = Saved::lengths(many);
+        let long = Saved::lengths(many, parts.len() > USED.len() + 2);
         let fits = parts.len() == long.len() && parts.iter().zip(long).all(|(p, l)| p.len() as u64 == l);
         fits.then_some(Saved {
             size,
@@ -344,33 +359,46 @@ impl Saved {
         })
     }
 
-    /// Bytes of each part, for so many pixels: as `PixelsThere::all` has them.
-    pub fn lengths(pixels: u64) -> [u64; USED.len() + 2] {
-        let mut all = [pixels * SUM; USED.len() + 2];
-        [all[USED.len()], all[USED.len() + 1]] = [pixels * 4, pixels * GIVEN];
-        all
+    /// Bytes of each part, for so many pixels: as `PixelsThere::all` has them. `kinds`: of a picture that was made with [`Tracer::kinds`].
+    pub fn lengths(pixels: u64, kinds: bool) -> Vec<u64> {
+        let each = USED.map(|_| SUM).into_iter().chain([4, GIVEN]);
+        each.chain(kinds.then_some(KINDS)).map(|b| pixels * b).collect()
     }
 
     /// The light of these pixels, row by row: the mean of all samples, as exact as 32 bits are. Black where there is none yet.
     pub fn light(&self, pixels: Range<usize>) -> Vec<[f32; 3]> {
-        let (samples, sums) = (&self.all[USED.len()], &self.all[..USED.len()]);
-        let number = |b: &[u8]| u64::from_le_bytes(b.try_into().expect("8 bytes")) as f64;
+        let sums = &self.all[..USED.len()];
         let one = |i: usize| {
-            let many = u32::from_le_bytes(samples[4 * i..][..4].try_into().expect("4 bytes"));
-            let all = |k: usize| {
-                sums.iter()
-                    .map(|s| number(&s[i * SUM as usize + 8 * k..][..8]))
-                    .sum::<f64>()
-            };
-            [0, 1, 2].map(|k| (all(k) / ONE / f64::from(many.max(1))) as f32)
+            let all = |k: usize| sums.iter().map(|s| number(s, i * SUM as usize + 8 * k)).sum::<f64>();
+            [0, 1, 2].map(|k| (all(k) / self.many(i)) as f32)
         };
         pixels.map(one).collect()
+    }
+
+    /// The same light in its kinds. None when the picture was made without.
+    pub fn kinds(&self, pixels: Range<usize>) -> Option<Vec<Kinds>> {
+        let all = self.all.get(USED.len() + 2)?;
+        let one = |i: usize| {
+            let at = |k: usize| (number(all, i * KINDS as usize + 8 * k) / self.many(i)) as f32;
+            bytemuck::cast::<[f32; 30], Kinds>(std::array::from_fn(at))
+        };
+        Some(pixels.map(one).collect())
+    }
+
+    /// Samples of this pixel, but never 0, times 1 of light.
+    fn many(&self, pixel: usize) -> f64 {
+        let many = self.all[USED.len()][4 * pixel..][..4].try_into().expect("4 bytes");
+        ONE * f64::from(u32::from_le_bytes(many).max(1))
     }
 
     /// What the pixels give out beside their light, row by row.
     pub fn given(&self) -> Vec<Given> {
         bytemuck::pod_collect_to_vec(&self.all[USED.len() + 1])
     }
+}
+
+fn number(all: &[u8], at: usize) -> f64 {
+    u64::from_le_bytes(all[at..][..8].try_into().expect("8 bytes")) as f64
 }
 
 /// Bringing the sums down, strip by strip, while paths go on. First every path comes to its end, so that nothing is half there. Then new
@@ -420,15 +448,15 @@ pub struct Load {
 }
 
 pub struct Tracer {
-    card: Arc<Card>,
-    limits: Limits,
+    pub(crate) card: Arc<Card>,
+    pub(crate) limits: Limits,
     /// For what goes to the card and back.
-    turns: Turns,
+    pub(crate) turns: Turns,
     /// For the works that follow paths.
     line: Turns,
     slots: VecDeque<Slot>,
     to_screen: ToScreen,
-    first: Arc<First>,
+    pub(crate) first: Arc<First>,
     rest: Option<Arc<Rest>>,
     /// Made with the first picture that follows light: plain views do without.
     pool: Option<Pool>,
@@ -442,12 +470,12 @@ pub struct Tracer {
     /// What the panes of plain views see. Those of the same subject share it.
     plainly: Vec<Weak<Placed>>,
     pixels: Option<PixelsThere>,
-    engine: Option<Buffer>,
+    pub(crate) engine: Option<Buffer>,
     /// What it reads of the exposure.
     exposed: Vec<Buffer>,
     /// How many pictures were begun here.
     picture: u64,
-    samples_all: u64,
+    pub(crate) samples_all: u64,
     counted: Counts,
     done: Done,
     pace: [Pace; 2],
@@ -455,7 +483,7 @@ pub struct Tracer {
     speed: Option<f32>,
     /// The most of that in this subject.
     best: f32,
-    load: Load,
+    pub(crate) load: Load,
     saving: Option<Saving>,
     saved: Option<Saved>,
     /// The picture on its way to main memory, and with which work.
@@ -464,6 +492,7 @@ pub struct Tracer {
     stopped: bool,
     still: bool,
     moves: bool,
+    kinds: bool,
     /// Chosen lamps send light out in this picture.
     throws: bool,
     /// Only the first sample of each pixel, until this is off.
@@ -533,6 +562,7 @@ impl Tracer {
             peeked: None,
             stopped: false,
             moves: false,
+            kinds: false,
             throws: false,
             once: false,
             still: false,
@@ -557,6 +587,12 @@ impl Tracer {
     /// their pixels depend on the way it came. All others are the same to the bit however it came.
     pub fn moves(&mut self, moves: bool) {
         self.moves = moves;
+    }
+
+    /// Whether the pictures that begin from now on keep their light in [`Kinds`] too. They are the same to the bit, but for what a real card
+    /// rounds differently in another program, and take longer and 192 bytes more for each pixel.
+    pub fn kinds(&mut self, kinds: bool) {
+        self.kinds = kinds;
     }
 
     /// How the pictures are exposed that begin from now on. Plain views are not.
@@ -598,7 +634,7 @@ impl Tracer {
         if !known {
             self.best = 0.0;
         }
-        self.pixels = Some(PixelsThere::of(self.pixels.take(), &self.card, size)?);
+        self.pixels = Some(PixelsThere::of(self.pixels.take(), &self.card, size, self.kinds)?);
         if self.pool.is_none() {
             self.pool = Some(Pool::new(&self.card, &mut self.turns, self.limits.paths)?);
         }
@@ -606,7 +642,7 @@ impl Tracer {
         let (there, pixels) = (there.expect("just made"), pixels.expect("just made"));
         let pool = pool.expect("just made");
         self.samples_all = pixels.many() * u64::from(quality.samples);
-        let saved = saved.filter(|s| s.size == size);
+        let saved = saved.filter(|s| s.size == size && s.all.len() == pixels.all().count());
         let mut told = view.on_card(there.middle, size);
         let views = self.exposure.views.iter().map(|v| v.on_card(there.middle, size));
         let views: Vec<ViewOnCard> = views.collect();
@@ -658,6 +694,7 @@ impl Tracer {
                 sums: std::array::from_fn(|i| pixels.sums[i].as_ref().map_or(0, Buffer::address)),
                 samples: pixels.samples.address(),
                 given: pixels.given.address(),
+                kinds: pixels.kinds.as_ref().map_or(0, Buffer::address),
                 ..Default::default()
             },
             paths: pool.paths.address(),
@@ -704,12 +741,20 @@ impl Tracer {
             }
         }
         if throws && saved.is_none() {
-            let (to, bytes) = pixels.all().nth(1).expect("for what came over other surfaces");
-            let (all, nothing) = (pixels.many() * bytes, Buffer::of(&self.card, &vec![0u8; STRIP])?);
-            for from in (0..all).step_by(STRIP) {
-                let mut work = begun_beside(&mut self.turns, &mut self.load)?;
-                work.copy(&nothing, 0, to, from, (all - from).min(STRIP as u64));
-                work.send()?;
+            // what came over other surfaces, and the kinds
+            let nothing = Buffer::of(&self.card, &vec![0u8; STRIP])?;
+            for (to, bytes) in pixels
+                .all()
+                .skip(1)
+                .take(1)
+                .chain(pixels.kinds.iter().map(|b| (b, KINDS)))
+            {
+                let all = pixels.many() * bytes;
+                for from in (0..all).step_by(STRIP) {
+                    let mut work = begun_beside(&mut self.turns, &mut self.load)?;
+                    work.copy(&nothing, 0, to, from, (all - from).min(STRIP as u64));
+                    work.send()?;
+                }
             }
         }
         self.glance()?;
@@ -745,6 +790,7 @@ impl Tracer {
     fn has(&self) -> Has {
         let mut has = self.subject.as_ref().map(|s| s.has).unwrap_or_default();
         // formulas may ask where the camera is
+        has.kinds = self.pixels.as_ref().is_some_and(|p| p.kinds.is_some());
         has.moves |= !self.exposure.views.is_empty() && has.asks != Asks::Numbers;
         has
     }
@@ -1155,6 +1201,11 @@ impl Tracer {
     /// between things has ended, and those pixels still show what was there before.
     pub(crate) fn once(&mut self, once: bool) {
         self.once = once;
+    }
+
+    /// Of the picture that was begun last.
+    pub(crate) fn size(&self) -> Option<[u32; 2]> {
+        self.pixels.as_ref().map(|p| p.size)
     }
 
     /// Begins no more samples: the picture is finished once those under way are.

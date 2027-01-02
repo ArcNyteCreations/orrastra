@@ -6,6 +6,7 @@ use std::f64::consts::PI;
 use orrastra_field::V3;
 
 use crate::paths::ViewOnCard;
+use crate::tracer::Given;
 
 /// Where a picture is taken from. Places on it: x from -1 to 1 over its width, and y as long as x.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -209,6 +210,23 @@ impl View {
             far: start + self.clip[1] / along,
             share,
         })
+    }
+
+    /// Where in the world that lies which a pixel shows. None when nothing is there.
+    pub fn place(&self, size: [u32; 2], pixel: [u32; 2], given: &Given) -> Option<[f64; 3]> {
+        if given.thing == u32::MAX {
+            return None;
+        }
+        let inside = [given.rough_shift >> 16 & 255, given.rough_shift >> 24].map(|x| f64::from(x) / 255.0);
+        let ray = self.ray(size, [0, 1].map(|k| f64::from(pixel[k]) + inside[k]))?;
+        let (depth, back) = (f64::from(given.depth), self.axes[2]);
+        let ahead = |v: [f64; 3]| -(0..3).map(|k| v[k] * back[k]).sum::<f64>();
+        let far = if self.kind.looks_ahead() {
+            (depth - ahead([0, 1, 2].map(|k| ray.from[k] - self.at[k]))) / ahead(ray.way)
+        } else {
+            depth
+        };
+        Some([0, 1, 2].map(|k| ray.from[k] + ray.way[k] * far))
     }
 
     /// How wide a pixel is at distance 1 or, without perspective, everywhere.

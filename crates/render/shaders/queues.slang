@@ -69,6 +69,7 @@ void make(uint i : SV_DispatchThreadID)
         for (uint k = 0; k < SUMS; k++)
             // lamps send light to pixels that are not begun yet, so that sum is emptied before
             if (uint64_t(e.pixels.sums[k]) != 0 && (k != BOUNCED || e.aims_many == 0)) e.pixels.sums[k][place] = {};
+        if (uint64_t(e.pixels.kinds) != 0 && e.aims_many == 0) e.pixels.kinds[place] = {};
     }
     Chance chance = chance_at(e, pixel, sample);
     float2 inside = chance.two(0, IN_PIXEL);

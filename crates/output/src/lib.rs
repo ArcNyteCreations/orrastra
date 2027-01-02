@@ -5,6 +5,7 @@
 mod ahead;
 mod beside;
 mod frames;
+mod passes;
 mod pictures;
 mod process;
 mod shown;

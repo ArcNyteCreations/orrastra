@@ -671,7 +671,7 @@ How it is built is in [DESIGN.md](DESIGN.md), *Renders into files*. The old app'
 
 *Passes if* the passes add up to the picture; a saved picture looks like the view, and looking through a camera shows what a final of it shows; ids are exact at edges; a holdout and a shadow catcher match references; a slot says how it was made.
 
-*First half:* the window, the slots and comparing ([DESIGN.md](DESIGN.md), *Renders into files*). *Second half:* the passes, holdout and shadow catcher, and the check that looking through a camera shows what a final of it shows.
+*First half:* the window, the slots and comparing ([DESIGN.md](DESIGN.md), *Renders into files*). *Second half:* light passes, Cryptomatte, place and material numbers (the same part of DESIGN.md). *Left:* holdout with a transparent film, shadow catcher, motion vectors, and the check that looking through a camera shows what a final of it shows.
 
 ### 25. Materials in and out of files
 

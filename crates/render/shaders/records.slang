@@ -63,6 +63,13 @@ public static const bool THERE_IS_GLASS = true;
 public static const bool THERE_IS_GLASS = false;
 #endif
 
+// Whether light is also kept apart by what its first surface did with it, for the passes of a compositor. In programs of their own: src/programs.rs.
+#ifdef KINDS
+public static const bool THERE_ARE_KINDS = true;
+#else
+public static const bool THERE_ARE_KINDS = false;
+#endif
+
 public static const uint OPEN_PBR = 1;
 public static const uint THIN = 2;
 public static const uint HIDDEN_BACK = 4;

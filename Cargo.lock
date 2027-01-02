@@ -2971,6 +2971,7 @@ dependencies = [
  "orrastra-store",
  "orrastra-view",
  "png",
+ "serde_json",
  "swash",
  "tempfile",
  "tiff 0.10.3",
