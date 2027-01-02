@@ -18,8 +18,7 @@ import table;
 static const uint SIDE = 16;                 // pixels of a block each way
 static const uint BOXES = 48;                // a block looks at so many at most
 static const uint STEPS = 64;                // shapes of more are not looked into for a block: only their box counts
-static const uint LEFTS_MOST = 1 << 19;           // rays there is a place for in `left`
-static const uint FIRST_SOLIDS = 256;        // what a ray may cost until it goes on among its like
+static const uint LEFTS_MOST = 1 << 18;           // rays there is a place for in `left`
 
 // A ray that goes on, and how far it is.
 struct Left { uint pixel; Stand stand; Met met; };
@@ -67,8 +66,8 @@ void keep(uint2 at, Asked a, Met met)
     told.faces[at.y * told.size.x + at.x] = has ? uint2(met.thing, met.box) : uint2(NONE);
 }
 
-// In place of a thing: no room was left in the list, and this pixel is asked once more after it. Or only a program with bevels can go on.
-static const uint NO_ROOM = 0xfffffffe, BEVELS_COME = 0xfffffffd;
+// In place of a thing: no room was left in the list, and this pixel is asked once more after it.
+static const uint NO_ROOM = 0xfffffffe;
 
 // `near`: nothing is nearer. It waits where the pixel's answer will stand.
 void leave_it(uint pixel, Stand stand, Met met, float near)
@@ -101,34 +100,6 @@ void see(uint2 at : SV_DispatchThreadID)
     if (!asks(at, a)) return;
     Met met = nothing(a.far);
     Stand stand = START;
-    first_solids = FIRST_SOLIDS;
-    bool done = Hardware.meet(told.subject, a, met, stand);
-    if (!THERE_ARE_BEVELS)
-    {
-        met_bevel = false;
-        if (done) keep(at, a, met);
-        // which way a surface faces may take a bevel beside it
-        if (done ? met_bevel : needs_bevels) { told.seen[at.y * told.size.x + at.x] = { done ? a.near : max(a.near, free_to), 0, BEVELS_COME, 0 }; return; }
-        if (done) return;
-    }
-    else if (done) { keep(at, a, met); return; }
-    leave_it(at.x | at.y << 16, START, nothing(a.far), max(a.near, free_to));
-}
-
-// After `see` of the program without bevels, in the one with them: the rays that came to one go on.
-[shader("compute")] [numthreads(8, 8, 1)]
-void see_bevels(uint2 at : SV_DispatchThreadID)
-{
-    outside_only = true;
-    at.y += told.rows;
-    if (any(at >= told.size)) return;
-    Seen s = told.seen[at.y * told.size.x + at.x];
-    if (s.id != BEVELS_COME) return;
-    Asked a = ray_of(at);
-    a.near = max(a.near, s.far);
-    Met met = nothing(a.far);
-    Stand stand = START;
-    first_solids = FIRST_SOLIDS;
     if (Hardware.meet(told.subject, a, met, stand)) keep(at, a, met);
     else leave_it(at.x | at.y << 16, START, nothing(a.far), max(a.near, free_to));
 }

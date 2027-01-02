@@ -231,9 +231,10 @@ Kept keep(Recipe* r, uint first, uint many, float3 p, float d, uint* notes)
             else if (is_past(s, how, p, d, how == UNION ? now.high : max(now.high, -now.low))) continue;
             else
             {
-                Value one = plain(solid<true>(r, s, p), steep(s));
+                Value one = of_solid(r, s, p);
+                float wide = d * steep_near(r, s, p, d);
                 if (as_ == OPPOSITE) one = opposite(one);
-                other = { one.v - d * one.grows, one.v + d * one.grows, one, n };
+                other = { one.v - wide, one.v + wide, one, n };
             }
             if (how == BEGINS)
             {

@@ -45,13 +45,14 @@ void slow(uint i : SV_DispatchThreadID)
         if (goes)
         {
             float3 light = r.light;
-            goes = goes_through(s, a, met, bounce_of(r.sample_sum), r.history, light);
-            keep(r, a, light);
+            Glassy glassy = { r.inside, r.times };
+            goes = goes_through(s, a, met, bounce_of(r.sample_sum), r.history, light, glassy);
+            keep(r, a, light, glassy);
             stand = START;
             met = nothing(a.far);
         }
         if (!done || goes) { wait_slow(e, path, met, stand); return; }
-        arrives(e, path, met.thing == NONE ? r.light : 0.0);
+        arrives(e, path, met.thing == NONE ? r.light * arrives_by(s, { r.inside, r.times }, a.far) : 0.0);
         return;
     }
     Path here = *p;

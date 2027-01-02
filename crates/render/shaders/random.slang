@@ -72,4 +72,7 @@ public struct Chance
 // A path that goes straight on through a surface doesn't count that as a bounce, but every surface needs numbers of its own.
 public uint turn_at(uint bounce, uint passed) { return bounce + 64 * passed; }
 
+// And so does the stretch before it. No path gets to a turn as high as this.
+public static const uint ON_THE_WAY = 1u << 17;
+
 public Chance chance_of(uint2 pixel, uint sample, uint seed) { return { pixel, sample, seed }; }

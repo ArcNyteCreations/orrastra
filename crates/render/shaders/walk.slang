@@ -29,13 +29,15 @@ Stand past(Page* p, uint page, uint node) { return { node < p.nodes_many ? page 
 public bool walk(Subject* subject, Asked a, inout Met met, inout Stand stand, uint boxes_most, uint solids_most)
 {
     Shapes* s = &subject.shapes;
+    // read once and here: after the loop Mesa's driver for no card reads it even when no ray is left, from nowhere
+    uint pages_many = s.pages_many;
     Asked own = a;
     float3 by = 0.0;
     uint before = spent(), here = NONE;
     for (uint i = 0; i < boxes_most && spent() - before < solids_most; i++)
     {
         uint page = stand.at >> IN_PAGE;
-        if (page >= s.pages_many) return true;
+        if (page >= pages_many) return true;
         Page* p = s.pages + page;
         if (page != here) { here = page; own = within(p, a); by = over(own.way); }
         looks++;
@@ -69,7 +71,7 @@ public bool walk(Subject* subject, Asked a, inout Met met, inout Stand stand, ui
         }
         stand = past(p, page, node.past);
     }
-    return stand.at >> IN_PAGE >= s.pages_many;
+    return stand.at >> IN_PAGE >= pages_many;
 }
 
 // One go is enough for most rays, if not for all.

@@ -752,6 +752,8 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("create_zone", args([])),
         ("add_object", args([("type", "field_box".into())])),
         ("add_step", args([("type", "field_transform".into())])),
+        ("add_section", args([("size", [1.5; 3].into()), ("reach", 0.2.into())])),
+        ("remove_section", args([])),
         (
             "draw_cut",
             args([

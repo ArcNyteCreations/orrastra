@@ -16,9 +16,8 @@ import walk;
 static const uint BOXES_MOST = 192;                  // that one ray looks into
 static const uint SOLIDS_MOST = 2 * MARCH_SOLIDS;    // and may cost: `spent`
 
-// When `Hardware.meet` didn't come to an end: the ray surely meets nothing up to there. And whether only a program with bevels can go on.
+// When `Hardware.meet` didn't come to an end: the ray surely meets nothing up to there.
 public static float free_to = 0.0;
-public static bool needs_bevels = false;
 
 public struct Hardware : IWalk
 {
@@ -42,7 +41,6 @@ public struct Hardware : IWalk
         stand = START;
         met = nothing(a.far);
         free_to = 0.0;
-        needs_bevels = false;
         bool unsure = false;         // there may be something nearer than `met`, or in a shadow's way: a march did not end
         bool unseen = false;         // boxes of lines or dots were left
         uint before = spent(), boxes = 0;
@@ -100,12 +98,12 @@ public struct Hardware : IWalk
                     continue;
                 }
                 float reached = 0.0;
-                Marched m = meet_thing(s, thing, a, looks_to(a, met), reached, MARCH_LOOKS, first_solids);
+                Marched m = meet_thing(s, thing, a, looks_to(a, met), reached, MARCH_LOOKS, MARCH_SOLIDS);
                 if (m.how == PASSED) continue;
                 Met now = { m.far, page, thing, 0, m.step };
                 if (a.any)
                 {
-                    if (m.how != MET) { unsure = true; continue; }
+                    if (m.how == PAUSED) { unsure = true; continue; }
                     bool ends = is_solid(subject.materials, material_of(s, now));
                     if (ends || is_nearer(m.far, thing, met)) met = now;
                     if (!ends) continue;
@@ -114,8 +112,7 @@ public struct Hardware : IWalk
                 }
                 if (!is_nearer(m.far, thing, met)) continue;
                 met = now;
-                unsure = m.how != MET;
-                needs_bevels = m.how == BEVELED;
+                unsure = m.how == PAUSED;
                 query.CommitProceduralPrimitiveHit(m.far);
             }
             if (triangle(subject, a, query, page, met))

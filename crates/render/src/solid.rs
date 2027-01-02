@@ -22,7 +22,7 @@ use crate::tracer::{Load, begun_beside, took};
 /// Pixels of a block each way: `SIDE` in shaders/solid.slang.
 const SIDE: u32 = 16;
 /// Rays there is a place for in a list of those that go on, and what each takes: `LEFTS_MOST` and `Left`.
-const LEFTS: u64 = 1 << 19;
+const LEFTS: u64 = 1 << 18;
 const LEFT: u64 = 32;
 /// What stands before them: how many groups, and how many rays.
 const HEAD: u64 = 16;
@@ -437,11 +437,7 @@ fn code(has: Has) -> Code {
 
 fn rays(own_walk: bool, has: Has) -> [(Code, &'static str); 3] {
     let code = code(has);
-    let see = match has.bevels {
-        _ if own_walk => "see_own",
-        true => "see_bevels",
-        false => "see",
-    };
+    let see = if own_walk { "see_own" } else { "see" };
     [(code, "blocks_begin"), (code, see), (code, "go_on")]
 }
 
@@ -590,14 +586,6 @@ impl Solid {
             bevels: subject.only_bevels && !subject.has.crowds && !subject.has.hair,
             ..subject.has
         };
-        let quick = (has.bevels && !self.own_walk && !matches!(way, Way::Through(_)))
-            .then(|| {
-                let has = Has::default();
-                self.follow
-                    .get(has, || side_by_side(&pane.card, rays(self.own_walk, has)))
-            })
-            .transpose()?
-            .map(|programs| &programs[1]);
         let programs = self
             .follow
             .get(has, || side_by_side(&pane.card, rays(self.own_walk, has)))?;
@@ -617,7 +605,6 @@ impl Solid {
             pane,
             &way,
             (name, program),
-            quick,
             programs,
             told,
             again,
@@ -628,7 +615,6 @@ impl Solid {
     }
 
     /// Asks for all pixels, or `again` for those that the list of rays that go on had no room for. Gives whether there still are some.
-    /// `quick`: the program without bevels, which goes first and leaves those that come to one to `program`.
     #[allow(clippy::too_many_arguments)]
     fn round(
         &self,
@@ -639,7 +625,6 @@ impl Solid {
         pane: &Pane,
         way: &Way,
         (name, program): (&'static str, &Compute),
-        quick: Option<&Compute>,
         [begin, _, go_on]: &[Compute; 3],
         told: Told,
         again: bool,
@@ -675,9 +660,7 @@ impl Solid {
                 work.compute(begin, &told, [blocks[0], blocks[1], 1]);
             }
             last = rows.min(h - from);
-            for program in quick.into_iter().chain([program]) {
-                work.compute(program, &told, [w.div_ceil(8), last.div_ceil(8), 1]);
-            }
+            work.compute(program, &told, [w.div_ceil(8), last.div_ceil(8), 1]);
             (strips, from) = (strips + 1, from + rows);
             if from < h || matches!(way, Way::Through(_)) {
                 work.send()?;
