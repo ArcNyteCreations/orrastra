@@ -35,7 +35,7 @@ use anyhow::{Context, Result, bail, ensure};
 use orrastra_field::nurbs::Surface;
 use orrastra_field::{
     Bend, Change, Contour, Ends, Gauge, Lean, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind, Shape,
-    ShapeKind, Spot, dot, scale,
+    ShapeKind, Spot, Stand, add, dot, scale, sub,
 };
 use orrastra_geometry::Bench;
 use orrastra_scene::{Matrix, Value, flipped, lengths, stretched, volume};
@@ -106,7 +106,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("bridge_faces", bridge::bridge)
     },
     NodeCode {
-        version: 4,
+        version: 5,
         ..quick("move_faces", move_faces::moved)
     },
     NodeCode {
@@ -319,6 +319,43 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("sculpt_layer", sculpt::layer)
     },
 ];
+
+/// Where a step looks at the shape it is laid on: along lines out of a face and into it, inside of these rectangles on it, and how far
+/// the shape goes in all. With the same of both, what it adds is the same.
+#[derive(PartialEq)]
+pub(crate) struct Footprint {
+    /// The face it hangs on, if any, and the place its rectangles are counted from, by their lowest and highest corners.
+    face: Option<Stand>,
+    there: Spot,
+    within: Vec<[[f64; 2]; 2]>,
+}
+
+impl Footprint {
+    /// Whether it looks at anything in this box.
+    pub fn meets(&self, [low, high]: [[f64; 3]; 2]) -> bool {
+        let middle = scale(add(low, high), 0.5);
+        let half = scale(sub(high, low), 0.5);
+        let side = |k: usize| {
+            let (axis, size) = (self.there.axes[k], self.there.size);
+            let at = dot(sub(middle, self.there.at), axis);
+            let far = (0..3).map(|i| half[i] * axis[i].abs()).sum::<f64>();
+            [(at - far) / size, (at + far) / size]
+        };
+        let sides = [side(0), side(1)];
+        // a box that goes on forever has no middle, and then it meets all
+        let apart = |r: &[[f64; 2]; 2]| (0..2).any(|k| sides[k][0] > r[1][k] || sides[k][1] < r[0][k]);
+        !self.within.iter().all(apart)
+    }
+}
+
+/// None for a step that looks at more than that.
+pub(crate) fn footprint(call: &Call) -> Option<Footprint> {
+    match &*call.kind.id {
+        "cut" => cut::footprint(call),
+        "hardware" => hardware::footprint(call),
+        _ => None,
+    }
+}
 
 fn shape(call: &Call, kind: ShapeKind) -> Arc<Shape> {
     Shape::new(kind, call.id())
