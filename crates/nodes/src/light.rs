@@ -23,7 +23,7 @@ use front::{Doors, Profile, Slide};
 pub const LIGHT: &str = "light";
 
 pub(crate) const CODES: &[NodeCode] = &[NodeCode {
-    version: 3,
+    version: 4,
     ..file(
         LIGHT,
         &[Reads::File("ies_file"), Reads::File("pattern_image")],
@@ -55,6 +55,8 @@ pub struct Light {
     pub shape: Shines,
     /// Whether things stand in the way of its light.
     pub shadow: bool,
+    /// Whether it sends light out by itself, for the bright patterns behind glass.
+    pub caustics: bool,
     /// By the camera itself.
     pub seen: bool,
     /// How much of it counts for what scatters light, for what shines and for what lets it through.
@@ -94,6 +96,7 @@ impl Light {
             doors: front::doors(setting),
             normalized: of == "sun" || on("normalize"),
             shadow: on("cast_shadow"),
+            caustics: on("caustics"),
             seen: on("visible_camera"),
             shares: ["diffuse", "glossy", "transmission"].map(|id| number(id) as f32),
             shape: match of {

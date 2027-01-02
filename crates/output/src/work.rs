@@ -1114,6 +1114,20 @@ impl Work<'_> {
                 made.done.bad
             ));
         }
+        // the same words for each frame, so that they are said once
+        let some = made.done.samples / 200;
+        if made.done.cut > some {
+            self.note(format!(
+                "Some light ran out of Bounces inside of glass or water, which looks darker than it is. There are {} now",
+                self.scene.render_setting("max_bounces").number().unwrap_or_default()
+            ));
+        }
+        if made.done.crowded > some {
+            self.note(
+                "Where more than four clear things are in one place, only the four with the highest Priority count"
+                    .to_owned(),
+            );
+        }
         self.finals.log(
             &self.one.id,
             &format!(

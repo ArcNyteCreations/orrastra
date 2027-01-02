@@ -37,6 +37,20 @@ pub struct Material {
     pub group: u32,
     /// Where clear things reach into each other, only the one with the most counts. Of those with as much it is the denser one.
     pub priority: i32,
+    /// Of what is clear and has an inside.
+    pub glass_shadow: GlassShadow,
+}
+
+/// What a clear thing does to the light of lamps that comes to others through it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlassShadow {
+    /// As in the world: it is bent, and gathers in bright patterns.
+    #[default]
+    Caustic,
+    /// It goes straight on and takes on the color: an even, tinted shadow without grain.
+    Straight,
+    /// None comes through.
+    Dark,
 }
 
 /// Which way of answering light a look is kept to.
@@ -104,6 +118,16 @@ pub struct Principled {
     /// 1 is a full turn.
     pub anisotropic_rotation: f32,
     pub transmission_weight: f32,
+    /// How many meters it takes until what is white has the color of it. 0: light takes the color on at the surface, however thick it is.
+    pub transmission_depth: f32,
+    /// How much of the light is scattered on that way, by color: tea, milk glass, ice with air in it. Counts only with a depth.
+    pub transmission_scatter: V3,
+    /// Where that goes: 1 on ahead, 0 to all sides, -1 back.
+    pub transmission_scatter_anisotropy: f32,
+    /// How much of what `transmission_dispersion_abbe_number` says is there: 0 bends all colors alike.
+    pub transmission_dispersion_scale: f32,
+    /// How little it splits light into its colors: water has 56, window glass 59, flint glass 36, diamond 55.
+    pub transmission_dispersion_abbe_number: f32,
     pub coat_weight: f32,
     pub coat_roughness: f32,
     pub coat_ior: f32,
@@ -136,6 +160,11 @@ impl Default for Principled {
             anisotropic: 0.0,
             anisotropic_rotation: 0.0,
             transmission_weight: 0.0,
+            transmission_depth: 0.0,
+            transmission_scatter: [0.0; 3],
+            transmission_scatter_anisotropy: 0.0,
+            transmission_dispersion_scale: 0.0,
+            transmission_dispersion_abbe_number: 20.0,
             coat_weight: 0.0,
             coat_roughness: 0.03,
             coat_ior: 1.5,
@@ -166,6 +195,16 @@ pub struct OpenPbr {
     pub specular_ior: f32,
     pub transmission_weight: f32,
     pub transmission_color: V3,
+    /// See [`Principled::transmission_depth`].
+    pub transmission_depth: f32,
+    /// See [`Principled::transmission_scatter`].
+    pub transmission_scatter: V3,
+    /// See [`Principled::transmission_scatter_anisotropy`].
+    pub transmission_scatter_anisotropy: f32,
+    /// See [`Principled::transmission_dispersion_scale`].
+    pub transmission_dispersion_scale: f32,
+    /// See [`Principled::transmission_dispersion_abbe_number`].
+    pub transmission_dispersion_abbe_number: f32,
     pub subsurface_weight: f32,
     pub subsurface_color: V3,
     /// See [`Principled::subsurface_anisotropy`].
@@ -204,6 +243,11 @@ impl Default for OpenPbr {
             specular_ior: 1.5,
             transmission_weight: 0.0,
             transmission_color: [1.0; 3],
+            transmission_depth: 0.0,
+            transmission_scatter: [0.0; 3],
+            transmission_scatter_anisotropy: 0.0,
+            transmission_dispersion_scale: 0.0,
+            transmission_dispersion_abbe_number: 20.0,
             subsurface_weight: 0.0,
             subsurface_color: [0.8; 3],
             subsurface_scatter_anisotropy: 0.0,
@@ -244,6 +288,7 @@ impl Material {
             bumps_as_they_are: false,
             group: 0,
             priority: 0,
+            glass_shadow: GlassShadow::Caustic,
         }
     }
 
@@ -381,6 +426,10 @@ pub(crate) mod flags {
     pub const TOON_SHINE: u32 = 128;
     pub const NO_REFLECTION: u32 = 256;
     pub const BUMPS_AS_THEY_ARE: u32 = 1024;
+    /// Clear, and light goes straight through to what is behind: a shadow ray that meets it has to ask.
+    pub const STRAIGHT_SHADOWS: u32 = 4096;
+    /// Clear, and its color comes with the way through it: none of it is in the surface.
+    pub const DEEP_COLOR: u32 = 2048;
     /// Thin, and light goes through. Only for whoever mixes it.
     pub const CLEAR: u32 = 512;
 }
@@ -612,6 +661,7 @@ impl Material {
         flag(self.lobe == Lobe::Toon, flags::TOON);
         flag(self.lobe == Lobe::ToonShine, flags::TOON_SHINE);
         flag(self.lobe == Lobe::Refraction, flags::NO_REFLECTION);
+        flag(self.clear().is_some_and(|c| c.deep), flags::DEEP_COLOR);
         let mut constants = Constants::new(values);
         let all = words(&self.given, &self.reliefs, &mut constants)?;
         let open: Vec<_> = self.given.iter().filter(|(s, _)| *s == Slot::ALPHA).cloned().collect();
@@ -621,6 +671,9 @@ impl Material {
     }
 
     fn with_flags_of_sides(&self, mut packed: Packed) -> Packed {
+        if self.glass_shadow == GlassShadow::Straight && self.clear().is_some() {
+            packed.flags |= flags::STRAIGHT_SHADOWS;
+        }
         packed.group = self.group;
         if self.bumps_as_they_are {
             let parts = packed.parts.iter_mut().map(|p| &mut p.flags);
@@ -655,46 +708,115 @@ impl Material {
     }
 }
 
+/// What is inside of a clear thing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Clear {
+    /// For light of [`YELLOW`].
+    pub ior: f32,
+    /// How much more it is for other light (Cauchy): this times 1 / λ² - 1 / [`YELLOW`]², λ in micrometers.
+    pub splits: f32,
+    /// The color light takes on where it goes in or out.
+    pub tint: V3,
+    /// Of the light, with each meter.
+    pub lost: V3,
+    pub scattered: V3,
+    pub leans: f32,
+    /// The color comes with the way through it.
+    pub deep: bool,
+    pub shadow: GlassShadow,
+    /// How much of its surface is clear, 0 to 1.
+    pub much: f32,
+}
+
+/// The light that IORs are told for, in micrometers: the yellow line of helium. rainbow.slang has the same.
+const YELLOW: f32 = 0.5876;
+
+/// An Abbe number says how far apart the IORs of the blue and the red line of hydrogen are.
+fn splits(ior: f32, scale: f32, abbe: f32) -> f32 {
+    let apart = 1.0 / (0.4861_f32 * 0.4861) - 1.0 / (0.6563 * 0.6563);
+    let much = (ior - 1.0) * scale.clamp(0.0, 1e3) / (abbe.max(1.0) * apart);
+    // blue light still goes slower than red, and no color faster than in nothing
+    much.clamp(0.0, (ior - 1.0).max(0.0) * YELLOW * YELLOW)
+}
+
 impl Material {
-    /// Of a clear one that has an inside, else `None`: its IOR, and the color light takes on where it goes in or out. It is what the
-    /// material says itself, without what formulas change from place to place.
-    pub(crate) fn clear(&self) -> Option<(f32, V3)> {
+    /// Of a clear one that has an inside, else `None`. It is what the material says itself, without what formulas change from place to place.
+    pub(crate) fn clear(&self) -> Option<Clear> {
         if let Some(mixture) = &self.mixture {
-            return mixture.parts.iter().find_map(|p| p.of.clear());
+            let part = mixture.parts.iter().find_map(|p| p.of.clear());
+            return part.map(|c| Clear {
+                shadow: self.glass_shadow,
+                ..c
+            });
         }
         let gives = |slot: Slot| self.given.iter().any(|(s, _)| *s == slot);
-        let (through, thin, ior, tint) = match &self.look {
-            Look::Principled(p) => {
-                let tint = if gives(Slot::BASE_COLOR) {
-                    [1.0; 3]
-                } else {
-                    p.base_color
-                };
-                (
-                    p.transmission_weight,
-                    p.thin_wall,
-                    p.ior,
-                    tint.map(|x| x.clamp(0.0, 1.0).sqrt()),
-                )
-            }
+        let (weight, thin, ior, color, given, depth, scatter, leans, [scale, abbe]) = match &self.look {
+            Look::Principled(p) => (
+                p.transmission_weight,
+                p.thin_wall,
+                p.ior,
+                p.base_color.map(|x| x.clamp(0.0, 1.0)),
+                gives(Slot::BASE_COLOR),
+                p.transmission_depth,
+                p.transmission_scatter,
+                p.transmission_scatter_anisotropy,
+                [p.transmission_dispersion_scale, p.transmission_dispersion_abbe_number],
+            ),
             Look::OpenPbr(p) => {
-                let tint = if gives(Slot::TRANSMISSION_COLOR) {
-                    [1.0; 3]
-                } else {
-                    p.transmission_color
-                };
                 let level = f64::from(p.specular_weight.clamp(0.0, 1e3));
-                let ior = crate::surface::scaled_ior(p.specular_ior.clamp(1e-3, 100.0).into(), level) as f32;
                 (
                     p.transmission_weight,
                     p.geometry_thin_walled,
-                    ior,
-                    tint.map(|x| x.clamp(0.0, 1.0)),
+                    crate::surface::scaled_ior(p.specular_ior.clamp(1e-3, 100.0).into(), level) as f32,
+                    p.transmission_color.map(|x| x.clamp(0.0, 1.0)),
+                    gives(Slot::TRANSMISSION_COLOR),
+                    p.transmission_depth,
+                    p.transmission_scatter,
+                    p.transmission_scatter_anisotropy,
+                    [p.transmission_dispersion_scale, p.transmission_dispersion_abbe_number],
                 )
             }
         };
-        let clear = !thin && (through > 0.0 || gives(Slot::TRANSMISSION));
-        clear.then_some((ior.clamp(1e-3, 100.0), tint))
+        if thin || !(weight > 0.0 || gives(Slot::TRANSMISSION)) {
+            return None;
+        }
+        let at_surface = match &self.look {
+            _ if given => [1.0; 3],
+            Look::Principled(_) => color.map(f32::sqrt),
+            Look::OpenPbr(_) => color,
+        };
+        let ior = ior.clamp(1e-3, 100.0);
+        let clear = Clear {
+            ior,
+            splits: splits(ior, scale, abbe),
+            tint: at_surface,
+            lost: [0.0; 3],
+            scattered: [0.0; 3],
+            leans: leans.clamp(-0.99, 0.99),
+            deep: false,
+            shadow: self.glass_shadow,
+            much: if gives(Slot::TRANSMISSION) {
+                1.0
+            } else {
+                weight.min(1.0)
+            },
+        };
+        if !(depth > 0.0 && depth < 1e30) {
+            return Some(clear);
+        }
+        // as OpenPBR says it: the color is what gets through so much, scattered light left out. Where that leaves less than nothing to be
+        // lost, more is lost of every color
+        let depth = depth.max(1e-5);
+        let scattered = scatter.map(|s| s.clamp(0.0, 1e3) / depth);
+        let lost: V3 = std::array::from_fn(|k| -color[k].max(1e-4).ln() / depth - scattered[k]);
+        let least = lost.iter().fold(0.0, |a: f32, b| a.min(*b));
+        Some(Clear {
+            tint: [1.0; 3],
+            lost: lost.map(|x| x - least),
+            scattered,
+            deep: true,
+            ..clear
+        })
     }
 }
 

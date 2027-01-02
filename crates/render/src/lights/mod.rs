@@ -3,6 +3,7 @@
 //! shaders/lamp_tree.slang which.
 
 mod front;
+mod thrown;
 mod tree;
 
 use orrastra_field::V3;
@@ -11,6 +12,7 @@ use std::sync::Arc;
 
 use crate::paths::{FrontOnCard, LampOnCard};
 pub use front::{Doors, Front, Slide};
+pub(crate) use thrown::aims;
 use tree::Shine;
 pub(crate) use tree::{Branch, Tree};
 
@@ -29,6 +31,9 @@ pub struct Lamp {
     pub seen: bool,
     /// How much of its light counts for what scatters it, for what shines, mirrors too, and for what lets it through.
     pub shares: V3,
+    /// It sends light through objects that are chosen for it ([`crate::Object::throws`]), for the bright patterns they throw. Small lamps
+    /// hardly make them otherwise. Only with shadow and with all shares 1.
+    pub throws: bool,
     /// A gel is no part of it: that is in `light`.
     pub front: Option<Front>,
 }
@@ -88,6 +93,7 @@ const SKY: u32 = 5;
 const ALONE: u32 = 1;
 const NO_SHADOW: u32 = 2;
 const SEEN: u32 = 4;
+const THROWN: u32 = 16;
 const COVERED: u32 = 8;
 
 /// The smallest a lamp gets on the card, in meters: too small to see in any shadow, and large enough for a card's numbers.
@@ -130,6 +136,7 @@ impl Lamp {
             shadow: true,
             seen: true,
             shares: [1.0; 3],
+            throws: false,
             front: None,
         }
     }
@@ -151,7 +158,10 @@ impl Lamp {
         let flag = |on, flag| if on { flag } else { 0 };
         let mut lamp = LampOnCard {
             number,
-            flags: flag(alone, ALONE) | flag(!self.shadow, NO_SHADOW) | flag(self.seen, SEEN),
+            flags: flag(alone, ALONE)
+                | flag(!self.shadow, NO_SHADOW)
+                | flag(self.seen, SEEN)
+                | flag(self.throws && !alone, THROWN),
             shares,
             ..Default::default()
         };
