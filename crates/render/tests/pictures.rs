@@ -33,6 +33,7 @@ const SMALL: Limits = Limits {
     paths: 1 << 14,
     in_line: 3,
     work: 4.0,
+    patience: 4.0,
     fixed: Some([6000, 6000]),
     page: 1 << 20,
     own_walk: false,

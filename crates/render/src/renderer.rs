@@ -40,7 +40,7 @@ const MAKES: Duration = Duration::from_secs(120);
 
 /// After so long without work the card has fallen asleep. The first picture of a view then has only one of `FEW` pixels each way.
 const ASLEEP: Duration = Duration::from_secs(2);
-/// Programs for later are made only after so long without a change.
+/// After so long without a change programs for later are made, and works may get longer.
 const QUIET: Duration = Duration::from_secs(1);
 const FEW: u32 = 8;
 /// A plain view that rests this long gets smooth edges, as the mean of so many pictures.
@@ -835,6 +835,7 @@ impl<'s> Making<'_, 's, '_> {
             (self.more, self.says) = (Some(more), Some(Instant::now() + SAYS));
             return Ok(true);
         }
+        tracer.hurries(order.follows == Follows::Moving || self.changed.elapsed() < QUIET);
         tracer.work()?;
         (self.busy, self.lit) = (Some(Instant::now()), Some(Instant::now()));
         if order.quality.time.is_some_and(|t| self.began.elapsed() > t) {
