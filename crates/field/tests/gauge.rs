@@ -6,8 +6,8 @@ mod dice;
 use std::sync::Arc;
 
 use orrastra_field::{
-    Bend, Change, Contour, Deform, Gauge, Operation, Profile, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stop,
-    Sweep, Tile, Tiles, Within, add, outline, scale, sub, unit,
+    Bend, Change, Contour, Deform, Gauge, Loft, Operation, Profile, Pulled, Seam, SeamKind, Section, SectionForm,
+    Shape, ShapeKind, Spot, Stop, Sweep, Tile, Tiles, Within, add, outline, scale, sub, unit,
 };
 
 use dice::{Dice, block, shape};
@@ -480,6 +480,145 @@ fn what_a_brush_left_is_never_nearer_than_said() {
             }
         }
     }
+}
+
+fn section(form: SectionForm, at: [f64; 3], half: f64) -> Section {
+    Section {
+        form,
+        at,
+        half: [half; 2],
+        turn: 0.0,
+    }
+}
+
+/// What a loft is for: a pipe that gets wider and moves aside has true circles at every height, and none of its sections shows in the sides.
+#[test]
+fn a_loft_through_circles_is_round_and_smooth() {
+    let circle = |x, z, r| section(SectionForm::Circle, [x, 0.0, z], r);
+    let sections = vec![
+        circle(0.0, 0.0, 0.5),
+        circle(0.0, 1.0, 0.5),
+        circle(0.4, 2.0, 0.8),
+        circle(0.1, 2.7, 0.3),
+        circle(0.0, 4.0, 0.3),
+    ];
+    let square = [true; 2];
+    let of = shape(ShapeKind::Loft(Loft { sections, square }));
+    let gauge = Gauge::new(&of);
+    let mut probe = gauge.probe();
+    // where the wall is on one side, by halves
+    let mut wall = |z: f64, way: [f64; 2], from: f64| {
+        let (mut low, mut high) = (0.0, 2.0);
+        for _ in 0..60 {
+            let r = 0.5 * (low + high);
+            *(if probe.value([from + r * way[0], r * way[1], z]) < 0.0 {
+                &mut low
+            } else {
+                &mut high
+            }) = r;
+        }
+        low
+    };
+    let mut ring = |z: f64| {
+        let [right, left] = [1.0, -1.0].map(|x| x * wall(z, [x, 0.0], 0.2));
+        [0.2 + 0.5 * (right + left), 0.5 * (right - left)]
+    };
+    for i in 0..=40 {
+        let z = f64::from(i) / 10.0 * 0.999 + 0.001;
+        let [middle, radius] = ring(z);
+        // what is the same in two sections stays the same between them
+        if z < 1.0 || z > 2.7 && middle < 1e-9 {
+            assert!(
+                (radius - if z < 1.0 { 0.5 } else { 0.3 }).abs() < 1e-9,
+                "{radius} at {z}"
+            );
+        }
+        let gauge = Gauge::new(&of);
+        let mut probe = gauge.probe();
+        for k in 0..12 {
+            let (sin, cos) = (f64::from(k) * std::f64::consts::TAU / 12.0).sin_cos();
+            let v = probe.value([middle + radius * cos, radius * sin, z]);
+            assert!(v.abs() < 1e-9, "{v} off the circle at {z}");
+        }
+    }
+    // neither a kink nor a sudden change of how it bends, which a reflection would show
+    let bend = |ring: &mut dyn FnMut(f64) -> [f64; 2], z: f64| {
+        const H: f64 = 1e-3;
+        let [a, b, c] = [-H, 0.0, H].map(|h| ring(z + h));
+        [0, 1].map(|k| [(c[k] - a[k]) / (2.0 * H), (a[k] + c[k] - 2.0 * b[k]) / (H * H)])
+    };
+    for z in [1.0, 2.0, 2.7] {
+        let [before, after] = [z - 2e-3, z + 2e-3].map(|z| bend(&mut ring, z));
+        for k in 0..2 {
+            let off = [0, 1].map(|n| (before[k][n] - after[k][n]).abs());
+            assert!(off[0] < 0.05 && off[1] < 0.5, "{before:?} and {after:?} at {z}");
+        }
+    }
+}
+
+/// Every section is there as it was drawn, and a distance is never too long, whatever it goes through.
+#[test]
+fn a_loft_goes_through_its_sections_and_says_no_distance_too_long() {
+    for i in 0..1500 {
+        let mut dice = Dice(8_000_000 + i);
+        let of = dice.loft();
+        let gauge = Gauge::new(&shape(ShapeKind::Loft(of.clone())));
+        let (mut probe, [low, high]) = (gauge.probe(), gauge.whole());
+        for (k, section) in of.sections.iter().enumerate() {
+            let line = match &section.form {
+                SectionForm::Drawn(line) => line.clone(),
+                SectionForm::Box => outline::straight_line([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]),
+                SectionForm::Circle => vec![[-1.0, 0.0, 1.0], [1.0, 0.0, 1.0]],
+            };
+            let ([a, b], (sin, cos)) = (outline::bounds(&line), section.turn.sin_cos());
+            let inside = 1e-9 * f64::from(i32::from(k == 0) - i32::from(k + 1 == of.sections.len()));
+            for _ in 0..20 {
+                let q = [0, 1].map(|_| dice.roll(-1.2, 1.2));
+                let own = [0, 1].map(|k| 0.5 * (a[k] + b[k]) + 0.5 * q[k] * (b[k] - a[k]));
+                let near = (0..line.len()).map(|i| outline::from_side(own, &line, i)[0]);
+                if near.fold(f64::MAX, f64::min) < 1e-6 {
+                    continue;
+                }
+                let [x, y] = [0, 1].map(|k| q[k] * section.half[k]);
+                let at = section.at;
+                let p = [at[0] + cos * x - sin * y, at[1] + sin * x + cos * y, at[2] + inside];
+                let v = probe.value(p);
+                assert_eq!(v < 0.0, outline::is_inside(&line, own), "{v} at {p:?} of {of:?}");
+            }
+        }
+        for _ in 0..200 {
+            let p = dice.place(1.5);
+            let away = [1e-5, 1e-2, 0.3][i as usize % 3];
+            let q = add(p, scale(unit(dice.place(1.0)), away));
+            let ([least, most], v) = (probe.look(p, away), probe.value(q));
+            assert!(
+                least <= v + 1e-9 && v <= most + 1e-9,
+                "{v} is not in {least} to {most}: {of:?}"
+            );
+            let out: [f64; 3] = std::array::from_fn(|k| (low[k] - p[k]).max(p[k] - high[k]).max(0.0));
+            let far = probe.distance(p);
+            assert!(
+                out.iter().all(|x| *x < 1e-9) || probe.value(p) > 0.0 && far > 0.0,
+                "{p:?} is not in {low:?} to {high:?} of {of:?}"
+            );
+        }
+    }
+}
+
+/// How thick a wall gets goes by the distance, so near the surface that has to be right, also where a part is straight beside one that isn't.
+#[test]
+fn beside_a_loft_a_distance_is_right() {
+    let circle = |z, r| section(SectionForm::Circle, [0.0, 0.0, z], r);
+    let cone = vec![circle(0.0, 0.5), circle(1.0, 0.2)];
+    let bulge = [(0.0, 0.5), (1.0, 0.5), (1.5, 0.8), (2.0, 0.5), (3.0, 0.5)].map(|(z, r)| circle(z, r));
+    let value = |sections: Vec<Section>, p: [f64; 3]| {
+        let square = [false; 2];
+        let gauge = Gauge::new(&shape(ShapeKind::Loft(Loft { sections, square })));
+        gauge.probe().value(p)
+    };
+    let slant = 1.0 / (1.0 + 0.09f64).sqrt();
+    assert!((value(cone, [0.45, 0.0, 0.5]) - 0.1 * slant).abs() < 1e-6);
+    assert!((value(bulge.into(), [0.0, 0.4, 0.4]) + 0.1).abs() < 1e-6);
 }
 
 /// Each leg that bends is the part of a circle through its three places: as far away as the nearest of very many places on that, and a flat end
