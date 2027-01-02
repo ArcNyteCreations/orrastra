@@ -120,8 +120,11 @@ fn mirrored(call: &Call, piece: Arc<Shape>, axis: usize) -> Arc<Shape> {
 /// past it: what joins down into the part (`way` -1), what cuts up into the air, and both as far as it was lifted or sunk. On its own
 /// side of its end nothing of it changes.
 fn past(call: &Call, piece: Arc<Shape>, way: f64, lift: f64) -> Arc<Shape> {
-    /// What it looks like this near its end, of its height, is taken for its end.
+    /// What it looks like in the middle of this, of its height, is taken for its end. The more, the further away a ray is told that it goes
+    /// on there.
     const NEAR: f64 = 0.1;
+    /// The same where it gets wider away from its end, as a dovetail does: there its end would come out too wide.
+    const NEARER: f64 = 0.01;
     let [low, high] = Gauge::new(&piece).tight();
     let wide = 0.5 * libm::hypot(high[0] - low[0], high[1] - low[1]);
     let tall = high[2] - low[2];
@@ -136,8 +139,17 @@ fn past(call: &Call, piece: Arc<Shape>, way: f64, lift: f64) -> Arc<Shape> {
         let seam = Seam::SHARP;
         shape(call, ShapeKind::Joined { a, b, how, seam })
     };
+    let near = match widens(
+        &piece,
+        [low, high],
+        end - way * 0.5 * NEAR * tall,
+        end - way * 0.5 * NEARER * tall,
+    ) {
+        true => NEARER,
+        false => NEAR,
+    };
     // its outline at the end, both ways: what it is there, drawn out very long
-    let (off, times) = (0.5 * NEAR * tall, 2.0 * (far + tall) / (NEAR * tall));
+    let (off, times) = (0.5 * near * tall, 2.0 * (far + tall) / (near * tall));
     let drawn_out = Change::Matrix([
         [1.0, 0.0, 0.0],
         [0.0, 1.0, 0.0],
@@ -162,6 +174,30 @@ fn past(call: &Call, piece: Arc<Shape>, way: f64, lift: f64) -> Arc<Shape> {
         more.push(joined(drawn_out, between, Operation::Intersect));
     }
     joined(piece, more, Operation::Union)
+}
+
+/// Whether a piece is wider anywhere at one height than at another, nearer to its end. Lines across it both ways look for its sides.
+fn widens(piece: &Arc<Shape>, [low, high]: [P3; 2], deep: f64, near: f64) -> bool {
+    const LINES: u32 = 16;
+    let gauge = Gauge::new(piece);
+    let mut probe = gauge.probe();
+    let little = 1e-3 * (high[2] - low[2]);
+    (0..2).any(|k| {
+        let (other, wide) = (1 - k, high[k] - low[k]);
+        let way = std::array::from_fn(|i| f64::from(u8::from(i == k)));
+        (0..LINES).any(|i| {
+            let mut from = [0.0, 0.0, deep];
+            from[k] = low[k] - 0.1 * wide;
+            from[other] = low[other] + (high[other] - low[other]) * (f64::from(i) + 0.5) / f64::from(LINES);
+            let sides = probe.crossings(from, way, 1.2 * wide, 1e-3 * little);
+            sides.into_iter().any(|far| {
+                let mut p = from;
+                p[k] += far;
+                p[2] = near;
+                probe.value(p) > little
+            })
+        })
+    })
 }
 
 /// The round wall a piece is on.

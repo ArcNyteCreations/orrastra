@@ -13,6 +13,10 @@ use works::{Works, node, want, wire};
 /// A piece of two parts on a plate of 2 cm or a rod with a radius of 5 cm: a block of 4 x 2 cm that stands 1 cm out of the face, and a pocket of
 /// 2 x 1 cm, 5 mm deep, whose top ends right on the face.
 fn put(round: bool, settings: &str) -> Arc<Shape> {
+    put_with(round, settings, "pocket.field")
+}
+
+fn put_with(round: bool, settings: &str, cuts: &str) -> Arc<Shape> {
     let mut scene = Scene::new();
     let on = if round {
         node(
@@ -47,7 +51,31 @@ fn put(round: bool, settings: &str) -> Arc<Shape> {
     scene.set_node("put", Node::new("kit_piece", all, [0.0; 2]));
     wire(&mut scene, "part.field", "put.field");
     wire(&mut scene, "block.field", "put.joins");
-    wire(&mut scene, "pocket.field", "put.cuts");
+    // 10 mm deep: 10 mm wide at the face, and 20 at its ground
+    let cone = [
+        ("bottom_radius", 0.01.into()),
+        ("top_radius", 0.005.into()),
+        ("height", 0.01.into()),
+        ("center", [0.06, 0.0, -0.005].into()),
+    ];
+    node(&mut scene, "cone", "field_cone", cone);
+    // a slot under a lip of 0.3 mm
+    for (name, size, deep) in [
+        ("neck", [0.004, 0.02, 0.001], 0.0005),
+        ("slot", [0.012, 0.02, 0.0097], 0.00515),
+    ] {
+        let center = [0.06, 0.0, -deep];
+        node(
+            &mut scene,
+            name,
+            "field_box",
+            [("size", size.into()), ("center", center.into())],
+        );
+    }
+    node(&mut scene, "lip", "field_boolean", [("mode", "union".into())]);
+    wire(&mut scene, "neck.field", "lip.a");
+    wire(&mut scene, "slot.field", "lip.b");
+    wire(&mut scene, cuts, "put.cuts");
     let results = Works::new(2, 1 << 30, &[]).work(&scene, ["put"]);
     let outcome = &results.all[&want("put")];
     assert!(outcome.wrong.is_none(), "{:?}", outcome.wrong);
@@ -115,6 +143,18 @@ fn a_piece_sits_on_its_face_and_around_a_wall() {
         height(&piece, round, [49.9, 0.0], 0.0);
         is_one(&piece, round);
     }
+}
+
+/// Dovetails and slots with a lip are as wide at the face as they were made.
+#[test]
+fn what_gets_wider_below_the_face_opens_as_it_was_made() {
+    let cone = put_with(false, "{}", "cone.field");
+    height(&cone, false, [64.95, 0.0], -10.0);
+    height(&cone, false, [65.1, 0.0], 0.0);
+    let slot = put_with(false, "{}", "lip.field");
+    height(&slot, false, [61.9, 0.0], -10.0);
+    height(&slot, false, [62.1, 0.0], 0.0);
+    height(&slot, false, [65.0, 0.0], 0.0);
 }
 
 #[test]
