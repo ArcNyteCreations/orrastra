@@ -189,6 +189,40 @@ fn millions_of_triangles_look_as_they_are() {
         seen.len()
     );
 
+    // and while the view turns with little room, no picture on the way is made of coarse ones, though finer ones were there
+    tracer.room(24 << 20);
+    settled(&mut tracer, &mut pane, &looks);
+    for _ in 0..8 {
+        let (sin, cos) = 0.15_f64.sin_cos();
+        looks.view.axes = looks
+            .view
+            .axes
+            .map(|[x, y, z]| [x * cos - y * sin, x * sin + y * cos, z]);
+        tracer.watch([(&looks, SIZE)].into_iter()).unwrap();
+        let (mut shown, mut number) = (vec![], u64::MAX);
+        loop {
+            let (works, now) = tracer.details();
+            if now != number {
+                tracer.see(&mut pane, &subject, &looks.view, None).unwrap();
+                shown.push(tracer.seen(&pane).unwrap());
+                number = now;
+            } else if !works {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let last = shown.last().unwrap();
+        let off: Vec<_> = shown
+            .iter()
+            .map(|s| s.iter().zip(last).filter(is_off).count())
+            .collect();
+        assert!(
+            off.iter().all(|off| off * 50 < last.len()),
+            "{off:?} of {} pixels are far off",
+            last.len()
+        );
+    }
+
     // the engine's own thread goes on by itself until all is fine, and smooth
     let mut camera = Camera::FIRST;
     (camera.distance, camera.tilt) = (3.0, 0.9);

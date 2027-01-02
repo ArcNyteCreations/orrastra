@@ -152,6 +152,8 @@ struct Asked {
 struct Chosen {
     /// By the number of the [`Asked`].
     branches: Vec<Vec<Branch>>,
+    /// The meshes that finer ones stand there for.
+    split: HashSet<[u8; 32]>,
     /// Something finer can come: it is not there yet.
     waits: bool,
     /// How many pixels the worst is off for want of room.
@@ -186,8 +188,9 @@ impl Ord for Coarse {
 }
 
 /// Begins with all of everything and makes the worst finer, one after the other, until nobody sees that anything is not the real surface, or
-/// no more fits into `room` bytes. What is not among `has` counts as new, and there is no more of that than `new` bytes.
-fn choose(all: &[Asked], has: &dyn Fn(&[u8; 32]) -> bool, room: u64, new: u64) -> Chosen {
+/// no more fits into `room` bytes. What is not among `has` counts as new, and there is no more of that than `new` bytes. Only what was made
+/// finer `before` is so again whatever is new: what was seen of it is there, and coarser ones on the way to it would be shown for a moment.
+fn choose(all: &[Asked], has: &dyn Fn(&[u8; 32]) -> bool, before: &HashSet<[u8; 32]>, room: u64, new: u64) -> Chosen {
     let mut chosen = Chosen {
         branches: all.iter().map(|_| vec![]).collect(),
         ..Chosen::default()
@@ -261,7 +264,8 @@ fn choose(all: &[Asked], has: &dyn Fn(&[u8; 32]) -> bool, room: u64, new: u64) -
             break;
         }
         // the first step is always taken, or a shape of large branches never gets any finer
-        if fresh > 0 && more_new > 0 && fresh + more_new - less_new > new {
+        let had = before.contains(&branch.key);
+        if !had && fresh > 0 && more_new > 0 && fresh + more_new - less_new > new {
             if later.is_empty() {
                 then = fresh;
             }
@@ -285,6 +289,7 @@ fn choose(all: &[Asked], has: &dyn Fn(&[u8; 32]) -> bool, room: u64, new: u64) -
             branches.push((which, Some(branch)));
         }
         branches[worst.number].1 = None;
+        chosen.split.insert(branch.key);
         let left = meshes.get_mut(&branch.key).expect("it stood there");
         *left -= 1;
         if *left == 0 {
@@ -440,6 +445,7 @@ fn run(shared: &Shared, card: &Arc<Card>, most: usize) -> Result<()> {
     let mut meshes: HashMap<Key, MeshThere> = HashMap::new();
     let mut shown: HashMap<At, Shown> = HashMap::new();
     let mut round = 0;
+    let (mut split, mut was_bare) = (HashSet::new(), false);
     // so many bytes get ready in a second, and so long all else of a round took, as far as is known
     let (mut pace, mut rest) = (0.0, 0.0);
     loop {
@@ -482,12 +488,16 @@ fn run(shared: &Shared, card: &Arc<Card>, most: usize) -> Result<()> {
 
         round += 1;
         let bare = watched.iter().any(|w| w.is_clear);
+        if std::mem::replace(&mut was_bare, bare) != bare {
+            split.clear();
+        }
         let has = |key: &[u8; 32]| meshes.contains_key(&(*key, bare));
         // and no less than is worth a round
         let long = f64::max(if is_first { FIRST } else { NEXT }, rest);
         let new = (pace * long).clamp(NEW[0], NEW[1]);
         let round_began = Instant::now();
-        let chosen = choose(&asked, &has, room, new as u64);
+        let mut chosen = choose(&asked, &has, &split, room, new as u64);
+        split = std::mem::take(&mut chosen.split);
         let (began, had) = (Instant::now(), meshes.values().map(|m| m.bytes).sum::<u64>());
         bring(card, &mut turns, &mut meshes, &asked, &chosen, bare)?;
         turns.finish()?;
