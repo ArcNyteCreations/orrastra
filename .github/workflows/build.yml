@@ -326,7 +326,11 @@ jobs:
           # from being two minutes). A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens::'
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass::'
+          - part: render glass
+            crates: -p orrastra-render --test pictures
+            later: '-- glass::'
+            pack: render
           - part: render blur  # many pictures of single moments and through single pinholes, added up
             crates: -p orrastra-render --test pictures
             later: '-- moving:: lens::'
@@ -448,7 +452,11 @@ jobs:
             crates: -p orrastra-output
           - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens::'
+            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass::'
+          - part: render glass
+            crates: -p orrastra-render --test pictures
+            later: '-- glass::'
+            pack: render
           - part: render blur  # many pictures of single moments and through single pinholes, added up
             crates: -p orrastra-render --test pictures
             later: '-- moving:: lens::'
@@ -514,8 +522,10 @@ jobs:
         run: |
           ci/get-ffmpeg.sh linux
           echo "ORRASTRA_FFMPEG=$PWD/ffmpeg/ffmpeg" >> "$GITHUB_ENV"
-      - run: cargo test --locked ${{ matrix.crates }} ${{ matrix.later }}
-        if: matrix.crates
+      - if: matrix.crates
+        run: |
+          ulimit -s 65536  # what the driver's threads get: it asks for much where it improves nothing
+          cargo test --locked ${{ matrix.crates }} ${{ matrix.later }}
       - name: Resize, hide and close the window under Vulkan's checker
         if: matrix.part == 'window'
         run: |
