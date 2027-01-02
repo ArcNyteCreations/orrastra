@@ -100,7 +100,7 @@ public struct Stretch
 
 
 // `way` goes on as `leans` says (Henyey and Greenstein, 1941).
-float3 bent(float3 way, float leans, float2 u)
+public float3 bent(float3 way, float leans, float2 u)
 {
     float a = (1.0 - leans * leans) / (1.0 - leans + 2.0 * leans * u.x);
     float c = abs(leans) < 1.0e-3 ? 1.0 - 2.0 * u.x : clamp((1.0 + leans * leans - a * a) / (2.0 * leans), -1.0, 1.0);

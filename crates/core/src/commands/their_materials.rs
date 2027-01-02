@@ -166,10 +166,19 @@ pub(super) fn described_as(of: &Theirs, with_model: bool) -> (Name, Value) {
         // where the picture says how rough, only the stretch is brought over, as for one that is half as rough as it can be
         (true, Some(_)) => (of.roughness, brushed(of.roughness * 0.5, of.brushed).1),
     };
+    // shine that is brighter than its IOR makes it: a color can't say that, a higher IOR can
+    let brighter = of.specular_color.into_iter().fold(1.0, f32::max);
+    let ior = match f64::from(brighter) {
+        1.0 => of.ior,
+        by => {
+            let root = (((of.ior - 1.0) / (of.ior + 1.0)).powi(2) * by).min(0.999).sqrt();
+            (1.0 + root) / (1.0 - root)
+        }
+    };
     let numbers = [
         ("metallic", if of.metal_picture.is_none() { of.metallic } else { 0.0 }),
         ("roughness", if of.rough_picture.is_none() { roughness } else { 0.5 }),
-        ("ior", of.ior),
+        ("ior", ior),
         ("transmission_weight", of.clear),
         ("coat_weight", of.coat),
         ("coat_roughness", of.coat_roughness),
@@ -181,7 +190,7 @@ pub(super) fn described_as(of: &Theirs, with_model: bool) -> (Name, Value) {
     ];
     let color = |c: [f32; 3]| Value::from(c.map(f64::from));
     look.set("base_color", color(if of.unlit { [0.0; 3] } else { of.color }));
-    look.set("specular_tint", color(of.specular_color));
+    look.set("specular_tint", color(of.specular_color.map(|x| x / brighter)));
     numbers.into_iter().for_each(|(name, x)| look.set(name, x.into()));
     if of.thin {
         look.set("thin_wall", true.into());

@@ -53,6 +53,7 @@ mod script;
 mod sculpting;
 mod search;
 mod sectioning;
+mod sending;
 mod side;
 mod sight;
 mod simulations;
@@ -171,6 +172,8 @@ pub enum File {
     Model,
     /// The same, for its materials alone.
     Material,
+    /// Where a material goes.
+    SendMaterial,
     /// A picture of a sky.
     Sky,
     /// Where a made-up town goes.
@@ -308,6 +311,7 @@ struct Inside {
     /// The node and the setting that [`File::Setting`] is for.
     file_for: Option<(Name, Name)>,
     files: Files,
+    sending: sending::Sending,
     pastes: bool,
     /// It is asked for as a place.
     pastes_place: bool,
@@ -775,6 +779,7 @@ impl Window {
                 file: None,
                 file_for: None,
                 files: Files::default(),
+                sending: Default::default(),
                 pastes: false,
                 pastes_place: false,
                 mirror: mirror::Mirror::default(),
@@ -978,6 +983,11 @@ impl Window {
         self.inside.file.take()
     }
 
+    /// What a file for a material is called when nobody says so, without its ending.
+    pub fn material_file_name(&self) -> String {
+        self.inside.sent_name()
+    }
+
     /// Objects are to be pasted. Answer with [`Window::paste`].
     pub fn wants_objects(&mut self) -> bool {
         std::mem::take(&mut self.inside.pastes)
@@ -1011,6 +1021,7 @@ impl Window {
             (File::Link, Some(path)) => inside.with_file("link_scene", path),
             (File::Model, Some(path)) => inside.import_model(path),
             (File::Material, Some(path)) => inside.import_material(path),
+            (File::SendMaterial, Some(path)) => inside.send_material(path),
             (File::Sky, Some(path)) => inside.sky_picture(path),
             (File::Town, Some(path)) => {
                 let command = orrastra_core::command("make_town").expect("one of ours");

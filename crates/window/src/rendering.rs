@@ -14,6 +14,7 @@ use orrastra_gpu::{Card, Image};
 use orrastra_nodes::light::LIGHT;
 use orrastra_nodes::light::front::has_pictures;
 use orrastra_nodes::sky::skies;
+use orrastra_nodes::smoke::smokes;
 use orrastra_nodes::{Time, Want};
 use orrastra_render::{
     Drawn, Follows, Heard, Limits, OnCard, Order, Plainly, Quality, Renderer, Shown as Made, Subject, View, Wanted,
@@ -646,7 +647,7 @@ pub(crate) struct Prepared {
     nothing: Arc<Subject>,
     /// Of each view, how long its rendered picture is on its way.
     lags: Vec<Arc<Lag>>,
-    /// Nodes say something of how its materials or its sky look.
+    /// Nodes say something of how its materials, its sky or its smoke look.
     fed: bool,
 }
 
@@ -714,7 +715,7 @@ impl Inside {
             true => self.rendering.fed,
             false => {
                 scene.has_paint()
-                    || skies(&scene).next().is_some()
+                    || skies(&scene).chain(smokes(&scene)).next().is_some()
                     || scene.nodes_typed(LIGHT).any(covered)
                     || scene.materials().iter().any(|(_, m)| m.feeds().next().is_some())
                     || scene.output_shaders().next().is_some()

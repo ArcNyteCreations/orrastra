@@ -29,6 +29,8 @@ wrong way costs a reader more than no name at all.
 | frame, `Transform::frame`, `Places::frame` | Where an object's origin stands and how its axes are turned and sized: what its children go along with | The two frames below |
 | world, `Places::world` | From the shape's own space to the scene | |
 | sky, `nodes::sky::Sky` | All that is endlessly far around a scene: its light, its sun and what is seen behind everything. Blender says World | `Subject::sky`, the one color a path gets that meets nothing |
+| smoke, `nodes::smoke::Smoke` | An object that fills its place with something that light goes through, more or less of it: smoke, steam, haze. Blender says Volume | `geometry::Smoke`, its numbers; the sum of light `SMOKE` in the engine |
+| brick, `geometry::Brick` | 8 x 8 x 8 cells of smoke, with how thick it is at their corners | A block of data, `store::Block` |
 | view transform, `color::View` | How light becomes color on a screen, by name: Standard, AgX. On screen and in files it is "View", as in Blender's Color Management | `render::View` and the 3D view: where the eye is |
 | key, `scene::Key` | The value a setting has at a frame, and how it goes on from there | `nodes::Key`, which stands for a result |
 | `scene::Channel` | The keys of one channel (see setting), with what changes the curve they make | A socket; a color of a picture |

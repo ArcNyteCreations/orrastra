@@ -27,6 +27,8 @@ pub(crate) struct Has {
     pub moves: bool,
     /// It has pages with a space of their own, for crowds and large geometries, which only plain views have (`TURNED` in shapes.slang).
     pub turned: bool,
+    /// There is smoke. The programs for that have everything in them, and only bounces ask about it.
+    pub smoke: bool,
 }
 
 /// Of its materials, whichever asks most.
@@ -46,11 +48,14 @@ enum More {
     Hair,
     All,
     AndProbes,
+    /// That one, with smoke.
+    Smoke,
 }
 
 impl Has {
     fn more(self) -> Option<More> {
         Some(match self {
+            _ if self.smoke => More::Smoke,
             _ if !self.moves && !self.glass && !self.hair => return None,
             _ if self.asks == Asks::Probes => More::AndProbes,
             _ if self.moves || self.glass && (self.pieces || self.hair) => More::All,
@@ -64,6 +69,7 @@ impl Has {
         Has {
             asks: self.asks.min(Asks::Formulas),
             glass: self.straight,
+            smoke: false,
             ..self
         }
     }
@@ -96,10 +102,12 @@ fn by(card: &Card, own: bool, has: Has) -> Code {
             (true, More::Hair) => orrastra_gpu::code!("by_rays_formulas_hair_pieces"),
             (true, More::All) => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces"),
             (true, More::AndProbes) => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces_probes"),
+            (true, More::Smoke) => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces_probes_smokes"),
             (false, More::Glass) => orrastra_gpu::code!("by_own_formulas_glass"),
             (false, More::Hair) => orrastra_gpu::code!("by_own_formulas_hair_pieces"),
             (false, More::All) => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces"),
             (false, More::AndProbes) => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces_probes"),
+            (false, More::Smoke) => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces_probes_smokes"),
         };
     }
     match (card.asks_rays() && !own, has.asks, has.pieces) {
@@ -133,7 +141,7 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 13]);
+pub(crate) struct Each<T>([OnceLock<T>; 14]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -151,7 +159,7 @@ impl<T> Each<T> {
 
     fn of(&self, has: Has) -> &OnceLock<T> {
         &self.0[match has.more() {
-            _ if has.turned => 10 + if has.hair { 2 } else { usize::from(has.pieces) },
+            _ if has.turned => 11 + if has.hair { 2 } else { usize::from(has.pieces) },
             None => has.asks as usize + 3 * usize::from(has.pieces),
             Some(more) => 6 + more as usize,
         }]
