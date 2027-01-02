@@ -666,7 +666,8 @@ impl Twin {
         let (mut all, _) = find.follow([a, b], edge.at, scale(along, -1.0), fine);
         all.reverse();
         all.extend(&ahead[1..]);
-        if edge.flat {
+        // the line around a drawn face is no fold, and ends at its corners
+        if edge.flat && dot(edge.out[0], edge.out[1]) < 1.0 - 1e-9 {
             for _ in 0..2 {
                 all.reverse();
                 self.goes_on(&mut find, edge, &mut all, fine);

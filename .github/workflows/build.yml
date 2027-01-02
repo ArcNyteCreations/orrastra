@@ -310,8 +310,11 @@ jobs:
           - part: render surfaces
             crates: -p orrastra-view --test like_cycles -- --skip nodes --skip pictures
             pack: shapes
-          - part: render view  # what the picture engine gets of the view, whole pictures of shapes, and strokes
-            crates: -p orrastra-view --test '[eps]*'
+          - part: render view  # whole pictures of shapes, and strokes
+            crates: -p orrastra-view --test '[ps]*'
+            pack: shapes
+          - part: render engine  # what the picture engine gets of the view: with the part above it neared 15 minutes
+            crates: -p orrastra-view --test 'e*'
             pack: shapes
           - part: window
             crates: -p orrastra-window --lib --test '[lw]*'

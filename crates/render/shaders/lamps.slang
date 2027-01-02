@@ -43,7 +43,7 @@ public struct Front
     public float4 on_slide;                  // from a place in the slide's plane to one on its picture: two rows, and what is added
     public float2 shift, half_;              // half_: of the sheet or the ball that the doors hang on
     public float4 aside, ahead;              // how each door goes on from there: left, right, lower, upper
-    public float long_; public uint spare;
+    public float long_; public float focus;  // of the slide: 1 is seen from the middle of the lamp, 0 from the place on it that shines
     public LightPicture* slide;
     public LightPicture* profile;
 };
@@ -112,6 +112,7 @@ OneFront front_of(OneLamp l)
     f.y = normalize(y - f.z * dot(y, f.z) - f.x * dot(y, f.x));
     f.before = lerp(f.before, b.before, share);
     f.strength = lerp(f.strength, b.strength, share);
+    f.focus = lerp(f.focus, b.focus, share);
     f.much = lerp(f.much, b.much, share);
     f.on_slide = lerp(f.on_slide, b.on_slide, share);
     f.shift = lerp(f.shift, b.shift, share);
@@ -387,11 +388,14 @@ public float3 through(OneLamp l, float3 at, float3 to, float far)
     float3 light = 1.0;
     if (f.profile != nullptr) light = shines_from(f.profile, q / max(length(q), 1.0e-20)) * f.much;
     if (f.slide == nullptr && f.long_ <= 0.0) return light;
-    if (!(w.z > 0.0)) return 0.0;            // all of it comes out in front
+    // where the slide is seen from: the place that shines, or the middle of the lamp as far as it is in focus. Not in an `if` of its own that
+    // returns: after one, Mesa's driver for no card reads what comes next even when no ray is left, from nowhere
+    float3 v = f.focus > 0.0 ? (q + w * far) * (1.0 - f.focus) - q : w;
+    if (!(w.z > 0.0 && v.z > 0.0)) return 0.0; // all of it comes out in front
     if (f.slide != nullptr)
     {
         // also for a place before the slide, as if that stood closer: so nothing in between is lit otherwise
-        float2 p = q.xy - w.xy * ((f.before + q.z) / w.z);
+        float2 p = q.xy - v.xy * ((f.before + q.z) / v.z);
         float2 on = { dot(f.on_slide.xy, p) + f.shift.x, dot(f.on_slide.zw, p) + f.shift.y };
         float3 passes = 0.0;
         if ((f.has & REPEATS) != 0 || all(on >= 0.0) && all(on <= 1.0))

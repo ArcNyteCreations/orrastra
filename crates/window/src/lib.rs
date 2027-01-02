@@ -169,6 +169,8 @@ pub enum File {
     Link,
     /// A model file of another program.
     Model,
+    /// The same, for its materials alone.
+    Material,
     /// A picture of a sky.
     Sky,
     /// Where a made-up town goes.
@@ -1008,6 +1010,7 @@ impl Window {
             (File::Drawing, Some(path)) => inside.with_file("cut_like_file", path),
             (File::Link, Some(path)) => inside.with_file("link_scene", path),
             (File::Model, Some(path)) => inside.import_model(path),
+            (File::Material, Some(path)) => inside.import_material(path),
             (File::Sky, Some(path)) => inside.sky_picture(path),
             (File::Town, Some(path)) => {
                 let command = orrastra_core::command("make_town").expect("one of ours");
