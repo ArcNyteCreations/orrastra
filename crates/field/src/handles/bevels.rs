@@ -9,6 +9,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use super::net::box_around;
 use super::{Finder, Handle, LEVEL, Reached, Side, Standing, Twin, meet};
 use crate::bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall, on_around, triangle};
 use crate::gauge::{Face, Gauge, Gone, Probe, Which};
@@ -21,6 +22,8 @@ type P3 = [f64; 3];
 const FARTHEST: f64 = 2.0;
 /// A face that crosses the edge at a larger angle than this one doesn't hold a bevel back: the sine of 45 degrees.
 const ACROSS: f64 = std::f64::consts::FRAC_1_SQRT_2;
+/// A bevel grows no faster than this along its edge.
+const STEEP: f64 = 0.25;
 /// Places along one edge at most.
 const PLACES: usize = 1024;
 const STOPS: usize = 64;
@@ -905,6 +908,12 @@ impl Piece {
         }
         p
     }
+
+    /// Where that ball touches one of the two walls.
+    fn touch(&self, i: usize, at: P3, ways: [P3; 2], size: f64) -> P3 {
+        let c = self.ball(at, ways, size);
+        add(c, scale(self.walls[i].look(c).1, size))
+    }
 }
 
 /// Where a bevel changes anything, and how it is read.
@@ -1557,10 +1566,13 @@ impl Finder<'_> {
         let mut walls: Vec<(Side, Option<Wall>)> = vec![];
         // what the edge itself runs into makes up its end
         let mut at_ends: Vec<Side> = vec![];
+        // the planes it ends at: other solids can have sides in them too
+        let mut planes: Vec<(P3, P3)> = vec![];
         if !piece.closed {
             for (p, third) in [line[0], line[line.len() - 1]].into_iter().zip(&piece.third) {
                 if let Third::Wall(side, ..) = third {
                     at_ends.push(side.clone());
+                    planes.push((p, unit(self.slope(side, p).1)));
                     continue;
                 }
                 let mut near = self.near(p, 10.0 * self.fine);
@@ -1570,7 +1582,37 @@ impl Finder<'_> {
         }
         // how far the rounds go on each of the two walls that it has where it ends at a side
         let mut rims: Vec<(usize, Side, f64)> = vec![];
+        // what a bevel on the edge where one of its walls meets another side takes of that wall: so much, and so many times the size of
+        // this one where both are to be as large
+        let taken = |find: &Finder, rims: &mut Vec<(usize, Side, f64)>, i: usize, s: &Side, touch: P3| {
+            let known = rims.iter().position(|(k, t, _)| *k == i && t == s);
+            let known = known.unwrap_or_else(|| {
+                rims.push((i, s.clone(), bend(real, find, &piece.sides[i], s)[0].abs()));
+                rims.len() - 1
+            });
+            let p = piece.walls[i].look(touch).1;
+            let mut taken = [rims[known].2, 0.0];
+            for o in others {
+                let Some(own) = o.size_at(touch, 100.0 * find.fine) else {
+                    continue;
+                };
+                let w = o.walls.map(|w| w.look(touch).1);
+                if w.iter().any(|w| dot(*w, p).abs() > 1.0 - 1e-6) {
+                    match own {
+                        None => taken[1] = taken[1].max(along(w)),
+                        Some(own) => taken[0] = taken[0].max(own * along(w)),
+                    }
+                }
+            }
+            taken
+        };
+        // and what that leaves of a size that goes back so far
+        let left = |size: f64, far: f64, [much, times]: [f64; 2]| {
+            size * (1.0 - much / (size * far).max(1e-300)).max(0.0) * far / (far + times)
+        };
         let mut places: Vec<(f64, f64)> = vec![];
+        // where the corner of something holds it back
+        let mut corners: Vec<(f64, f64)> = vec![];
         let mut widest = 1f64;
         for i in 0..chunks {
             let [from, to] = [i, i + 1].map(|i| whole * i as f64 / chunks as f64);
@@ -1579,6 +1621,8 @@ impl Finder<'_> {
             widest = widest.max(far);
             let r = ball(far);
             let mut across: Vec<Across> = vec![];
+            // the walls beside it, each with the box of its solid: one corner has walls of solids that touch
+            let mut beside: Vec<(usize, [P3; 2])> = vec![];
             if want.held {
                 let reach = 0.5 * (to - from) + r * (1.0 + (1.0 + far * far).sqrt());
                 for s in self.near(middle, 1.01 * reach) {
@@ -1595,6 +1639,16 @@ impl Finder<'_> {
                         walls.push((s.clone(), if sign < 0.0 { wall.map(Wall::flipped) } else { wall }));
                         walls.len() - 1
                     });
+                    let is_end = |(p, n): &(P3, P3)| {
+                        let (v, g) = self.slope(&s, *p);
+                        v.abs() <= 10.0 * self.fine && dot(unit(g), *n).abs() > 1.0 - 1e-6
+                    };
+                    if !at_ends.contains(&s) && !piece.has(&s) && !planes.iter().any(is_end) {
+                        let last = beside.last().filter(|(i, _)| walls[*i].0.route == s.route);
+                        if let Some(around) = last.map(|(_, around)| *around).or_else(|| box_around(self, &s.route)) {
+                            beside.push((known, around));
+                        }
+                    }
                     match walls[known].1 {
                         Some(wall) => {
                             // along a straight edge the room beside a flat face grows evenly: asked at both ends it is known
@@ -1612,6 +1666,71 @@ impl Finder<'_> {
                             }
                         }
                         None => across.push(Across::Any(s)),
+                    }
+                }
+            }
+            for (k, (a, in_a)) in beside.iter().enumerate() {
+                for (b, in_b) in &beside[..k] {
+                    if (0..3).any(|k| in_a[0][k].max(in_b[0][k]) > in_a[1][k].min(in_b[1][k])) {
+                        continue;
+                    }
+                    for i in 0..2 {
+                        let two = [&walls[*a], &walls[*b]];
+                        let look = |find: &Finder, k: usize, p: P3| match two[k].1 {
+                            Some(wall) => wall.look(p),
+                            None => find.slope(&two[k].0, p),
+                        };
+                        let Some(corner) = corner_of(
+                            [&|p| piece.walls[i].look(p), &|p| look(self, 0, p), &|p| {
+                                look(self, 1, p)
+                            }],
+                            middle,
+                            1e-9 * piece.far,
+                        ) else {
+                            continue;
+                        };
+                        let fine = 10.0 * self.fine;
+                        if self.probe.value(corner).abs() > fine {
+                            continue;
+                        }
+                        // the place on the edge where the ball gets to it, and how large that is then
+                        let t = match straight {
+                            true => dot(sub(corner, line[0]), unit(sub(line[1], line[0]))),
+                            false => smallest(from, to, &|t| long(sub(there(t).0, corner))),
+                        };
+                        if !(from..=to).contains(&t) {
+                            continue;
+                        }
+                        let (p, ways) = there(t);
+                        let most = 2.0 * ball(along(ways));
+                        let size = smallest(0.0, most, &|r| long(sub(piece.touch(i, p, ways, r), corner)));
+                        let touch = |r: f64| piece.touch(i, p, ways, r);
+                        if long(sub(touch(size), corner)) > 1e-3 * want.size {
+                            continue;
+                        }
+                        let on = unit(sub(touch(size + 1e-3 * most), touch(size)));
+                        let past = self.probe.value(add(corner, scale(on, 10.0 * fine))) * sign;
+                        let ends = past < -fine || piece.outside && past > fine;
+                        if !ends || self.probe.value(sub(corner, scale(on, 10.0 * fine))).abs() > fine {
+                            continue;
+                        }
+                        let far = along(ways);
+                        // bevels on the two edges there move the corner, each by its part
+                        let n = piece.walls[i].look(corner).1;
+                        let [x, y] = [0, 1].map(|k| {
+                            let n = unit(look(self, k, corner).1);
+                            scale(n, -dot(n, on).signum())
+                        });
+                        let mut all = [0.0; 2];
+                        for (k, by) in [[1.0, 0.0], [0.0, 1.0]].into_iter().enumerate() {
+                            let Some(moved) = meet([(n, 0.0), (x, by[0]), (y, by[1])]) else {
+                                continue;
+                            };
+                            let part = -dot(moved, on);
+                            let taken = taken(self, &mut rims, i, &two[k].0, corner);
+                            all = [0, 1].map(|m| all[m] + part.max(0.0) * taken[m]);
+                        }
+                        corners.push((t, full(far) * left(size, far, all) / ball(far)));
                     }
                 }
             }
@@ -1679,29 +1798,7 @@ impl Finder<'_> {
                         {
                             continue;
                         }
-                        // a bevel on the edge there needs some of the wall too
-                        let far_there = |o: &Beside| {
-                            let p = piece.walls[i].look(touch).1;
-                            let w = o.walls.map(|w| w.look(touch).1);
-                            w.iter().any(|w| dot(*w, p).abs() > 1.0 - 1e-6).then(|| along(w))
-                        };
-                        let known = rims.iter().position(|(k, t, _)| *k == i && t == s);
-                        let known = known.unwrap_or_else(|| {
-                            rims.push((i, s.clone(), bend(real, find, &piece.sides[i], s)[0].abs()));
-                            rims.len() - 1
-                        });
-                        let mut much = 1.0 - (rims[known].2 / (size * far).max(1e-300)).min(1.0);
-                        for o in others {
-                            let Some(own) = o.size_at(touch, 100.0 * find.fine) else {
-                                continue;
-                            };
-                            let Some(o_far) = far_there(o) else { continue };
-                            much = much.min(match own {
-                                None => far / (far + o_far),
-                                Some(own) => 1.0 - (own * o_far / (size * far).max(1e-300)).min(1.0),
-                            });
-                        }
-                        least = least.min(size * much);
+                        least = least.min(left(size, far, taken(find, &mut rims, i, s, touch)));
                     }
                 }
                 full(far) * least / r
@@ -1749,6 +1846,14 @@ impl Finder<'_> {
                 }
             }
         }
+        for (t, size) in corners {
+            let fine = 1e-6 * want.size;
+            let i = places.partition_point(|p| p.0 < t - fine);
+            match places.get_mut(i).filter(|p| p.0 <= t + fine) {
+                Some(place) => place.1 = place.1.min(size),
+                None => places.insert(i, (t, size.min(want.size))),
+            }
+        }
         if want.held && !piece.closed {
             for (which, i) in [(0, 0), (1, places.len() - 1)] {
                 let far = along(there(places[i].0).1);
@@ -1757,7 +1862,7 @@ impl Finder<'_> {
             }
         }
         // it grows no faster than this along the edge, or it would show as a step
-        let steep = (0.4 / widest).min(0.25);
+        let steep = (0.4 / widest).min(STEEP);
         let n = places.len();
         let rounds = if piece.closed { 2 } else { 1 };
         for _ in 0..rounds {
@@ -1931,10 +2036,7 @@ fn wall_ends(
     ways: [P3; 2],
     most: f64,
 ) -> Option<(f64, P3, P3)> {
-    let touch = |r: f64| {
-        let c = piece.ball(at, ways, r);
-        add(c, scale(piece.walls[i].look(c).1, r))
-    };
+    let touch = |r: f64| piece.touch(i, at, ways, r);
     let (mut r, h) = (0.0, 1e-3 * most);
     let exact = 1e-9 * piece.far;
     for _ in 0..12 {
@@ -1944,7 +2046,9 @@ fn wall_ends(
         let on = scale(sub(touch(r + h), p), 1.0 / h);
         if v.abs() <= exact {
             let along = unit(cross(ways[0], ways[1]));
-            let much = 1.0 - (dot(along, unit(n)).abs() / ACROSS).min(1.0);
+            // a border that leans no more than a bevel may grow is held to exactly
+            let lean = dot(along, unit(n)).abs();
+            let much = ((ACROSS - lean) / (ACROSS - STEEP)).clamp(0.0, 1.0);
             return (r > 0.0 && much > 0.0 && r < most * much).then(|| (r / much, p, unit(on)));
         }
         let slope = dot(on, n);
@@ -1954,6 +2058,21 @@ fn wall_ends(
         r -= v / slope;
         if !(0.0..=8.0 * most).contains(&r) {
             return None;
+        }
+    }
+    None
+}
+
+/// Where three faces meet, found from a place near that.
+fn corner_of(looks: [&dyn Fn(P3) -> (f64, P3); 3], mut p: P3, exact: f64) -> Option<P3> {
+    for _ in 0..12 {
+        let by = meet(looks.map(|look| {
+            let (v, n) = look(p);
+            (n, v)
+        }))?;
+        p = sub(p, by);
+        if long(by) <= exact {
+            return Some(p);
         }
     }
     None
