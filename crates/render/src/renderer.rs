@@ -912,7 +912,10 @@ impl<'s> Making<'_, 's, '_> {
         asleep: bool,
     ) -> Result<Drawn> {
         let Wanted { plainly, size, .. } = wanted;
-        if asleep && there.is_old() && there.drawn[0] < number {
+        // Only for another view. Where just a shape changed, as by a stroke, they would hold up the whole picture: all work goes through one
+        // queue, so the window can't show them any sooner.
+        let same_view = there.before.as_ref().is_some_and(|b| b.view == plainly.view);
+        if asleep && !same_view && there.is_old() && there.drawn[0] < number {
             let size = few(*size);
             let image = there.image(card, size)?;
             tracer.plain(there.pane(card, size, true)?, plainly, None, &image)?;
