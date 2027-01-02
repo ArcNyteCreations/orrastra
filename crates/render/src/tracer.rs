@@ -609,7 +609,7 @@ impl Tracer {
         if !views.is_empty() {
             (told.moments, told.many) = (send(bytemuck::cast_slice(&views))?, views.len() as u32);
         }
-        let apart = there.has.moves || !views.is_empty() || view.iris.is_some();
+        let apart = there.has.moves || there.has.smoke || !views.is_empty() || view.iris.is_some();
         let shutter = ShutterOnCard {
             opens: if opens.is_empty() {
                 0
@@ -699,8 +699,8 @@ impl Tracer {
         if apart { self.gives() } else { Ok(()) }
     }
 
-    /// Has every pixel told beside its light what is there at the moment the picture is of, through the middle of the lens. Where nothing
-    /// moves and all is sharp the paths do that.
+    /// Has every pixel told beside its light what is there at the moment the picture is of, through the middle of the lens, and behind all smoke.
+    /// Where nothing moves and all is sharp and clear the paths do that.
     fn gives(&mut self) -> Result<()> {
         let size = self.pixels.as_ref().context("no picture was begun")?.size;
         let has = self.has();

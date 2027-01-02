@@ -10,6 +10,7 @@ mod glass;
 mod lamps;
 mod lens;
 mod moving;
+mod smoke;
 mod strands;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

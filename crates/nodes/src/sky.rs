@@ -6,13 +6,13 @@ mod air;
 mod sun;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_geometry::{Bench, LightPicture};
 use orrastra_scene::{Name, Object, Scene, V3};
 
-use crate::key::{Key, KeyMaker};
+use crate::key::{Key, KeyMaker, Known};
 use crate::values::pictures::{Space, file, read, typed};
 use crate::{Call, Data, NodeCode, Reads};
 
@@ -66,25 +66,8 @@ pub struct Background {
     pub turn: f64,
 }
 
-/// Pictures of light that somebody still has, by what they were made of: a setting that changes nothing of the picture itself doesn't read a
-/// large file again.
-static KNOWN: Mutex<Vec<(Key, Weak<LightPicture>)>> = Mutex::new(vec![]);
-
-pub(crate) fn once(key: Key, make: impl FnOnce() -> Result<LightPicture>) -> Result<Arc<LightPicture>> {
-    let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    let found = known()
-        .iter()
-        .find(|(k, _)| *k == key)
-        .and_then(|(_, sky)| sky.upgrade());
-    if let Some(sky) = found {
-        return Ok(sky);
-    }
-    let made = Arc::new(make()?);
-    let mut all = known();
-    all.retain(|(_, sky)| sky.strong_count() > 0);
-    all.push((key, Arc::downgrade(&made)));
-    Ok(made)
-}
+/// Pictures of light that somebody still has.
+pub(crate) static KNOWN: Known<LightPicture> = Known::new();
 
 type Keyed = (Arc<LightPicture>, Key);
 
@@ -92,7 +75,7 @@ fn of_file(bench: &Bench, path: &Path, saturation: f64) -> Result<Keyed> {
     let mut key = KeyMaker::new("sky of a file");
     key.file(path)?.number(saturation.to_bits());
     let key = key.done();
-    let made = once(key, || {
+    let made = KNOWN.once(key, || {
         let picture = read(bench, path, Space::Screen)?;
         let [wide, high] = picture.size();
         bench.needs(4 * (wide * high) as u64)?;
@@ -108,7 +91,7 @@ fn blurred((sky, of): &Keyed, over: f64, sun: Option<(V3, V3)>) -> Result<Arc<Li
     for x in sun.iter().flat_map(|(to, light)| to.iter().chain(light)) {
         key.number(x.to_bits());
     }
-    once(key.done(), || Ok(sky.blurred(over, sun)))
+    KNOWN.once(key.done(), || Ok(sky.blurred(over, sun)))
 }
 
 fn sky(call: &Call) -> Result<Sky> {
@@ -140,7 +123,7 @@ fn sky(call: &Call) -> Result<Sky> {
                 key.number(x.to_bits());
             }
             let key = key.done();
-            let made = once(key, || {
+            let made = KNOWN.once(key, || {
                 let dots = air.picture(high, call.bench)?;
                 Ok(LightPicture::new(&dots, true, number("saturation") as f32))
             })?;
