@@ -70,7 +70,7 @@ impl Parted {
     }
 
     /// Points put on an edge are in all faces along it, and in their flat pieces.
-    fn on_edges(&mut self, new: &HashMap<[u32; 2], Vec<u32>>) {
+    pub(super) fn on_edges(&mut self, new: &HashMap<[u32; 2], Vec<u32>>) {
         let with = |around: &[u32]| -> Vec<u32> {
             let mut all = vec![];
             for (i, a) in around.iter().enumerate() {
@@ -116,6 +116,7 @@ impl Parted {
 }
 
 /// The names that faces have.
+#[derive(Clone)]
 pub(super) struct Names {
     all: HashSet<Arc<str>>,
     next: HashMap<Arc<str>, u32>,

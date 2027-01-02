@@ -82,12 +82,19 @@ impl Parted {
             if group.out.contains(&[0.0; 3]) {
                 return None;
             }
-            self.raise_group(
-                &group,
-                Raise { inset, ..how },
-                goes_in.then_some(sign),
-                (&mut next, &mut names),
-            );
+            // walls that can't get lower get a second one over them
+            let mut doubled = HashSet::new();
+            loop {
+                let before = (self.clone(), next, names.clone());
+                let how = Raise { inset, ..how };
+                let into = goes_in.then_some(sign);
+                let stuck = self.raise_group(&group, how, into, &doubled, (&mut next, &mut names))?;
+                if stuck.is_empty() {
+                    break;
+                }
+                doubled.extend(stuck);
+                (*self, next, names) = before;
+            }
         }
         let at = self.points.iter().flat_map(|p| p.at);
         let stands = at.into_iter().all(f64::is_finite) && (!goes_in || self.stays_solid(&was));
@@ -138,10 +145,28 @@ impl Parted {
             let of = |f: &super::Facet| long(super::area(&f.corners)) * dot(f.normal, f.corners[0]);
             one.surface.iter().map(of).sum()
         };
+        // how much of the surface has the solid on the side that its face looks to: more was taken from there than there was
+        let turned = |one: &Parted, made: &Cage| -> f64 {
+            let at = |i: u32| one.points[i as usize].at;
+            let sign = one.turns().signum();
+            let of = |f: &super::Facet| {
+                let way = super::way(&made.flats[f.flat as usize].around, &at);
+                if dot(f.normal, way) * sign < 0.0 {
+                    long(super::area(&f.corners))
+                } else {
+                    0.0
+                }
+            };
+            made.surface.iter().map(of).sum()
+        };
         let turns = self.turns() * was.turns();
-        let (was, now) = (of(was), of(self));
+        let (made, before) = (of(self), of(was));
+        let (over, over_before) = (turned(self, &made), turned(was, &before));
+        let (was, now) = (before, made);
         let (before, after) = (volume(&was).abs(), volume(&now).abs());
-        turns > 0.0 && now.crossings.len() <= was.crossings.len() && after < before && after > 1e-9 * before
+        let fine = 1e-9 * before.powf(2.0 / 3.0);
+        let took_away = after < before && after > 1e-9 * before;
+        turns > 0.0 && now.crossings.len() <= was.crossings.len() && took_away && over <= over_before + fine
     }
 
     /// Six times what it holds, below 0 where it is inside out.
@@ -273,7 +298,16 @@ impl Parted {
         }
     }
 
-    fn raise_group(&mut self, group: &Group, how: Raise, into: Option<f64>, (next, names): (&mut u64, &mut Names)) {
+    /// Gives the faces beside them that can't just get lower, and need a second wall over them: then it has to be done again, with these
+    /// among `doubled`. None when one leans, and ends before the faces do: nothing can be put over that.
+    fn raise_group(
+        &mut self,
+        group: &Group,
+        how: Raise,
+        into: Option<f64>,
+        doubled: &HashSet<u32>,
+        (next, names): (&mut u64, &mut Names),
+    ) -> Option<HashSet<u32>> {
         let (rim, far) = (how.inset.max(0.0), how.far);
         let old: Vec<CageFace> = group.faces.iter().map(|f| self.faces[*f as usize].clone()).collect();
         let folds: Vec<bool> = old.iter().map(|f| f.folds_out(&self.points).unwrap_or(true)).collect();
@@ -290,13 +324,27 @@ impl Parted {
         let lowers = |i: usize| -> Option<P3> {
             let sign = into.filter(|_| rim == 0.0)?;
             let (f, ends) = group.border[i];
-            let wall = &self.faces[others[i]? as usize];
+            let wall = &self.faces[others[i].filter(|other| !doubled.contains(other))? as usize];
             let n = self.out(others[i]?);
             let [a, b] = ends.map(|s| group.spots[s].at);
             let away = dot(n, cross(sub(b, a), group.out[f])) * sign > 0.0;
             (wall.flats.is_empty() && away && dot(n, group.out[f]) <= FLUSH).then_some(n)
         };
         let lowered: Vec<Option<P3>> = (0..group.border.len()).map(lowers).collect();
+        // each of them once: the way it faced, whether it leans, and its outline
+        let mut low: HashMap<u32, (P3, bool, Vec<P3>)> = HashMap::new();
+        for (i, n) in lowered.iter().enumerate() {
+            if let (Some(n), Some(other)) = (n, others[i]) {
+                let line = || {
+                    self.faces[other as usize]
+                        .around
+                        .iter()
+                        .map(|p| self.points[*p as usize].at)
+                };
+                let (.., leans, _) = low.entry(other).or_insert_with(|| (*n, false, line().collect()));
+                *leans |= dot(*n, group.out[group.border[i].0]) < -FLUSH;
+            }
+        }
         let sides_at = |s: usize| {
             let all = group.border.iter().zip(&lowered);
             all.filter(move |((_, ends), _)| ends.contains(&s)).map(|(_, low)| *low)
@@ -323,6 +371,11 @@ impl Parted {
                 meets(&asks)
             })
             .collect();
+        // a point can't stay in two walls that part below it
+        let fine = 1e-9 * size;
+        if (0..goes.len()).any(|s| sides_at(s).flatten().any(|n| dot(n, goes[s]).abs() > fine)) {
+            return None;
+        }
         // a point of it goes itself when nothing stays behind there, else a new one does
         let slides: Vec<bool> = (0..group.spots.len())
             .map(|s| {
@@ -334,7 +387,7 @@ impl Parted {
                 let all = self.faces.iter().enumerate();
                 let mut all =
                     all.filter(|(i, f)| !group.faces.contains(&(*i as u32)) && f.around.contains(&spot.point));
-                all.all(|(i, f)| f.flats.is_empty() && dot(self.out(i as u32), goes[s]).abs() <= 1e-9 * size)
+                all.all(|(i, f)| f.flats.is_empty() && dot(self.out(i as u32), goes[s]).abs() <= fine)
             })
             .collect();
         let rims: Vec<P3> = (0..group.spots.len())
@@ -425,7 +478,76 @@ impl Parted {
                 face.fold(&self.points, folds[i]);
             }
         }
+        self.without_spikes(low.keys().copied().collect());
+        let mut stuck = HashSet::new();
+        for (wall, (out, leans, was)) in low {
+            let now = self.faces[wall as usize].around.iter();
+            let now = over(out, was[0], now.map(|p| self.points[*p as usize].at));
+            let was = over(out, was[0], was.iter().copied());
+            if leans && !is_within(&now, &was, fine) {
+                return None;
+            }
+            if crosses(&now) {
+                stuck.insert(wall);
+            }
+        }
+        Some(stuck)
     }
+
+    /// Where the outline of a face runs along an edge and back on it, the nearer end is put into that edge, for the face on its other side,
+    /// and the outline goes on from there.
+    fn without_spikes(&mut self, mut faces: Vec<u32>) {
+        let fine = 8.0 * super::FINE * super::size(self.points.iter().map(|p| p.at));
+        faces.sort_unstable();
+        for face in faces {
+            loop {
+                let around = &self.faces[face as usize].around;
+                let n = around.len();
+                if n < 4 {
+                    break;
+                }
+                let at = |i: u32| self.points[i as usize].at;
+                let spike = (0..n).find_map(|i| {
+                    let [a, tip, b] = [0, 1, 2].map(|k| around[(i + k) % n]);
+                    let (one, two) = (sub(at(a), at(tip)), sub(at(b), at(tip)));
+                    let (near, far) = if long(one) < long(two) { (a, b) } else { (b, a) };
+                    let same = (long(one) - long(two)).abs() <= fine;
+                    let goes_back = dot(one, two) > 0.0 && super::off_line(at(near), [at(tip), at(far)]) <= fine;
+                    (a == b || goes_back && !same).then_some((i, tip, near, far))
+                });
+                let Some((i, tip, near, far)) = spike else { break };
+                if near == far {
+                    // there and back over the same edge
+                    let mut around = around.clone();
+                    around.rotate_left(i);
+                    around.drain(1..3);
+                    self.faces[face as usize].around = around;
+                } else {
+                    self.on_edges(&HashMap::from([([tip, far], vec![near])]));
+                }
+            }
+        }
+    }
+}
+
+/// Places as they are seen from straight over a plane.
+fn over(out: P3, first: P3, all: impl Iterator<Item = P3>) -> Vec<P2> {
+    let side = (0..3).map(|k| std::array::from_fn(|i| f64::from(u8::from(i == k))));
+    let side: P3 = side
+        .min_by(|a, b| dot(*a, out).abs().total_cmp(&dot(*b, out).abs()))
+        .expect("there are three");
+    let x = unit_or_none(cross(side, out)).unwrap_or_default();
+    let y = cross(out, x);
+    all.map(|p| sub(p, first)).map(|p| [dot(p, x), dot(p, y)]).collect()
+}
+
+/// Whether an outline crosses itself.
+fn crosses(line: &[P2]) -> bool {
+    let n = line.len();
+    (0..n).any(|i| {
+        let (a, b) = (line[i], line[(i + 1) % n]);
+        (i + 2..n).any(|k| (k + 1) % n != i && meet([a, b], [line[k], line[(k + 1) % n]]))
+    })
 }
 
 /// The shortest way that goes as far as each of these asks, out of its face. Of those that are nearly alike the first counts.
@@ -461,26 +583,15 @@ fn into(here: P3, [prior, next]: [P3; 2], [last, first]: [P3; 2], inner: Option<
         return scale(along, 1.0 / slow.max(0.02));
     }
     let much = 1.0 + dot(ways[0], ways[1]);
-    scale(add(ways[0], ways[1]), 1.0 / much.max(0.02))
+    scale(add(ways[0], ways[1]), 1.0 / much.max(1e-6))
 }
 
 impl Group<'_> {
     /// The places of a face with so wide a rim, seen from straight over it.
     fn seen(&self, f: usize, rim: f64) -> Vec<P2> {
-        let out = self.out[f];
         let first = self.spots[self.around[f][0]].at;
-        let side = (0..3).map(|k| std::array::from_fn(|i| f64::from(u8::from(i == k))));
-        let side: P3 = side
-            .min_by(|a, b| dot(*a, out).abs().total_cmp(&dot(*b, out).abs()))
-            .expect("there are three");
-        let x = unit_or_none(cross(side, out)).unwrap_or_default();
-        let y = cross(out, x);
-        let all = self.around[f].iter().map(|s| {
-            let spot = &self.spots[*s];
-            let p = sub(add(spot.at, scale(spot.into, rim)), first);
-            [dot(p, x), dot(p, y)]
-        });
-        all.collect()
+        let all = self.around[f].iter().map(|s| &self.spots[*s]);
+        over(self.out[f], first, all.map(|spot| add(spot.at, scale(spot.into, rim))))
     }
 
     fn room(&self) -> f64 {
@@ -495,14 +606,7 @@ impl Group<'_> {
                 if shorter > 0.0 { long / shorter } else { f64::INFINITY }
             });
             let most = gone.fold(f64::INFINITY, f64::min);
-            let fits = |rim: f64| {
-                let line = self.seen(f, rim);
-                let crosses = |i: usize| {
-                    let (a, b) = (line[i], line[(i + 1) % n]);
-                    (i + 2..n).any(|k| (k + 1) % n != i && meet([a, b], [line[k], line[(k + 1) % n]]))
-                };
-                !(0..n).any(crosses)
-            };
+            let fits = |rim: f64| !crosses(&self.seen(f, rim));
             if most.is_infinite() || fits(NEARLY * most) {
                 return NEARLY * most;
             }
@@ -547,6 +651,36 @@ impl Group<'_> {
         }
         best.map_or(at, |(_, at)| at)
     }
+}
+
+/// Whether an outline goes nowhere out of another one, but for `fine`.
+fn is_within(line: &[P2], other: &[P2], fine: f64) -> bool {
+    let sides =
+        |line: &[P2]| -> Vec<[P2; 2]> { (0..line.len()).map(|i| [line[i], line[(i + 1) % line.len()]]).collect() };
+    let (own, border) = (sides(line), sides(other));
+    let is_on = |p: P2, [a, b]: [P2; 2]| {
+        let (to, from) = (less(b, a), less(p, a));
+        let far = to[0] * to[0] + to[1] * to[1];
+        let along = (to[0] * from[0] + to[1] * from[1]) / far.max(f64::MIN_POSITIVE);
+        let along = along.clamp(0.0, 1.0);
+        (from[0] - along * to[0]).hypot(from[1] - along * to[1]) <= fine
+    };
+    let is_in = |p: P2| {
+        let past = |[a, b]: &[P2; 2]| {
+            (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+        };
+        border.iter().any(|side| is_on(p, *side)) || border.iter().filter(|side| past(side)).count() % 2 == 1
+    };
+    // the middles too: a side can go from corner to corner outside
+    let middle = |[a, b]: [P2; 2]| [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+    let crosses = |side: &[P2; 2]| {
+        let ends_on = |one: [P2; 2], two: [P2; 2]| one.iter().any(|p| is_on(*p, two));
+        border
+            .iter()
+            .any(|other| meet(*side, *other) && !ends_on(*side, *other) && !ends_on(*other, *side))
+    };
+    own.iter()
+        .all(|side| is_in(side[0]) && is_in(middle(*side)) && !crosses(side))
 }
 
 fn less(a: P2, b: P2) -> P2 {

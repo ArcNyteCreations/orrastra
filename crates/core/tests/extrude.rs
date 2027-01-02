@@ -425,6 +425,7 @@ fn a_strip_beside_a_loop_moves_alone() {
             }
         };
         edit.state.parts = taken.iter().map(strip).collect();
+        let before = edit.state.clone();
         go(&mut edit, id, &[(by.0, by.1.into())]).unwrap();
         let gauge = Gauge::new(&shape(&edit));
         let mut probe = gauge.probe();
@@ -434,6 +435,16 @@ fn a_strip_beside_a_loop_moves_alone() {
                 (there - z).abs() < 1e-5,
                 "{id} {by:?} of {taken:?}: at {x} it is {there} high, not {z}"
             );
+        }
+        // farther in than the cube is high, it goes through and comes out nowhere
+        if id == "offset_faces" {
+            edit.state = before;
+            go(&mut edit, "extrude", &[("distance", (-1.5).into())]).unwrap();
+            let gauge = Gauge::new(&shape(&edit));
+            for z in [0.4, -0.4, -0.7] {
+                let v = gauge.probe().value([taken[0], 0.0, z]);
+                assert!(v > 0.05, "through {taken:?}, at {z}: {v}");
+            }
         }
     }
 }
