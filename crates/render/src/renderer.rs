@@ -17,8 +17,9 @@ use orrastra_gpu::{Card, Code, Compute, Format, Image};
 
 use crate::calm::Calm;
 use crate::camera::View;
+use crate::elsewhere;
 use crate::lights::{Lamp, LampKind, Lamps};
-use crate::programs::Rest;
+use crate::programs::{self, Rest};
 use crate::screen::ToScreen;
 use crate::solid::{self, Looks, Pane};
 use crate::subject::Subject;
@@ -489,19 +490,30 @@ fn on_card(
     })
 }
 
-/// Programs that something will want sooner or later, made while nothing else is wanted. They are let go of again: the card's store has them
-/// then, so whoever wants one gets it at once, and with the next start too.
+/// Programs that something will want sooner or later, made while nothing else is wanted. Another process makes them, so none of them holds
+/// memory of the card here: see [`elsewhere`].
 #[derive(Default)]
 struct Later<'s> {
-    /// The next one is at the end. None: nobody has asked yet which.
+    /// What was wanted on this PC before, the longest first: after an update nobody has to wait for it again. The next one is at the end, as in
+    /// the others. None: nobody has asked yet which.
+    before: Option<Vec<(Code, &'static str)>>,
     plain: Option<Vec<(Code, &'static str)>>,
     /// Those for paint, on a plain shape and on one with bevels: they take the longest, so they don't wait for a rendered view.
     paint: Option<Vec<(Code, &'static str)>>,
     lit: Option<Vec<(Code, &'static str)>>,
-    goes: Option<ScopedJoinHandle<'s, ()>>,
+    goes: Vec<ScopedJoinHandle<'s, ()>>,
 }
 
 impl Later<'_> {
+    /// As many at once as leave most of the processor to everybody else.
+    fn is_busy(&mut self) -> bool {
+        let most = std::thread::available_parallelism()
+            .map_or(1, |n| n.get() / 8)
+            .clamp(1, 4);
+        self.goes.retain(|g| !g.is_finished());
+        self.goes.len() >= most
+    }
+
     /// `light`: someone followed light already.
     fn next(&mut self, card: &Card, own_walk: bool, light: bool) -> Option<(Code, &'static str)> {
         let own = own_walk || !card.asks_rays();
@@ -509,7 +521,13 @@ impl Later<'_> {
             all.reverse();
             all
         };
-        let plain = self.plain.get_or_insert_with(|| turned(solid::later(own))).pop();
+        let before = || {
+            let wanted = card.wanted_before();
+            let all = programs::all().into_iter();
+            turned(all.filter(|(code, name)| wanted(*code, name)).collect())
+        };
+        let before = self.before.get_or_insert_with(before).pop();
+        let plain = || self.plain.get_or_insert_with(|| turned(solid::later(own))).pop();
         let paint = || {
             let both = || {
                 [false, true]
@@ -519,7 +537,8 @@ impl Later<'_> {
             self.paint.get_or_insert_with(|| turned(both().collect())).pop()
         };
         let lit = || self.lit.get_or_insert_with(|| turned(Rest::later(card, own))).pop();
-        plain.or_else(paint).or_else(|| light.then(lit).flatten())
+        let next = before.or_else(plain).or_else(paint);
+        next.or_else(|| light.then(lit).flatten())
     }
 }
 
@@ -535,7 +554,7 @@ struct Ahead {
 struct Making<'a, 's, 'e> {
     scope: &'s Scope<'s, 'e>,
     own_walk: bool,
-    shared: &'a Shared,
+    shared: &'e Shared,
     card: &'a Arc<Card>,
     tell: &'a dyn Fn(Heard),
     /// The programs that follow light, while they are made. That begins with the first order, and a first look comes before they are there.
@@ -714,18 +733,24 @@ impl<'s> Making<'_, 's, '_> {
         };
         if idle && same(&state) {
             // also those of plain views, each of which is made when first needed
-            if !steps && !self.makes(tracer) && !self.later.goes.as_ref().is_some_and(|g| !g.is_finished()) {
+            if !steps && !self.makes(tracer) && !self.later.is_busy() {
                 let quiet = !self.views.is_empty() && self.changed.elapsed() >= QUIET && self.card.keeps_programs();
-                let next = quiet
-                    .then(|| self.later.next(self.card, self.own_walk, self.begun))
-                    .flatten();
+                let quiet = quiet && elsewhere::can();
                 let card = self.card.clone();
-                if let Some((code, name)) = next {
-                    // one that can't be made is told by whoever wants it
-                    let makes = move || drop(Compute::new(&card, code, name));
-                    self.later.goes = Some(self.scope.spawn(makes));
-                } else if card.has_new_programs() {
+                if card.has_new_programs() {
                     self.scope.spawn(move || card.save_programs());
+                } else if let Some(next) = quiet
+                    .then(|| self.later.next(self.card, self.own_walk, self.begun))
+                    .flatten()
+                {
+                    let shared = self.shared;
+                    let goes_on = move || {
+                        let state = lock(shared);
+                        !state.over && state.cards == cards && state.card.is_some()
+                    };
+                    // one that can't be made is told by whoever wants it
+                    let makes = move || elsewhere::make_elsewhere(&card, next, goes_on);
+                    self.later.goes.push(self.scope.spawn(move || _ = makes()));
                 }
             }
             let long = Duration::from_millis(if self.makes(tracer) { 3 } else { 500 });

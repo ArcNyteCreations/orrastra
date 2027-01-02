@@ -13,6 +13,7 @@
 mod calm;
 mod camera;
 mod detail;
+mod elsewhere;
 pub mod judge;
 mod lights;
 mod masked;
@@ -43,6 +44,7 @@ pub mod trials;
 pub use calm::Calm;
 pub use camera::{Bend, Iris, Part, Projection, Ray, View};
 pub use detail::{Branch, Detail};
+pub use elsewhere::{MAKE, can_make_elsewhere, make_here};
 pub use lights::{Doors, Front, Lamp, LampKind, Slide};
 pub use masked::{Masked, MaskedOnCard, MaskedThere};
 pub use matcap::{MATCAPS, MatCap};

@@ -432,6 +432,17 @@ fn code(has: Has) -> Code {
     }
 }
 
+/// Every program there may be.
+pub(crate) fn all() -> impl Iterator<Item = (Code, &'static str)> {
+    let each = (0..1 << 3).map(|bits| Has {
+        turned: bits & 1 != 0,
+        hair: bits & 2 != 0,
+        pieces: bits & 4 != 0,
+        ..Has::default()
+    });
+    each.flat_map(|has| ["blocks_begin", "see", "see_own", "go_on", "through"].map(|name| (code(has), name)))
+}
+
 fn rays(own_walk: bool, has: Has) -> [(Code, &'static str); 3] {
     let code = code(has);
     let see = if own_walk { "see_own" } else { "see" };
