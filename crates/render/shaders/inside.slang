@@ -212,6 +212,8 @@ public bool meets_at_once(Subject* subject, Asked a, uint left, bool through, ui
         Page* p = s.pages + page;
         uint many = through ? p.nodes_many : s.clear_many;
         if (n >= many) { page++; n = 0; continue; }
+        // there may be a thousand pages, so those that are somewhere else don't count against the most it looks at
+        if (through && n == 0 && (any(high < p.low) || any(low > p.high))) { page++; i--; continue; }
         Node* node = (through ? p.nodes : s.clear_nodes) + n;
         uint thing = node.thing;
         if (through && thing != NONE) thing |= page << IN_PAGE;

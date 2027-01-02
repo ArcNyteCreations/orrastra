@@ -724,7 +724,7 @@ Draw, clay, grab, smooth, flatten, crease, pinch and trim in sight; the old app'
 
 *Passes if* test 4 holds in the app; a stroke next to a sharp edge leaves the edge sharp, and one over it leaves no crease; undo of 100 strokes gives back the same bits; the file opens as the same shape on another card without playing a stroke; a scene killed in the middle of a stroke comes back without that stroke at worst; the strokes of the old test scenes give the old shape within a named difference.
 
-**Built:** what a sculpt is kept in, the crate `sculpt` with 36 brushes that shape (claw, sword, mace, fist and branch among them, and all of the old app's but *Project*, which comes with 19), the step *Sculpt* of a part, which also plays the old app's strokes, the finished tiles in the file and in the session, and sculpting by hand in the 3D view: the ring, size and strength by the mouse, the pressure and the eraser of a pen, mirrors, and taking a sculpt off as an object (DESIGN.md, *Sculpting*). **Left:** sharpening, evening and rounding a whole shape (rounding edges, smoothing, blurring, growing and bumps are steps already).
+**Built:** what a sculpt is kept in, the crate `sculpt` with 37 brushes that shape (claw, sword, mace, fist and branch among them, and all of the old app's), the step *Sculpt* of a part, which also plays the old app's strokes, the finished tiles in the file and in the session, and sculpting by hand in the 3D view: the ring, size and strength by the mouse, the pressure and the eraser of a pen, mirrors, and taking a sculpt off as an object (DESIGN.md, *Sculpting*). **Left:** sharpening, evening and rounding a whole shape (rounding edges, smoothing, blurring, growing and bumps are steps already).
 
 ### 19. Masks, groups, sculpt layers
 
@@ -732,7 +732,7 @@ Draw, clay, grab, smooth, flatten, crease, pinch and trim in sight; the old app'
 
 *Passes if* a masked place does not change by a bit; a layer at strength 0 is the shape without it, at 1 the shape as sculpted; a made-even half is the other's mirror exactly.
 
-**Built:** the steps *Sculpt* as layers with a strength; the Mask brush, which paints what other brushes leave alone, its eraser, and turning a mask around (*Ctrl+I*) or taking it off (*Alt+M*); moving, turning and sizing what is not masked, with *G*, *R*, *S*, or the arrows and rings of *Transform* beside the brushes. **Left:** blurring, growing and shrinking a mask (P-046), masks by shape (P-047) and from the surface (P-048); a copy of what is not masked, or pulling it out; the Project brush; groups, hiding and made-even halves.
+**Built:** the steps *Sculpt* as layers with a strength; the Mask brush, which paints what other brushes leave alone, its eraser, and turning a mask around (*Ctrl+I*) or taking it off (*Alt+M*); moving, turning and sizing what is not masked, with *G*, *R*, *S*, or the arrows and rings of *Transform* beside the brushes; the Project brush and *Project Onto Objects*, which take the surface onto the other objects that are picked, as far as a greatest distance, and follow when those move. **Left:** blurring, growing and shrinking a mask (P-046), masks by shape (P-047) and from the surface (P-048); a copy of what is not masked, or pulling it out; groups, hiding and made-even halves.
 
 ### 20. Paint layers and rules
 

@@ -522,6 +522,14 @@ impl Viewer {
         self.settles.truncate(many);
     }
 
+    /// Gives back all it has on the card but its programs: others draw every view.
+    pub fn rest(&mut self) {
+        if !self.images.is_empty() {
+            self.keep_views(0);
+            self.pool.empty();
+        }
+    }
+
     /// The view's pictures are not what they should be: the next one is drawn anew.
     pub fn forget(&mut self, view: usize) {
         self.images

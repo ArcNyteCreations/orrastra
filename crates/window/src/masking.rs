@@ -8,7 +8,7 @@ use orrastra_core::{Kit, SCULPT, is_masked, sculpted_by};
 use orrastra_field::Shape;
 use orrastra_render::Masked;
 use orrastra_scene::{Name, Value};
-use orrastra_sculpt::{Coated, Middles, Strokes, carries, masks};
+use orrastra_sculpt::{Coated, Middles, Onto, Strokes, carries, masks};
 use orrastra_view::Parts;
 
 use crate::Inside;
@@ -57,7 +57,7 @@ impl Inside {
                 Err(TryRecvError::Disconnected) => self.masking.finds = None,
             }
         }
-        let Some((asked, tiles, on)) = self.asks_mask(parts) else {
+        let Some((asked, tiles, on, onto)) = self.asks_mask(parts) else {
             self.masking = Masking::default();
             return;
         };
@@ -72,7 +72,7 @@ impl Inside {
         let (of, before) = (asked.clone(), known.and_then(|(_, found)| Some(found.clone()?.coated)));
         let answer = self.work_out(move |job| {
             let strokes = Strokes::read(&of.strokes)?;
-            let (below, clay) = orrastra_sculpt::clay(job, &of.node, &on, &strokes, &tiles)?;
+            let (below, clay) = orrastra_sculpt::clay(job, &of.node, &on, &onto, &strokes, &tiles)?;
             let mask = clay.mask();
             if mask.is_empty() {
                 return Ok(None);
@@ -86,7 +86,7 @@ impl Inside {
     }
 
     /// The mask of which object is wanted, and the tiles and the shape of its Sculpt step.
-    fn asks_mask(&self, parts: &Parts) -> Option<(Asked, Value, Arc<Shape>)> {
+    fn asks_mask(&self, parts: &Parts) -> Option<(Asked, Value, Arc<Shape>, Onto)> {
         if self.look.tool != Some(SCULPT) {
             return None;
         }
@@ -96,8 +96,9 @@ impl Inside {
         let on = below(part, &node, true)?;
         let setting = |id| scene.nodes().get(&node)?.setting(id).cloned();
         let (strokes, tiles) = (setting("strokes")?, setting("tiles").unwrap_or(Value::Null));
+        let onto = self.onto_before(parts, part, &node, &strokes).ok()?;
         let shape = Held(part.shape.shape()?.clone());
-        Some((Asked { node, strokes, shape }, tiles, on))
+        Some((Asked { node, strokes, shape }, tiles, on, onto))
     }
 
     /// For the view.

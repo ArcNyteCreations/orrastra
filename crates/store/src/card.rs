@@ -39,6 +39,9 @@ pub enum Short {
     Card,
 }
 
+/// So much is asked for whatever the driver says.
+const LEAST: u64 = 64 << 20;
+
 /// The place of one who draws among those who share the card. Dropped, it gives its share back.
 pub struct CardShare {
     of: Arc<CardMemory>,
@@ -81,7 +84,12 @@ impl CardMemory {
             },
             left_out: a.left_out + b.left_out,
         };
-        self.uses().iter().fold(CardUse::default(), add)
+        let mut all = self.uses().iter().fold(CardUse::default(), add);
+        // one that has nothing to draw says no more that it may have less now
+        if let limit @ 1.. = self.limit.load(Ordering::Relaxed) {
+            all.most = all.most.min(limit);
+        }
+        all
     }
 
     fn uses(&self) -> MutexGuard<'_, Vec<(u64, CardUse)>> {
@@ -99,17 +107,8 @@ impl CardShare {
     /// How many bytes one may have, when so many are free on the card, and what doesn't allow more. Who [`CardUse::needs`] all it has gets
     /// that and no more.
     pub fn most(&self, free: u64) -> (u64, Short) {
-        /// The rest is for pictures, for textures, and for other programs that begin.
-        const SHARE: f64 = 0.75;
-        /// So much is asked for whatever the driver says.
-        const LEAST: u64 = 64 << 20;
         let uses = self.of.uses();
-        let all = free + uses.iter().map(|(_, u)| u.taken).sum::<u64>();
-        let all = ((all as f64 * SHARE) as u64).max(LEAST);
-        let (all, short) = match self.of.limit.load(Ordering::Relaxed) {
-            limit if limit > 0 && limit < all => (limit, Short::Limit),
-            _ => (all, Short::Card),
-        };
+        let (all, short) = self.all(&uses, free);
         let needs = |u: &CardUse| u.needs > 0;
         if let Some((_, mine)) = uses.iter().find(|(n, u)| *n == self.number && needs(u)) {
             return (mine.needs, short);
@@ -117,6 +116,28 @@ impl CardShare {
         let shared = uses.iter().filter(|(_, u)| !needs(u)).count().max(1) as u64;
         let left = all.saturating_sub(uses.iter().map(|(_, u)| u.needs).sum());
         (left.max(LEAST.min(all)) / shared, short)
+    }
+
+    /// How much one who [`CardUse::needs`] what it has may grow to. Others who draw keep what they have, but no more than half.
+    pub fn room(&self, free: u64) -> (u64, Short) {
+        let uses = self.of.uses();
+        let (all, short) = self.all(&uses, free);
+        let others = || uses.iter().filter(|(n, _)| *n != self.number).map(|(_, u)| u);
+        let left = all.saturating_sub(others().map(|u| u.needs).sum());
+        let taken = others().filter(|u| u.needs == 0).map(|u| u.taken).sum::<u64>();
+        (left - taken.min(left / 2), short)
+    }
+
+    /// What all may have together.
+    fn all(&self, uses: &[(u64, CardUse)], free: u64) -> (u64, Short) {
+        /// The rest is for pictures, for textures, and for other programs that begin.
+        const SHARE: f64 = 0.75;
+        let all = free + uses.iter().map(|(_, u)| u.taken).sum::<u64>();
+        let all = ((all as f64 * SHARE) as u64).max(LEAST);
+        match self.of.limit.load(Ordering::Relaxed) {
+            limit if limit > 0 && limit < all => (limit, Short::Limit),
+            _ => (all, Short::Card),
+        }
     }
 
     /// Tells what one has now.
