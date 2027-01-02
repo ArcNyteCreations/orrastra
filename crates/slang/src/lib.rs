@@ -83,7 +83,9 @@ pub fn compile_all(sets: &[(&[&str], &[&str])], beside: &[&str]) {
         add_words(folder, &mut words);
     }
 
-    let half: Option<usize> = env::var("ORRASTRA_SHADERS_HALF").ok().map(|h| h.parse().expect("1 or 2"));
+    let half: Option<usize> = env::var("ORRASTRA_SHADERS_HALF")
+        .ok()
+        .map(|h| h.parse().expect("1 or 2"));
     let mut missing = Vec::new();
     let mut count = 0;
     for &(names, files) in sets {
