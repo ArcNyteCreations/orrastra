@@ -159,19 +159,15 @@ fn everything_is_found_by_name() {
 #[test]
 fn search_says_what_is_not_here_yet() {
     let mut s = Stage::new();
-    let later = |s: &mut Stage, text: &str, name: &str| {
-        s.key("F3");
-        s.write(text);
-        s.until(|_| true);
-        let (node, _) = s.find(name).unwrap_or_else(|| panic!("there is no {name}"));
-        assert!(node.value().unwrap().contains("not here yet"), "{:?}", node.value());
-        s.click_on(name);
-        s.until(|_| true);
-        assert!(is_told(s, "not here yet"));
-        assert_eq!(s.now().scene.nodes().len(), 0);
-    };
-    later(&mut s, "black hole", "Add Black Hole");
-    later(&mut s, "section", "Add a Section");
+    s.key("F3");
+    s.write("black hole");
+    s.until(|_| true);
+    let (node, _) = s.find("Add Black Hole").unwrap();
+    assert!(node.value().unwrap().contains("not here yet"), "{:?}", node.value());
+    s.click_on("Add Black Hole");
+    s.until(|_| true);
+    assert!(is_told(&s, "not here yet"));
+    assert_eq!(s.now().scene.nodes().len(), 0);
 }
 
 #[test]

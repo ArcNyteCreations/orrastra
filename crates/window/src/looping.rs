@@ -84,6 +84,7 @@ impl Inside {
         if self.loops.take().is_some() {
             return;
         }
+        self.sections = None;
         // its edges can be taken hold of afterwards
         self.look.tool = Some(SHAPE);
         self.loops = Some(Looping {
