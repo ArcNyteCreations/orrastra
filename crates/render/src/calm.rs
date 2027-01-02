@@ -257,7 +257,12 @@ impl Calm {
             self.goes_on(programs, turns, load, grainy, (subject, view))?;
         }
         self.samples = samples;
-        let same_skies = |a: &Subject, b: &Subject| a.skies.iter().map(Arc::as_ptr).eq(b.skies.iter().map(Arc::as_ptr));
+        let same_skies = |a: &Subject, b: &Subject| {
+            a.light_pictures
+                .iter()
+                .map(Arc::as_ptr)
+                .eq(b.light_pictures.iter().map(Arc::as_ptr))
+        };
         let changed = match &self.before.of {
             Some((was, _)) if Arc::ptr_eq(was, subject) => 0,
             // a lamp or the sky changes light everywhere, a thing that moves only some

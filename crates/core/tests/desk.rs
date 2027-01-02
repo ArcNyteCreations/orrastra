@@ -322,6 +322,10 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("add_point_light", args([])),
         ("add_sky", args([])),
         ("add_sky_picture", args([("path", "day.hdr".into())])),
+        ("add_flag", args([])),
+        ("add_net", args([])),
+        ("add_diffusion", args([])),
+        ("add_bounce_card", args([])),
         (
             "add_sun_light",
             args([("looks_at", [0.0, 1.0, 2.0].into()), ("looks_wide", 3.0.into())]),
@@ -742,6 +746,7 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
             ]),
         ),
         ("put_hardware", args([("location", [0.0, 0.0, 50.0].into())])),
+        ("move_on_face", args([("by", [0.0, 0.2, 0.0].into())])),
         (
             "pattern",
             args([("nodes", HOLE.into()), ("count", 4.into()), ("new", ROW.into())]),

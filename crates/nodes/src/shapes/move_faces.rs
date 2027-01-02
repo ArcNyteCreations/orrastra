@@ -3,6 +3,7 @@
 //! with the faces.
 
 use std::cell::OnceCell;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -24,11 +25,24 @@ pub(super) struct Moved {
     /// Where the first was picked: in its solid's own axes, and in the shape.
     at: [P3; 2],
     pub rims: Arc<Rims>,
+    /// Who made what lies beside it.
+    pub beside: HashSet<Arc<str>>,
+    /// The lowest and the highest place of the new plane over it.
+    pub goes: [f64; 2],
     /// How high over the face the new plane is, at its middle and for each meter along X and Y.
     pub plane: P3,
 }
 
 impl Moved {
+    /// The lowest and the highest place of the new plane over a box, as heights over the face.
+    pub fn under(&self, hold: [P3; 2]) -> [f64; 2] {
+        let corners = (0..8).map(|i| {
+            let [x, y, _] = self.rims.at.inside(std::array::from_fn(|k| hold[i >> k & 1][k]));
+            self.plane[0] + self.plane[1] * x + self.plane[2] * y
+        });
+        corners.fold([f64::MAX, f64::MIN], |[low, high], h| [low.min(h), high.max(h)])
+    }
+
     /// The same in the shape as it was before some of its steps. None when the face isn't there, or has an outline there that can't go.
     pub fn beneath(&self, base: &Arc<Shape>) -> Option<Moved> {
         let rims = base
@@ -39,13 +53,24 @@ impl Moved {
             self.plane[0] + self.plane[1] * x + self.plane[2] * y - z
         };
         let middle = high([0.0; 3]);
+        let plane = [middle, high([1.0, 0.0, 0.0]) - middle, high([0.0, 1.0, 0.0]) - middle];
         Some(Moved {
             faces: self.faces.clone(),
             at: self.at,
-            plane: [middle, high([1.0, 0.0, 0.0]) - middle, high([0.0, 1.0, 0.0]) - middle],
+            goes: [-1.0, 1.0].map(|way| highest(&plane, rims.all.iter(), way)),
+            plane,
+            beside: beside(&rims),
             rims,
         })
     }
+}
+
+fn beside(rims: &Rims) -> HashSet<Arc<str>> {
+    let sides = rims
+        .all
+        .iter()
+        .flat_map(|rim| rim.sides.chunk_by(|a, b| a.beside == b.beside));
+    sides.map(|same| same[0].beside.by.clone()).collect()
 }
 
 /// Where a face turns about.
@@ -71,7 +96,10 @@ pub(super) fn moved(call: &Call) -> Result<Vec<Data>> {
     if all.is_empty() {
         return Ok(vec![Data::Field(of)]);
     }
-    if let Some(beneath) = Beneath::of(&of, &all, false)
+    // bevels count alone: put on again after the cuts they can end half way, where the new face has two halves
+    let bevels = Beneath::of(&of, &all, false, false);
+    let cuts = || Beneath::of(&of, &all, true, false).filter(|cuts| !cuts.loses(&all));
+    if let Some(beneath) = bevels.or_else(cuts)
         && let Some(lower) = beneath.lower(&of, &all)
     {
         let made = made(call, beneath.base, &lower, beneath.seam);
@@ -158,6 +186,8 @@ pub(super) fn planes(of: &Arc<Shape>, picked: &[Anchor], distance: f64, tilt: [f
         all.push(Moved {
             faces: vec![face.handle.of[0].clone()],
             at: [face.rest, face.at],
+            goes: [-1.0, 1.0].map(|way| highest(&plane, rims.all.iter(), way)),
+            beside: beside(&rims),
             rims,
             plane,
         });
@@ -166,7 +196,7 @@ pub(super) fn planes(of: &Arc<Shape>, picked: &[Anchor], distance: f64, tilt: [f
 }
 
 /// The highest place of a plane over these lines, or with -1 the lowest.
-pub(super) fn highest<'a>(plane: &P3, rims: impl Iterator<Item = &'a Rim>, way: f64) -> f64 {
+fn highest<'a>(plane: &P3, rims: impl Iterator<Item = &'a Rim>, way: f64) -> f64 {
     let all = rims.flat_map(|r| &r.points);
     let over = all.map(|p| way * (plane[0] + plane[1] * p[0] + plane[2] * p[1]));
     way * over.fold(f64::MIN, f64::max)

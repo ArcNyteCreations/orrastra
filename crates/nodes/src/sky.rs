@@ -66,10 +66,11 @@ pub struct Background {
     pub turn: f64,
 }
 
-/// Skies that somebody still has, by what they were made of: a setting that changes nothing of the picture itself doesn't read a large file again.
+/// Pictures of light that somebody still has, by what they were made of: a setting that changes nothing of the picture itself doesn't read a
+/// large file again.
 static KNOWN: Mutex<Vec<(Key, Weak<LightPicture>)>> = Mutex::new(vec![]);
 
-fn once(key: Key, make: impl FnOnce() -> Result<LightPicture>) -> Result<Arc<LightPicture>> {
+pub(crate) fn once(key: Key, make: impl FnOnce() -> Result<LightPicture>) -> Result<Arc<LightPicture>> {
     let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
     let found = known()
         .iter()
@@ -88,11 +89,8 @@ fn once(key: Key, make: impl FnOnce() -> Result<LightPicture>) -> Result<Arc<Lig
 type Keyed = (Arc<LightPicture>, Key);
 
 fn of_file(bench: &Bench, path: &Path, saturation: f64) -> Result<Keyed> {
-    let is = std::fs::metadata(path)?;
     let mut key = KeyMaker::new("sky of a file");
-    key.text(&path.to_string_lossy()).number(is.len());
-    key.text(&format!("{:?}", is.modified().ok()))
-        .number(saturation.to_bits());
+    key.file(path)?.number(saturation.to_bits());
     let key = key.done();
     let made = once(key, || {
         let picture = read(bench, path, Space::Screen)?;
