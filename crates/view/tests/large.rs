@@ -126,6 +126,12 @@ fn millions_of_triangles_look_as_they_are() {
         let plainly = plainly(&subject, &camera);
         tracer.room(room);
         tracer.watch([(&plainly, SIZE)].into_iter()).unwrap();
+        // the very first picture doesn't wait long for it, so on a slow machine it may have none of it yet
+        let began = Instant::now();
+        while tracer.details().1 == 0 {
+            assert!(began.elapsed() < Duration::from_secs(100), "nothing comes");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         tracer.see(&mut pane, &subject, &plainly.view, None).unwrap();
         let first = tracer.seen(&pane).unwrap();
         let (seen, took) = settled(&mut tracer, &mut pane, &plainly);
