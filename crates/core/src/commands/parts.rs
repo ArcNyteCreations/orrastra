@@ -586,6 +586,12 @@ pub(crate) fn these(parts: &[Anchor]) -> Args {
     [("parts".into(), list)].into_iter().collect()
 }
 
+/// The solids that are picked as the view has them, and where they stand.
+pub(super) fn shapes(desk: &Desk, state: &State) -> Result<Vec<(Name, Arc<Shape>, orrastra_scene::Matrix)>> {
+    let all = in_view(desk, state, &Args::default())?;
+    Ok(all.into_iter().map(|b| (b.object, b.shape, b.place)).collect())
+}
+
 /// The shapes a rule looks at, as the view has them.
 fn in_view(desk: &Desk, state: &State, args: &Args) -> Result<Vec<Bare>> {
     let results = desk.engine().results("view");

@@ -27,6 +27,7 @@ orrastra-scene = { path = "../scene" }
 orrastra-sculpt = { path = "../sculpt" }
 orrastra-store = { path = "../store" }
 orrastra-strokes = { path = "../strokes" }
+png = "0.18"
 usvg = { version = "0.51", default-features = false } # the one the icons are drawn with
 zstd = { version = "0.13", default-features = false }
 

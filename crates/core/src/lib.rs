@@ -24,6 +24,7 @@ mod graph;
 mod home;
 mod journal;
 mod keyed;
+mod kit;
 mod lines;
 mod look;
 mod memory;
@@ -83,6 +84,7 @@ pub use finals::{
 };
 pub use folders::Folders;
 pub use home::{Home, Recent};
+pub use kit::KitPiece;
 pub use lines::{line, lines, python as python_value};
 pub use look::{
     Aim, Alone, Arrange, Channel, Colors, Compare, Editor, Go, Kinds, Look, Navigation, Only, Opens, Outline, Pie,

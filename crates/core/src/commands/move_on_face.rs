@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Cuts, holes, screws, vents and panels go along the face they stand on.
+//! Cuts, holes, screws, vents, panels and kit pieces go along the face they stand on.
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_field::{add, cross, dot, long, scale, sub, unit};
@@ -13,9 +13,10 @@ use super::{Args, Command, Run, maybe, nodes, places, plain, text, three};
 use crate::{Edit, State, Steps};
 
 /// The types of node that stand on a face.
-const KINDS: [&str; 2] = ["cut", "hardware"];
+const KINDS: [&str; 3] = ["cut", "hardware", super::kit::KIND];
 
-const NONE: &str = "Pick a cut, a hole, a screw, a vent or a panel first: with a tool of the cutter, click it";
+const NONE: &str =
+    "Pick a cut, a hole, a screw, a vent, a panel or a kit piece first: with a tool of the cutter, click it";
 
 impl State {
     /// The picked steps that stand on a face, and can go along it.
@@ -26,6 +27,21 @@ impl State {
     pub fn is_on_face(&self, step: &str) -> bool {
         let node = self.scene.nodes().get(step);
         node.is_some_and(|n| KINDS.contains(&&*n.kind))
+    }
+
+    /// The step that put a face there: of a kit piece, whose faces are made by what is in it, the one it goes into.
+    pub fn puts(&self, by: &str) -> Option<Name> {
+        let (outer, _) = by.split_once('/').unwrap_or((by, ""));
+        if self.is_on_face(outer) {
+            return Some(outer.into());
+        }
+        let pieces = self
+            .scene
+            .wires_out(outer)
+            .filter(|w| super::kit::ROLES.contains(&&*w.into));
+        let mut goes = pieces.map(|w| &w.to);
+        goes.find(|to| self.scene.nodes().get(to).is_some_and(|n| *n.kind == *super::kit::KIND))
+            .cloned()
     }
 
     /// The object whose step it is: of several that share it a picked one.
@@ -60,7 +76,7 @@ pub(super) fn list() -> Vec<Command> {
             "move_on_face",
             "Move on the Face",
             ("Object", 4),
-            "Move the picked cuts, holes, screws, vents and panels along the face they stand on. On a round wall they go around it. What leads out of the face doesn't count",
+            "Move the picked cuts, holes, screws, vents, panels and kit pieces along the face they stand on. On a round wall they go around it. What leads out of the face doesn't count",
             Run::Change(moves),
         )
     }]

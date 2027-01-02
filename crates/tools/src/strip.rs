@@ -84,6 +84,14 @@ pub fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<Value>) 
         let place = ["center", "location", "rotation", "centered", "on", "places"];
         return !place.contains(&&*setting.id) && hardware_reads(&setting.id, now);
     }
+    if ["kit_piece", "put_kit_piece"].contains(&of) {
+        let some = |id: &str| now(id).is_some_and(|v| v.number() != Some(0.0));
+        return match &*setting.id {
+            "center" | "location" | "rotation" | "on" | "piece" | "called" => false,
+            "bevel_style" => some("bevel"),
+            _ => true,
+        };
+    }
     if of == "pattern" {
         let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
         let by_hand = now("by").is_some_and(|v| v != Value::Null);

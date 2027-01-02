@@ -20,6 +20,7 @@ mod files;
 mod form;
 mod gizmo;
 mod grab;
+mod kit;
 mod layout;
 mod left;
 mod list;
@@ -368,6 +369,7 @@ struct Inside {
     /// What waits because it would take away a scene that may not be saved.
     leaving: Option<Leaving>,
     recover: recover::Recover,
+    kit: kit::Kit,
     sight: sight::Sight,
     /// The 3D views this window has drawn in this picture: from where, and in which part of it.
     seen: Vec<(orrastra_core::Camera, Rect)>,
@@ -815,6 +817,7 @@ impl Window {
                 seen: vec![],
                 given_up: None,
                 recover: Default::default(),
+                kit: Default::default(),
                 closed: false,
                 speeds: Speeds::default(),
                 now,

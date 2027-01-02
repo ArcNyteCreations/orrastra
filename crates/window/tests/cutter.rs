@@ -5,7 +5,7 @@ mod stage;
 
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Look, Preferences};
+use orrastra_core::{Desk, Folders, Look, Preferences, Start};
 use orrastra_scene::{Node, V3, Value};
 use orrastra_ui::{Event, Rect, rect};
 use stage::{Camera, Stage};
@@ -1291,6 +1291,145 @@ fn a_vent_fills_the_box_that_is_drawn() {
     let span: [f64; 2] = vent.setting("span").and_then(Value::numbers).unwrap();
     assert!(span.iter().all(|x| (x - 0.4).abs() < 0.02), "{span:?}");
     assert!(center[..2].iter().all(|x| (x + 0.1).abs() < 0.01), "{center:?}");
+}
+
+/// A part that was made is kept with its picture, found in the box by its name, put on faces with a click each, and swapped for another.
+#[test]
+fn a_part_is_kept_and_put_on_faces_by_a_click() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders {
+        person: folder.path().join("person"),
+        local: folder.path().join("local"),
+    };
+    let desk = Desk::open_in(Some(folders), Start::default(), || {});
+    let mut s = Stage::of(desk);
+    for (solid, name) in [("add_cylinder", "Knob"), ("add_cone", "Spike")] {
+        s.window.desk().run(solid, []);
+        s.until(|n| n.picked.len() == 1);
+        s.window.desk().run("scale", [("by", [0.1; 3].into())]);
+        s.window.desk().run("keep_kit_piece", [("name", name.into())]);
+        let began = Instant::now();
+        while !s.window.desk().notice().is_some_and(|n| n.text.contains(name)) {
+            assert!(began.elapsed().as_secs() < 30, "{name} was not kept");
+            s.step(vec![]);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        s.window.desk().run("delete", []);
+        s.until(|n| n.scene.objects().is_empty());
+    }
+    let mut s = framed(s, "add_cube");
+    let mut camera = Camera::new(&s);
+
+    // with none in the hand the tool asks which
+    run(&mut s, "tool_cut_kit");
+    let listed = |s: &mut Stage, name: &str| {
+        let began = Instant::now();
+        while s.find(name).is_none() {
+            assert!(began.elapsed().as_secs() < 30, "{name} is not in the box");
+            s.step(vec![]);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    listed(&mut s, "Knob");
+    listed(&mut s, "Spike");
+    photo(&mut s, &mut camera, "kit-box");
+    s.write("kno");
+    assert!(s.find("Spike").is_none());
+    s.key("Return");
+    let began = Instant::now();
+    while s.window.look().kit.is_none() {
+        assert!(began.elapsed().as_secs() < 30, "it never came into the hand");
+        s.step(vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        s.find("Spike").is_none() && s.find("Kit Pieces").is_none(),
+        "the box is shut"
+    );
+
+    let pieces = |s: &Stage| -> Vec<(orrastra_scene::Name, std::sync::Arc<Node>)> {
+        let now = s.now();
+        let all = now.scene.nodes().iter().filter(|(_, n)| *n.kind == *"kit_piece");
+        all.map(|(id, n)| (id.clone(), n.clone())).collect()
+    };
+    let places = [[0.2, 0.1, 1.0], [-0.3, -0.3, 1.0]];
+    for (i, place) in places.into_iter().enumerate() {
+        let on = at(&mut s, place);
+        s.go(on);
+        s.until(|_| true);
+        photo(&mut s, &mut camera, "kit-before-the-click");
+        s.click(on);
+        s.until(|n| {
+            n.scene.nodes().iter().filter(|(_, n)| *n.kind == *"kit_piece").count() == i + 1 && n.nodes.len() == 1
+        });
+    }
+    photo(&mut s, &mut camera, "kit-two-knobs");
+    let now = s.now();
+    let second = now.nodes[0].clone();
+    assert_eq!(&*now.scene.title(&second), "Knob.001");
+    let center = |s: &Stage| -> [f64; 3] {
+        let now = s.now();
+        now.scene
+            .nodes()
+            .get(&second)
+            .unwrap()
+            .setting("center")
+            .and_then(Value::numbers)
+            .unwrap()
+    };
+    let was = center(&s);
+    assert!(was[..2].iter().all(|x| (x + 0.3).abs() < 0.02), "{was:?}");
+
+    // a click on the top of the first picks it, and G takes the picked one along
+    let top = at(&mut s, [0.2, 0.1, 1.1]);
+    s.go(top);
+    s.until(|_| true);
+    s.click(top);
+    s.until(|n| !n.nodes.is_empty() && n.nodes[0] != second);
+    assert_eq!(pieces(&s).len(), 2, "no other was put on it");
+    let first = s.now().nodes[0].clone();
+    let place = |s: &Stage| -> [f64; 3] {
+        let now = s.now();
+        now.scene
+            .nodes()
+            .get(&first)
+            .unwrap()
+            .setting("center")
+            .and_then(Value::numbers)
+            .unwrap()
+    };
+    let was = place(&s);
+    s.key("G");
+    let to = at(&mut s, [0.2, -0.2, 1.0]);
+    s.go(to);
+    s.until(|_| true);
+    s.click(to);
+    s.until(|n| {
+        n.scene
+            .nodes()
+            .get(&first)
+            .unwrap()
+            .setting("center")
+            .and_then(Value::numbers::<3>)
+            != Some(was)
+    });
+    let now = place(&s);
+    assert!(
+        now[1] < was[1] - 0.1 && (now[2] - was[2]).abs() < 1e-9,
+        "{was:?} {now:?}"
+    );
+
+    // another one in its place
+    run(&mut s, "show_kit");
+    listed(&mut s, "Spike");
+    s.click_on("Swap the picked one");
+    s.click_on("Spike");
+    s.until(|n| *n.scene.title(&first) == *"Spike");
+    photo(&mut s, &mut camera, "kit-swapped");
+    assert_eq!(place(&s), now);
+    let now = s.now();
+    let of = |id: &str| now.scene.wires_in(id).filter(|w| *w.into == *"joins").count();
+    assert_eq!([of(&first), of(&second)], [1, 1]);
 }
 
 /// With K a circle is only drawn: its inside is a face, picked and ready to be pulled. Pressed later, what was deep already is flat.

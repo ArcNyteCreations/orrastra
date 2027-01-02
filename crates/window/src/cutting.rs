@@ -9,7 +9,7 @@ use orrastra_core::{Args, Camera, Target, Targets, cutter_says, way_of};
 use orrastra_field::Kinds;
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, Rotation, Scene, Turn, Units, V3, Value, flipped, minus, neat, turned, unit};
-use orrastra_tools::{Drag, Follows, Hold, Input, Landing, as_in_boxcutter, column, dot, long, tool};
+use orrastra_tools::{Drag, Follows, Hold, Input, Landing, Number, as_in_boxcutter, column, dot, long, tool};
 use orrastra_ui::{Button, Cursor, Id, Item, Rect, Touch, Ui};
 use orrastra_view::Parts;
 
@@ -22,8 +22,10 @@ use crate::{Inside, names};
 
 /// The one that cuts like the last time.
 const AGAIN: &str = "cut_again";
+/// Puts the kit piece in the hand on a face.
+pub(crate) const KIT: &str = "cut_kit";
 /// Those that put something in with one click.
-const PUTS: [&str; 3] = ["cut_hole", "cut_screw", "cut_rivet"];
+const PUTS: [&str; 4] = ["cut_hole", "cut_screw", "cut_rivet", KIT];
 /// Those that are drawn as a box.
 const PLATES: [&str; 3] = ["cut_vent", "cut_panel", "cut_handle"];
 const FACES: Kinds = Kinds {
@@ -357,15 +359,18 @@ impl Inside {
             ui.again(0.0);
             return true;
         }
+        if id == KIT && self.look.kit.is_none() {
+            self.look.boxed = Some("kit");
+            ui.again(0.0);
+            return true;
+        }
         self.start_cut(ui, id, view, start, parts, press.end);
         true
     }
 
-    /// The screw, hole or vent that a click with this tool would be on.
+    /// The screw, hole, vent or kit piece that a click with this tool would be on.
     fn stands_there(&self, id: &str, start: &Start) -> Option<Name> {
-        let step = start.step().filter(|_| PUTS.contains(&id))?;
-        let node = self.now.scene.nodes().get(step)?;
-        (*node.kind == *"hardware").then(|| step.clone())
+        self.put_there(start.step().filter(|_| PUTS.contains(&id))?)
     }
 
     fn asked(&self, ui: &Ui, view: Rect, mouse: [f32; 2], parts: &Parts) -> Asked {
@@ -405,8 +410,8 @@ impl Inside {
         let under = self.cutter.under.as_ref().and_then(|u| u.1.as_ref().ok());
         let on = under.filter(|s| self.is_picked.contains(&s.object) && !ui.input.shift);
         if let Some(start) = on {
-            let step = start.step().filter(|step| self.now.is_on_face(step));
-            let nodes = step.map(|step| Value::Text(step.clone())).into_iter().collect();
+            let step = start.step().and_then(|step| self.now.puts(step));
+            let nodes = step.map(Value::Text).into_iter().collect();
             self.desk.run("select_nodes", [("nodes", Value::List(nodes))]);
         } else {
             self.ask_pick(What::Click, spot, if ui.input.shift { "click" } else { "new" });
@@ -493,6 +498,10 @@ impl Inside {
         given.set("rotation", Rotation::of(&start.axes).map(neat).into());
         if let Some(face) = &start.face {
             given.set("on", Value::List([face.write()].into()));
+        }
+        if let Some((name, piece)) = self.look.kit.as_ref().filter(|_| id == KIT) {
+            given.set("called", Value::Text(name.clone()));
+            given.set("piece", Value::Text(piece.clone()));
         }
         let cutter = self.cutter_again(id).unwrap_or_default();
         let numbers = tool(id).into_iter().flat_map(|t| t.numbers.clone());
@@ -645,6 +654,10 @@ impl Inside {
             "cut_hole" => "Click on a face: a hole   Hold and wheel: size".to_owned(),
             "cut_screw" => "Click on a face: a screw with its hole   Hold and wheel: size".to_owned(),
             "cut_rivet" => "Click on a face: a rivet with its hole   Hold and wheel: size".to_owned(),
+            KIT => match &self.look.kit {
+                Some((name, _)) => format!("Click on a face: {name}   Hold and wheel: size"),
+                None => "Click: choose a kit piece".to_owned(),
+            },
             "cut_lasso" => format!("Draw on a face with the button held down   {PICKS}"),
             _ => format!("Drag on a face   {PICKS}"),
         };
@@ -718,7 +731,8 @@ impl Inside {
                 then + "   Alt: from edge to edge   Digits: exact   Ctrl: snap   Escape: leave it" + wheel(id)
             }
             _ if PUTS.contains(&id) => {
-                const SAYS: [(&str, &str); 13] = [
+                const SAYS: [(&str, &str); 19] = [
+                    ("scale", "size"),
                     ("size", "size"),
                     ("head", "head"),
                     ("mouth", "room for a head"),
@@ -731,10 +745,16 @@ impl Inside {
                     ("diameter", "diameter"),
                     ("fit", "fit"),
                     ("turn", "turn"),
+                    ("lift", "lift"),
+                    ("mode", "join or cut"),
+                    ("mirror", "mirror"),
+                    ("wrap", "bend it around a wall"),
+                    ("bevel", "bevel"),
                     ("by_chance", "turned by chance"),
                 ];
                 let tool = drag.tool();
-                let numbers = tool.numbers.iter().filter_map(|n| Some((n.key?, n.input)));
+                let key = |n: &Number| n.key.or((n.follows == Follows::Larger).then_some("Wheel"));
+                let numbers = tool.numbers.iter().filter_map(|n| Some((key(n)?, n.input)));
                 let keys: Vec<(&str, &str)> = numbers.chain(tool.keys.iter().map(|(key, input, _)| (*key, *input))).collect();
                 let says = SAYS.iter().filter_map(|(input, does)| {
                     let (key, _) = keys.iter().find(|(key, of)| of == input && (*key == "Wheel" || drag.key(key).is_some()))?;
