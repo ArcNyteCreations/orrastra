@@ -338,7 +338,7 @@ impl Inside {
 }
 
 /// "10 cm": round numbers in the unit people say them in.
-fn length(meters: f64) -> String {
+pub(crate) fn length(meters: f64) -> String {
     let [size, unit] = match meters {
         m if m > 999.0 => ["1000", "km"],
         m if m > 0.99 => ["1", "m"],
@@ -414,6 +414,13 @@ pub(crate) fn lines_of(empty: &Empty) -> impl Iterator<Item = [V3; 2]> {
         }
         "SPHERE" => ring(0, 1).chain(ring(1, 2)).chain(ring(0, 2)).collect(),
         "CIRCLE" => ring(0, 2).collect(),
+        "FOG" => {
+            // layers, and fewer of them going up
+            let layers = [(0.0, 1.0), (0.25, 0.8), (0.6, 0.5)];
+            let layer =
+                |(z, wide): (f64, f64)| ring(0, 1).map(move |line| line.map(|[x, y, _]| [x * wide, y * wide, z]));
+            layers.into_iter().flat_map(layer).collect()
+        }
         "SKY" => {
             // the half above the level, and where north is
             let above = |line: &[V3; 2]| line.iter().all(|p| p[2] > -1e-9);

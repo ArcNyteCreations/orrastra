@@ -877,8 +877,8 @@ impl<'s> Making<'_, 's, '_> {
     /// whoever wants one meanwhile waits for it, and after that has it at once.
     fn makes_ahead(&mut self, subject: Arc<Subject>) {
         let is_known = self.ahead.of.as_ref().is_some_and(|of| Arc::ptr_eq(of, &subject));
-        // (smoke has programs of its own, which are made when it is there)
-        if is_known || !self.card.keeps_programs() || !subject.smokes.is_empty() {
+        // (smoke and fog have programs of its own, which are made when they are there)
+        if is_known || !self.card.keeps_programs() || !subject.smokes.is_empty() || !subject.fogs.is_empty() {
             return;
         }
         // no sky is for the lone sun, nor is a sun with something in front of it; their pictures are not on the card yet

@@ -21,6 +21,7 @@ import light;
 import camera;
 import engine;
 import smoke;
+import fog;
 import under;
 
 public Asked asked(Path p)
@@ -235,14 +236,15 @@ ShadowRay to_lamp(Path p, uint sample, uint bounce, uint sum, bool asks, float3 
 bool in_smoke<L : ILamps>(Engine* e, inout Path p, Asked a, uint by, Chance chance, uint turn, out ShadowRay shadow, out bool ends)
 {
     Subject* s = &e.subject;
-    Smoke* smoke = s.air.all + by;
+    float3 color = s.air.color(by);
+    float leans = s.air.leans(by);
     uint sample = sample_of(p.sample_state), bounce = bounce_of(p.sample_state), passed = p.history & PASSES, sum = bounce == 0 && passed == 0 ? DIRECT : BOUNCED;
     float3 at = a.from + a.way * a.far;
-    p.through *= smoke.color;
+    p.through *= color;
     uint wide = pack_wide(float2(a.wide + a.grows * a.far, a.grows));
     shadow = {};
     Asks lamp = L.ask(s.lights, at, NOWHERE, chance.two(turn + IN_SMOKE, WHICH_LAMP).x, chance.two(turn + IN_SMOKE, ON_LAMP), a.time);
-    float likely = scattered(smoke.leans, dot(a.way, lamp.to)), weight = lamp.weight(likely);
+    float likely = scattered(leans, dot(a.way, lamp.to)), weight = lamp.weight(likely);
     float3 light = p.through * lamp.light * lamp.shares.x * likely * weight;
     if (any(light > 0.0) && lamp.far > 0.0) light *= left_by(s.air, at, lamp.to, lamp.far, row_of(chance, turn, IN_LENS));
     if (s.materials.straight == 0) light *= left_of(s, p.inside, lamp.far);
@@ -259,9 +261,9 @@ bool in_smoke<L : ILamps>(Engine* e, inout Path p, Asked a, uint by, Chance chan
         shadow.inside = p.inside;
         shadow.times = 1.0 / max(weight, 1.0e-6);
     }
-    float3 to = bent(a.way, smoke.leans, chance.two(turn + IN_SMOKE, WHICH_WAY));
+    float3 to = bent(a.way, leans, chance.two(turn + IN_SMOKE, WHICH_WAY));
     p.from = at;
-    p.chance = scattered(smoke.leans, dot(a.way, to));
+    p.chance = scattered(leans, dot(a.way, to));
     p.way = pack_way(to);
     p.near = 0.0;
     p.wide = wide;
@@ -308,8 +310,11 @@ bool shade<L : ILamps>(Engine* e, uint path, inout Path p, out ShadowRay shadow,
     if (THERE_IS_SMOKE && !places_eye && !leaves && !no_smoke)
     {
         // it may not get to what it met
-        Drift drift = drifts(e.subject.air, a, chance.two(turn + IN_SMOKE, IN_PIXEL).x, row_of(chance, turn, IN_SHUTTER));
+        Bright bright = { 0.0, 0.0 };
+        if (e.subject.air.fogs_many > 0) bright = L.bright_near(lights, e.subject.air, a, chance.two(turn + IN_SMOKE, ON_THE_RAY));
+        Drift drift = drifts(e.subject.air, a, chance.two(turn + IN_SMOKE, IN_PIXEL).x, row_of(chance, turn, IN_SHUTTER), first, bright);
         a.far = drift.far;
+        p.through *= drift.weight;
         smoke = drift.by;
     }
     if (THERE_IS_GLASS && !places_eye && !leaves && !back && on_the_way(&e.subject, p, a, chance, turn))

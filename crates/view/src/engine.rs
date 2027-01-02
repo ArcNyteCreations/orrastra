@@ -12,13 +12,14 @@ use orrastra_field::{Gauge, Shape};
 use orrastra_geometry::{Bench, CELLS, Dots, Geometry, LightPicture, Picture};
 use orrastra_gpu::Card;
 use orrastra_levels::{Levels, MeshKind};
+use orrastra_nodes::fog::{fog_of, fogs};
 use orrastra_nodes::light::front::{InFront, has_pictures};
 use orrastra_nodes::light::{Light, Shines, light_of, lights};
 use orrastra_nodes::sky::{Sky, skies, sky_of};
 use orrastra_nodes::smoke::{smoke_of, smokes};
 use orrastra_nodes::{Data, Results, Time, Want};
 use orrastra_render::{
-    Crowd, CrowdPlaced, Doors, Form, Front, Kind, Lamp, LampKind, Object, Point, Projection, Quality, Rows, Slide,
+    Crowd, CrowdPlaced, Doors, Fog, Form, Front, Kind, Lamp, LampKind, Object, Point, Projection, Quality, Rows, Slide,
     Smoke, Strands, Subject, Thing, View,
 };
 use orrastra_scene::{Matrix, Name, STILL, Scene, across, dot, unit};
@@ -375,7 +376,7 @@ impl Parts {
         };
         self.lamps(scene, hidden, &mut materials, &mut subject);
         self.skies(scene, hidden, &mut materials, &mut subject);
-        subject.smokes = self.smokes(scene, hidden, &mut materials);
+        self.smokes(scene, hidden, &mut materials, &mut subject);
         Ok((subject, materials, all.geometries))
     }
 
@@ -453,24 +454,34 @@ impl Parts {
         }
     }
 
-    fn smokes(&self, scene: &Scene, hidden: &HashSet<Name>, materials: &mut Materials) -> Vec<Smoke> {
-        let mut all = vec![];
+    fn smokes(&self, scene: &Scene, hidden: &HashSet<Name>, materials: &mut Materials, to: &mut Subject) {
         for empty in self.empties.iter().filter(|e| !hidden.contains(&e.object)) {
             let object = scene.objects().get(&empty.object);
-            let Some(node) = object.and_then(|object| smoke_of(scene, object)) else {
+            let node = object.and_then(|object| {
+                let smoke = smoke_of(scene, object).map(|node| (node, "smoke"));
+                smoke.or_else(|| Some((fog_of(scene, object)?, "fog")))
+            });
+            let Some((node, out)) = node else {
                 continue;
             };
             if scene.nodes().get(node).is_some_and(|node| node.muted()) {
                 continue;
             }
-            match materials.given(node, "smoke") {
-                Ok(Some(Data::Smoke(smoke))) => all.push(Smoke {
+            match materials.given(node, out) {
+                Ok(Some(Data::Smoke(smoke))) => to.smokes.push(Smoke {
                     place: of_cells(&empty.frame, smoke.bricks.bricks()),
                     bricks: smoke.bricks.clone(),
                     thick: smoke.density as f32,
                     color: smoke.color.map(|x| x as f32),
                     leans: smoke.anisotropy as f32,
                     bright: smoke.bright as f32,
+                }),
+                Ok(Some(Data::Fog(fog))) => to.fogs.push(Fog {
+                    thick: fog.density as f32,
+                    color: fog.color.map(|x| x as f32),
+                    leans: fog.anisotropy as f32,
+                    level: empty.frame.at[2],
+                    fades: fog.height,
                 }),
                 Err(why) => {
                     let name = object.and_then(|o| o.label()).map_or("Smoke", |name| name);
@@ -479,7 +490,6 @@ impl Parts {
                 _ => {}
             }
         }
-        all
     }
 
     /// What has to be worked out to know how the materials look, beside [`Parts::all_wanted`]. Only the picture engine asks for it.
@@ -495,13 +505,14 @@ impl Parts {
         );
         let skies = skies(scene).filter_map(|id| sky_of(scene, scene.objects().get(id)?));
         let smokes = smokes(scene).filter_map(|id| smoke_of(scene, scene.objects().get(id)?));
+        let fogs = fogs(scene).filter_map(|id| fog_of(scene, scene.objects().get(id)?));
         let feeds = used.values().flat_map(|m| m.feeds()).map(|(_, node, _)| node);
         let paint = crate::parts::seen(scene, time, self.renders).filter_map(|(_, object)| object.paint());
         let outputs = scene.output_shaders().map(|node| &**node);
         let lights = lights(scene).filter_map(|id| light_of(scene, scene.objects().get(id)?));
         let lights = lights.filter(|id| scene.nodes().get(id).is_some_and(|node| has_pictures(scene, node)));
         let nodes = feeds.chain(outputs);
-        let nodes = nodes.chain(paint.chain(skies).chain(smokes).chain(lights).map(|p| &**p));
+        let nodes = nodes.chain(paint.chain(skies).chain(smokes).chain(fogs).chain(lights).map(|p| &**p));
         let nodes = nodes.filter_map(|node| Some(scene.nodes().full(node)?.0));
         let nodes: BTreeSet<&Name> = nodes.collect();
         let want = |node: &Name| Want {

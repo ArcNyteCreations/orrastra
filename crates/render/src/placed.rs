@@ -196,9 +196,10 @@ impl SubjectThere {
         // one before it sees that no ray is left to ask for it.
         let skies = pictures.skies(card, turns, &subject.light_pictures)?;
         let mut smokes_held = vec![];
-        let (air, fires) = pictures
-            .smokes
-            .ready(card, turns, &subject.smokes, middle, &mut smokes_held)?;
+        let (air, fires) =
+            pictures
+                .smokes
+                .ready(card, turns, (&subject.smokes, &subject.fogs), middle, &mut smokes_held)?;
         let mut lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies, fires);
         if !lamps.fronts.is_empty() {
             lamps.hang(send(turns, bytemuck::cast_slice(&lamps.fronts))?);

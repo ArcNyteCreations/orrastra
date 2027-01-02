@@ -13,6 +13,7 @@ use std::sync::Arc;
 use orrastra_field::{Gauge, Shape, Spot, V3, Written};
 use orrastra_geometry::LightPicture;
 
+use crate::fog::Fog;
 use crate::lights::Lamp;
 use crate::material::Material;
 use crate::plain::Plain;
@@ -175,6 +176,7 @@ pub struct Subject {
     /// Light that comes from everywhere alike.
     pub sky: V3,
     pub smokes: Vec<Smoke>,
+    pub fogs: Vec<Fog>,
     /// What of it moves while the shutter is open.
     pub moves: Moves,
     pub strands: Strands,
@@ -247,7 +249,7 @@ impl Subject {
         let forms = |(a, b): (&Arc<Form>, &Arc<Form>)| Arc::ptr_eq(a, b);
         self.forms.len() == other.forms.len()
             && self.forms.iter().zip(&other.forms).all(forms)
-            && (!lit || (&self.lamps, self.sky) == (&other.lamps, other.sky))
+            && (!lit || (&self.lamps, self.sky, &self.fogs) == (&other.lamps, other.sky, &other.fogs))
             && (!lit
                 || self.light_pictures.len() == other.light_pictures.len()
                     && self

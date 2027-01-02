@@ -9,6 +9,7 @@ use orrastra_core::{
     shown_settings, view_settings, with_ids, with_labels,
 };
 use orrastra_nodes::camera::{CAMERA, Lens};
+use orrastra_nodes::fog::fog_of;
 use orrastra_nodes::light::{Measure, light_of};
 use orrastra_nodes::sky::sky_of;
 use orrastra_nodes::smoke::smoke_of;
@@ -384,7 +385,7 @@ impl Inside {
             (Some((id, o)), _) if light_of(&scene, o).is_some() || sky_of(&scene, o).is_some() => {
                 (id.clone(), scene.label(id).clone(), "outliner_ob_light")
             }
-            (Some((id, o)), _) if smoke_of(&scene, o).is_some() => {
+            (Some((id, o)), _) if smoke_of(&scene, o).is_some() || fog_of(&scene, o).is_some() => {
                 (id.clone(), scene.label(id).clone(), "outliner_ob_volume")
             }
             (Some((id, _)), _) => (id.clone(), scene.label(id).clone(), "outliner_ob_mesh"),

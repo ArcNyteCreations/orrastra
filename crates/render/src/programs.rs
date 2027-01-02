@@ -29,7 +29,7 @@ pub(crate) struct Has {
     pub moves: bool,
     /// It has crowds, which only plain views have (`TURNED` in shapes.slang). The programs for that have those for pieces in them.
     pub crowds: bool,
-    /// There is smoke. The programs for that have everything in them, and only bounces ask about it.
+    /// There is smoke or fog. The programs for that have everything in them, and only bounces ask about it.
     pub smoke: bool,
 }
 
