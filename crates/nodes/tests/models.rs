@@ -107,6 +107,28 @@ fn a_model_comes_with_its_names_materials_and_lines() {
     assert_eq!(why(&some("Blue")), "Nothing in model.gltf is called Blue");
 }
 
+/// Its place goes to the object that shows it, so what only moves is made once.
+#[test]
+fn one_object_of_a_file_is_seen_from_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = write(folder.path(), 10.0);
+    let works = Works::new(2, 1 << 30, &[]);
+    let alone = |part: &str| {
+        scene(
+            &path,
+            [("part", part.into()), ("scale", 2.0.into()), ("objects", "Wire".into())],
+        )
+    };
+    let results = works.work(&alone("Red top"), ["model"]);
+    let made = geometry(&results, "model");
+    assert_eq!((heights(&made), made.faces.many()), (vec![0.0, 0.0, 2.0], 1));
+    assert_eq!(results.all[&want("model")].frames, Frames::ALL);
+    assert_eq!(
+        why(&works.work(&alone("Blue"), ["model"])),
+        "Nothing in model.gltf is called Blue"
+    );
+}
+
 #[test]
 fn faces_of_an_obj_stay_whole_and_keep_their_materials() {
     let folder = tempfile::tempdir().unwrap();

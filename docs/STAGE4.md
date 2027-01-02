@@ -772,7 +772,7 @@ The old app's four places for a material become the one of stage 3's piece 5; he
 
 *A person can* drop any usual file on the window and get it in the right size, the right way up, with its names, tree, materials and UVs, and bring in a newer version later.
 
-**There now:** glTF as one object (DESIGN.md, *Model files*).
+**There now:** glTF, FBX and OBJ, as one object or parted into all that are in the file (DESIGN.md, *Model files*).
 
 *Passes if* a set of free files from other programs opens with a list of what was left out that is complete; a broken or huge file ends in words and can be stopped; a newer version keeps paint, materials and places.
 

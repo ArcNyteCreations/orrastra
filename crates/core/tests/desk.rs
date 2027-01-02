@@ -507,6 +507,20 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             ]),
         ),
         (
+            "add_model_objects",
+            args([
+                ("objects", "rock".into()),
+                (
+                    "trees",
+                    Value::read(
+                        r#"{"rock": [{"name": "Pile", "part": ""}, {"name": "Stone", "part": "Stone", "parent": 0, "materials": ["Moss"],
+                            "place": {"location": [1, 2, 3]}, "keys": {"location.x": [[1, 1, "linear"], [9, 4, "linear"]]}}]}"#,
+                    )
+                    .unwrap(),
+                ),
+            ]),
+        ),
+        (
             "change_copy",
             args([("object", "district".into()), ("copy", "5/7".into())]),
         ),
@@ -2971,7 +2985,7 @@ fn every_tool_can_be_found_on_screen() {
             // Unload does once it knows the boxes, and a drop once it knows where things land, and Separate its pieces; and how every type of node is added, which are found as nodes. Scripts of
             // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool, strokes with the Sculpt and the Paint
             // tool, whose brushes search finds by their names. What set_solid sets is in the box of Solid Options. Import Model ends with
-            // add_model, Import Materials of Models with add_materials.
+            // add_model, Import Materials of Models with add_materials, Separate Model into Its Objects with add_model_objects.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
@@ -2984,6 +2998,7 @@ fn every_tool_can_be_found_on_screen() {
                     "add_object",
                     "add_model",
                     "add_materials",
+                    "add_model_objects",
                     "render_final",
                     "add_ruler",
                     "change_ruler",
