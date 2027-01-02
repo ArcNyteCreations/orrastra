@@ -58,6 +58,8 @@ const ASIDE: u32 = 12;
 const FOLDS: u32 = 4;
 /// A curve of more parts than the first has balls around them, and of more than the second it has no steps. The same as in recipe.slang.
 const LEGS: [usize; 2] = [256, 4096];
+/// So many parts between sections can a flow have.
+const FLOORS: usize = 64;
 const IN_BALLS: u32 = 1 << 20;
 /// Rows of numbers in one recipe.
 const MOST_DATA: usize = 1 << 24;
@@ -111,6 +113,7 @@ enum Kind {
     Wave,
     Cage,
     Curve,
+    Flow,
     Back = 63,
 }
 
@@ -447,7 +450,15 @@ impl Written {
 
     /// Whether it has steps that read many pieces, bevels, sides that lean or lofts: only programs with `PIECES` in recipe.slang know them.
     pub fn has_pieces(&self) -> bool {
-        let of_pieces = [Kind::Sheets, Kind::Tiles, Kind::Bevel, Kind::Leaned, Kind::Loft].map(|kind| kind as u32);
+        let of_pieces = [
+            Kind::Sheets,
+            Kind::Tiles,
+            Kind::Bevel,
+            Kind::Leaned,
+            Kind::Loft,
+            Kind::Flow,
+        ]
+        .map(|kind| kind as u32);
         self.steps
             .iter()
             .map(|step| step[0][3].to_bits())
@@ -1057,6 +1068,33 @@ impl Writer<'_> {
                     false => (bits, vec![], 1 + many as u32 / 4),
                 }
             }
+            Deform::Flow { axis, .. } => {
+                let flow = made.flow.as_ref().expect("a flow is made with it");
+                ensure!(
+                    flow.floors.len() <= FLOORS,
+                    "it flows through more than {} sections",
+                    FLOORS + 1
+                );
+                let [u, v] = flow.middle;
+                rows.push([flow.floors.len() as f64, u * k, v * k, 0.0].map(|x| x as f32));
+                for floor in &flow.floors {
+                    let of = &floor.bounds;
+                    let ([m, a, b], [dm, da, db, aside], [low, high]) = (of.most, of.change, of.aside);
+                    rows.push([floor.low * k, 1.0 / (floor.tall * k), floor.tall * k, of.least].map(|x| x as f32));
+                    rows.push([m, a, b / k, aside].map(|x| x as f32));
+                    rows.push([dm / k, da / k, db / (k * k), 0.0].map(|x| x as f32));
+                    rows.push([low[0] * k, low[1] * k, high[0] * k, high[1] * k].map(|x| x as f32));
+                    let [x, y, w, h, turn] = &floor.ways;
+                    rows.extend((0..6).map(|i| [x[i] * k, y[i] * k, w[i], h[i]].map(|x| x as f32)));
+                    let turn = turn.map(|x| (x / std::f64::consts::TAU) as f32);
+                    rows.push([turn[0], turn[1], turn[2], turn[3]]);
+                    rows.push([turn[4], turn[5], 0.0, 0.0]);
+                    let [w, h, turn] = of.ranges;
+                    rows.push([1.0 / w[1], 1.0 / w[0], 1.0 / h[1], 1.0 / h[0]].map(|x| x as f32));
+                    rows.push([turn[0], turn[1], 0.0, 0.0].map(|x| x as f32));
+                }
+                (Kind::Flow as u32 | axes(*axis, 0), vec![], 4)
+            }
             Deform::Stretch { .. } | Deform::Noise { .. } | Deform::Picture { .. } => unreachable!("done above"),
         };
         let first = self.data(rows);
@@ -1160,7 +1198,7 @@ impl Writer<'_> {
                         [f64::from(kind as u32), lean.nearer(), 0.0, 0.0],
                         [u, v, s, t],
                     ];
-                    (n[0], n[1]) = (self.data(rows.map(|row| row.map(|x| x as f32)).into()), leaf.slope());
+                    (n[0], n[1]) = (self.data(rows.map(|row| row.map(|x| x as f32)).into()), lean.slope());
                     cost += 1;
                     (Kind::Leaned, n.to_vec())
                 }
@@ -1183,7 +1221,7 @@ impl Writer<'_> {
                 let first = self.loft(loft, k);
                 let most = |f: &Floor| f.forms.iter().map(|i| loft.forms[*i].many()).sum::<usize>();
                 cost += 3 + loft.floors.iter().map(most).max().unwrap_or(0) as u32 / 4;
-                (Kind::Loft, vec![first, loft.slope])
+                (Kind::Loft, vec![first, loft.slope(0.0, f64::INFINITY)])
             }
             Leaf::Surface(smooth) => return self.smooth(smooth, f, joint),
             Leaf::Cage(cage) => return self.cage(cage, f, joint),
@@ -1295,10 +1333,11 @@ impl Writer<'_> {
         ];
         for floor in &of.floors {
             let mixes = if floor.forms[0] == floor.forms[1] { 0.0 } else { 1.0 };
-            rows.push([floor.z * k, 1.0 / (floor.tall * k), mixes, 0.0]);
+            rows.push([floor.z * k, 1.0 / (floor.tall * k), mixes, floor.slope]);
             let [x, y, w, h, turn] = &floor.ways;
             rows.extend((0..6).map(|i| [x[i], y[i], w[i], h[i]].map(|x| x * k)));
             rows.extend((0..6).map(|i| [turn[i] / std::f64::consts::TAU, floor.mix[i], floor.nearer[i], 0.0]));
+            rows.push([floor.tall * k, floor.steep, 0.0, 0.0]);
             rows.extend(floor.forms.iter().flat_map(|i| forms[*i]));
         }
         self.data(rows.into_iter().map(|row| row.map(|x| x as f32)).collect())
