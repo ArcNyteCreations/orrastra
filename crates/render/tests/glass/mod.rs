@@ -612,6 +612,53 @@ fn glass_that_is_cut_short_is_told() {
     assert!(seen(&nested, 40)[1] > 90);
 }
 
+/// What one clear ball costs in a set of ten thousand blocks. On the graphics card of the PC:
+/// `cargo test --release --workspace --test pictures how_long_glass -- --ignored --nocapture`. ORRASTRA_SMALL makes it quick, to try it.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn how_long_glass_takes() {
+    let small = std::env::var_os("ORRASTRA_SMALL").is_some();
+    let (size, samples) = if small { ([96, 54], 4) } else { ([3840, 2160], 64) };
+    let (_, view) = trials::yard();
+    let brick = cut(block([300.0, 200.0, 300.0]), vec![hole(120.0, 300.0)]);
+    let mut things = vec![
+        (0, upright([0.0, 0.0, -0.1], 0.02)),
+        (2, upright([1.0, -4.6, 0.8], 1.0)),
+    ];
+    for i in 0..10_000 {
+        let at = [f64::from(i % 100) * 1.1 - 60.0, f64::from(i / 100) * 1.3 - 3.0, 0.3];
+        things.push((1, upright(at, 0.001)));
+    }
+    let noon = sun([0.5, -0.3, 0.8], [3.0; 3], 0.53);
+    let shapes = [block([5000.0, 5000.0, 5.0]), brick, trials::round(0.8)];
+    let mut subject = trials::subject(&shapes, &things, noon);
+    let solid = subject.materials[2].clone();
+    let drop = subject.things.iter().position(|thing| thing.material == 2).unwrap();
+    subject.objects = vec![Object::default(); 2];
+    subject.things[drop].object = 1;
+    let mut tracer = Tracer::new(&card(), Limits::default()).unwrap();
+    tracer.ready().unwrap();
+    for (name, material, throws) in [
+        ("solid", solid, false),
+        ("clear", clear(GLASS, WHITE), false),
+        ("clear, with a bright pattern", clear(GLASS, WHITE), true),
+    ] {
+        subject.materials[2] = material;
+        subject.objects[1].throws = throws;
+        subject.lamps[0].throws = throws;
+        // once to make the programs, which is not what is measured
+        for (size, samples) in [([96, 54], 4), (size, samples)] {
+            tracer
+                .begin(&subject, false, &view, size, quality(samples), None)
+                .unwrap();
+            let began = Instant::now();
+            finish(&mut tracer);
+            let took = began.elapsed().as_secs_f32();
+            println!("{name}: {took:.2} s for {samples} samples at {size:?}");
+        }
+    }
+}
+
 /// A shape that changes while the shutter is open is another thing for each part of the time. Here the eye is in a clear one for half of it,
 /// and for the other half in the air over a colored one.
 #[test]
