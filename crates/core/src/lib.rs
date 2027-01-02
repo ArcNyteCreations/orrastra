@@ -63,10 +63,10 @@ pub use check::{Checked, Fault, FaultKind, Limits, Report, check};
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
 pub use commands::drops::{Falling, FinishedShapes, GivenUp};
 pub use commands::{
-    Adding, Args, BEVEL, Command, EXAMPLES, LoopLines, MOST_CUTS, MirrorPlane, Repeats, Run, STEPS, Unseen, Where,
-    WhichStep, adding, bevel_of, beveled_by, chance, command, commands, copies_now, count_pattern, custom_values,
-    has_mirrors, help, hidden_as_written, hidden_parts, is_left_over, is_off, kept_planes, layers_stay, link,
-    loop_lines, mirror_plane, names_things, nearby, painted_by, read_hidden, repeats, saved, sculpted_by, unused,
+    Adding, Args, BEVEL, Command, EXAMPLES, Image, LoopLines, MOST_CUTS, MirrorPlane, Repeats, Run, STEPS, Unseen,
+    Where, WhichStep, adding, bevel_of, beveled_by, chance, command, commands, copies_now, count_pattern,
+    custom_values, has_mirrors, help, hidden_as_written, hidden_parts, is_left_over, is_off, kept_planes, layers_stay,
+    link, loop_lines, mirror_plane, names_things, nearby, painted_by, read_hidden, repeats, saved, sculpted_by, unused,
     with_ids, with_labels,
 };
 pub use complete::{Offered, complete};

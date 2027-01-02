@@ -7,8 +7,9 @@ use orrastra_nodes::{Anchor, stands_now};
 use orrastra_scene::{Name, Rotation, V3, Value, after, flipped, kind, neat, turned, way};
 
 use super::expressions::is_said;
+use super::mirrored::Image;
 use super::settings::free;
-use super::{Args, Command, Run, nodes, places, plain, three};
+use super::{Args, Command, Run, maybe, nodes, places, plain, text, three};
 use crate::{Edit, State, Steps};
 
 /// The types of node that stand on a face.
@@ -47,6 +48,12 @@ pub(super) fn list() -> Vec<Command> {
             three("by", "Move", "m", 10.0),
             places::orientation(&["GLOBAL", "AXES"]),
             places::axes(),
+            maybe(text(
+                "parts",
+                "Held",
+                "Parts of them, as app.get_parts() gives them. When one is in the image that a mirror makes, it goes this way there, and the \
+                 step the other way round",
+            )),
         ],
         refuses: |s| s.on_faces().next().is_none().then_some(NONE),
         ..plain(
@@ -67,6 +74,8 @@ fn moves(edit: &mut Edit, args: &Args) -> Result<()> {
     ensure!(!steps.is_empty(), NONE);
     let axes = places::axes_of(args).expect("these two are the same for all");
     let by = way(&axes, args.three("by"));
+    let held = args.0.get("parts").and_then(Value::list).unwrap_or_default();
+    let held: Vec<Anchor> = held.iter().map(Anchor::read).collect::<Result<_>>()?;
     for step in steps {
         let title = edit.state.scene.title(&step);
         ensure!(edit.state.is_on_face(&step), "{title} doesn't stand on a face");
@@ -84,7 +93,12 @@ fn moves(edit: &mut Edit, args: &Args) -> Result<()> {
         let three = |name: &str| node.setting(name).and_then(Value::numbers).unwrap_or_default();
         let (center, turn) = (three("center"), turned(three("rotation")));
         // its place is written down as its face was then, and that may have turned since
-        let [x, y, _] = way(&flipped(&now.turn), here.way(by));
+        let own = held
+            .iter()
+            .find(|part| part.handle.of.iter().any(|face| *face.by == *step));
+        let own = own.map(|part| Image::of_part(&edit.state.scene, edit.time(), &object, part));
+        let by = own.map_or(here.way(by), |image| image.back(here.way(by)));
+        let [x, y, _] = way(&flipped(&now.turn), by);
         let goes = way(&turn, [x, y, 0.0]);
         let mut on = node.setting("on").and_then(Value::list).unwrap_or_default().to_vec();
         let anchor = on.first().and_then(|on| Anchor::read(on).ok());

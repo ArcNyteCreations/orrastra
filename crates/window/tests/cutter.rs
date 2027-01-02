@@ -1350,3 +1350,57 @@ fn a_face_is_drawn_and_pulled() {
     };
     assert_eq!(cuts(&s).iter().filter(|c| flat(c)).count(), 1);
 }
+
+/// On the side of a mirrored part that is the image a screw goes along with the hand, by G and by its head.
+#[test]
+fn a_screw_in_an_image_goes_with_the_hand() {
+    let mut s = cube();
+    s.window.desk().run("mirror_part", []);
+    s.until(|n| n.scene.nodes().len() == 2);
+    run(&mut s, "tool_cut_screw");
+    let on = at(&mut s, [0.3, 0.1, 1.0]);
+    s.go(on);
+    s.until(|_| true);
+    s.click(on);
+    s.until(|n| n.scene.nodes().len() == 3 && n.nodes.len() == 1);
+    let center = |s: &Stage| -> [f64; 3] {
+        let now = s.now();
+        let screw = now
+            .scene
+            .nodes()
+            .iter()
+            .find(|(_, n)| *n.kind == *"hardware")
+            .unwrap()
+            .1;
+        screw.setting("center").and_then(Value::numbers).unwrap()
+    };
+    let was = center(&s);
+    // on the image of its head, and from there to the right and back: the screw itself goes the other way
+    let [image, to] = [[-0.3, 0.1, 1.0], [-0.2, 0.0, 1.0]].map(|p| at(&mut s, p));
+    s.go([image[0] + 1.0, image[1]]);
+    s.until(|_| true);
+    s.click([image[0] + 1.0, image[1]]);
+    s.until(|_| true);
+    let near = |s: &Stage| {
+        let went: [f64; 3] = std::array::from_fn(|i| center(s)[i] - was[i]);
+        let near = went.iter().zip([-0.1, -0.1, 0.0]).all(|(a, b)| (a - b).abs() < 0.02);
+        assert!(near, "{went:?}");
+    };
+    s.key("G");
+    s.go([to[0] + 1.0, to[1]]);
+    s.until(|_| true);
+    s.click([to[0] + 1.0, to[1]]);
+    s.until(|_| true);
+    near(&s);
+    s.key("Ctrl+Z");
+    s.until(|_| true);
+    assert_eq!(center(&s), was);
+
+    run(&mut s, "tool_shape");
+    s.go(image);
+    s.until(|_| true);
+    s.drag(image, to);
+    s.key("Return");
+    s.until(|_| true);
+    near(&s);
+}
