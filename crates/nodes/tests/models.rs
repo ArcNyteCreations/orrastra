@@ -108,6 +108,26 @@ fn a_model_comes_with_its_names_materials_and_lines() {
 }
 
 #[test]
+fn faces_of_an_obj_stay_whole_and_keep_their_materials() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("step.obj");
+    let text =
+        "v 0 0 0\nv 2 0 0\nv 2 1 0\nv 0 1 0\nv 1 1 -1\nusemtl A\nf 1 2 3 4\nusemtl B\nf 4 3 5\nusemtl A\nf 1 2 3 5 4\n";
+    std::fs::write(&path, text).unwrap();
+    let works = Works::new(2, 1 << 30, &[]);
+    let made = geometry(&works.work(&scene(&path, []), ["model"]), "model");
+    assert_eq!(made.points.many(), 5);
+    assert_eq!(made.build.start.all::<i64>().unwrap(), [0, 4, 9]);
+    let all = made.faces.get("file_material").unwrap().all_texts().unwrap();
+    assert_eq!(all.iter().map(|t| &**t).collect::<Vec<_>>(), ["A", "A", "B"]);
+    let up = made.corners.get("N").unwrap().all_reals().unwrap();
+    assert_eq!(
+        (&up[..3], &up[27..]),
+        (&[0.0, -1.0, 0.0][..], &[0.0, 0.0, 1.0].repeat(3)[..])
+    );
+}
+
+#[test]
 fn it_moves_as_in_the_file_and_stands_still_before_and_after() {
     let folder = tempfile::tempdir().unwrap();
     let path = write(folder.path(), 10.0);

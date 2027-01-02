@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, Folders, Start, State};
-use orrastra_scene::{Material, Name, Value};
+use orrastra_scene::{Material, Name, Scene, Value};
 use orrastra_strokes::{Brush, Point, Stroke};
 
 const SCENE: &str = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
@@ -808,6 +808,25 @@ fn a_picture_named_like_a_normal_map_holds_numbers() {
     assert_eq!(holds().as_deref(), Some("colour"));
 }
 
+/// What comes into a node, by the kinds of nodes it goes through.
+fn comes(scene: &Scene, surface: &str) -> Vec<String> {
+    let mut comes: Vec<String> = vec![];
+    for wire in scene.wires_in(surface) {
+        let (mut said, mut at) = (format!("{}:", wire.into), wire.clone());
+        loop {
+            said += &format!(" {}.{}", scene.nodes().get(&at.from).unwrap().kind, at.out);
+            let next = scene.wires_in(&at.from).next().cloned();
+            match next {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        comes.push(said);
+    }
+    comes.sort();
+    comes
+}
+
 /// Two of one file share its materials, and one that is gone comes back when it is asked for.
 #[test]
 fn a_model_brings_its_materials() {
@@ -842,22 +861,8 @@ fn a_model_brings_its_materials() {
 
     // what comes into the surface, by the kinds of nodes it goes through
     let (surface, _) = of("Hull").fed("surface").unwrap();
-    let mut comes: Vec<String> = vec![];
-    for wire in scene.wires_in(surface) {
-        let (mut said, mut at) = (format!("{}:", wire.into), wire.clone());
-        loop {
-            said += &format!(" {}.{}", scene.nodes().get(&at.from).unwrap().kind, at.out);
-            let next = scene.wires_in(&at.from).next().cloned();
-            match next {
-                Some(next) => at = next,
-                None => break,
-            }
-        }
-        comes.push(said);
-    }
-    comes.sort();
     assert_eq!(
-        comes,
+        comes(scene, surface),
         [
             "colour: value_mix.value value_image.colour",
             "metallic: value_separate.z value_image.colour",
@@ -892,6 +897,32 @@ fn a_model_brings_its_materials() {
         [("node", Value::Text(node)), ("materials", materials())],
     );
     assert_eq!(bench.many(), before + 2);
+}
+
+/// Most programs write a picture for each number, and some write how smooth it is.
+#[test]
+fn a_model_brings_a_picture_for_each_number() {
+    let bench = Bench::new();
+    let materials = r#"{"Hull": {"look": {}, "see_through": true, "pictures": {
+        "color": {"image": "/m/c.png"}, "opacity": {"image": "/m/o.png", "channel": "x", "by": 1},
+        "roughness": {"image": "/m/g.png", "channel": "x", "by": 1, "upside_down": 1},
+        "metallic": {"image": "/m/c.png", "channel": "alpha", "by": 0.5}, "height": {"image": "/m/h.png"}}}}"#;
+    let materials = Value::read(materials).unwrap();
+    bench.run("add_model", [("path", "/m/ship.fbx".into()), ("materials", materials)]);
+    let now = bench.0.now();
+    let object = now.scene.objects().get(&now.picked[0]).unwrap();
+    let (_, _, slots) = now.scene.material_slots(object).remove(0);
+    let hull = now.scene.materials().get(slots.text("Hull").unwrap()).unwrap();
+    assert_eq!(
+        comes(&now.scene, hull.fed("surface").unwrap().0),
+        [
+            "colour: value_image.colour",
+            "metallic: value_math.value value_image.alpha",
+            "normal: look_bump.normal value_image.colour",
+            "opacity: value_separate.x value_image.colour",
+            "roughness: value_math.value value_separate.x value_image.colour",
+        ]
+    );
 }
 
 /// Files hold numbers that a setting doesn't take. That must never keep the model out.
