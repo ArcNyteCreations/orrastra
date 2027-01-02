@@ -4,7 +4,7 @@
 
 mod stage;
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
@@ -14,10 +14,12 @@ use orrastra_view::{Parts, Shutter, Subjects, Tells};
 
 use stage::{PLACES, crowd, made, scene, shape, wired};
 
-/// The tests take turns with one.
-fn engine() -> MutexGuard<'static, Option<Tracer>> {
-    static ONE: Mutex<Option<Tracer>> = Mutex::new(None);
-    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+/// A tracer of a test's own, with the programs of the first one: a software driver takes long to make them. The tests work side by side: one
+/// alone keeps under half of the processor busy.
+fn engine() -> Option<Tracer> {
+    static ONE: LazyLock<Mutex<Tracer>> = LazyLock::new(|| Mutex::new(ready()));
+    let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    Some(one.beside(Limits::default()).unwrap())
 }
 
 fn ready() -> Tracer {
