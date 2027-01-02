@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Making, giving, changing and cleaning up materials, as a person does it.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, Folders, Start, State, command};
@@ -408,10 +409,11 @@ def Scope "Looks" {
     };
     let (map, _) = plain.fed("normal").unwrap();
     let picture = behind(map, "colour");
-    assert_eq!(
-        picture.setting("image"),
-        Some(&at("maps/dots.png").to_str().unwrap().into())
-    );
+    // Windows has a short and a long name for one folder
+    let image = picture.setting("image").and_then(Value::text).unwrap();
+    let whole = |path: &Path| path.canonicalize().unwrap();
+    assert_eq!(whole(Path::new(image)), whole(&at("maps/dots.png")));
+    assert!(!image.contains('?'), "{image}");
     // black where nothing else is said, and numbers as they are
     assert_eq!(picture.setting("outside"), Some(&"nothing outside".into()));
     assert_eq!(picture.setting("holds"), Some(&"data".into()));

@@ -42,8 +42,26 @@ struct Near {
 fn server(path: &str) -> Option<String> {
     let path = path.replace('\\', "/");
     let rest = path.strip_prefix("//")?;
-    let rest = rest.strip_prefix("?/UNC/").unwrap_or(rest);
+    let rest = match rest.strip_prefix("?/") {
+        Some(drive) if drive.as_bytes().get(1) == Some(&b':') => return None,
+        Some(long) => long.strip_prefix("UNC/").unwrap_or(long),
+        None => rest,
+    };
     Some(rest.split('/').next().unwrap_or_default().to_lowercase())
+}
+
+/// Windows gives back the whole name of a file as `\\?\C:\a.usd`, which no person writes and few programs take.
+fn plain(path: String) -> String {
+    match path.strip_prefix(r"\\?\") {
+        // a longer one is found only so
+        _ if path.len() >= 260 => path,
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(rest) => format!(r"\\{rest}"),
+            None => path,
+        },
+        None => path,
+    }
 }
 
 impl Near {
@@ -55,13 +73,17 @@ impl Near {
 impl Resolver for Near {
     fn create_identifier(&self, path: &str, anchor: Option<&ResolvedPath>) -> String {
         match self.may(path) {
-            true => self.files.create_identifier(path, anchor),
+            true => plain(self.files.create_identifier(path, anchor)),
             false => path.to_owned(),
         }
     }
 
     fn resolve(&self, path: &str) -> Option<ResolvedPath> {
-        self.may(path).then(|| self.files.resolve(path))?
+        let found = self.may(path).then(|| self.files.resolve(path))??;
+        Some(match found.to_str() {
+            Some(said) => ResolvedPath::new(plain(said.to_owned())),
+            None => found,
+        })
     }
 
     fn resolve_for_new_asset(&self, _: &str) -> Option<ResolvedPath> {
@@ -691,4 +713,24 @@ pub(crate) fn picture(path: &Path, name: &str) -> Result<Vec<u8>> {
     let mut bytes = vec![];
     io::Read::read_to_end(&mut io::Read::take(entry, MOST), &mut bytes)?;
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On Windows each file seemed to lie on a server named `?`, and none could be read.
+    #[test]
+    fn a_drive_is_no_server() {
+        for (path, on, said) in [
+            (r"\\?\C:\a\b.usd", None, r"C:\a\b.usd"),
+            (r"C:\a\b.usdz[c.png]", None, r"C:\a\b.usdz[c.png]"),
+            ("/a/b.usd", None, "/a/b.usd"),
+            (r"\\?\UNC\Far\a\b.usd", Some("far"), r"\\Far\a\b.usd"),
+            (r"\\Far\a\b.usd", Some("far"), r"\\Far\a\b.usd"),
+            (r"\\?\GLOBALROOT\a", Some("globalroot"), r"\\?\GLOBALROOT\a"),
+        ] {
+            assert_eq!((server(path).as_deref(), &*plain(path.to_owned())), (on, said));
+        }
+    }
 }
