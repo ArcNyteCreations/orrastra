@@ -12,6 +12,7 @@ use orrastra_scene::{Name, STILL, Value};
 use orrastra_store::Sum;
 use orrastra_strokes::Stroke;
 
+use crate::carry::{CARRIES, Went, carries};
 use crate::clay::Clay;
 use crate::mask::{Mask, masks};
 use crate::{Below, old, play, saved};
@@ -64,10 +65,14 @@ impl Strokes {
     /// What the first so many mask, where what they left of the shape is known.
     fn mask(&self, many: usize) -> Result<Mask> {
         // most mask nothing, and to read one takes longer than to see that
-        let may = |(_, text): &&(Name, Name)| text.contains(MASK);
+        let may = |(_, text): &&(Name, Name)| text.contains(MASK) || text.contains(CARRIES);
         let all = self.each[..many].iter().filter(may).map(stroke);
-        all.filter(|stroke| stroke.as_ref().map_or(true, |s| masks(&s.brush)))
-            .try_fold(Mask::default(), |mask, stroke| mask.with(&stroke?))
+        all.filter(|stroke| {
+            stroke
+                .as_ref()
+                .map_or(true, |s| masks(&s.brush) || s.brush.has("does", CARRIES))
+        })
+        .try_fold(Mask::default(), |mask, stroke| mask.with(&stroke?))
     }
 
     /// Those up to the first so many.
@@ -252,7 +257,16 @@ pub fn clay(
     };
     let many = strokes.each.len();
     for (i, one) in strokes.each.iter().enumerate().skip(played) {
-        clay = play(job, &below, &clay, &stroke(one)?)?;
+        let (one, next) = (stroke(one)?, strokes.each.get(i + 1));
+        if carries(&one.brush)
+            && let Some(next) = next
+            && carries(&stroke(next)?.brush)
+            && let Some(passed) = Went::passed(&clay, &one)?
+        {
+            clay = passed;
+            continue;
+        }
+        clay = play(job, &below, &clay, &one)?;
         job.is_at((i + 1 - played) as f32 / (many - played) as f32)?;
         // a long sculpt that is stopped goes on from here
         if (i + 1) % 32 == 0 && i + 1 < many {

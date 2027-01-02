@@ -26,7 +26,7 @@ const SIZE: [u32; 2] = [640, 360];
 /// wider than what is cut off or filled in where a bevel begins: once dark streaks lay there, and on the walls beside it.
 #[test]
 fn a_bevel_is_lit_as_it_faces() {
-    let card = Arc::new(Card::open(None).expect("a Vulkan driver"));
+    let card = stage::card();
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
@@ -84,7 +84,7 @@ fn a_bevel_is_lit_as_it_faces() {
 /// The top of a block is tilted. Drawn as a mesh the bevel of a pocket's rim had teeth there, and notches at its corners.
 #[test]
 fn a_small_bevel_on_a_tilted_top_is_smooth() {
-    let card = Arc::new(Card::open(None).expect("a Vulkan driver"));
+    let card = stage::card();
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     let way = [0.2588, 0.0, 0.9659];

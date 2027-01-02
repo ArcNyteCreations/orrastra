@@ -426,8 +426,8 @@ fn goes_on(kept: &Map, lost: &mut Vec<String>) -> Option<String> {
         }
     }
     let mut out = Map::default();
-    if kept.get("mtlx").is_some() || kept.get("inputs").is_some() {
-        lost.push("what its MaterialX file said and is not shown here".into());
+    if kept.get("mtlx").or(kept.get("usd")).is_some() || kept.get("inputs").is_some() {
+        lost.push("what its file said and is not shown here".into());
         return None;
     }
     if let Some(all) = kept.map("extensions") {

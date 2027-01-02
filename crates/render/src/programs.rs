@@ -29,8 +29,8 @@ pub(crate) struct Has {
     pub hair: bool,
     /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
     pub moves: bool,
-    /// It has crowds, which only plain views have (`TURNED` in shapes.slang). The programs for that have those for pieces in them.
-    pub crowds: bool,
+    /// It has pages with a space of their own, for crowds and large geometries, which only plain views have (`TURNED` in shapes.slang).
+    pub turned: bool,
     /// There is smoke. The programs for that have everything in them, and only bounces ask about it.
     pub smoke: bool,
 }
@@ -158,7 +158,7 @@ fn deep(all: bool) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 14]);
+pub(crate) struct Each<T>([OnceLock<T>; 15]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -176,8 +176,8 @@ impl<T> Each<T> {
 
     fn of(&self, has: Has) -> &OnceLock<T> {
         &self.0[match has.more() {
-            _ if has.crowds => 11 + usize::from(has.hair),
-            None if has.bevels => 13,
+            _ if has.turned => 11 + if has.hair { 2 } else { usize::from(has.pieces) },
+            None if has.bevels => 14,
             None => has.asks as usize + 3 * usize::from(has.pieces),
             Some(more) => 6 + more as usize,
         }]

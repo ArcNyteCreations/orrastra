@@ -37,7 +37,7 @@ pub fn main() {
             ),
             (&["HAIR", "PIECES", "TURNED"], &["shaders/solid.slang"]),
             (&["PIECES", "TURNED"], &["shaders/solid.slang"]),
-            (&["TURNED"], &["shaders/wires.slang"]),
+            (&["TURNED"], &["shaders/solid.slang", "shaders/wires.slang"]),
             (
                 &[],
                 &[

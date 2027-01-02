@@ -425,9 +425,10 @@ fn on_card(turns: &mut Turns, load: &mut Load, all: &[u32]) -> Result<Buffer> {
 const NEVER_THIN: u32 = 4;
 
 fn code(has: Has) -> Code {
-    match (has.crowds, has.hair, has.pieces) {
+    match (has.turned, has.hair, has.pieces) {
         (true, true, _) => orrastra_gpu::code!("solid_hair_pieces_turned"),
-        (true, false, _) => orrastra_gpu::code!("solid_pieces_turned"),
+        (true, _, true) => orrastra_gpu::code!("solid_pieces_turned"),
+        (true, _, _) => orrastra_gpu::code!("solid_turned"),
         (_, true, _) => orrastra_gpu::code!("solid_hair_pieces"),
         _ if has.bevels => orrastra_gpu::code!("solid_bevels"),
         (_, _, true) => orrastra_gpu::code!("solid_pieces"),
@@ -582,13 +583,13 @@ impl Solid {
         };
         // only what `code` goes by: with glass or what moves named too, one program stood for shapes that it doesn't know
         let Has {
-            pieces, hair, crowds, ..
+            pieces, hair, turned, ..
         } = subject.has;
         let has = Has {
             pieces,
-            bevels: subject.only_bevels && !crowds && !hair,
+            bevels: subject.only_bevels && !turned && !hair,
             hair,
-            crowds,
+            turned,
             ..Has::default()
         };
         let programs = self

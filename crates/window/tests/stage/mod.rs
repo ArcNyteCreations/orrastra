@@ -2,13 +2,19 @@
 //! The window without a window: hands and keys go in, pictures come out.
 #![allow(dead_code)] // each file of tests uses a part of it
 
+#[path = "../../../gpu/tests/lent/mod.rs"]
+mod lent;
+
+#[allow(unused_imports)] // not each makes pictures
+pub use lent::card;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
 use orrastra_core::{Desk, State};
-use orrastra_gpu::{Card, Format, Image, Turns};
+use orrastra_gpu::{Format, Image, Turns};
 use orrastra_ui::accesskit::{Node, TreeUpdate};
 use orrastra_ui::{Button, Event, Input, Letters, Rect, Stroke, Under, rect};
 use orrastra_window::{Pen, Picture, Window};
@@ -278,7 +284,7 @@ impl Stage {
 
 /// Draws what a stage shows and saves it, to look at.
 pub struct Camera {
-    card: Arc<Card>,
+    card: lent::Lent,
     turns: Turns,
     pen: Pen,
     /// When the last picture taken wants to be drawn again.
@@ -287,7 +293,10 @@ pub struct Camera {
 
 impl Camera {
     pub fn new(stage: &Stage) -> Camera {
-        let card = Arc::new(Card::open(None).unwrap());
+        Camera::on(card(), stage)
+    }
+
+    fn on(card: lent::Lent, stage: &Stage) -> Camera {
         Camera {
             turns: Turns::new(&card).unwrap(),
             pen: Pen::new(&card, stage.letters.clone(), stage.window.desk()).unwrap(),
@@ -350,7 +359,7 @@ impl Camera {
         self.card.lose();
         assert!(self.turns.finish().is_err());
         let checker = self.card.checker();
-        *self = Camera::new(stage);
+        *self = Camera::on(lent::new_card(), stage);
         assert_eq!(checker.mistakes(), 0);
     }
 

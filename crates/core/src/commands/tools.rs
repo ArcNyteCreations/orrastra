@@ -609,6 +609,16 @@ fn axes_and_pivots() -> impl Iterator<Item = Command> {
         ),
         (
             (
+                "pivot_border",
+                "Mask Border",
+                &[],
+                "pivot joint sculpt",
+                "Turn and scale what is not masked about where the mask begins, as a limb about its joint",
+            ),
+            |l, _| (l.handling.pivot, l.pivot_at) = (Pivot::Border, None),
+        ),
+        (
+            (
                 "pivot_here",
                 "Pivot at a Point...",
                 &["Alt+."],
