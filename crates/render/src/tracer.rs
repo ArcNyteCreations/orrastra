@@ -14,6 +14,7 @@ use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::calm::{self, Calm, Grainy};
 use crate::camera::{Projection, View};
+use crate::detail::{Details, Eyes, Watched};
 use crate::pace::Pace;
 use crate::pages::Crowds;
 use crate::paths::{
@@ -434,6 +435,9 @@ pub struct Load {
     pub slow: u32,
 }
 
+/// What large geometries may take on the card unless someone says else.
+const ROOM: u64 = 1 << 30;
+
 pub struct Tracer {
     card: Arc<Card>,
     limits: Limits,
@@ -451,6 +455,9 @@ pub struct Tracer {
     plain: Plains,
     pictures: Pictures,
     crowds: Crowds,
+    /// Once something large is looked at.
+    details: Option<Details>,
+    room: u64,
     subject: Option<SubjectThere>,
     /// For plain views, made when one is asked for first.
     solid: Option<Solid>,
@@ -522,6 +529,8 @@ impl Tracer {
             plain: Plains::default(),
             pictures: Pictures::default(),
             crowds: Crowds::default(),
+            details: None,
+            room: ROOM,
             first,
             to_screen,
             rest,
@@ -597,7 +606,8 @@ impl Tracer {
         );
         ensure!((1..1 << 18).contains(&quality.samples), "1 to 262,143 samples a pixel");
         ensure!((1..=63).contains(&quality.bounces), "1 to 63 bounces");
-        ensure!(subject.crowds.is_empty(), "crowds are for plain views");
+        let whole = subject.crowds.is_empty() && subject.larges.is_empty();
+        ensure!(whole, "crowds and levels of detail are for plain views");
         self.engine = None;
         self.exposed.clear();
         self.saving = None;
@@ -863,6 +873,54 @@ impl Tracer {
         solid.lit(&mut self.turns, &mut self.load, &aim, looks, pane, light, into)
     }
 
+    /// Who looks at what in the plain views that come. Large geometries get as fine as that needs, beside the pictures, and what nobody looks
+    /// at goes.
+    pub fn watch<'a>(&mut self, all: impl Iterator<Item = (&'a Plainly, [u32; 2])>) -> Result<()> {
+        let all = all.filter(|(plainly, _)| !plainly.subject.larges.is_empty());
+        let watched = all.map(|(plainly, size)| Watched {
+            larges: plainly.subject.larges.clone(),
+            eyes: Eyes {
+                view: plainly.view,
+                size,
+            },
+            is_clear: plainly.looks.clear.is_some(),
+        });
+        self.watches(watched.collect())
+    }
+
+    fn watches(&mut self, watched: Vec<Watched>) -> Result<()> {
+        if watched.is_empty() {
+            self.details = None;
+            return Ok(());
+        }
+        // after something went wrong, as for want of room, it begins anew
+        if self.details.as_ref().is_none_or(Details::is_over) {
+            self.details = Some(Details::new(&self.card, self.limits.page)?);
+        }
+        self.details.as_ref().expect("just made").watch(watched, self.room);
+        Ok(())
+    }
+
+    /// Large geometries may take so many bytes on the card.
+    pub fn room(&mut self, bytes: u64) {
+        self.room = bytes;
+    }
+
+    /// Something finer of a large geometry is on its way, and how many states there were: the last picture is old once that changes.
+    pub fn details(&self) -> (bool, u64) {
+        self.details.as_ref().map_or((false, 0), |d| (d.works(), d.number()))
+    }
+
+    /// Bytes of the card's memory that large geometries take, which [`Tracer::memory`] counts too.
+    pub(crate) fn memory_of_details(&self) -> u64 {
+        self.details.as_ref().map_or(0, Details::bytes)
+    }
+
+    /// How many times farther from the real shapes large geometries are than they would be with more room.
+    pub fn coarse(&self) -> f64 {
+        self.details.as_ref().map_or(0.0, Details::coarse)
+    }
+
     /// Works out what every pixel sees first, and waits for the card.
     pub fn see(&mut self, pane: &mut Pane, subject: &Arc<Subject>, view: &View, number: Option<u32>) -> Result<()> {
         self.sees(pane, subject, view, number, false)
@@ -878,6 +936,13 @@ impl Tracer {
     ) -> Result<()> {
         self.solid()?;
         let (size, wires) = (pane.size(), Wires::of(view, pane.size()));
+        if self.details.is_none() && !subject.larges.is_empty() {
+            self.watches(vec![Watched {
+                larges: subject.larges.clone(),
+                eyes: Eyes { view: *view, size },
+                is_clear: false,
+            }])?;
+        }
         let fits =
             |p: &Arc<Placed>| Arc::ptr_eq(&p.of, subject) && view.counts_from(p.there.middle) && p.there.holds(&wires);
         let had = pane.there.take(); // gone before the next one comes, or the card has to hold two
@@ -886,7 +951,17 @@ impl Tracer {
             .filter(fits)
             .or_else(|| self.plainly.iter().filter_map(Weak::upgrade).find(fits));
         let there = match known {
-            Some(there) => there,
+            Some(there) if there.there.is_newest(self.details.as_ref()) => there,
+            Some(old) => {
+                let details = self.details.as_ref().context("nobody watches it")?;
+                let there = old.there.newer(&self.card, &mut self.turns, details, subject)?;
+                let new = Arc::new(Placed {
+                    of: subject.clone(),
+                    there,
+                });
+                self.plainly.push(Arc::downgrade(&new));
+                new
+            }
             None => {
                 let there = self.put(subject, view, size)?;
                 let new = Arc::new(Placed {
@@ -922,6 +997,7 @@ impl Tracer {
             &mut self.plain,
             &mut self.pictures,
             &mut self.crowds,
+            self.details.as_ref(),
             subject,
             view.middle(),
             self.limits.page,
@@ -943,14 +1019,18 @@ impl Tracer {
         };
         let fits = |p: &Placed| {
             let same = looks.marked.as_ref().is_some_and(|m| Arc::ptr_eq(&p.of, m));
-            same && view.counts_from(p.there.middle) && p.there.holds(&aim.wires)
+            let newest = p.there.is_newest(self.details.as_ref());
+            same && newest && view.counts_from(p.there.middle) && p.there.holds(&aim.wires)
         };
         pane.marked.take_if(|p| !fits(p));
-        let all = pane.there.as_ref().map(|p| (&p.of.things, &p.of.crowds, &p.of.moves));
+        let all = pane
+            .there
+            .as_ref()
+            .map(|p| (&p.of.things, &p.of.crowds, &p.of.larges, &p.of.moves));
         pane.all_marked = looks
             .marked
             .as_ref()
-            .is_some_and(|m| all == Some((&m.things, &m.crowds, &m.moves)));
+            .is_some_and(|m| all == Some((&m.things, &m.crowds, &m.larges, &m.moves)));
         if pane.all_marked {
             pane.marked = None;
             return Ok(());
@@ -1204,6 +1284,7 @@ impl Tracer {
                 + self.plain.bytes()
                 + self.pictures.bytes()
                 + self.crowds.bytes()
+                + self.memory_of_details()
                 + self.subject.as_ref().map_or(0, |s| s.bytes),
         ]
     }

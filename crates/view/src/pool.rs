@@ -246,12 +246,22 @@ impl Pool {
             let Some((_, last)) = all.clone().filter(is_enough).min().or_else(|| all.max()) else {
                 return;
             };
-            self.slabs[last] = None;
-            self.patches.retain(|_, p| p.there.slab != last);
-            self.recipes.retain(|_, (there, _)| there.slab != last);
-            self.coming
-                .retain(|_, there| there.as_ref().is_none_or(|there| there.slab != last));
+            self.give_back(last);
         }
+    }
+
+    /// Gives all slabs back.
+    pub fn empty(&mut self) {
+        (0..self.slabs.len()).for_each(|i| self.give_back(i));
+        self.say(0.0, false, 0);
+    }
+
+    fn give_back(&mut self, slab: usize) {
+        self.slabs[slab] = None;
+        self.patches.retain(|_, p| p.there.slab != slab);
+        self.recipes.retain(|_, (there, _)| there.slab != slab);
+        self.coming
+            .retain(|_, there| there.as_ref().is_none_or(|there| there.slab != slab));
     }
 
     /// Where a patch is on the card. It counts as looked at by this choice. `bytes` grows by its size the first time.

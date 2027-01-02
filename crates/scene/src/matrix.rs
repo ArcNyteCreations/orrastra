@@ -430,6 +430,14 @@ pub(crate) fn degrees(m: &Turn, order: Order, near: V3) -> V3 {
     if far(&other) < far(&one) { other } else { one }.map(neat_angle)
 }
 
+/// The axis a turn goes about, as long as it turns by degrees, at most half way round.
+pub fn axis_of(turn: &Turn) -> V3 {
+    let [w, x, y, z] = quaternion(turn);
+    let (long, side) = ([x, y, z].map(|x| x * x).iter().sum::<f64>().sqrt(), w.signum());
+    let degrees = 2.0 * long.atan2(w.abs()).to_degrees();
+    [x, y, z].map(|x| if long > 0.0 { side * x / long * degrees } else { 0.0 })
+}
+
 pub(crate) fn quaternion(m: &Turn) -> [f64; 4] {
     let sum = m[0][0] + m[1][1] + m[2][2];
     let mut q = if sum > 0.0 {

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use orrastra_color::{Check, Colors, Grade, Output};
-use orrastra_core::{CardShare, CardUse, Desk, Only, PAINT, Rendered, Shading, Urgency, shown_mask};
+use orrastra_core::{CardShare, CardUse, Desk, Only, PAINT, Rendered, Shading, Short, Urgency, shown_mask};
 use orrastra_gpu::{Card, Image};
 use orrastra_nodes::fog::fogs;
 use orrastra_nodes::light::LIGHT;
@@ -49,6 +49,9 @@ const LOOKS_LATER: Duration = Duration::from_millis(100);
 const WAITS: Duration = Duration::from_millis(12);
 const LOOKS_NOW: Duration = Duration::from_millis(2);
 
+/// How much room there is on the card is asked so often.
+const ASKS: Duration = Duration::from_secs(1);
+
 /// Has the views made. Lives on the thread that draws.
 pub struct RenderPen {
     // in the order they have to go
@@ -59,6 +62,9 @@ pub struct RenderPen {
     _on_card: OnCard,
     renderer: Renderer,
     share: CardShare,
+    /// When it was last asked how much room there is, and what doesn't allow more.
+    asked: Option<Instant>,
+    short: Short,
     /// The last ones. What the newest of them is of, the engine works on. None are left when it rests.
     orders: VecDeque<Ordered>,
     /// How often something a view shows changed, of all views.
@@ -250,7 +256,7 @@ impl RenderPen {
             _ => {}
         };
         let renderer = Renderer::start(Limits::default(), tell)?;
-        let pen = RenderPen {
+        let mut pen = RenderPen {
             views: vec![],
             plain: vec![],
             card: card.clone(),
@@ -258,6 +264,8 @@ impl RenderPen {
             _on_card: renderer.use_card(card),
             renderer,
             share: desk.card_memory().share(),
+            asked: None,
+            short: Short::default(),
             orders: VecDeque::new(),
             changes: 0,
             waits: None,
@@ -518,12 +526,21 @@ impl RenderPen {
     }
 
     /// What it has of the card's memory. It can't do without any of it, and before it has some it doesn't share with who can.
-    fn says(&self) {
+    fn says(&mut self) {
         let taken = self.renderer.memory();
+        if self.asked.is_none_or(|asked| asked.elapsed() > ASKS) {
+            self.asked = Some(Instant::now());
+            let (room, short) = self.share.room(self.card.memory_free());
+            self.renderer.room(room);
+            self.short = short;
+        }
+        let needs = taken.max(1);
         self.share.say(CardUse {
             taken,
-            most: taken,
-            needs: taken.max(1),
+            most: needs,
+            needs,
+            coarse: self.renderer.coarse(),
+            short: self.short,
             ..Default::default()
         });
     }

@@ -2,6 +2,12 @@
 //! What the tests share: a scene worked out, and a picture of it.
 #![allow(dead_code)] // each uses some of it
 
+#[path = "../../../gpu/tests/lent/mod.rs"]
+mod lent;
+
+#[allow(unused_imports)] // not each makes pictures
+pub use lent::card;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;

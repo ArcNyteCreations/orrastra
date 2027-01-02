@@ -9,12 +9,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use ash::prelude::VkResult;
 use ash::{ext, khr, vk};
-use gpu_allocator::MemoryLocation;
 use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme, Allocator, AllocatorCreateDesc};
+use gpu_allocator::{AllocationSizes, MemoryLocation};
 use raw_window_handle::RawDisplayHandle;
 
 use crate::awake::Awake;
 use crate::kept::Kept;
+use crate::program::Reused;
 use crate::table::{PLACES, Table};
 
 const VALIDATION: &CStr = c"VK_LAYER_KHRONOS_validation";
@@ -24,6 +25,9 @@ const STUCK: Duration = Duration::from_secs(60);
 /// The same for a driver that draws on the processor. It makes the machine code of a program only when that first runs, and on a slow
 /// machine that alone took over a minute.
 const STUCK_WITHOUT_CARD: Duration = Duration::from_secs(300);
+/// Small things share blocks of the card's memory, the first ones so many bytes long and the last ones so many. One that is half empty stays
+/// whole, and with the 256 MB that are usual a view took twice what was in it.
+const BLOCKS: [u64; 2] = [8 << 20, 32 << 20];
 const NO_DRIVER: &str = "Orrastra found no Vulkan graphics driver. Install the newest driver for your graphics card, from \
                          the website of its maker (NVIDIA, AMD or Intel), then start Orrastra again";
 
@@ -49,6 +53,7 @@ pub struct Card {
     memory: Mutex<Option<Allocator>>,
     pub(crate) table: Table,
     pub(crate) kept: Kept,
+    pub(crate) reused: Reused,
     fresh: Mutex<Vec<Fresh>>, // beside the queue, so images come and go while someone else holds that
     life: Mutex<Life>,
     done: vk::Semaphore, // counts the works the card has finished
@@ -203,7 +208,9 @@ impl Card {
                 physical_device: physical,
                 debug_settings: Default::default(),
                 buffer_device_address: true,
-                allocation_sizes: Default::default(),
+                allocation_sizes: AllocationSizes::new(BLOCKS[0], BLOCKS[0])
+                    .with_max_device_memblock_size(BLOCKS[1])
+                    .with_max_host_memblock_size(BLOCKS[1]),
             })?;
             let table = Table::new(&device)?;
             let mut counts = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
@@ -246,6 +253,7 @@ impl Card {
             memory: Mutex::new(Some(memory)),
             table,
             kept: Kept::default(),
+            reused: Reused::default(),
             fresh: Mutex::default(),
             life: Mutex::default(),
             done,
@@ -696,6 +704,7 @@ impl Drop for Card {
         unsafe {
             self.table.destroy(&self.device);
             self.kept.destroy(&self.device);
+            self.reused.destroy(&self.device);
             self.device.destroy_semaphore(self.done, None);
             self.device.destroy_device(None);
         }

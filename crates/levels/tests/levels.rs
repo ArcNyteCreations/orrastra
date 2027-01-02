@@ -145,6 +145,44 @@ fn a_patch_is_as_near_as_it_says() {
     near(&levels, ALONG, height);
 }
 
+/// What hides the gaps beside finer patches ends near its patch, however coarse that is. In a town it stood above the roofs.
+#[test]
+fn no_hem_sticks_out() {
+    let (levels, _store) = work(1 << 30, |bench| {
+        // as high as houses, and as steep
+        let house = |[x, y]: [f32; 2]| {
+            [
+                x,
+                y,
+                if (x * 2.0) as u32 % 2 == (y * 2.0) as u32 % 2 {
+                    1.5
+                } else {
+                    0.0
+                },
+            ]
+        };
+        let town = Arc::new(land(bench, 300, house));
+        Maker::new().make(bench, &town)
+    });
+    assert!(levels.patches.iter().any(|patch| patch.hem > 0 && patch.error > 0.2));
+    for (i, patch) in levels.patches.iter().enumerate() {
+        let held = levels.read(i).unwrap();
+        let size = (0..3)
+            .map(|k| (patch.high[k] - patch.low[k]).powi(2))
+            .sum::<f32>()
+            .sqrt();
+        for p in held.patch.meshes().flat_map(|mesh| held.points(&mesh)) {
+            let out = (0..3).map(|k| (patch.low[k] - p.at[k]).max(p.at[k] - patch.high[k]));
+            let out = out.fold(0.0, f32::max);
+            assert!(
+                out < 0.03 * size,
+                "patch {i} of {size} ends {out} outside, and is {} off",
+                patch.error
+            );
+        }
+    }
+}
+
 /// Copies of copies: each is there once and keeps its id, and what they are copies of is there once too.
 #[test]
 fn copies_are_a_tree() {

@@ -12,21 +12,25 @@ use rustc_hash::FxHashMap;
 use crate::blocks::{MANY, STEPS, between, number, on};
 use crate::clay::{P3, Slot, cell};
 use crate::distances::{Distances, Measured, toward};
+use crate::onto::Onto;
 
 /// The shape that strokes lie on, as the brushes see it: an object that was scaled unevenly is as long along each axis as it is in
 /// the world. So a cube made flat takes a stroke as a plate does that was made flat, and no cell is a thousand times as fine along
 /// one axis as a brush needs.
+#[derive(Clone)]
 pub struct Below {
     pub shape: Arc<Shape>,
+    /// What a stroke of Project goes onto: how it was given, and seen as this is.
+    onto: Option<(Onto, Arc<Below>)>,
     /// So many times as long as the shape's own axes.
     pub(crate) stretch: P3,
-    gauge: Gauge,
+    gauge: Arc<Gauge>,
     /// Of a shape whose own numbers aren't good enough.
-    distances: Option<Distances>,
+    distances: Option<Arc<Distances>>,
     /// Its own numbers at the corners of tiles.
-    bases: Mutex<FxHashMap<Slot, Base>>,
+    bases: Arc<Mutex<FxHashMap<Slot, Base>>>,
     /// Whether it has an edge in a tile.
-    edges: Mutex<FxHashMap<Slot, bool>>,
+    edges: Arc<Mutex<FxHashMap<Slot, bool>>>,
 }
 
 /// The shape's own numbers at the corners of a tile.
@@ -100,15 +104,53 @@ impl Below {
         } else {
             Gauge::new(shape)
         };
-        let distances = gauge.has_bevels().then(Distances::default);
+        let distances = gauge.has_bevels().then(Arc::default);
         Below {
             shape: shape.clone(),
+            onto: None,
             stretch,
-            gauge,
+            gauge: gauge.into(),
             distances,
-            bases: Mutex::default(),
-            edges: Mutex::default(),
+            bases: Arc::default(),
+            edges: Arc::default(),
         }
+    }
+
+    /// The same, with what strokes of Project go onto. What was worked out of it stays.
+    pub fn with(self: &Arc<Below>, onto: &Onto) -> Arc<Below> {
+        if self.onto.as_ref().map(|(of, _)| of) == (!onto.is_empty()).then_some(onto) {
+            return self.clone();
+        }
+        let to = onto.shape().map(|shape| {
+            let seen = Below::new(&shape, &sized(self.stretch));
+            (onto.clone(), Arc::new(seen))
+        });
+        Arc::new(Below {
+            onto: to,
+            ..Below::clone(self)
+        })
+    }
+
+    pub(crate) fn onto(&self) -> Option<&Arc<Below>> {
+        self.onto.as_ref().map(|(_, seen)| seen)
+    }
+
+    /// What strokes of Project go onto, as it was given.
+    pub(crate) fn given(&self) -> Option<&Onto> {
+        self.onto.as_ref().map(|(given, _)| given)
+    }
+
+    /// Whether strokes of Project go onto the same.
+    pub(crate) fn goes_onto(&self, onto: &Onto) -> bool {
+        self.onto.as_ref().map_or(onto.is_empty(), |(of, _)| of == onto)
+    }
+
+    /// The same for what another goes onto.
+    pub(crate) fn goes_as(&self, other: &Below) -> bool {
+        other
+            .onto
+            .as_ref()
+            .map_or(self.onto.is_none(), |(onto, _)| self.goes_onto(onto))
     }
 
     pub(crate) fn has_distances(&self) -> bool {

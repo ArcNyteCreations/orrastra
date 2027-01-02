@@ -8,8 +8,10 @@ use orrastra_field::dot;
 use orrastra_scene::{Setting, Turn, V3, Value, back, flipped, lengths, minus, read_setting, way};
 use orrastra_strokes::{Brush, Dab, Stroke};
 
+use crate::carry::CARRIES;
 use crate::grain::{Grain, noise};
 use crate::mask::{CLEARS, INVERTS};
+use crate::onto::PROJECTS;
 
 static SETTINGS: LazyLock<Vec<Setting>> = LazyLock::new(|| {
     let all = Value::read(include_str!("settings.json")).expect("it is JSON");
@@ -68,6 +70,9 @@ pub(crate) enum Does {
     Relax,
     Fillet,
     Randomize,
+    Project,
+    /// No brush: see [`crate::Carry`].
+    Carry,
 }
 
 impl Does {
@@ -75,6 +80,7 @@ impl Does {
         Ok(match name {
             // those that mask never lay anything
             "" | "draw" | INVERTS | CLEARS => Does::Draw,
+            CARRIES => Does::Carry,
             "inflate" => Does::Inflate,
             "clay" => Does::Clay,
             "flatten" => Does::Flatten,
@@ -100,6 +106,7 @@ impl Does {
             "relax" => Does::Relax,
             "fillet" => Does::Fillet,
             "randomize" => Does::Randomize,
+            PROJECTS => Does::Project,
             _ => bail!("No brush of this Orrastra does \"{name}\""),
         })
     }
@@ -174,6 +181,10 @@ pub(crate) struct Rule {
     /// It doesn't matter to it which way the surface faces.
     pub all_around: bool,
     pub connected: bool,
+    /// How far Project looks for what it goes onto, as a part of the radius.
+    pub distance: f64,
+    /// Whether it takes the surface inward there, and outward.
+    pub goes: [bool; 2],
     /// How fine its cells are.
     pub fine: i32,
 }
@@ -278,7 +289,7 @@ pub(crate) const SOLID: f64 = 2.75;
 pub(crate) const POSE: f64 = 2.0;
 
 /// Cells smaller than 8 thousandths of a millimeter, or larger than 1 km, are a mistake.
-const FINES: [i32; 2] = [-10, 17];
+pub(crate) const FINES: [i32; 2] = [-10, 17];
 
 impl Rule {
     pub fn of(stroke: &Stroke, world: &Turn) -> Result<Rule> {
@@ -323,6 +334,8 @@ impl Rule {
             cavity: number("cavity"),
             all_around: !brush.is("front_only"),
             connected: of("connected") == Value::Bool(true),
+            distance: number("distance"),
+            goes: ["out", "in"].map(|other| of("sides").text() != Some(other)),
             fine: (fine as i32).clamp(FINES[0], FINES[1]),
         })
     }

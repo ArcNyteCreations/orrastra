@@ -22,7 +22,7 @@ const CHANGED: f64 = 0.5;
 /// The same where the shape below has no distances of its own, which would show through.
 const CHANGED_OFF: f64 = 0.1;
 /// So many cells from the surface nothing more needs to be kept.
-const NEAR: f64 = 2.5;
+pub(crate) const NEAR: f64 = 2.5;
 
 type Made = (Vec<f32>, Vec<u16>);
 

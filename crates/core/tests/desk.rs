@@ -90,7 +90,20 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("paint_stroke", args([("stroke", stroke.as_str().into())])),
         ("sculpt_stroke", args([("stroke", stroke.as_str().into())])),
         ("sculpt_mask_invert", args([])),
+        ("sculpt_move", args([("by", [0.0, 0.0, 0.1].into())])),
+        (
+            "sculpt_rotate",
+            args([("by", [0.0, 20.0, 30.0].into()), ("about", [0.0, 0.0, 1.0].into())]),
+        ),
+        ("sculpt_scale", args([("by", [1.0, 1.0, 0.5].into())])),
         ("sculpt_mask_clear", args([])),
+        ("add_cube", args([])),
+        (
+            "sculpt_project",
+            args([("object", "Cube".into()), ("onto", "Cube.001".into())]),
+        ),
+        ("delete", args([])),
+        ("select", args([("objects", "Cube".into())])),
         ("sculpt_take_off", args([])),
         ("delete", args([])),
         ("select", args([("objects", "Cube".into())])),
@@ -3547,4 +3560,45 @@ fn quick_hands_and_slow_drops() {
     let began = Instant::now();
     runs.join().unwrap();
     assert!(began.elapsed().as_secs() < 20 && fell(&desk.now()) == [1.0, 0.0]);
+}
+
+/// All strokes of a step go onto the same objects. Others get a step of their own, unless a mask would be lost that way.
+#[test]
+fn a_sculpt_goes_onto_other_objects() {
+    let mut edit = Edit::new(State::default());
+    for _ in 0..3 {
+        go(&mut edit, "add_cube", args([]));
+    }
+    let onto = |all: &str| args([("object", "Cube".into()), ("onto", all.into())]);
+    let steps = |edit: &Edit| {
+        let all = edit
+            .state
+            .scene
+            .nodes()
+            .iter()
+            .filter(|(_, n)| *n.kind == *"sculpt_layer");
+        let onto = |id| edit.state.scene.wires_in(id).filter(|w| *w.into == *"onto").count();
+        let mut all: Vec<usize> = all.map(|(id, _)| onto(id)).collect();
+        all.sort_unstable();
+        all
+    };
+    for (all, now) in [
+        ("Cube.001", vec![1]),
+        ("Cube.001", vec![1]),
+        ("Cube.001, Cube.002", vec![1, 2]),
+    ] {
+        go(&mut edit, "sculpt_project", onto(all));
+        assert_eq!(steps(&edit), now);
+    }
+    // what is picked counts, and then what it went onto before
+    go(&mut edit, "select", args([("objects", "Cube".into())]));
+    go(&mut edit, "sculpt_project", args([]));
+    assert_eq!(steps(&edit), [1, 2]);
+    go(&mut edit, "select", args([("objects", "Cube, Cube.002".into())]));
+    let why = refused(&mut edit, "sculpt_project", args([]));
+    assert!(why.contains("circle"), "{why}");
+
+    go(&mut edit, "sculpt_mask_invert", args([("object", "Cube".into())]));
+    let why = refused(&mut edit, "sculpt_project", onto("Cube.001"));
+    assert!(why.contains("masked"), "{why}");
 }

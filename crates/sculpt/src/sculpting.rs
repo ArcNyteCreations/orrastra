@@ -16,9 +16,11 @@ use crate::Below;
 use crate::apart::Apart;
 use crate::below::Look;
 use crate::blocks::{Around, Block, Blocks, MANY, Now, between, border, inward, on_border};
-use crate::clay::{Clay, Ground, I3, P3, PAGE, Page, Slot, touching};
+use crate::carry::{Arrival, Carry, Loose, Ways, Went, carries};
+use crate::clay::{After, Clay, Ground, I3, P3, PAGE, Page, Slot, touching};
 use crate::grain::noise;
 use crate::mask::{Mask, masks};
+use crate::onto::{as_fine_as_goes, over_all};
 use crate::reach::Reach;
 use crate::rules::{Does, POSE, Plane, Press, Rule, SOLID};
 use crate::settle;
@@ -30,7 +32,18 @@ const PORTION: usize = 32;
 const FARTHEST: usize = 20_000;
 const MOST: usize = 20_000;
 const TOO_FAR: &str = "This stroke goes too far for so small a brush: make the brush larger";
-const TOO_MUCH: &str = "This brush has too many cells at once: make it smaller, or its Detail less";
+
+/// A dab changes more tiles than that.
+#[derive(Debug)]
+pub(crate) struct TooMuch;
+
+impl std::error::Error for TooMuch {}
+
+impl std::fmt::Display for TooMuch {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("This brush has too many cells at once: make it smaller, or its Detail less")
+    }
+}
 
 /// The middle and the half sides of a box of tiles this large.
 fn middle(low: I3, high: I3, size: f64) -> [P3; 2] {
@@ -81,15 +94,29 @@ pub struct Sculpting {
     copies: HashMap<usize, (Dab, Dab, Option<Plane>)>,
     /// What a stroke that only masks left.
     masks: Option<Mask>,
+    /// What goes, when this is no brush.
+    loose: Option<Loose>,
+    /// What went before it, without anything else in between: then `began` is what was there before those.
+    went: Vec<Stroke>,
+    /// What was there just before it, whose mask goes with it.
+    last: Option<Clay>,
+    /// All that went, with this.
+    carried: Option<(Mask, After)>,
     /// What [`Sculpting::clay`] last said.
     settled: Option<settle::Settled>,
 }
 
 /// Lays a whole stroke on what others left.
 pub fn play(job: &Arc<Job>, below: &Arc<Below>, clay: &Clay, stroke: &Stroke) -> Result<Clay> {
-    let mut sculpting = Sculpting::new(job, below, clay, stroke)?;
-    sculpting.lay(stroke, 0..stroke.points.len())?;
-    sculpting.clay()
+    let lay = |stroke: &Stroke| {
+        let mut sculpting = Sculpting::new(job, below, clay, stroke)?;
+        sculpting.lay(stroke, 0..stroke.points.len())?;
+        sculpting.clay()
+    };
+    match over_all(below, clay, stroke)? {
+        Some(whole) => as_fine_as_goes(whole, lay),
+        None => lay(stroke),
+    }
 }
 
 impl Sculpting {
@@ -98,10 +125,16 @@ impl Sculpting {
             has_size(&stroke.world),
             "This object is flat, so there is nothing to sculpt on: give it a size on every axis"
         );
+        let goes = carries(&stroke.brush);
+        let (from, went) = if goes {
+            Went::before(clay)
+        } else {
+            (clay.clone(), vec![])
+        };
         let ground = Arc::new(Ground {
             below: below.clone(),
-            clay: clay.clone(),
-            whole: clay.clone(),
+            clay: from.clone(),
+            whole: from,
         });
         Ok(Sculpting {
             job: job.clone(),
@@ -115,6 +148,10 @@ impl Sculpting {
             reached: BTreeSet::new(),
             copies: HashMap::new(),
             masks: masks(&stroke.brush).then(|| clay.mask.clone()),
+            loose: None,
+            went,
+            last: goes.then(|| clay.clone()),
+            carried: None,
             settled: None,
         })
     }
@@ -131,6 +168,9 @@ impl Sculpting {
         }
         if self.now.ground.below.is_empty() {
             return Ok(());
+        }
+        if self.rule.does == Does::Carry {
+            return self.carry(stroke);
         }
         let through = self.through(stroke);
         if self.rule.does.whole() {
@@ -165,12 +205,16 @@ impl Sculpting {
     pub fn clay(&mut self) -> Result<Clay> {
         if let Some(mask) = &self.masks {
             let mut clay = self.began.clay.clone();
-            clay.mask = mask.clone();
+            (clay.mask, clay.went) = (mask.clone(), After::default());
             return Ok(clay);
         }
         self.read()?;
         let settled = settle::settle(&self.job, &self.now, self.settled.as_ref())?;
         let mut clay = settled.clay.clone();
+        clay.went = After::default();
+        if let Some((mask, went)) = &self.carried {
+            (clay.mask, clay.went) = (mask.clone(), went.clone());
+        }
         self.settled = Some(settled);
         clay.reach(&self.reached);
         Ok(clay)
@@ -251,7 +295,14 @@ impl Sculpting {
             }
             let [middle, half] = middle(all[0], all[1], size);
             let near = long(half) + moves + 2.0 * crate::clay::cell(fine);
-            Ok(probe.distance(middle).abs() <= near
+            let far = probe.distance(middle);
+            // all between the two is filled or emptied
+            let between = reach.onto().is_some_and(|onto| {
+                let to = onto.probe().distance(middle);
+                far.min(to) <= near && far.max(to) >= -near
+            });
+            Ok(far.abs() <= near
+                || between
                 || self.rule.does.levels() && press.plane.over(middle).abs() <= near
                 || self.rule.does == Does::Boolean && press.solid(self.rule.solid, middle).abs() <= near
                 || self.now.any(fine, all))
@@ -283,7 +334,7 @@ impl Sculpting {
         let mut asked: HashMap<Slot, (bool, Option<f64>)> = asked.into_iter().flatten().collect();
         for slot in places {
             self.cover(*slot, reach, &mut asked, found)?;
-            ensure!(found.len() <= MOST, TOO_MUCH);
+            ensure!(found.len() <= MOST, TooMuch);
         }
         Ok(())
     }
@@ -677,6 +728,64 @@ impl Sculpting {
         Ok(())
     }
 
+    /// Moves, turns and sizes what is free, all in one go and anew from the start each time.
+    fn carry(&mut self, stroke: &Stroke) -> Result<()> {
+        let rough = Carry::read(&stroke.brush)?.rough;
+        let (began, below) = (self.began.clone(), self.began.below.clone());
+        let strokes: Vec<Stroke> = self.went.iter().chain([stroke]).cloned().collect();
+        let ways = Arc::new(Ways::of(&strokes, &below)?);
+        let loose = match &self.loose {
+            Some(known) => known,
+            None => self.loose.insert(Loose::of(&self.job, &began, rough)?),
+        };
+        let landing = loose.lands(&self.job, &ways, &began)?;
+        let (clay, whole) = (landing.clay, began.whole.clone());
+        let now = Now::new(&Arc::new(Ground { below, clay, whole }), &Arc::default());
+        self.reached = landing.slots.iter().map(|slot| slot.page()).collect();
+        let last = self.last.as_ref().unwrap_or(&began.clay);
+        self.reached.extend(last.reached());
+        let mask = last.mask.with(stroke)?;
+        let slots: Arc<[Slot]> = landing.slots.into();
+        let (of, there, rule) = (slots.clone(), now.clone(), self.rule.clone());
+        let blocks = self.job.share(slots.len(), move |i| {
+            let slot = of[i];
+            let mut look = there.ground.below.look();
+            let (mut block, _) = Block::new(&there, slot, &mut look, &rule);
+            let mut arrival = Arrival {
+                ground: &there.ground,
+                ways: &ways,
+                look,
+            };
+            block.now = arrival.lay(slot);
+            arrival.look.check()?;
+            // most of those around an edge meet nothing
+            let near = |all: &[f32]| all.iter().any(|v| f64::from(v.abs()) < settle::NEAR * slot.cell());
+            let same = || {
+                block
+                    .now
+                    .iter()
+                    .zip(&*block.start)
+                    .all(|(a, b)| (*a < 0.0) == (*b < 0.0))
+            };
+            let is = there.ground.clay.get(slot).is_some() || near(&block.now) || near(&block.start) || !same();
+            Ok(is.then(|| Arc::new(block)))
+        })?;
+        let blocks = slots.iter().zip(blocks);
+        let blocks: Blocks = blocks.filter_map(|(slot, block)| Some((*slot, block?))).collect();
+        let slots: Arc<[Slot]> = blocks.keys().copied().collect();
+        // where two of them meet the first one says how it is
+        let (there, of) = (Arc::new(blocks), slots.clone());
+        let all = there.clone();
+        let same = self.job.share(slots.len(), move |i| Ok(agreed(&all, of[i])))?;
+        let mut blocks = Arc::unwrap_or_clone(there);
+        let same = slots.iter().zip(same);
+        blocks.extend(same.filter_map(|(slot, block)| Some((*slot, Arc::new(block?)))));
+        self.now = Now::new(&now.ground, &Arc::new(blocks));
+        let clay = began.clay.clone();
+        self.carried = Some((mask, After(Some(Arc::new(Went { clay, strokes })))));
+        Ok(())
+    }
+
     /// What was under the first dab goes to the last one. It is done anew from the start each time, so the hand can go back.
     fn grab(&mut self, through: Option<[P3; 2]>) -> Result<()> {
         let mut pulls = vec![];
@@ -1026,6 +1135,25 @@ impl Rule {
                 let (free, start) = (site.own.free(i), f64::from(site.own.start[i]));
                 if free < 1.0 { start + free * (new - start) } else { new }
             }
+            Does::Project => {
+                let Some(onto) = &site.own.onto else { return old as f32 };
+                let to = f64::from(onto[i]);
+                // by where the surface was when the stroke began, or it would come nearer bit by bit and go on
+                let far = (to - f64::from(site.own.start[i])).abs();
+                let most = self.distance * dab.radius * press.longest();
+                let near = ((1.0 - far / most) / 0.2).clamp(0.0, 1.0);
+                let step = to - old;
+                let goes = if step > 0.0 { self.goes[0] } else { self.goes[1] };
+                let by = if goes { near * near * (3.0 - 2.0 * near) } else { 0.0 };
+                let by = weight * part * by;
+                // the folds of the shape below are not those of the other, also where both are as far away
+                if step != 0.0 {
+                    let all = &mut site.block.whole;
+                    all.resize(MANY, 0.0);
+                    all[i] += by as f32 * (1.0 - all[i]);
+                }
+                old + by * step
+            }
             Does::Erase => old + weight * part * (f64::from(site.own.base[i]) - old),
             Does::Draw
             | Does::Crease
@@ -1039,7 +1167,14 @@ impl Rule {
                 return self.moves(site, i, laid);
             }
             // they go another way
-            Does::Smooth | Does::Edge | Does::Relax | Does::Fillet | Does::Grab | Does::Rotate | Does::Pose => old,
+            Does::Smooth
+            | Does::Edge
+            | Does::Relax
+            | Does::Fillet
+            | Does::Grab
+            | Does::Rotate
+            | Does::Pose
+            | Does::Carry => old,
         };
         new as f32
     }
@@ -1201,6 +1336,13 @@ impl Block {
                 _ if does.moves() => vec![0.0; MANY],
                 _ => vec![],
             },
+            onto: now.ground.below.onto().filter(|_| does == Does::Project).map(|onto| {
+                let mut look = onto.look();
+                // its edges lie anywhere between the corners
+                (0..MANY)
+                    .map(|i| look.distance(slot.corner(i), slot.fine, 1.0) as f32)
+                    .collect()
+            }),
             free,
         };
         if tile.is_some() || !now.any(slot.fine, [slot.at; 2]) {

@@ -404,7 +404,7 @@ fn bytes(form: &Form) -> usize {
 }
 
 /// Puts plain forms on the card together.
-fn sent_there(card: &Arc<Card>, turns: &mut Turns, forms: &[&Arc<Form>]) -> Result<Vec<PlainThere>> {
+pub(crate) fn sent_there(card: &Arc<Card>, turns: &mut Turns, forms: &[&Arc<Form>]) -> Result<Vec<PlainThere>> {
     let plain: Vec<&Plain> = forms.iter().filter_map(|f| f.kind.plain()).collect();
     let points: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.points)).collect();
     let corners: Vec<&[u8]> = plain.iter().map(|p| bytemuck::cast_slice(&p.corners)).collect();
@@ -516,7 +516,11 @@ impl Wires {
     /// No line or dot in a box around the middle that a subject is counted from is thicker, wherever the eye is that belongs to it.
     pub fn most(&self, [low, high]: [V3; 2]) -> f32 {
         let far: V3 = std::array::from_fn(|k| low[k].abs().max(high[k].abs()));
-        let far = far.iter().map(|x| x * x).sum::<f32>().sqrt() + View::OFF_MIDDLE;
+        self.at_most(far.iter().map(|x| x * x).sum::<f32>().sqrt() + View::OFF_MIDDLE)
+    }
+
+    /// The same for one that is so far from the eye.
+    pub fn at_most(&self, far: f32) -> f32 {
         Wires::DOT * (self.wide + self.grows * far)
     }
 }

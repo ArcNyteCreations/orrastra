@@ -9,7 +9,7 @@ use orrastra_nodes::Results;
 use orrastra_scene::{Material, Scene};
 
 use crate::gltf_out::Gltf;
-use crate::open_pbr_out::MaterialX;
+use crate::open_pbr_out::OpenPbr;
 use crate::surface::{Surface, bound, by_place};
 
 /// Pictures are so large at most when nobody says how large.
@@ -24,16 +24,18 @@ pub enum MaterialFile {
     #[default]
     Gltf,
     MaterialX,
+    Usd,
 }
 
 impl MaterialFile {
-    pub const ALL: [MaterialFile; 2] = [MaterialFile::Gltf, MaterialFile::MaterialX];
+    pub const ALL: [MaterialFile; 3] = [MaterialFile::Gltf, MaterialFile::MaterialX, MaterialFile::Usd];
 
     /// What people call it, and what the names of such files end in.
     pub fn named(self) -> (&'static str, &'static str) {
         match self {
             MaterialFile::Gltf => ("glTF", "glb"),
             MaterialFile::MaterialX => ("MaterialX", "mtlx"),
+            MaterialFile::Usd => ("USD", "usdz"),
         }
     }
 
@@ -81,7 +83,8 @@ impl Leaving {
         let surface = Surface::of(scene, material, results)?;
         let told = match file {
             MaterialFile::Gltf => Gltf::told(&surface, material),
-            MaterialFile::MaterialX => MaterialX::told(&surface, material),
+            MaterialFile::MaterialX => OpenPbr::told(&surface, material, false),
+            MaterialFile::Usd => OpenPbr::told(&surface, material, true),
         };
         let mut lost = surface.lost;
         lost.extend(told.lost);

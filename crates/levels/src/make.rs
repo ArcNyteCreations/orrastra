@@ -28,6 +28,9 @@ const STAND: usize = 1024;
 const FAR: usize = 24;
 /// Each patch stands for so many others at most.
 const WIDE: usize = 4;
+/// A hem is at most so much of its patch wide. Wider ones stick out on the other side of what is thin, like a roof: when a patch is that
+/// coarse for want of room, a gap is the smaller harm.
+const HEM: f32 = 0.01;
 /// What took longer to make is kept on the disk for the next time. A town has hundreds of small ones, and all of them together count.
 const LONG: Duration = Duration::from_millis(50);
 /// Of more copies than this it is not kept in which order they lie, as each block of them is then read by too many others.
@@ -704,7 +707,8 @@ impl Node {
         for p in drawn.parts.iter_mut().flat_map(|part| &mut part.points) {
             p.at = std::array::from_fn(|k| (f64::from(p.at[k]) - middle[k]) as f32);
         }
-        let hem = drawn.hem(error);
+        let size = (0..3).map(|k| (high[k] - low[k]).powi(2)).sum::<f64>().sqrt();
+        let hem = drawn.hem(error.min(HEM * size as f32));
         let mut patch = Patch {
             middle,
             low: own(low, false),
