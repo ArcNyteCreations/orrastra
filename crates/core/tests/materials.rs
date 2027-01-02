@@ -240,6 +240,8 @@ fn a_material_goes_through_materialx() {
         "standard_surface",
         "base float 1;base_color color3 0.5,0.4,0.3;coat float 0.5;coat_color color3 1,0,0;emission float 2;transmission_dispersion float 55;subsurface float 0.5;subsurface_scale float 0.01;thin_film_thickness float 300;opacity color3 0.5,0.5,0.5",
     );
+    let said = |of: &Material, what: &str| of.not_shown().any(|l| l.contains(what));
+    assert!(said(&standard, "taken as meters") && !said(&open, "taken as meters"));
     for (name, x) in [
         ("specular_roughness", 0.2),
         ("coat_weight", 0.5),

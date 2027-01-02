@@ -287,7 +287,8 @@ impl Files for OpenPbr {
                         all[0] *= glows; // the brightest dot of its picture is 1
                     }
                     let same = usual(input).is_some_and(|u| u.iter().zip(&all).all(|(a, b)| (a - b).abs() < 1e-6));
-                    if same {
+                    // a length goes out with its unit, or nobody knows how long it is
+                    if same && *input != "subsurface_radius" {
                         continue;
                     }
                     Says::Numbers(all)

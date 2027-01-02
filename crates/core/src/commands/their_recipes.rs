@@ -1297,6 +1297,7 @@ impl Turns<'_> {
         made.look.set("geometry_thin_walled", thin.into());
         self.faces(shader, made, "geometry_normal");
         self.deep(shader, made);
+        self.spread(shader, "subsurface_weight", "subsurface_radius", thin);
         self.not_shown(
             shader,
             made,
@@ -1337,6 +1338,15 @@ impl Turns<'_> {
                 ("transmission_scatter", 0.0, "the milk in its glass"),
             ],
         );
+    }
+
+    /// Light under its surface goes as far as a length says, and many files don't say what they count that in.
+    fn spread(&mut self, shader: &Shader, much: &str, length: &str, thin: bool) {
+        let is_there = self.get(shader, much).is_some_and(|m| !m.is(0.0));
+        if !thin && is_there && shader.input(length).is_none_or(|i| i.unit.is_empty()) {
+            self.lost
+                .push("in which unit its file says how far light goes under its surface: it is taken as meters".into());
+        }
     }
 
     /// Autodesk's Standard Surface. Most is as in the translation that comes with MaterialX.
@@ -1424,6 +1434,7 @@ impl Turns<'_> {
         made.look.set("geometry_thin_walled", thin.into());
         self.faces(shader, made, "normal");
         self.deep(shader, made);
+        self.spread(shader, "subsurface", "subsurface_scale", thin);
         // there it is an Abbe number, and 0 is none
         let splits = self.or(shader, "transmission_dispersion", none);
         if !splits.is(0.0) {
