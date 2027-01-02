@@ -206,8 +206,8 @@ fn every_tool_lands_where_the_dot_is() {
     assert!(all.len() >= 5);
     // how far the hand is from an edge is no place to land on
     let lands = |tool: &Arc<Tool>| tool.numbers.iter().all(|n| !matches!(n.follows, Follows::Away));
-    // and a mirror is no object
-    let lands = |tool: &Arc<Tool>| lands(tool) && tool.id != "move_mirror";
+    // a mirror is no object, and a section moves a ring of it: its corners stay
+    let lands = |tool: &Arc<Tool>| lands(tool) && !matches!(tool.id, "move_mirror" | "add_section");
     for tool in all.into_iter().filter(lands) {
         let name = tool.command.id;
         for number in &tool.numbers {

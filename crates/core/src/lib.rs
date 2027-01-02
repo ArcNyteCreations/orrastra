@@ -63,6 +63,7 @@ pub use canvas::{
 pub use check::{Checked, Fault, FaultKind, Limits, Report, check};
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
 pub use commands::drops::{Falling, FinishedShapes, GivenUp};
+pub use commands::{AXES, HasSections, sections_of};
 pub use commands::{
     Adding, Args, BEVEL, Command, EXAMPLES, LoopLines, MOST_CUTS, MirrorPlane, Repeats, Run, STEPS, Unseen, Where,
     WhichStep, adding, bevel_of, beveled_by, chance, command, commands, copies_now, count_pattern, custom_values,

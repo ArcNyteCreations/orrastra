@@ -21,6 +21,7 @@ use crate::left::Left;
 use crate::looping::loop_says;
 use crate::overlays::{X, Y, Z, line_on_screen, on_screen};
 use crate::repeating::Next;
+use crate::sectioning::section_says;
 use crate::side::shown_unit;
 use crate::snapping::{Among, Seeks, WAITS, landing_mark, name_of};
 use crate::view::pointer;
@@ -1099,7 +1100,9 @@ impl Inside {
             keys
         } else if let Some(keys) = self.repeat_says(&run.drag, !run.typing.is_empty()) {
             keys
-        } else if let Some(keys) = loop_says(&run.drag, !run.typing.is_empty()) {
+        } else if let Some(keys) =
+            loop_says(&run.drag, !run.typing.is_empty()).or_else(|| section_says(&run.drag, !run.typing.is_empty()))
+        {
             keys
         } else if let Some(chooses) = run.chooses {
             match chooses {

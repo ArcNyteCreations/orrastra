@@ -9,6 +9,7 @@ mod apart;
 mod bevel;
 mod cage;
 mod deform;
+mod flow;
 mod gauge;
 mod grid;
 mod handles;
@@ -36,6 +37,7 @@ pub use apart::{changed, moved_onto};
 pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
 pub use cage::{Belt, Cage, CageFace, CagePoint, Parted, off_line};
 pub use deform::{Deform, Heights};
+pub use flow::{FlowSection, ring};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
 pub use handles::{
     Bearing, Bevels, Course, Eye, FaceOutline, Handle, HandleKind, Kinds, Made, Net, NetEdge, NetFace, NetMaker,

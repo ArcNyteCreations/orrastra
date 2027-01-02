@@ -1723,6 +1723,8 @@ impl Drag {
     /// Whether there is anything to do yet: an outline without a surface is none.
     fn has_begun(&self) -> bool {
         (0..self.moved.len()).all(|i| match self.tool.numbers[i].follows {
+            // one with a key may stay as it is
+            Follows::Across if self.tool.numbers[i].key.is_some() => true,
             Follows::Across if self.is_box() => self.numbers(i).iter().all(|x| *x != 0.0),
             Follows::Across => self.numbers(i).iter().any(|x| *x != 0.0),
             Follows::Drawn { free } => self.drawing.value(free).is_some(),

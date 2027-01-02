@@ -129,9 +129,10 @@ pub(crate) struct Strips {
     mine: Option<Name>,
 }
 
-/// A setting that has room in a strip.
+/// A setting that has room in a strip. One without a name is for scripts and the hand.
 fn fits(control: &Control) -> bool {
     match &control.setting.kind {
+        _ if control.setting.name.is_empty() => false,
         Kind::Number(_) | Kind::Color(_) | Kind::Switch | Kind::Choice(_) => true,
         Kind::Numbers(_) => control.value.list().is_some_and(|l| l.len() < 5),
         Kind::Text => control.value.text().is_some_and(|t| t.len() < 60),

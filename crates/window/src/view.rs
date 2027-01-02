@@ -123,7 +123,7 @@ impl Inside {
                     return;
                 }
                 self.run_tool(ui, Some((*area, parts)));
-                if !dragged && self.looks_for_loops(ui, *area, parts) {
+                if !dragged && (self.looks_for_loops(ui, *area, parts) || self.looks_for_sections(ui, *area, parts)) {
                     return;
                 }
                 if !dragged && (self.measures(ui, *area, &touch, parts) || self.places(ui, *area, &touch, parts)) {
@@ -174,6 +174,7 @@ impl Inside {
                 self.crossing_marks(ui, *area, c, parts);
                 self.mirror_plane_marks(ui, *area, c, parts);
                 self.loop_marks(ui, *area, c, parts);
+                self.section_marks(ui, *area, c, parts);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 let row = if i == self.look.at { self.brushing.row } else { 0.0 };
                 self.words(
