@@ -1261,9 +1261,12 @@ impl Inside {
                 "Editing origins: shapes stay where they are. {key} or Escape ends it"
             ));
         }
+        // it tells what is looked at and warns of nothing, so it is as easy to read as the lines above it
+        let mut shown_alone = None;
         if let Some(only) = look.only {
             let lacks = only == Only::Mask && shown_mask(&self.now).is_none();
             let key = command("show_next_channel").map_or("", |c| self.chosen.key(c));
+            shown_alone = Some(all.len());
             all.push(match lacks {
                 true => "Mask: pick a layer that has one. Escape shows all".into(),
                 false => format!("{} alone, without light. {key}: the next, Escape: all", only.named().1),
@@ -1304,7 +1307,8 @@ impl Inside {
                 all.push(what.into());
             }
         }
-        all.into_iter().map(|line| (line, t::AMBER)).collect()
+        let color = |i| if shown_alone == Some(i) { t::TEXT } else { t::AMBER };
+        all.into_iter().enumerate().map(|(i, line)| (line, color(i))).collect()
     }
 }
 

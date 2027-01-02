@@ -50,6 +50,8 @@ Objects: {{
     Geometry: 10, "Geometry::", "Mesh" {{
         Vertices: *15 {{ a: 0,0,0,100,0,0,100,50,0,0,50,0,0,100,0 }}
         PolygonVertexIndex: *7 {{ a: 0,1,2,-4,3,2,-5 }}
+        PreviewDivisionLevels: 1
+        Smoothness: 2
         LayerElementUV: 0 {{ Name: "UVMap"
             MappingInformationType: "ByPolygonVertex"
             ReferenceInformationType: "Direct"
@@ -142,7 +144,10 @@ fn an_fbx_stands_upright_in_meters_and_moves() {
     let path = write(folder.path(), "flag.fbx", flag());
     let model = Model::open(&path, 24.0).unwrap();
     assert_eq!(model.frames, [24.0, 48.0]);
-    assert_eq!(model.left_out, ["1 camera", "1 hidden thing"]);
+    assert_eq!(
+        model.left_out,
+        ["1 camera", "1 hidden thing", "the subdivision that rounds its faces"]
+    );
     let names: Vec<_> = model.things.iter().map(|t| (&*t.name, t.parent, t.moves)).collect();
     assert!(names.contains(&("Pole", None, true)) && names.contains(&("Spare flag", None, true)));
 
@@ -179,6 +184,20 @@ fn an_fbx_stands_upright_in_meters_and_moves() {
             [2.0, -0.25, 1.5],
         ],
     );
+    // seen from itself, and then put where it stands, it is the same
+    let at = flag.thing;
+    assert!(model.things[at].bends, "its corner comes out");
+    let place = model.places(36.0).unwrap()[at];
+    let own = model.read_own(36.0, at, model.things[at].plain, |own| {
+        assert!(own.corners == flag.corners && own.points != flag.points);
+        let stood = own.points.iter().map(|p| {
+            let p = p.map(f64::from);
+            place.map(|[x, y, z, far]| (x * p[0] + y * p[1] + z * p[2] + far) as f32)
+        });
+        near(&stood.collect::<Vec<_>>(), &flag.points);
+        Ok(())
+    });
+    own.unwrap();
     // what it kept in memory can go at any time
     model.let_go();
     assert_eq!(model.held(), 0);

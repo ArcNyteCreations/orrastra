@@ -953,7 +953,7 @@ impl Plan {
             // one that can't be read says so when it is worked out
             if let Ok(model) = models::opened(Path::new(&path), now.fps) {
                 let number = |id: &str| setting(id).number().unwrap_or_default();
-                let names = setting("objects").text().unwrap_or_default();
+                let names = ["objects", "part"].map(|id| setting(id).text().unwrap_or_default());
                 let (at, of) = models::plays(&model, names, ["offset", "speed"].map(number), now);
                 (time, frames) = (Some(at), of);
                 beside = model.files[1..].to_vec();

@@ -9,6 +9,7 @@ use crate::deform::Deform;
 use crate::gauge::{Face, Gauge};
 use crate::handles::{Rims, Twin, drawn_lines};
 use crate::hang::mark;
+use crate::loft::Loft;
 use crate::nurbs::Surface;
 use crate::outline::LinePoint;
 use crate::sweep::Sweep;
@@ -81,6 +82,7 @@ pub enum ShapeKind {
     /// A rod along Z with a thread, or what cuts one. In the middle a ridge begins where X points.
     Thread(Thread),
     Sweep(Sweep),
+    Loft(Loft),
     Surface(Surface),
     /// Walls or bars without an end.
     Lattice {
