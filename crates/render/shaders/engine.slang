@@ -50,6 +50,8 @@ public struct Engine
     public uint seed;
     public uint picture;             // light, one image for all of it
     public uint2 inside;             // the clear things among triangles and balls that the eye is in: see inside.slang
+    public float most_bounced;       // light that one path finds by chance after its first surface, at once. 0: as much as there is
+    public float least_alpha;        // of the facets that a path meets once it came off something dull
     public Shutter shutter;
     public Aim* aims;                // where chosen lamps send their light by themselves: see thrown.slang
     public uint aims_many; public uint spare;
@@ -100,12 +102,23 @@ void add_whole(uint2* to, float v)
 // By the pixel's place in the whole picture, so a part of it comes out as it does in there.
 public Chance chance_at(Engine* e, uint2 pixel, uint sample) { return chance_of(uint2(int2(pixel) + e.view.begin), sample, e.seed); }
 
+// The most that light from a lamp that was asked may be at once, in limits of what is found by chance. Where glass gathers light it is strong,
+// but the picture is the mean of its samples: what is a speck among 64 of them is none among 1024. So the limit rises with the samples, one
+// of them never stands out, a quick picture is calm, and a long one keeps the light.
+static const float ASKED_MOST = 30.0;
+static const float ASKED_RISES = 1.0 / 32.0; // with each sample
+public float asked_most(uint sample) { return clamp(float(sample) * ASKED_RISES, 1.0, ASKED_MOST); }
+// What a lamp sends out by itself is no speck at all: many small parts make one pattern.
+public static const float SENT_MOST = 1.0e30;
+
 // Adds light to a pixel, in whole numbers: they come out the same in any order. What is left below 1 counts as 1 as often as it is large,
-// by the path's own random number.
-public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, float3 light)
+// by the path's own random number. `limits`: how many times the limit on bounced light it may be.
+public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, float3 light, float limits = 1.0)
 {
     if (!all(light >= 0.0) || any(isinf(light))) { InterlockedAdd(e.counts.bad, 1); return; }
     if (all(light == 0.0)) return;
+    float much = max(light.x, max(light.y, light.z)), most = e.most_bounced * limits;
+    if (sum == BOUNCED && most > 0.0 && much > most) light *= most / much;
     if (any(light > MOST)) { InterlockedAdd(e.counts.capped, 1); light = min(light, MOST); }
     float3 v = floor(light * ONE + chance_at(e, pixel_of(pixel), sample).two(bounce, ROUNDING).x);
     Sum* to = e.pixels.sums[sum] + place_of(e, pixel);
