@@ -2,9 +2,9 @@
 //! Panel lines that run along the edges of a face, as far inside of it as one says.
 
 use anyhow::{Context, Result, anyhow, ensure};
-use orrastra_field::HandleKind;
 use orrastra_field::outline::{LinePoint, NearSides, area, in_pieces, is_inside, moved, side};
-use orrastra_scene::{OutlinePoint, Rotation, Setting, Value, write_outline};
+use orrastra_field::{FaceOutline, HandleKind, dot, sub};
+use orrastra_scene::{OutlinePoint, Rotation, Setting, V3, Value, write_outline};
 
 use super::{Args, Command, Run, number, plain, switch};
 use crate::Ask;
@@ -41,7 +41,7 @@ pub(super) fn list() -> Vec<Command> {
                 ensure!(width > 0.0 && depth > 0.0, "Give the line a width and a depth");
                 let (tell, holes) = (desk.clone(), args.0.get("holes") == Some(&true.into()));
                 super::parts::look(desk, state, args, "Panel Line along Edges", move |among| {
-                    let asks: Vec<_> = along(among, inset, holes)?
+                    let asks: Vec<_> = along(among, inset, None, holes)?
                         .into_iter()
                         .map(|(face, lines, plane)| cut(among, face, &lines, plane, width, depth))
                         .collect();
@@ -62,9 +62,15 @@ pub(super) fn holes_too() -> Setting {
     )
 }
 
-/// The lines for each face: of those that are picked the whole way round, its holes too when told so, else along the picked edges.
+/// The lines for each face: of those that are picked the whole way round, its holes too when told so, else along the picked edges. Edges
+/// are between two faces, and the one that goes through `near` is meant then, else the larger one.
 #[expect(clippy::type_complexity)]
-pub(super) fn along(among: &Among, inset: f64, holes: bool) -> Result<Vec<(Item, Vec<Vec<LinePoint>>, [[f64; 3]; 4])>> {
+pub(super) fn along(
+    among: &Among,
+    inset: f64,
+    near: Option<V3>,
+    holes: bool,
+) -> Result<Vec<(Item, Vec<Vec<LinePoint>>, [[f64; 3]; 4])>> {
     let of_kind = |kind| among.picked.iter().copied().filter(move |i: &Item| i.kind == kind);
     let faces: Vec<Item> = of_kind(HandleKind::Face).collect();
     if !faces.is_empty() {
@@ -87,27 +93,54 @@ pub(super) fn along(among: &Among, inset: f64, holes: bool) -> Result<Vec<(Item,
         edges.iter().all(|e| e.body == body),
         "These edges are on more than one object. Do one after the other"
     );
-    // the face that has all of them, and of two the larger one
     let net = among.net(edges[0]);
-    let has = |f: &u32| edges.iter().all(|e| net.edges[e.i as usize].faces.contains(f));
-    let size = |f: &u32| net.faces[*f as usize].area.unwrap_or(0.0);
+    // over the middle of a mirrored part a face goes on in its image
+    let is_same = |f: u32, g: u32| f == g || net.faces[f as usize].flush.contains(&g);
+    let has = |f: &u32| {
+        let mut all = edges.iter().map(|e| net.edges[e.i as usize].faces);
+        all.all(|both| both.iter().any(|g| is_same(*f, *g)))
+    };
     let both = net.edges[edges[0].i as usize].faces;
-    let flat = both.into_iter().filter(|f| net.faces[*f as usize].flat && has(f));
-    let i = flat
-        .max_by(|a, b| size(a).total_cmp(&size(b)))
-        .ok_or_else(|| anyhow!("These edges are not all around one flat face"))?;
-    let kind = HandleKind::Face;
-    let face = Item { body, kind, i };
-    let outline = among.outline_of(face)?;
+    let mut best: Option<((bool, f64), Item, FaceOutline)> = None;
+    let mut why = anyhow!("These edges are not all around one flat face");
+    for i in both.into_iter().filter(|f| net.faces[*f as usize].flat && has(f)) {
+        let kind = HandleKind::Face;
+        let face = Item { body, kind, i };
+        let outline = match among.outline_of(face) {
+            Ok(outline) => outline,
+            Err(e) => {
+                why = e;
+                continue;
+            }
+        };
+        // the two halves of a mirrored face have no area of their own, so the outline says it
+        let size: f64 = turned(outline.lines.clone()).iter().map(|line| area(line)).sum();
+        let [at, _, _, out] = outline.plane;
+        let goes_through = |p| dot(sub(p, at), out).abs() < 1e-4 * size.abs().sqrt();
+        let worth = (near.is_some_and(goes_through), size);
+        if best.as_ref().is_none_or(|(most, ..)| worth > *most) {
+            best = Some((worth, face, outline));
+        }
+    }
+    let (_, face, outline) = best.ok_or(why)?;
     let place = &among.bodies[body].place;
     let [at, right, up, _] = outline.plane;
     let on_plane = |p: [f64; 3]| -> P2 {
-        let by = orrastra_field::sub(place.point(p), at);
-        [orrastra_field::dot(by, right), orrastra_field::dot(by, up)]
+        let by = sub(place.point(p), at);
+        [dot(by, right), dot(by, up)]
     };
-    let picked: Vec<Vec<P2>> = edges
+    // and a straight edge in its image, though it looks like one
+    let mut whole: Vec<u32> = edges.iter().map(|e| e.i).collect();
+    let mut i = 0;
+    while let Some(edge) = whole.get(i).copied() {
+        let more = among.further(Item { i: edge, ..edges[0] });
+        let more: Vec<u32> = more.filter(|e| !whole.contains(e)).collect();
+        whole.extend(more);
+        i += 1;
+    }
+    let picked: Vec<Vec<P2>> = whole
         .iter()
-        .map(|e| net.edges[e.i as usize].line.iter().map(|p| on_plane(*p)).collect())
+        .map(|e| net.edges[*e as usize].line.iter().map(|p| on_plane(*p)).collect())
         .collect();
     let wide = in_pieces(&outline.lines[0], 1.0)
         .iter()
@@ -169,6 +202,11 @@ fn turned(mut lines: Vec<Vec<LinePoint>>) -> Vec<Vec<LinePoint>> {
         }
     }
     lines
+}
+
+/// As far inside of the face as is asked for, and closed.
+pub(super) fn beside(line: &[LinePoint], inset: f64) -> Result<Vec<LinePoint>> {
+    Ok(closed(inside_one(line, inset)?))
 }
 
 fn closed(mut line: Vec<LinePoint>) -> Vec<LinePoint> {

@@ -362,6 +362,12 @@ impl Footing {
         None
     }
 
+    /// The plane that this very step mirrors across, see [`Shape::mirror`]. None when it is no mirror, or is off.
+    pub fn mirror(&self, step: &str) -> Option<[V3; 2]> {
+        let shape = self.shape.as_ref().filter(|s| *s.by == *step)?;
+        shape.mirror()
+    }
+
     fn covers(&self, part: &Anchor) -> bool {
         let Some(shape) = &self.shape else { return false };
         let whole = self.whole.get_or_init(|| Twin::new(shape));

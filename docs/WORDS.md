@@ -223,7 +223,9 @@ wrong way costs a reader more than no name at all.
 | sheet, `nurbs::Sheet` | A part of a smooth surface that is one formula and only a little bent | A flat piece of cloth or metal |
 | hem | What hangs down from the edge of a patch, so no gap shows to a finer one | A seam: that is of recipes |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
-| plain, `render::Plain` | Of a form in the picture engine: triangles, lines or dots as they come, without a recipe | A plain material |
+| plain, `render::Plain` | Of a form in the picture engine: triangles, lines, dots, balls or strands as they come, without a recipe | A plain material |
+| strand, `render::Strands` | A hair or a tube: a ball that goes along a curve, as wide as the points say. `Strands`: how all of them are drawn | A line, which is as wide on the screen wherever it is; a strand of a rope |
+| stretch | Of a strand: a part between two of its points that hardly turns | Stretching a shape (`field_stretch`) |
 | wire (in the picture engine), `Kind::is_wire` | A line or a dot, as thick as a pixel or two wherever it is | A wire between nodes |
 | performance log, `core::PerformanceLog` | How busy PC and Orrastra were, second by second. `core::Load` is one reading of the PC, `Average` that of a while | `store`'s record of a result; the list of messages |
 | kind of work | What a job does, in the program's own words: the part of a `jobs::JobName` that has no names in it. `jobs::Worked` is what the workers did, by kind | `scene::Kind` |

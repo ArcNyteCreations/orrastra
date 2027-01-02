@@ -542,7 +542,7 @@ impl Among {
     }
 
     /// The edges this one goes on in, where nobody sees a point between them.
-    fn further(&self, edge: Item) -> impl Iterator<Item = u32> + '_ {
+    pub(crate) fn further(&self, edge: Item) -> impl Iterator<Item = u32> + '_ {
         let on = &self.bodies[edge.body].known.goes_on;
         on.get(&edge.i).into_iter().flatten().copied()
     }
