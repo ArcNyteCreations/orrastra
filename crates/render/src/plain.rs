@@ -116,8 +116,8 @@ impl Kind {
         matches!(self, Kind::Lines(_) | Kind::Dots(_))
     }
 
-    /// Whether it may be drawn thicker than it is.
-    pub(crate) fn is_thickened(&self) -> bool {
+    /// Whether it may be drawn thicker than it is, by where the eye is. No [`crate::Crowd`] has such.
+    pub fn is_thickened(&self) -> bool {
         self.is_wire() || matches!(self, Kind::Strands(_))
     }
 }

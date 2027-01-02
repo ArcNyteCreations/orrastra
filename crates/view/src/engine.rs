@@ -982,7 +982,7 @@ impl Gathered {
         let many = nests.all[whole].many;
         self.takes(0, many)?;
         let mut drawn = nests.all.iter().flat_map(|nest| &nest.drawable.forms);
-        if self.is_crowd(many) && !drawn.any(|(_, form)| matches!(form.kind, Kind::Lines(_) | Kind::Dots(_))) {
+        if self.is_crowd(many) && !drawn.any(|(_, form)| form.kind.is_thickened()) {
             let crowd = self.crowd_of(&nests, whole);
             self.crowds.push(CrowdPlaced {
                 crowd,
