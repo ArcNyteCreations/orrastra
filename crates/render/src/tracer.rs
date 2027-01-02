@@ -70,7 +70,7 @@ pub struct Quality {
     /// Surfaces a path comes to at most.
     pub bounces: u32,
     /// Light that one path finds by chance at once after its first surface, at most: Blender's Clamp Indirect. 0: as much as there is. A lamp
-    /// that it asks may bring more.
+    /// that it asks may bring more, the more samples there are.
     pub clamp_indirect: f32,
     /// How much mirrors and glass are blurred for light on its way from something dull, so that lamps are found in them: Blender's Filter
     /// Glossy. 0: not at all.

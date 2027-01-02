@@ -866,7 +866,7 @@ fn light_by_way_of_mirrors_makes_few_specks() {
     assert_eq!(stage.card.mistakes(), 0);
 }
 
-/// The bright place under a ball of glass keeps most of its light in a new scene, though what is found by chance is limited there.
+/// The bright place under a ball of glass keeps most of its light in a new scene once there are samples enough, and a quick picture is calm.
 #[test]
 fn glass_gathers_light() {
     let mut turn = turn();
@@ -877,19 +877,28 @@ fn glass_gathers_light() {
     let mut bare = subject.clone();
     bare.lamps[0].shares = [1.0, 0.0, 0.0];
     let (view, size) = (look([4.0, -5.0, 2.5], [0.85, -0.45, 0.45], 0.28), [64, 48]);
-    let mut seen = |subject: &Subject, clamp_indirect, filter_glossy| {
+    let mut seen = |subject: &Subject, clamp_indirect, filter_glossy, samples| {
         let quality = Quality {
             clamp_indirect,
             filter_glossy,
-            ..quality(256)
+            ..quality(samples)
         };
         tracer.begin(subject, false, &view, size, quality, None).unwrap();
         let light = light(&mut tracer);
         let things: Vec<u32> = tracer.given().unwrap().iter().map(|g| g.thing).collect();
         (light, things)
     };
-    let (bare, things) = seen(&bare, 0.0, 0.0);
-    let (new, _) = seen(&subject, 10.0, 1.0);
+    let (bare, things) = seen(&bare, 0.0, 0.0, 256);
+    let (new, _) = seen(&subject, 10.0, 1.0, 1024);
+    let (quick, _) = seen(&subject, 10.0, 1.0, 64);
+    // a picture of few samples has no speck, though that light is a part of it
+    let on_floor = |i: &usize| things[*i] == 0;
+    let strongest = (0..things.len())
+        .filter(on_floor)
+        .map(|i| quick[i][1] - bare[i][1])
+        .fold(0.0, f32::max);
+    println!("{strongest:.3} at most in a quick picture");
+    assert!(strongest < 2.0, "{strongest}");
     let by_balls = |i: usize| match things[i] {
         0 => f64::from(new[i][1] - bare[i][1]),
         _ => 0.0,
@@ -902,9 +911,9 @@ fn glass_gathers_light() {
     println!("{all:.4} in the mean, {brightest:.3} at the brightest place");
     // as it is with neither limit nor blur, after two times 8192 samples
     let true_light = [0.0139, 0.78];
-    assert!(all > 0.8 * true_light[0] && all < 1.02 * true_light[0], "{all}");
+    assert!(all > 0.65 * true_light[0] && all < 1.02 * true_light[0], "{all}");
     assert!(
-        brightest > 0.7 * true_light[1] && brightest < 1.05 * true_light[1],
+        brightest > 0.6 * true_light[1] && brightest < 1.05 * true_light[1],
         "{brightest}"
     );
     assert_eq!(stage.card.mistakes(), 0);

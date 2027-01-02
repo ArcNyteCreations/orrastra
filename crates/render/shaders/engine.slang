@@ -95,9 +95,11 @@ void add_whole(uint2* to, float v)
 // By the pixel's place in the whole picture, so a part of it comes out as it does in there.
 public Chance chance_at(Engine* e, uint2 pixel, uint sample) { return chance_of(uint2(int2(pixel) + e.view.begin), sample, e.seed); }
 
-// How much more a lamp that was asked may bring at once than what is found by chance: where glass gathers light it is strong, and it comes
-// with so many samples that it makes few specks.
-static const float ASKED_MORE = 30.0;
+// The most that light from a lamp that was asked may be at once, in limits of what is found by chance. Where glass gathers light it is strong,
+// but the picture is the mean of its samples: what is a speck among 64 of them is none among 1024. So the limit rises with the samples, one
+// of them never stands out, a quick picture is calm, and a long one keeps the light.
+static const float ASKED_MOST = 30.0;
+static const float ASKED_RISES = 1.0 / 32.0; // with each sample
 
 // Adds light to a pixel, in whole numbers: they come out the same in any order. What is left below 1 counts as 1 as often as it is large,
 // by the path's own random number.
@@ -105,7 +107,7 @@ public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, floa
 {
     if (!all(light >= 0.0) || any(isinf(light))) { InterlockedAdd(e.counts.bad, 1); return; }
     if (all(light == 0.0)) return;
-    float much = max(light.x, max(light.y, light.z)), most = e.most_bounced * (asked ? ASKED_MORE : 1.0);
+    float much = max(light.x, max(light.y, light.z)), most = e.most_bounced * (asked ? clamp(float(sample) * ASKED_RISES, 1.0, ASKED_MOST) : 1.0);
     if (sum == BOUNCED && most > 0.0 && much > most) light *= most / much;
     if (any(light > MOST)) { InterlockedAdd(e.counts.capped, 1); light = min(light, MOST); }
     float3 v = floor(light * ONE + chance_at(e, pixel_of(pixel), sample).two(bounce, ROUNDING).x);
