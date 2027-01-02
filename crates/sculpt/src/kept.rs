@@ -15,6 +15,7 @@ use orrastra_strokes::Stroke;
 use crate::carry::{CARRIES, Went, carries};
 use crate::clay::Clay;
 use crate::mask::{Mask, masks};
+use crate::onto::{Onto, PROJECTS, projects};
 use crate::{Below, old, play, saved};
 
 /// The strokes on a shape, as a node has them: a map of one text each, in the order they were laid. The old app had one text.
@@ -91,6 +92,14 @@ impl Strokes {
         was.0 == is.0 && others == same && self.old == now.old
     }
 
+    /// Whether any of them goes onto other shapes.
+    pub fn project(&self) -> bool {
+        self.each.iter().any(|one| {
+            let may = one.1.contains(PROJECTS);
+            may && stroke(one).is_ok_and(|stroke| projects(&stroke.brush))
+        })
+    }
+
     /// Whether they begin with all of these.
     fn begin_with(&self, less: &Strokes) -> bool {
         self.old == less.old && self.each.starts_with(&less.each)
@@ -113,6 +122,13 @@ struct Kept {
     new: usize,
     /// As it was last written into a file.
     saved: Option<Value>,
+}
+
+impl Kept {
+    /// Whether it is on the same shape, and its strokes went onto the same.
+    fn lies_as(&self, below: &Below) -> bool {
+        Arc::ptr_eq(&self.below.shape, &below.shape) && (self.below.goes_as(below) || !self.strokes.project())
+    }
 }
 
 static ALL: Mutex<VecDeque<Kept>> = Mutex::new(VecDeque::new());
@@ -152,7 +168,7 @@ pub fn keep(node: &Name, below: &Arc<Below>, strokes: &Strokes, clay: &Clay) {
     let mut grown = 0;
     for i in (0..all.len()).rev() {
         let kept = &all[i];
-        if kept.node == *node && Arc::ptr_eq(&kept.below.shape, &below.shape) && kept.strokes.grew_to(strokes) {
+        if kept.node == *node && kept.lies_as(below) && kept.strokes.grew_to(strokes) {
             grown += 1;
             if grown >= UNFINISHED || kept.strokes == *strokes {
                 all.remove(i);
@@ -198,9 +214,7 @@ fn one_finished(node: &Name, strokes: &Strokes) -> Option<Value> {
         // one's isn't known.
         let only = || {
             let kept = fits().next()?;
-            fits()
-                .all(|other| Arc::ptr_eq(&other.below.shape, &kept.below.shape))
-                .then_some(kept)
+            fits().all(|other| other.lies_as(&kept.below)).then_some(kept)
         };
         let kept = fits().find(|kept| kept.node == *node).or_else(only)?;
         if kept.saved.is_some() {
@@ -212,17 +226,25 @@ fn one_finished(node: &Name, strokes: &Strokes) -> Option<Value> {
     let mut all = all();
     let same = all
         .iter_mut()
-        .filter(|kept| Arc::ptr_eq(&kept.below.shape, &below.shape) && kept.strokes == *strokes);
+        .filter(|kept| kept.lies_as(&below) && kept.strokes == *strokes);
     same.for_each(|kept| kept.saved = Some(saved.clone()));
     Some(saved)
 }
 
-/// What these strokes of a node leave on a shape. Plays only those that were not played on it lately, and are not in the tiles that came
-/// with the file.
+/// What the strokes of a node went onto the last time they were played. It may have moved since, or not be shown any more.
+pub fn went_onto(node: &Name) -> Option<Onto> {
+    let all = all();
+    let mut here = all.iter().rev().filter(|kept| kept.node == *node);
+    here.find_map(|kept| kept.below.given().cloned())
+}
+
+/// What these strokes of a node leave on a shape. Those of Project go `onto` others. Plays only those that were not played on it
+/// lately, and are not in the tiles that came with the file.
 pub fn clay(
     job: &Arc<Job>,
     node: &Name,
     on: &Arc<Shape>,
+    onto: &Onto,
     strokes: &Strokes,
     tiles: &Value,
 ) -> Result<(Arc<Below>, Clay)> {
@@ -231,15 +253,16 @@ pub fn clay(
         let here = all.iter().filter(|kept| Arc::ptr_eq(&kept.below.shape, on));
         // how the first stroke sees the shape isn't known before there is one
         let fits = here.filter(|kept| !kept.strokes.is_empty() && strokes.begin_with(&kept.strokes));
+        let fits = fits.filter(|kept| kept.below.goes_onto(onto) || !kept.strokes.project());
         fits.max_by_key(|kept| kept.strokes.each.len())
-            .map(|kept| (kept.below.clone(), kept.clay.clone(), kept.strokes.each.len()))
+            .map(|kept| (kept.below.with(onto), kept.clay.clone(), kept.strokes.each.len()))
     };
     let (below, mut clay, played) = match best {
         Some(best) => best,
         None => {
             let first = strokes.each.first().filter(|_| strokes.old.is_empty());
             let world = first.map_or(Ok(STILL), |first| Ok::<_, anyhow::Error>(stroke(first)?.world))?;
-            let below = Arc::new(Below::new(on, &world));
+            let below = Arc::new(Below::new(on, &world)).with(onto);
             if let Some((mut clay, many)) = saved::read(job, tiles, &below, strokes)? {
                 clay.mask = strokes.mask(many)?;
                 keep(node, &below, &strokes.first(many), &clay);
