@@ -212,6 +212,7 @@ fn views_come_back_with_the_scene() {
 #[test]
 fn a_part_with_a_bevel_is_shown_as_solid_is_set() {
     let mut s = Stage::new();
+    s.size = [800.0, 450.0]; // without a card the engine takes over a second for a large view of bevels
     s.window.desk().run("add_cube", []);
     s.until(|n| n.scene.objects().len() == 1);
     let now = s.now();
@@ -238,11 +239,11 @@ fn a_part_with_a_bevel_is_shown_as_solid_is_set() {
     camera.save(&mut s, "solid bevel");
     let is_red = |p: &&[u8]| p[0] / 2 > p[1];
     let red = now.chunks(4).filter(is_red).count();
-    assert!(red > 20_000, "only {red} pixels are of red wax");
+    assert!(red > 5_000, "only {red} pixels are of red wax");
     // left of the cube there is only the ground
     let wide = s.size[0] as usize;
     let ground = |all: &[u8]| -> Vec<u8> {
-        let rows = (300..600).flat_map(|y| &all[(y * wide + 100) * 4..(y * wide + 300) * 4]);
+        let rows = (150..300).flat_map(|y| &all[(y * wide + 60) * 4..(y * wide + 100) * 4]);
         rows.copied().collect()
     };
     assert!(ground(&was) == ground(&now), "something is behind it now");

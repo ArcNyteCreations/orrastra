@@ -324,7 +324,7 @@ impl Camera {
     pub fn whole(&mut self, picture: &Picture, size: [f32; 2]) -> Vec<u8> {
         let canvas = Image::new(&self.card, size.map(|s| s as u32), Format::Color).unwrap();
         let began = Instant::now();
-        while began.elapsed() < Duration::from_secs(180) {
+        while began.elapsed() < 2 * PATIENCE {
             let mut work = self.turns.begin(Duration::MAX).unwrap().unwrap();
             let again = self.pen.draw(&mut work, &canvas, picture).unwrap();
             work.send().unwrap();
