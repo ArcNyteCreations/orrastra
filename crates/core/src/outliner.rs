@@ -8,6 +8,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use orrastra_nodes::light::light_of;
 use orrastra_nodes::sky::sky_of;
+use orrastra_nodes::smoke::smoke_of;
 use orrastra_nodes::{Time, at, places};
 use orrastra_scene::{Collection, Name, Object, Scene, Table, Value};
 
@@ -48,6 +49,7 @@ pub enum RowKind {
     Empty,
     /// An object that shows a light.
     Light,
+    Smoke,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -312,6 +314,7 @@ fn kind_of(scene: &Scene, object: &Object) -> RowKind {
     match object.node() {
         None => RowKind::Empty,
         Some(_) if light_of(scene, object).is_some() || sky_of(scene, object).is_some() => RowKind::Light,
+        Some(_) if smoke_of(scene, object).is_some() => RowKind::Smoke,
         Some(_) => RowKind::Object,
     }
 }

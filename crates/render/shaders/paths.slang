@@ -62,7 +62,10 @@ static const uint COUNTS = WAS_DIFFUSE - 1;
 // The same after a bounce of this kind, one of the four above or several. Counted as Cycles does: light that goes through counts there alone.
 public uint after(uint history, uint was)
 {
-    return (history & COUNTS) + ((was & WAS_THROUGH) != 0 ? THROUGH_ONE : (was & WAS_DIFFUSE) != 0 ? DIFFUSE_ONE : GLOSSY_ONE) | was;
+    uint one = (was & WAS_THROUGH) != 0 ? THROUGH_ONE : (was & WAS_DIFFUSE) != 0 ? DIFFUSE_ONE : GLOSSY_ONE;
+    // in thick smoke a path may take hundreds of turns, and a count stays at its last number
+    if ((history & 63 * one) == 63 * one) one = 0;
+    return (history & COUNTS) + one | was;
 }
 
 // What a ray met. `far` is as far as it was asked when it met nothing.
@@ -142,6 +145,11 @@ public uint pack_way16(float3 w)
     return p.x | (p.y << 16);
 }
 public float3 unpack_way16(uint p) { return unpack_way(max(float2(int2(p << 16, p) >> 16) / 32767.0, -1.0)); }
+
+// The same for what faces nowhere, as smoke. No way is packed like this.
+public static const uint FACES_NOWHERE = 0x80008000u;
+public static const float3 NOWHERE = 0.0;
+public float3 facing_of(uint p) { return p == FACES_NOWHERE ? NOWHERE : unpack_way16(p); }
 
 // Two small numbers in halves. A width goes in as thousandths, so that a screw seen from near still has one.
 // (Slang's own f32tof16 asks for whole programs in 16 bits, which not every card has.)

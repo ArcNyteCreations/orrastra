@@ -13,6 +13,7 @@ use orrastra_scene::{
 use crate::camera::CAMERA;
 use crate::channels::setting_at;
 use crate::sky::SKY;
+use crate::smoke::SMOKE;
 use crate::values::colors::glowing;
 use crate::values::pictures::file;
 use crate::{Data, NodeCode, Reads, places};
@@ -23,7 +24,7 @@ use front::{Doors, Profile, Slide};
 pub const LIGHT: &str = "light";
 
 pub(crate) const CODES: &[NodeCode] = &[NodeCode {
-    version: 4,
+    version: 5,
     ..file(
         LIGHT,
         &[Reads::File("ies_file"), Reads::File("pattern_image")],
@@ -161,13 +162,19 @@ impl Light {
     /// The pattern in front of it, with its real size. Where none is said it is as wide as the light is there, and of a sun 3 meters.
     pub fn slide(&self) -> Option<Slide> {
         let mut slide = self.slide?;
+        // a ball is not cut by it
+        if let Shines::Point { radius } | Shines::Spot { radius, .. } = self.shape {
+            slide.before = slide.before.max(radius);
+        }
         let wide = |at_it: f64, tan: f64| at_it + 2.0 * slide.before * tan;
+        // in focus the light comes from its middle
+        let ball = |radius: f64| 2.0 * radius * (1.0 - slide.focus);
         let tan = |degrees: f64| (degrees.to_radians() / 2.0).tan().clamp(0.0, 1.0);
         let usual = match self.shape {
             Shines::Sun { .. } => [3.0; 2],
-            Shines::Point { radius } => [wide(2.0 * radius, 1.0); 2],
+            Shines::Point { radius } => [wide(ball(radius), 1.0); 2],
             Shines::Spot { radius, angle, .. } => {
-                [wide(2.0 * radius, (angle.to_radians() / 2.0).tan().clamp(0.0, 20.0)); 2]
+                [wide(ball(radius), (angle.to_radians() / 2.0).tan().clamp(0.0, 20.0)); 2]
             }
             Shines::Area { size, spread, .. } => size.map(|size| wide(size, tan(spread) * 0.5)),
         };
@@ -295,8 +302,8 @@ pub fn lights(scene: &Scene) -> impl Iterator<Item = &Name> {
     scene.nodes_typed(LIGHT).flat_map(|node| scene.objects_of(node))
 }
 
-/// Whether what a node makes is never a shape: a camera, a light or the sky. Lines stand for an object that shows it.
+/// Whether what a node makes is never a shape: a camera, a light, the sky or smoke. Lines stand for an object that shows it.
 pub fn never_a_shape(scene: &Scene, node: &str) -> bool {
     let node = scene.nodes().get(node);
-    node.is_some_and(|node| [CAMERA, LIGHT, SKY].contains(&&*node.kind))
+    node.is_some_and(|node| [CAMERA, LIGHT, SKY, SMOKE].contains(&&*node.kind))
 }
