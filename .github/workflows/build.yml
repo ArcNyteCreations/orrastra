@@ -121,308 +121,33 @@ jobs:
           if-no-files-found: error
           overwrite: true  # when the job runs again
 
-  # The program that makes the videos, for Windows and Linux. It is built when ci/ffmpeg.sh changes, in about four minutes, and kept.
-  # Who needs it gets it with ci/get-ffmpeg.sh when it comes to that, so nobody waits for this job to begin.
-  encoder:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        id: encoder
-        with:
-          path: encoder
-          key: encoder-${{ hashFiles('ci/ffmpeg.sh') }}
-      - name: Build it
-        if: steps.encoder.outputs.cache-hit != 'true'
-        run: |
-          ci/linux-packages.sh ~/linux-packages nasm gcc-mingw-w64-x86-64
-          ci/ffmpeg.sh encoder
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: encoder
-          path: encoder
-          if-no-files-found: error
-          overwrite: true  # when the job runs again
-
-  # The licences of everything inside. They take the whole processor for a minute and a half and change only with these files, so
-  # they are gathered beside the build and wait in GitHub's cache for the job "windows".
-  licences:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        id: licences
-        with:
-          path: licences
-          key: licences-0.9.3-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'about.toml', 'ci/licences.*', 'rust-toolchain.toml') }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        if: steps.licences.outputs.cache-hit != 'true'
-        with:
-          path: ~/.cargo/bin/cargo-about.exe
-          key: cargo-about-0.9.3
-      - name: Gather the licences of everything inside
-        if: steps.licences.outputs.cache-hit != 'true'
-        shell: bash
-        run: ci/licences.sh
-
-  # The program people download, built, looked at and tried out. Making our own code fast takes most of the build, so a pull
-  # request does without (ci/quick.toml): its program is not for measuring speed. To get one that is, run this by hand
-  # ("Run workflow") for the branch.
-  windows:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 30  # main builds all of it when the outside code changes, up to 20 minutes
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        id: cache
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: deps-windows-app-${{ needs.changes.outputs.outside }}-${{ needs.changes.outputs.asked }}
-          restore-keys: |
-            deps-windows-app-${{ needs.changes.outputs.outside }}-
-            ${{ github.ref != 'refs/heads/main' && 'deps-windows-app-' || '' }}
-      - name: Software graphics driver
-        run: ci/software-vulkan.ps1
-      - name: Get the programs for the card
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NAME: ${{ needs.changes.outputs.shaders }}
-        run: ci/get-shaders.sh
-      - name: Build
-        id: build
-        run: cargo build --release --locked ${{ github.event_name == 'pull_request' && '--config ci/quick.toml' || '' }}
-      - name: Open the window and look at it
-        run: ci/see-window.ps1 target/release/orrastra.exe pictures
-      # The job "licences" was done with them long before the build ended. If it was not, they are gathered here.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        id: licences
-        with:
-          path: licences
-          key: licences-0.9.3-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'about.toml', 'ci/licences.*', 'rust-toolchain.toml') }}
-      - name: Gather the licences of everything inside
-        if: steps.licences.outputs.cache-hit != 'true'
-        shell: bash
-        run: ci/licences.sh
-      - name: Pack
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p dist
-          cp licences/app.txt dist/THIRD_PARTY_LICENCES.txt
-          cp licences/mcp.txt dist/THIRD_PARTY_LICENCES_AI.txt
-          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" dist/RUST_LIBRARY_LICENCES.html
-          cp target/release/orrastra.exe target/release/orrastra-run.exe target/release/orrastra-render.exe LICENSE dist/
-          # what stands between AI programs and the app: the link, and the walled-in Python for their scripts
-          cp target/release/orrastra-mcp.exe target/release/orrastra-wall.exe dist/
-          mkdir -p dist/FONT_AND_ICON_LICENCES
-          cp assets/fonts/*-OFL.txt dist/FONT_AND_ICON_LICENCES/
-          cp assets/icons/README.md dist/FONT_AND_ICON_LICENCES/Blender-icons.md
-          cp crates/color/LICENCES.md dist/COLOR_LICENCES.md
-          mkdir -p dist/DENOISER_LICENCE
-          cp crates/denoise/weights/LICENSE crates/denoise/weights/README.md dist/DENOISER_LICENCE/
-          # Python for scripts, a process beside the app; its own licence lies in its folder
-          curl -sSfL --retry 3 -o python.tar.gz https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz
-          echo "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932  python.tar.gz" | sha256sum -c
-          tar -xzf python.tar.gz -C dist
-          # makes the videos, a program of its own too, with its licences in its folder
-          ci/get-ffmpeg.sh windows
-          mv ffmpeg dist/
-          # measures the picture engine on a real card, until a render has its own command (stage 3)
-          mkdir -p picture
-          cp dist/THIRD_PARTY_LICENCES.txt dist/RUST_LIBRARY_LICENCES.html dist/COLOR_LICENCES.md target/release/orrastra-picture.exe LICENSE picture/
-          echo "Orrastra, built from https://github.com/$GITHUB_REPOSITORY/tree/${{ github.event.pull_request.head.sha || github.sha }}" > dist/README.txt
-      - name: Play the speed trial with what is packed (the software driver draws, so only the stops mean something)
-        run: |
-          $app = Start-Process dist/orrastra.exe --trial -PassThru -RedirectStandardOutput pictures/trial.txt
-          $null = $app.Handle
-          if (-not $app.WaitForExit(240000)) { $app.Kill(); throw "the trial did not end" }
-          Get-Content pictures/trial.txt
-          Copy-Item "$env:LOCALAPPDATA/Orrastra/performance/*.csv" pictures
-          dist/orrastra-run.exe --code "print(app.add_cube(), app.version())"
-          if ($LASTEXITCODE -ne 0) { throw "a script does not run without a window" }
-          if ($app.ExitCode -ne 0) { throw "it closed with code $($app.ExitCode)" }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: orrastra-windows${{ github.event_name == 'pull_request' && '-not-for-speed' || '' }}
-          path: dist
-          if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: orrastra-picture-test
-          path: picture
-          if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: orrastra-windows-symbols  # turns the places in a crash report into lines of code
-          path: target/release/orrastra.pdb
-          if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        if: always()
-        with:
-          name: pictures-of-the-window
-          path: pictures
-          if-no-files-found: ignore
-      - name: Leave only the outside code to save
-        id: tidy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
-        continue-on-error: true
-        run: cargo clean --workspace --release
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        if: ${{ !cancelled() && steps.tidy.outcome == 'success' }}
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-
-  # Some of GitHub's Windows machines take several times as long for what the software driver works out. So the crates that
-  # ask most of it are apart from the others; a new crate lands in "others" by itself.
-  # They are more than half of a run, and GitHub gives 60 machines for all runs together. So a draft goes without them: they run when it
-  # is marked as ready for review, and after each push from then on. Nobody merges what they have not seen: half of all red runs were
-  # red only on Windows.
-  windows-tests:
+  # TEMPORARY, not to be merged: runs the test sets that ended with signal 11 over and over, and prints where it happens.
+  hunt:
     needs: [changes, shaders]
-    if: needs.changes.outputs.code == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.draft)
-    name: windows-tests (${{ matrix.part }})
-    runs-on: windows-latest
-    timeout-minutes: 15
+    name: hunt (${{ matrix.n }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - part: shapes  # as the view draws them: every file of its tests that is not in the next three parts
-            crates: -p orrastra-view --lib --test '[!elps]*'
-          - part: render materials  # the one file of the view's tests that makes the picture engine's programs, in two halves
-            crates: -p orrastra-view --test like_cycles -- nodes pictures
-            pack: shapes
-          - part: render surfaces
-            crates: -p orrastra-view --test like_cycles -- --skip nodes --skip pictures
-            pack: shapes
-          - part: render view  # whole pictures of shapes, and strokes
-            crates: -p orrastra-view --test '[ps]*'
-            pack: shapes
-          - part: render engine  # what the picture engine gets of the view: with the part above it neared 15 minutes
-            crates: -p orrastra-view --test 'e*' --test 'la*'
-            pack: shapes
-          - part: window  # the window as a whole. With "looking around" it neared 15 minutes
-            crates: -p orrastra-window --test 'w*'
-            pack: panels
-          - part: looking  # looking around, and lights
-            crates: -p orrastra-window --lib --test 'l*'
-            pack: panels
-          - part: render brushes  # brushes, paint and pulling in the view, much of it drawn by the picture engine
-            crates: -p orrastra-window --test 'b*'
-            pack: panels
-          - part: hand  # cutting, drawing and snapping in the view, and the files that begin with the same letters
-            crates: -p orrastra-window --test '[cd]*' --test 's[!cot]*'
-            pack: panels
-          - part: panels  # every other file of the window's tests
-            crates: -p orrastra-window --test '[!bcdlrsw]*' --test 's[ct]*'
-          - part: render window  # the engine in a view, and renders into a file
-            crates: -p orrastra-window --test 'r*'
-            pack: panels
-          - part: render sooner  # what is seen sooner than it is worked out
-            crates: -p orrastra-window --test 'so*'
-            pack: panels
-          - part: programs  # started, used from outside, and killed. With those of an AI it neared 15 minutes
-            crates: -p orrastra
-          - part: ai  # used by an AI
-            crates: -p orrastra-mcp
-          # Every card a test opens makes the engine's programs anew, about 20 seconds on a slow machine (ci/software-vulkan.ps1 keeps it
-          # from being two minutes). A new test of pictures lands in this one by itself.
-          - part: render
-            crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under:: --skip smoke::'
-          - part: render glass
-            crates: -p orrastra-render --test pictures
-            later: '-- glass:: --skip patterns --skip glass_of_water --skip color_comes'
-            pack: render
-          - part: render water  # the two of those that take longest
-            crates: -p orrastra-render --test pictures
-            later: '-- glass_of_water color_comes'
-            pack: render
-          - part: render patterns  # the bright ones that glass throws
-            crates: -p orrastra-render --test pictures
-            later: '-- patterns'
-            pack: render
-          - part: render wax  # light that goes under a surface
-            crates: -p orrastra-render --test pictures
-            later: '-- under::'
-            pack: render
-          - part: render lamps
-            crates: -p orrastra-render --test pictures
-            later: '-- lamps::'
-            pack: render
-          - part: render smoke
-            crates: -p orrastra-render --test pictures
-            later: '-- smoke::'
-            pack: render
-          - part: render blur  # many pictures of single moments and through single pinholes, added up
-            crates: -p orrastra-render --test pictures
-            later: '-- moving:: lens::'
-            pack: render
-          - part: render formulas  # materials made with nodes have programs of their own, which are longer
-            crates: -p orrastra-render --test pictures
-            later: '-- no_material_stops the_same_picture_whatever'
-            pack: render
-          - part: render parts  # what is tested beside the code
-            crates: -p orrastra-render --lib --bins
-            pack: render
-          - part: solid and calm  # every file but the pictures; a new one has to fit one of these names
-            crates: -p orrastra-render --test '[!p]*' --test 'pictures_*'
-            pack: render
-          - part: render checks
-            crates: -p orrastra-render --test pictures
-            later: '-- checks:: on_another_card the_thread'
-            pack: render
-          # Renders from start to file. Each is a process with a card of its own. A new test lands in the first one by itself.
-          - part: files
-            crates: -p orrastra-output
-            later: '-- --skip killed_again --skip pause_stop --skip an_animation --skip what_moves --skip its_grain_goes_and --skip cuts_and_takes --skip broken_pictures'
-          - part: files long  # with the part above it neared 15 minutes
-            crates: -p orrastra-output --test finals
-            later: '-- its_grain_goes_and cuts_and_takes broken_pictures'
-            pack: files
-          - part: files stopped
-            crates: -p orrastra-output --test finals
-            later: '-- killed_again pause_stop an_animation what_moves'
-            pack: files
-          - part: core
-            crates: -p orrastra-core -p orrastra-field
-          - part: brushes
-            crates: -p orrastra-sculpt -p orrastra-paint
-          - part: others
-            crates: --workspace --exclude orrastra-core --exclude orrastra-sculpt --exclude orrastra-paint --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-window --exclude orrastra-view --exclude orrastra --exclude orrastra-mcp
-    env:
-      # The software driver makes the picture engine's programs as they are, without improving them: that took over a minute here, and
-      # then the card counts as lost. They run slower, but the tests as a whole take half the time. Not so in "render parts": its
-      # programs are small and run long. Nor in "render sooner": what is seen there while the hand drags took more than twice as long.
-      GALLIVM_PERF: ${{ startsWith(matrix.part, 'render') && matrix.part != 'render parts' && matrix.part != 'render sooner' && 'nopt' || '' }}
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
+      - id: cpu
+        run: |
+          sed -n '/^model name/{s/.*: //p;q}' /proc/cpuinfo
+          if grep -q 6975P-C /proc/cpuinfo; then echo "right=true" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: steps.cpu.outputs.right
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        id: cache
+        if: steps.cpu.outputs.right
         with:
           path: |
             ~/.cargo/registry
             target
-          key: deps-2-windows-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}-${{ needs.changes.outputs.asked }}
-          restore-keys: |
-            deps-2-windows-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}-
-            ${{ github.ref != 'refs/heads/main' && format('deps-2-windows-{0}-', matrix.pack || matrix.part) || '' }}
+          key: deps-2-linux-render-${{ needs.changes.outputs.outside }}-${{ needs.changes.outputs.asked }}
+          restore-keys: deps-2-linux-render-
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: steps.cpu.outputs.right
         with:
           path: |
             target/CACHEDIR.TAG
@@ -430,198 +155,48 @@ jobs:
           key: shaders-1-${{ needs.changes.outputs.shaders }}
           enableCrossOsArchive: true
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: steps.cpu.outputs.right
         with:
           path: |
             target/CACHEDIR.TAG
             target/shaders
           key: shaders-2-${{ needs.changes.outputs.shaders }}
           enableCrossOsArchive: true
-      - name: Software graphics driver
-        run: ci/software-vulkan.ps1
+      - if: steps.cpu.outputs.right
+        run: |
+          ci/linux-packages.sh ~/linux-packages mesa-vulkan-drivers vulkan-validationlayers libfontconfig-dev gdb
+          ci/software-vulkan.sh
       - name: Build
-        id: build
-        run: cargo test --locked --no-run ${{ matrix.crates }}
-      - name: Get what makes the videos
-        if: matrix.part == 'files'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: steps.cpu.outputs.right
         run: |
-          ci/get-ffmpeg.sh windows
-          echo "ORRASTRA_FFMPEG=$(cygpath -w "$PWD/ffmpeg/ffmpeg.exe")" >> "$GITHUB_ENV"
-      - name: Test
+          cargo test --locked --no-run -p orrastra-render --test pictures --test solid
+          cargo test --locked --no-run -p orrastra-view --test engine
+      - name: Hunt
+        if: steps.cpu.outputs.right
         run: |
-          $env:ORRASTRA_PYTHON = (Get-Command python).Source
-          cargo test --locked --no-fail-fast ${{ matrix.crates }} ${{ matrix.later }}  # so one run says all that Windows does otherwise
-      - name: Leave only the outside code to save
-        id: tidy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
-        continue-on-error: true
-        run: cargo clean --workspace
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        if: ${{ !cancelled() && steps.tidy.outcome == 'success' }}
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-
-  # Style, warnings, and Vulkan's own checker, which has no ready-made Windows build. Linux also has to keep compiling.
-  linux:
-    needs: [changes, shaders]
-    if: needs.changes.outputs.code == 'true'
-    name: linux (${{ matrix.part }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - part: window
-          # apart from the others: the software driver takes long for them, and twice as long on a slow machine
-          - part: shapes
-            crates: -p orrastra-view --lib --test '[!el]*'
-          - part: materials
-            crates: -p orrastra-view --test like_cycles -- nodes pictures
-            pack: shapes
-          - part: surfaces  # and all else the picture engine gets of the view
-            crates: -p orrastra-view --test like_cycles --test 'e*' --test 'la*' -- --skip nodes --skip pictures
-            pack: shapes
-          - part: window tests
-            crates: -p orrastra-window --lib --test '[!bcdlr]*'
-          - part: hand
-            crates: -p orrastra-window --test '[bcd]*'
-            pack: window tests
-          - part: render window  # and looking around, which takes a minute of its own
-            crates: -p orrastra-window --test '[lr]*'
-            pack: window tests
-          - part: programs  # the app started, used by an AI, and killed
-            crates: -p orrastra -p orrastra-mcp
-          - part: files  # renders into files
-            crates: -p orrastra-output
-          - part: render  # a new test of pictures lands here by itself
-            crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under:: --skip smoke::'
-          - part: render glass
-            crates: -p orrastra-render --test pictures
-            later: '-- glass:: --skip patterns --skip glass_of_water --skip color_comes'
-            pack: render
-          - part: render water  # the two of those that take longest
-            crates: -p orrastra-render --test pictures
-            later: '-- glass_of_water color_comes'
-            pack: render
-          - part: render patterns  # the bright ones that glass throws
-            crates: -p orrastra-render --test pictures
-            later: '-- patterns'
-            pack: render
-          - part: render wax  # light that goes under a surface
-            crates: -p orrastra-render --test pictures
-            later: '-- under::'
-            pack: render
-          - part: render lamps
-            crates: -p orrastra-render --test pictures
-            later: '-- lamps::'
-            pack: render
-          - part: render smoke
-            crates: -p orrastra-render --test pictures
-            later: '-- smoke::'
-            pack: render
-          - part: render blur  # many pictures of single moments and through single pinholes, added up
-            crates: -p orrastra-render --test pictures
-            later: '-- moving:: lens::'
-            pack: render
-          - part: render works  # however the work is cut up
-            crates: -p orrastra-render --test pictures
-            later: '-- the_thread no_material_stops the_same_picture_whatever'
-            pack: render
-          - part: render parts  # everything but the pictures
-            crates: -p orrastra-render --lib --bins --test '[!p]*' --test 'pictures_*'
-            pack: render
-          - part: core
-            crates: -p orrastra-core -p orrastra-field
-          - part: brushes
-            crates: -p orrastra-sculpt -p orrastra-paint
-          - part: others
-            crates: --workspace --exclude orrastra-core --exclude orrastra-sculpt --exclude orrastra-paint --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-view --exclude orrastra-window --exclude orrastra --exclude orrastra-mcp
-    env:
-      ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
-      GALLIVM_PERF: ${{ (startsWith(matrix.part, 'render') && matrix.part != 'render parts' || matrix.part == 'materials' || matrix.part == 'surfaces') && 'nopt' || '' }}  # as above, for the picture engine's programs
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        id: cache
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: deps-2-linux-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}-${{ needs.changes.outputs.asked }}
-          restore-keys: |
-            deps-2-linux-${{ matrix.pack || matrix.part }}-${{ needs.changes.outputs.outside }}-
-            ${{ github.ref != 'refs/heads/main' && format('deps-2-linux-{0}-', matrix.pack || matrix.part) || '' }}
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            target/CACHEDIR.TAG
-            target/shaders
-          key: shaders-1-${{ needs.changes.outputs.shaders }}
-          enableCrossOsArchive: true
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            target/CACHEDIR.TAG
-            target/shaders
-          key: shaders-2-${{ needs.changes.outputs.shaders }}
-          enableCrossOsArchive: true
-      - name: Which Linux packages
-        id: packages
-        run: |
-          echo "list=mesa-vulkan-drivers vulkan-validationlayers libfontconfig-dev ${{ matrix.part == 'window' && 'xvfb openbox xdotool wmctrl x11-apps libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1' || '' }}" >> "$GITHUB_OUTPUT"
-          echo "machine=$ImageVersion" >> "$GITHUB_OUTPUT"  # what is missing depends on what GitHub puts on it
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: ~/linux-packages
-          key: linux-packages-${{ steps.packages.outputs.machine }}-${{ steps.packages.outputs.list }}
-      - run: ci/linux-packages.sh ~/linux-packages ${{ steps.packages.outputs.list }}
-      - name: Software graphics driver
-        run: ci/software-vulkan.sh
-      - run: cargo fmt --check
-        if: matrix.part == 'window'
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-        if: matrix.part == 'window'
-      - name: Build
-        id: build
-        run: cargo ${{ matrix.crates && format('test --no-run --locked {0}', matrix.crates) || 'build --locked' }}
-      - name: Get what makes the videos
-        if: matrix.part == 'files'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ci/get-ffmpeg.sh linux
-          echo "ORRASTRA_FFMPEG=$PWD/ffmpeg/ffmpeg" >> "$GITHUB_ENV"
-      - if: matrix.crates
-        run: |
-          ulimit -s 65536  # what the driver's threads get: it asks for much where it improves nothing
-          cargo test --locked ${{ matrix.crates }} ${{ matrix.later }}
-      - name: Resize, hide and close the window under Vulkan's checker
-        if: matrix.part == 'window'
-        run: |
-          xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra
-          ORRASTRA_PLAIN_WINDOW=1 xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra
-      - name: Lose the graphics card, twice and then three times
-        if: matrix.part == 'window'
-        run: |
-          xvfb-run -a -s "-screen 0 1600x1000x24" ci/lose-card.sh target/debug/orrastra & first=$!
-          ORRASTRA_PLAIN_WINDOW=1 xvfb-run -a -s "-screen 0 1600x1000x24" ci/lose-card.sh target/debug/orrastra
-          wait $first
-      - name: Leave only the outside code to save
-        id: tidy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
-        continue-on-error: true
-        run: cargo clean --workspace
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        if: ${{ !cancelled() && steps.tidy.outcome == 'success' && !matrix.pack }}  # who shares one may build less of it
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
+          ulimit -s 65536; ulimit -c unlimited
+          sudo sysctl -qw kernel.core_pattern=core.%p
+          root=$PWD
+          one() { ls -t $root/target/debug/build/orrastra-$1/*/out/$2-* | grep -vE '[.]d$' | head -1; }
+          S=$(one render solid); P=$(one render pictures); V=$(one view engine)
+          end=$((SECONDS + 1900)); round=0; found=0
+          go() {  # name, crate, GALLIVM_PERF, program, what to run
+            local name=$1 crate=$2 perf=$3; shift 3
+            ( cd crates/$crate && CARGO_MANIFEST_DIR=$PWD GALLIVM_PERF=$perf timeout -s KILL 100 "$@" > /tmp/$name.log 2>&1 )
+            local code=$?
+            for core in crates/$crate/core.*; do
+              [ -e "$core" ] || continue
+              found=$((found + 1))
+              echo "=== CRASH $name round $round code $code"; tail -15 /tmp/$name.log
+              DEBUGINFOD_URLS=https://debuginfod.ubuntu.com timeout 600 gdb -batch -q -ex 'set debuginfod enabled on' \
+                -ex bt -ex 'x/8i $pc' -ex 'info registers' -ex 'info threads' -ex 'thread apply all bt 16' "$1" "$core" 2>&1 | head -700
+              rm "$core"
+            done
+          }
+          while [ $SECONDS -lt $end ] && [ $found -lt 2 ]; do
+            round=$((round + 1))
+            go solid render '' $S
+            go pictures render nopt $P --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under:: --skip smoke::
+            go surfaces view nopt $V --skip nodes --skip pictures
+            echo "round $round done, $found crashes"
+          done
