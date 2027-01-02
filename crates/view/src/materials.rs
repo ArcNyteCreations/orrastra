@@ -13,6 +13,7 @@ use orrastra_scene::{
 
 use crate::coats::Coats;
 use crate::engine::Tells;
+use crate::layers::dressed;
 use crate::moved::Moves;
 use crate::paint;
 use crate::parts::Source;
@@ -272,12 +273,12 @@ impl<'a> Materials<'a> {
         };
         let mut with_nodes = |results| {
             let by = displacement(&kept, results)?;
-            let (bumpy, later) = by_nodes(&kept, by.as_ref(), results, self.gain)?;
+            let (bumpy, later) = dressed(scene, &kept, by.as_ref(), results, self.gain)?;
             let bumpy = painted(bumpy);
             let method = kept.setting("displacement_method").and_then(Value::text);
             let moves = match (by, method) {
                 (Some(by), Some(method @ ("both" | "displacement"))) => {
-                    let (smooth, _) = by_nodes(&kept, None, results, self.gain)?;
+                    let (smooth, _) = dressed(scene, &kept, None, results, self.gain)?;
                     let and_bumps = method == "both";
                     Some((Moves { by, and_bumps }, painted(smooth)))
                 }
@@ -288,7 +289,7 @@ impl<'a> Materials<'a> {
         let all = match self.results {
             Some(results) => with_nodes(results),
             None => {
-                let color = plain_color(scene, &kept).unwrap_or(GRAY);
+                let color = plain_top(scene, &kept).unwrap_or(GRAY);
                 Ok((painted(Material::plain(color)), None, None))
             }
         };
@@ -329,7 +330,7 @@ fn layers<'a>(results: &'a Results, node: &str) -> Result<Option<&'a Layers>, St
 }
 
 /// What a node gives, or why not. None where there is no such node: that is as if nothing was wired.
-fn given<'a>(results: &'a Results, node: &str, out: &str) -> Result<Option<&'a Data>, String> {
+pub(crate) fn given<'a>(results: &'a Results, node: &str, out: &str) -> Result<Option<&'a Data>, String> {
     let scene = &results.scene;
     let Some((id, node)) = scene.nodes().full(node) else {
         return Ok(None);
@@ -360,6 +361,31 @@ fn given<'a>(results: &'a Results, node: &str, out: &str) -> Result<Option<&'a D
     })
 }
 
+/// The plain color of a material with what lies on it.
+fn plain_top(scene: &Scene, kept: &Kept) -> Option<[f32; 3]> {
+    let all: Vec<_> = kept.layers().collect();
+    let mut worn = kept.setting("worn").and_then(Value::number).unwrap_or(0.0);
+    let mut seen = vec![];
+    for layer in all.iter().rev() {
+        let is_gone = layer.thickness <= worn;
+        worn = (worn - layer.thickness).max(0.0);
+        let of = scene.materials().get(layer.material).filter(|_| !is_gone);
+        let Some(of) = of else { continue };
+        let clear = match look(of).look {
+            Look::Principled(p) => p.transmission_weight,
+            Look::OpenPbr(p) => p.transmission_weight,
+        };
+        seen.push((
+            layer.coverage as f32 * (1.0 - clear.clamp(0.0, 1.0)),
+            plain_color(scene, of)?,
+        ));
+    }
+    let own = plain_color(scene, kept)?;
+    let over =
+        |below: [f32; 3], (much, top): &(f32, [f32; 3])| std::array::from_fn(|k| below[k] + (top[k] - below[k]) * much);
+    Some(seen.iter().rev().fold(own, over))
+}
+
 /// The color of a material without anything worked out: its own, or that of the node that gives its surface. None where each place has
 /// another one.
 fn plain_color(scene: &Scene, kept: &Kept) -> Option<[f32; 3]> {
@@ -383,7 +409,7 @@ fn plain_color(scene: &Scene, kept: &Kept) -> Option<[f32; 3]> {
 }
 
 /// How far its nodes want the surface to lie elsewhere, in the world.
-fn displacement(kept: &Kept, results: &Results) -> Result<Option<Formula>, String> {
+pub(crate) fn displacement(kept: &Kept, results: &Results) -> Result<Option<Formula>, String> {
     let Some((node, out)) = kept.fed(DISPLACEMENT) else {
         return Ok(None);
     };
@@ -395,7 +421,7 @@ fn displacement(kept: &Kept, results: &Results) -> Result<Option<Formula>, Strin
 }
 
 /// With what nodes give in place of its numbers. `bumps`: light falls on it as if its surface lay so far elsewhere.
-fn by_nodes(
+pub(crate) fn by_nodes(
     kept: &Kept,
     bumps: Option<&Formula>,
     results: &Results,
@@ -559,7 +585,7 @@ pub(crate) fn set_all(made: &mut Material, all: &[(&str, &Formula)]) {
 }
 
 /// The place of a number in the engine, how many numbers it is, and what the engine counts it in.
-fn slot(look: &Look, name: &str) -> Option<(Slot, usize, f64)> {
+pub(crate) fn slot(look: &Look, name: &str) -> Option<(Slot, usize, f64)> {
     let one = |slot| Some((slot, 1, 1.0));
     let three = |slot| Some((slot, 3, 1.0));
     match (look, name) {

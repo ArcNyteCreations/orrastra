@@ -2,10 +2,12 @@
 //! Making, giving, changing and cleaning up materials, as a person does it.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, Folders, Start, State, command};
-use orrastra_scene::{Kind, Material, Name, Node, Scene, Value};
+use orrastra_nodes::{Measure, Portion, weight};
+use orrastra_scene::{Kind, Material, Name, Node, Scene, Value, matter};
 use orrastra_strokes::{Brush, Point, Stroke};
 
 const SCENE: &str = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
@@ -847,6 +849,93 @@ fn a_material_goes_through_its_life() {
     assert_eq!((bench.many(), bench.material("a").0), (0, None));
     bench.run("undo", []);
     assert_eq!(bench.material("c").0, Some(steel));
+}
+
+/// Paint is laid over primer, scratched, moved and taken off, each as one step, and weighs what is there of it.
+#[test]
+fn layers_and_finishes_lie_on_a_material() {
+    let bench = Bench::new();
+    bench.run("new_material", [("objects", names(&["a"])), ("stuff", "steel".into())]);
+    let id = bench.material("a").0.unwrap();
+    let on = |command: &str, name: &str, value: Value| {
+        bench.run(command, [("material", Value::Text(id.clone())), (name, value)]);
+        bench.material("a").1
+    };
+    let of = |m: &Material, name: &str| -> Vec<String> {
+        let now = bench.0.now();
+        let called = |id: &Name| {
+            now.scene
+                .materials()
+                .get(id)
+                .and_then(|m| m.label())
+                .map(|l| l.to_string())
+        };
+        assert!(m.layers_of().all(|id| called(id).is_some()), "{name}");
+        m.layers_of().filter_map(called).collect()
+    };
+    on("add_material_layer", "of", "primer".into());
+    let two = on("add_material_layer", "of", "paint".into());
+    assert_eq!(of(&two, "both"), ["Primer", "Paint"]);
+    let paths: Vec<String> = two.layers().map(|l| format!("layers.{}", l.id)).collect();
+    let set = |path: &str, value: Value| {
+        let all = [
+            ("material", Value::Text(id.clone())),
+            ("param", path.into()),
+            ("value", value),
+        ];
+        bench.run("set_material_param", all);
+        bench.material("a").1
+    };
+    let thick = set(&format!("{}.thickness", paths[1]), 2e-4.into());
+    assert_eq!(thick.layers().map(|l| l.thickness).collect::<Vec<_>>(), [1e-4, 2e-4]);
+    assert_eq!(
+        set(&format!("{}.coverage", paths[1]), 3.0.into()),
+        thick,
+        "more than all is refused"
+    );
+    assert_eq!(
+        set(&format!("{}.material", paths[1]), Value::Text(id.clone())),
+        thick,
+        "not on itself"
+    );
+
+    // six square meters of both, on a cubic meter of steel
+    let now = bench.0.now();
+    let object = now.scene.objects().get("a").unwrap();
+    let portion = Portion {
+        volume: 1.0,
+        area: 6.0,
+        ..Portion::default()
+    };
+    let measure = Measure {
+        portions: vec![portion],
+        ..Measure::default()
+    };
+    let kilos = weight(&now.scene, object, || Ok(Arc::new(measure))).unwrap().kilos;
+    let stuff = |id| matter(id).unwrap().density;
+    let want = 7850.0 + 6.0 * (1e-4 * stuff("primer") + 2e-4 * stuff("paint"));
+    assert!((kilos - want).abs() < 1e-6, "{kilos} and not {want}");
+
+    bench.run(
+        "move_on_material",
+        [
+            ("material", Value::Text(id.clone())),
+            ("item", Value::Text(paths[1].as_str().into())),
+            ("way", "down".into()),
+        ],
+    );
+    assert_eq!(of(&bench.material("a").1, "moved"), ["Paint", "Primer"]);
+    bench.run("undo", []);
+    assert_eq!(bench.material("a").1, thick);
+    let polished = on("add_material_finish", "finish", "polished".into());
+    assert_eq!(polished.finishes().count(), 1);
+    assert_eq!(polished.density(), 7850.0);
+    let item = Value::Text(paths[0].as_str().into());
+    assert_eq!(of(&on("remove_on_material", "item", item), "taken off"), ["Paint"]);
+    for _ in 0..3 {
+        bench.run("undo", []);
+    }
+    assert_eq!(bench.material("a").1, two);
 }
 
 /// A node takes over how a material looks, with its numbers. Copies and pasted ones have nodes of their own.

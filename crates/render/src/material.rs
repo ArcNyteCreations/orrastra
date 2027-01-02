@@ -568,7 +568,7 @@ impl Material {
         };
         if mixture.parts.len() > Mixture::PARTS_MOST {
             return Err(format!(
-                "This material is mixed of {} surfaces. The picture engine takes {} at most: put some of them into one Principled BSDF",
+                "This material is mixed of {} surfaces. The picture engine takes {} at most: put some of them into one Principled BSDF, or take a layer off",
                 mixture.parts.len(),
                 Mixture::PARTS_MOST
             ));
@@ -598,7 +598,14 @@ impl Material {
         Ok(self.with_flags_of_sides(constants.packed(all, open, flags, parts, cost)))
     }
 
-    fn one_worded(&self) -> Result<Packed, String> {
+    /// What the look itself says from a place in the list on, without what formulas give there.
+    pub fn plain_numbers(&self, at: Slot, many: usize) -> Vec<f32> {
+        let from = usize::from(at.0);
+        self.numbers().0[from..from + many].to_vec()
+    }
+
+    /// The numbers of the look, which model it is in, and whether it is thin.
+    fn numbers(&self) -> (Vec<f32>, u32, bool) {
         let mut values = vec![0.0; LOOK_SLOTS];
         let mut put = |at: Slot, what: &[f32]| values[at.0 as usize..at.0 as usize + what.len()].copy_from_slice(what);
         let (model, thin) = match &self.look {
@@ -666,6 +673,11 @@ impl Material {
                 (flags::OPEN_PBR, p.geometry_thin_walled)
             }
         };
+        (values, model, thin)
+    }
+
+    fn one_worded(&self) -> Result<Packed, String> {
+        let (values, model, thin) = self.numbers();
         let sets = |slot: Slot| self.given.iter().any(|(s, _)| *s == slot);
         let value = |slot: Slot| values[slot.0 as usize];
         let clear = thin && (value(Slot::TRANSMISSION) > 0.0 || sets(Slot::TRANSMISSION));

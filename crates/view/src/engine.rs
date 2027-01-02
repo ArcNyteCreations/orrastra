@@ -524,6 +524,11 @@ impl Parts {
         let skies = skies(scene).filter_map(|id| sky_of(scene, scene.objects().get(id)?));
         let smokes = smokes(scene).filter_map(|id| smoke_of(scene, scene.objects().get(id)?));
         let fogs = fogs(scene).filter_map(|id| fog_of(scene, scene.objects().get(id)?));
+        let on_top = used.values().flat_map(|m| m.layers_of());
+        let on_top: Vec<_> = on_top
+            .filter_map(|id| Some((Some(scene.materials().full(id)?.0), &**scene.materials().get(id)?)))
+            .collect();
+        used.extend(on_top);
         let feeds = used.values().flat_map(|m| m.feeds()).map(|(_, node, _)| node);
         let paint = crate::parts::seen(scene, time, self.renders).filter_map(|(_, object)| object.paint());
         let outputs = scene.output_shaders().map(|node| &**node);

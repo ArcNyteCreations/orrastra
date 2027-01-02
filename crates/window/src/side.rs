@@ -30,7 +30,7 @@ use crate::cameras::camera_of;
 use crate::drawn::{is_drawn, tall_drawn};
 use crate::form::numeric;
 use crate::list::Carried;
-use crate::material::{NONE_PICKED, Slot, is_offered, shown_choice};
+use crate::material::{Lying, NONE_PICKED, Slot, is_offered, shown_choice};
 use crate::messages::Help;
 use crate::names;
 use crate::nodes::shade;
@@ -193,6 +193,10 @@ pub(crate) enum Line<'a> {
     Slot(&'a Slot),
     /// Which node gives a material its surface or its displacement.
     Fed(&'a Name, &'a Material, &'static str),
+    /// A layer or a finish of a material.
+    OnTop(&'a Lying),
+    /// What lays another one on it.
+    AddOnTop(&'a Name),
     Gap,
 }
 
@@ -201,7 +205,13 @@ impl Line<'_> {
         match self {
             Line::Head { .. } | Line::Rule(..) => 34.0,
             Line::Set(of, s, _) if is_drawn(*of, s) => 28.0 + tall_drawn(s),
-            Line::Set(..) | Line::More(..) | Line::Material(..) | Line::Slot(..) | Line::Fed(..) => 28.0,
+            Line::Set(..)
+            | Line::More(..)
+            | Line::Material(..)
+            | Line::Slot(..)
+            | Line::Fed(..)
+            | Line::OnTop(_)
+            | Line::AddOnTop(_) => 28.0,
             Line::Tool(..) => 32.0,
             Line::Note(_) => 24.0,
             Line::Wrong(..) => 18.0,
@@ -555,10 +565,12 @@ impl Inside {
         // the node that says how its material looks, with its settings under those of the material
         let slots = object.map_or(vec![], |(_, o)| self.slots(&scene, o));
         let open = slots.iter().find(|slot| slot.open).map(|slot| &slot.material);
-        let material = object.and_then(|(_, o)| {
-            let own = o.material().and_then(|id| scene.materials().get(id));
-            own.or_else(|| scene.materials().get(open?))
+        let shown = object.and_then(|(_, o)| {
+            let own = o.material().and_then(|id| scene.materials().full(id));
+            own.or_else(|| scene.materials().full(open?))
         });
+        let material = shown.map(|(_, m)| m);
+        let on_top = shown.map_or(vec![], |of| self.on_top(&scene, of));
         let shader = material.and_then(|m| {
             let node = m.fed(SURFACE)?.0;
             scene.nodes().name(node).zip(scene.nodes().get(node))
@@ -648,6 +660,7 @@ impl Inside {
                 &scene,
                 shader.as_ref(),
                 &slots,
+                &on_top,
                 side.w - 36.0,
             );
             self.rules(&mut lines, id, o, &rules);
@@ -790,6 +803,8 @@ impl Inside {
                     Line::Material(id, object) => self.material_row(ui, r, id, object.material()),
                     Line::Slot(slot) => self.slot_row(ui, r, slot),
                     Line::Fed(id, material, what) => self.fed_row(ui, r, id, material, what),
+                    Line::OnTop(one) => self.on_top_row(ui, r, one),
+                    Line::AddOnTop(material) => self.add_on_top_row(ui, r, material),
                     Line::Gap => {}
                 }
             }
@@ -2209,6 +2224,7 @@ impl Inside {
         if let Of::Material(_, material) = of
             && matches!(s.kind, Kind::Number(_) | Kind::Color(_))
             && !s.id.starts_with("made_of.")
+            && (!s.id.starts_with("finishes.") || s.id.ends_with(".amount"))
         {
             let fed = material.fed(&s.id).is_some();
             let none = self.now.nodes.is_empty().then_some(NONE_PICKED);
