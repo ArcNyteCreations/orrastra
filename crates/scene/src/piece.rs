@@ -94,7 +94,7 @@ impl Scene {
             if let Some((id, material)) = self.materials().full(&id)
                 && made_of.insert(id.clone())
             {
-                next.extend(material.layers().cloned());
+                next.extend(material.layers_of().cloned());
                 piece.set_material(id, Some(material.clone()));
             }
         }
@@ -287,14 +287,14 @@ impl Scene {
         };
         let mut named = unnamed(&piece);
         // the same words can lie on layers that are not the same
-        let mut below: Vec<Name> = theirs.iter().flat_map(|(_, m)| m.layers()).cloned().collect();
+        let mut below: Vec<Name> = theirs.iter().flat_map(|(_, m)| m.layers_of()).cloned().collect();
         let mut seen = HashSet::new();
         let mut alike = ours == theirs;
         while let Some(id) = below.pop().filter(|_| alike) {
             let layer = piece.materials().get(&id);
             alike = layer == self.materials().get(&id);
             if seen.insert(id) {
-                below.extend(layer.into_iter().flat_map(|m| m.layers()).cloned());
+                below.extend(layer.into_iter().flat_map(|m| m.layers_of()).cloned());
             }
         }
         if alike {
@@ -303,7 +303,7 @@ impl Scene {
         if named.is_empty() {
             if let Some((id, _)) = theirs
                 && piece.objects_made_of(&id).next().is_none()
-                && !piece.materials().iter().any(|(_, m)| m.layers().any(|l| *l == id))
+                && !piece.materials().iter().any(|(_, m)| m.layers_of().any(|l| *l == id))
             {
                 piece.set_material(&id, None);
             }

@@ -79,6 +79,10 @@ wrong way costs a reader more than no name at all.
 | dab, `strokes::Dab` | One touch of the brush: where, how big, how strong, turned which way | |
 | touch, `strokes::Touch` | The place of the surface under a place of the view | `scene::Touched` |
 | layer of paint, `nodes::Layers` | Paint, a picture or a rule over the look of an object. Shows where its mask lets it | A layer of a material (`scene::Material`), which is matter with a thickness; the finals' layers |
+| layer, `scene::Layer` | Matter with a thickness that lies on a material: paint, primer, varnish, oil | A layer of paint, which is a look over an object; a coat, the clear one that a look itself has |
+| finish, `scene::Finish` | How the surface of a material was worked, such as brushed. It weighs nothing | A layer |
+| on top, `scene::OnTop` | The two lists of what lies on a material, its layers and its finishes | |
+| worn | How deep the surface of a material is worn away or scratched, in meters, through its layers from the top | |
 | paint of an object, `scene::Object::paint` | The topmost of the layers that lie over its material, named by its node | The material, which is what it is made of |
 | mask | Where a layer of paint shows, 0 to 1. A value like any other. In sculpting: how much a place is kept from the brushes, 0 to 1. Both are painted with the same strokes (`orrastra_paint::Laid`) | |
 | channel of paint, `nodes::CHANNELS` | One thing a layer can paint, such as roughness | A setting's channel; a color of a picture |

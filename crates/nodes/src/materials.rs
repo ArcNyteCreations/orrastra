@@ -784,6 +784,11 @@ fn beside(f: &Formula, way: &Formula, far: &Formula) -> Formula {
 /// Blender's Filter Width, in pixels.
 const FILTER: f64 = 0.1;
 
+/// So far out of the surface, in meters, as a way in the world.
+pub fn along_normal(far: &Formula) -> Formula {
+    (normal() * far).named(ValueKind::Vector)
+}
+
 /// Which way the surface faces once it is moved by this.
 fn bent_by(by: &Formula) -> Formula {
     let far = step(FILTER.into());

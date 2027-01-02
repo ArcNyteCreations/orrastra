@@ -300,7 +300,7 @@ fn layers_come_along_once() {
         let came = other.take_in(&piece.with_ids(&new.collect()));
         let object = came.objects().iter().next().unwrap().1.as_ref().clone();
         let of = other.materials().get(object.material().unwrap()).unwrap();
-        let paint = other.materials().get(of.layers().next().unwrap()).unwrap();
+        let paint = other.materials().get(of.layers_of().next().unwrap()).unwrap();
         assert_eq!(paint.setting("principled.base_color"), Some(&[1.0, 0.0, 0.0].into()));
         other.set_object(&format!("a{i}"), object);
     }
@@ -390,7 +390,7 @@ fn a_default_brings_its_layers() {
         let mut into = scene("m", "oak");
         let came = into.take_in(&scene(default, "steel").piece(&[object.into()], &[node.into()], &[]));
         let (_, m) = into.material_of(came.objects().get(object).unwrap());
-        let paint = into.materials().get(m.layers().next().unwrap()).unwrap();
+        let paint = into.materials().get(m.layers_of().next().unwrap()).unwrap();
         assert_eq!(paint.stuff().unwrap().id, "steel", "{object}");
     }
 }
