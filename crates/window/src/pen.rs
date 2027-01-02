@@ -32,7 +32,7 @@ impl Pen {
         Ok(Pen {
             brush: Brush::new(card, letters)?,
             view: ViewPen::new(card, desk)?,
-            slots: SlotPen::new(card),
+            slots: SlotPen::new(card, desk),
             gray: Image::new(card, [1, 1], orrastra_gpu::Format::Gray)?,
             last: None,
             taker: Taker::new(card),

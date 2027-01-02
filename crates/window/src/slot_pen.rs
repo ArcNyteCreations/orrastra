@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use orrastra_color::Colors;
-use orrastra_core::KeptPicture;
+use orrastra_core::{Desk, KeptPicture};
 use orrastra_gpu::{Buffer, Card, Format, Image, Work};
 use orrastra_render::ToScreen;
 
@@ -116,18 +116,23 @@ impl There {
 
 pub(crate) struct SlotPen {
     card: Arc<Card>,
+    desk: Desk,
     /// Made when a render window opens.
     programs: Option<(ToScreen, Comparer)>,
     there: Vec<There>,
+    /// Those that the card has no room for. The window is drawn without them, or a picture that is too large would close it.
+    refused: Vec<(usize, Pixels)>,
     drawn: Vec<Image>,
 }
 
 impl SlotPen {
-    pub fn new(card: &Arc<Card>) -> SlotPen {
+    pub fn new(card: &Arc<Card>, desk: &Desk) -> SlotPen {
         SlotPen {
             card: card.clone(),
+            desk: desk.clone(),
             programs: None,
             there: vec![],
+            refused: vec![],
             drawn: vec![],
         }
     }
@@ -135,7 +140,7 @@ impl SlotPen {
     /// Gives a time after which to draw again when a picture is still on its way to the card.
     pub fn draw(&mut self, work: &mut Work, all: &[ShownSlots]) -> Result<Option<Duration>> {
         if all.is_empty() {
-            (self.there, self.drawn) = (vec![], vec![]);
+            (self.there, self.refused, self.drawn) = (vec![], vec![], vec![]);
             return Ok(None);
         }
         let (to_screen, comparer) = match &mut self.programs {
@@ -144,23 +149,50 @@ impl SlotPen {
         };
         work.part("window");
         let wanted: Vec<&(usize, Pixels)> = all.iter().flat_map(|s| s.all.iter().flatten()).collect();
+        self.refused
+            .retain(|(slot, of)| wanted.iter().any(|(s, o)| s == slot && o.same(of)));
+        let mut refused = vec![];
         for (slot, of) in &wanted {
-            if !self.there.iter().any(|t| t.slot == *slot && t.of.same(of)) {
-                self.there.push(There {
+            let known = self.there.iter().any(|t| t.slot == *slot && t.of.same(of))
+                || self.refused.iter().any(|(s, o)| s == slot && o.same(of));
+            if known {
+                continue;
+            }
+            match Image::new(&self.card, of.of().size, of.format()) {
+                Ok(image) => self.there.push(There {
                     slot: *slot,
                     of: of.clone(),
-                    image: Image::new(&self.card, of.of().size, of.format())?,
+                    image,
                     rows: 0,
                     seen: None,
-                });
+                }),
+                Err(e) if self.card.is_lost() => return Err(e),
+                Err(_) => refused.push((*slot, of.clone())),
             }
         }
         let mut left = AT_ONCE;
-        for there in &mut self.there {
-            if !there.is_whole() && left > 0 {
-                there.goes_on(work, &mut left)?;
+        let mut i = 0;
+        while let Some(there) = self.there.get_mut(i) {
+            let did = match there.is_whole() || left == 0 {
+                true => Ok(()),
+                false => there.goes_on(work, &mut left),
+            };
+            match did.and_then(|()| there.colored(work, to_screen, &all[0].colors)) {
+                Ok(()) => i += 1,
+                Err(e) if self.card.is_lost() => return Err(e),
+                Err(_) => {
+                    let gone = self.there.remove(i);
+                    refused.push((gone.slot, gone.of));
+                }
             }
-            there.colored(work, to_screen, &all[0].colors)?;
+        }
+        for (slot, of) in refused {
+            let text = format!(
+                "The graphics card has no room for the picture in slot {}. Its file is where it should be",
+                slot + 1
+            );
+            self.desk.tell(&text, true);
+            self.refused.push((slot, of));
         }
         // the one before of a slot stays until the new one can be seen
         let is_wanted = |t: &There| wanted.iter().any(|(slot, of)| *slot == t.slot && t.of.same(of));
@@ -205,5 +237,61 @@ impl SlotPen {
 
     pub fn drawn(&self) -> &[Image] {
         &self.drawn
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use half::f16;
+    use orrastra_color::{Check, Grade, Output};
+    use orrastra_core::{Folders, Start};
+    use orrastra_gpu::Turns;
+
+    use super::*;
+
+    /// A render that the card can't hold once closed the window, and again at each start.
+    #[test]
+    fn a_picture_without_room_on_the_card_is_left_out() {
+        let home = tempfile::tempdir().unwrap();
+        let folders = Folders {
+            person: home.path().join("person"),
+            local: home.path().join("local"),
+        };
+        let desk = Desk::open_in(Some(folders), Start::default(), || {});
+        let card = Arc::new(Card::open(None).unwrap());
+        let mut pen = SlotPen::new(&card, &desk);
+        let mut turns = Turns::new(&card).unwrap();
+        let picture = |wide: u32| {
+            Pixels::Light(Arc::new(KeptPicture {
+                size: [wide, 4],
+                whole: [wide, 4],
+                begin: [0, 0],
+                pixel: 1.0,
+                frame: 1,
+                finished: true,
+                about: vec![],
+                made: [].into(),
+                light: vec![[f16::ONE; 4]; wide as usize * 4],
+                depth: vec![],
+            }))
+        };
+        let colors = Colors::new(&Grade::default(), Output::Srgb, Check::None, None);
+        // no card takes an image so wide
+        let all = [ShownSlots {
+            all: [Some((0, picture(40))), Some((1, picture(200_000)))],
+            colors: Some(Arc::new(colors)),
+            lies: Lies::default(),
+            size: [64, 64],
+        }];
+        for _ in 0..3 {
+            let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+            pen.draw(&mut work, &all).unwrap();
+            work.send().unwrap();
+        }
+        assert!(pen.there.len() == 1 && pen.there[0].shown().is_some());
+        let said = desk.notice().unwrap().text.to_string();
+        assert!(said.contains("no room for the picture in slot 2"), "{said}");
+        turns.finish().unwrap();
+        assert_eq!(card.mistakes(), 0);
     }
 }
