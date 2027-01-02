@@ -198,7 +198,7 @@ impl Making {
                     self.tag(&mut all, &material.name);
                     all
                 }
-                Change::Inside(_) => self.groups(of, spot, deep + 1),
+                Change::Inside(_) | Change::Coat => self.groups(of, spot, deep + 1),
                 change => {
                     let spots = change.spots()?;
                     let mut all = vec![];

@@ -73,6 +73,8 @@ pub(crate) struct Materials<'a> {
     tells: &'a Tells,
     /// What a color is multiplied by so that the exposure of the scene leaves it as it is.
     gain: f64,
+    /// Whether a shape of the scene says where its layers lie.
+    is_cut: bool,
 }
 
 impl<'a> Materials<'a> {
@@ -90,6 +92,7 @@ impl<'a> Materials<'a> {
             made: vec![],
             results,
             tells,
+            is_cut: results.is_some_and(|r| r.scene.holds("field_uncut")),
             gain: results.map_or(1.0, |r| (-f64::from(r.scene.grade().exposure)).exp2()),
         }
     }
@@ -273,12 +276,12 @@ impl<'a> Materials<'a> {
         };
         let mut with_nodes = |results| {
             let by = displacement(&kept, results)?;
-            let (bumpy, later) = dressed(scene, &kept, by.as_ref(), results, self.gain)?;
+            let (bumpy, later) = dressed(scene, &kept, by.as_ref(), results, self.gain, self.is_cut)?;
             let bumpy = painted(bumpy);
             let method = kept.setting("displacement_method").and_then(Value::text);
             let moves = match (by, method) {
                 (Some(by), Some(method @ ("both" | "displacement"))) => {
-                    let (smooth, _) = dressed(scene, &kept, None, results, self.gain)?;
+                    let (smooth, _) = dressed(scene, &kept, None, results, self.gain, self.is_cut)?;
                     let and_bumps = method == "both";
                     Some((Moves { by, and_bumps }, painted(smooth)))
                 }

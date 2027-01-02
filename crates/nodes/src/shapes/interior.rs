@@ -63,7 +63,7 @@ fn bare(shape: Arc<Shape>) -> (Arc<Shape>, Vec<Change>) {
     let (mut shape, mut off) = (shape, vec![]);
     while let ShapeKind::Changed {
         of,
-        change: change @ (Change::Material(_) | Change::Inside(_)),
+        change: change @ (Change::Material(_) | Change::Inside(_) | Change::Coat),
     } = &shape.kind
     {
         off.push(change.clone());

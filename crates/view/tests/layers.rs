@@ -181,6 +181,61 @@ fn worn_layers_stay_few_surfaces() {
     }
 }
 
+/// A cut through layers that lie on a shape shows each of them from its side, as wide as it is thick, and what they lie on inside. Also
+/// where the shape is turned, copied and made larger after the cut.
+#[test]
+fn a_cut_shows_what_is_inside() {
+    let seen = |coated: bool, moved: bool, at: [f64; 3]| {
+        let nodes = [
+            ("block", "field_box", r#"{"size": [0.4, 0.4, 0.4]}"#),
+            ("top", "field_box", r#"{"size": [1, 1, 1], "center": [0, 0, 0.5]}"#),
+            ("coat", "field_uncut", "{}"),
+            (
+                "turned",
+                "field_transform",
+                r#"{"rotate": [0, 0, 90], "translate": [0.5, 0, 0]}"#,
+            ),
+            ("copies", "field_array", r#"{"count": 2, "step": [1, 0, 0]}"#),
+            ("cut", "field_boolean", r#"{"mode": "subtract"}"#),
+        ];
+        let first = if coated {
+            "coat.field cut.a"
+        } else {
+            "block.field cut.a"
+        };
+        let wires = [
+            "block.field coat.field",
+            first,
+            "top.field cut.b",
+            "cut.field turned.field",
+            "turned.field copies.field",
+        ];
+        let mut scene = wired(&nodes, &wires);
+        let (id, object) = scene.objects().iter().next().unwrap();
+        let (id, mut object) = (id.clone(), Object::clone(object));
+        if moved {
+            object.set("node", "copies".into());
+            object.set("scale", [2.0; 3].into());
+        }
+        scene.set_object(&id, object);
+        scene.set_material("primer", Some(dull("primer", GRAY)));
+        scene.set_material("paint", Some(dull("paint", RED)));
+        let mut base = dull("plastic", BLUE);
+        base.add_layer("l1", "primer", 0.003);
+        base.add_layer("l2", "paint", 0.002);
+        // ten millimeters inward from the side of it
+        let all = picture(&shown(&mut scene, base), at, 0.0025);
+        [RED, GRAY, BLUE].map(|color| all.iter().filter(|p| near(**p, color, 0.02)).count() as f64 / all.len() as f64)
+    };
+    let strips = |seen: [f64; 3]| seen.iter().zip([0.2, 0.3, 0.5]).all(|(a, b)| (a - b).abs() < 0.05);
+    let cut = seen(true, false, [-0.195, 0.0, 1.0]);
+    assert!(strips(cut), "{cut:?}");
+    let second = seen(true, true, [2.605, 0.0, 1.0]);
+    assert!(strips(second), "{second:?}");
+    let bare = seen(false, false, [-0.195, 0.0, 1.0]);
+    assert_eq!(bare, [1.0, 0.0, 0.0]);
+}
+
 /// Paint in stripes too fine to see is as much of the picture as of the surface, near and far, and never a third color or a half metal.
 #[test]
 fn shares_are_the_same_at_every_distance() {

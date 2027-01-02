@@ -34,6 +34,7 @@ shared!(FormOnCard {
     hollow: u32,
     /// The record of its kind.
     data: u64,
+    uncut: u64,
 });
 
 shared!(ThingOnCard {

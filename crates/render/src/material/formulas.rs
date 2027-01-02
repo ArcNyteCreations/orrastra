@@ -50,7 +50,7 @@ enum Does {
 
 /// What a formula can read where a ray meets a surface: attributes by these names. Which number of `known` in shaders/values.slang each
 /// begins at, in fours, and how many it has.
-pub const KNOWN: [(&str, u32, ValueKind); 40] = [
+pub const KNOWN: [(&str, u32, ValueKind); 41] = [
     // in the world, in meters
     ("P", 0, ValueKind::Vector),
     // off the surface, on the side of the eye
@@ -100,7 +100,11 @@ pub const KNOWN: [(&str, u32, ValueKind); 40] = [
     ("lamp0_place", 104, ValueKind::Vector),
     ("lamp0_colour", 108, ValueKind::Color),
     ("lamp0_sun", 112, ValueKind::Number),
+    (UNDER, 116, ValueKind::Number),
 ];
+/// How deep the place lies, in meters, under the surface as it was before anything was cut out of its layers. 0 where nothing was: see
+/// [`orrastra_field::Written::uncut`]. Light on its way to a lamp isn't told.
+pub const UNDER: &str = "sh_under";
 /// What a form says at its corners itself, three numbers each: see [`super::Material::reads_columns`].
 const COLUMNS: u32 = 128;
 pub(crate) const COLUMNS_MOST: usize = 16;
@@ -135,6 +139,8 @@ pub(crate) struct Words {
     pub cost: u64,
     /// Whether any of them sends rays.
     pub sends: bool,
+    /// Whether any asks for [`UNDER`].
+    pub under: bool,
 }
 
 /// What the formulas of one material share.
@@ -193,6 +199,9 @@ pub(crate) fn at_a_surface(all: &[Formula]) -> Evaluator {
 }
 
 /// What a step may cost, given the numbers it gets where they are the same everywhere.
+/// What looking for a shape's depth costs beside a step of a formula.
+const DEPTH_COSTS: u64 = 64;
+
 fn cost(how: &RowMath, from: &[Source]) -> u64 {
     let number = |k: usize, most: f32| match from[k] {
         Source::Number(bits) => f32::from_bits(bits).clamp(0.0, most),
@@ -263,6 +272,7 @@ impl Constants {
     pub fn packed(mut self, all: Words, open: Words, flags: u32, parts: Vec<Packed>, cost: u64) -> Packed {
         let tables = self.values.len();
         let sends = all.sends || parts.iter().any(|p| p.sends);
+        let under = all.under || parts.iter().any(|p| p.under);
         self.values.append(&mut self.tables);
         Packed {
             values: self.values,
@@ -274,6 +284,7 @@ impl Constants {
             cost,
             group: 0,
             sends,
+            under,
         }
     }
 }
@@ -317,7 +328,12 @@ impl Writer<'_> {
         let number = |x: f32| [Source::Number(x.to_bits())];
         match &line.what {
             What::Read { which, k, .. } => {
-                let known = all.attribute(*which).and_then(place_of).ok_or_else(whole_shape)?;
+                let name = all.attribute(*which);
+                let known = name.and_then(place_of).ok_or_else(whole_shape)?;
+                if name == Some(UNDER) {
+                    self.made.under = true;
+                    self.made.cost += DEPTH_COSTS;
+                }
                 self.step(Does::Known, known + *k as u32, to, &[], &[])
             }
             // there is only this one place

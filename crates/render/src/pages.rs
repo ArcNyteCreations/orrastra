@@ -52,7 +52,7 @@ pub(crate) struct FormsThere {
 }
 
 impl FormsThere {
-    /// `plain` has one for each form, and `recipes` one for each that is a recipe.
+    /// `plain` has one for each form, and `recipes` those of [`Kind::recipes`].
     pub fn new(
         card: &Arc<Card>,
         turns: &mut Turns,
@@ -60,11 +60,18 @@ impl FormsThere {
         plain: Vec<Option<PlainThere>>,
         recipes: Vec<RecipeThere>,
     ) -> Result<FormsThere> {
-        let mut next = recipes.iter();
+        let mut next = recipes.iter().map(|there| there.address);
         let record = |(form, plain): (&Arc<Form>, &Option<PlainThere>)| {
             let plain = plain.as_ref().map_or(0, |p| p.at);
+            let mut uncut = 0;
             let (kind, data) = match &form.kind {
-                Kind::Recipe(_) => (RECIPE, next.next().expect("one for each").address),
+                Kind::Recipe(written) => {
+                    let at = next.next().expect("one for each");
+                    if written.uncut.is_some() {
+                        uncut = next.next().expect("one for each");
+                    }
+                    (RECIPE, at)
+                }
                 Kind::Triangles(_) => (TRIANGLES, plain),
                 Kind::Lines(_) => (LINES, plain),
                 Kind::Dots(_) => (DOTS, plain),
@@ -77,6 +84,7 @@ impl FormsThere {
                 high: form.high,
                 hollow: u32::from(!form.kind.is_closed()),
                 data,
+                uncut,
             }
         };
         let records: Vec<FormOnCard> = forms.iter().zip(&plain).map(record).collect();
@@ -392,7 +400,7 @@ impl Crowds {
         let mut all = vec![];
         for (of, key) in crowds.iter().zip(keys) {
             let crowd = &of.crowd;
-            let many = crowd.forms.iter().filter(|f| matches!(f.kind, Kind::Recipe(_))).count();
+            let many = crowd.forms.iter().flat_map(|f| f.kind.recipes()).count();
             let (own_plain, own_recipes);
             (own_plain, plain) = plain.split_at(crowd.forms.len());
             (own_recipes, recipes) = recipes.split_at(many);

@@ -21,7 +21,7 @@ use crate::{Edit, State};
 /// The type of node that mirrors a part.
 const MIRROR: &str = "field_mirror";
 /// Steps that a new one can go under: each does the same to the part whether that is there or not.
-const PASSED: [&str; 10] = [
+const PASSED: [&str; 11] = [
     "cut",
     "extrude_faces",
     "move_faces",
@@ -31,6 +31,7 @@ const PASSED: [&str; 10] = [
     "pattern",
     "field_material",
     "field_inside",
+    "field_uncut",
     "field_boolean",
 ];
 

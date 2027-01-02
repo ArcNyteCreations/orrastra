@@ -6,6 +6,7 @@
 // `worked_out` in src/surface.rs. However wrong a material is, this ends: its words are counted before they come here.
 module values;
 import cost;
+import recipes;
 import shapes;
 import camera;
 import paths;
@@ -139,9 +140,25 @@ float known(Here h, uint which)
     case 26: case 27: case 28:
         a = scene_there == nullptr ? 0.0 : (which >> 2) == 26 ? scene_there.lights.sun : (which >> 2) == 27 ? scene_there.lights.sunlight : float3(any(scene_there.lights.sunlight > 0.0) ? 1.0 : 0.0);
         break;
+    case 29: a = under(h); break;
     default: a = by_camera(h, (which >> 2) - 21); break;
     }
     return a[which & 3];
+}
+
+// How deep a place lies under its layers, in meters: see `UNDER` in src/material/formulas.rs. It takes all the code of shapes once more, so
+// only programs that have all else know it.
+float under(Here h)
+{
+#if defined(PIECES) && defined(PROBES)
+    if (scene_there == nullptr || h.shadow) return 0.0;
+    Thing t = thing_at(&scene_there->shapes, h.thing, h.time);
+    if (t.form.kind != RECIPE || t.form.uncut == 0) return 0.0;
+    float3 longs = { length(t.back[0]), length(t.back[1]), length(t.back[2]) };
+    return depth_under(t.form, h.place * longs) / t.least;
+#else
+    return 0.0;
+#endif
 }
 
 // What the corners say of column `which`, mixed. From `WAYS` on they are ways along the surface, which turn with the thing.

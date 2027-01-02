@@ -83,6 +83,7 @@ wrong way costs a reader more than no name at all.
 | finish, `scene::Finish` | How the surface of a material was worked, such as brushed. It weighs nothing | A layer |
 | on top, `scene::OnTop` | The two lists of what lies on a material, its layers and its finishes | |
 | worn | How deep the surface of a material is worn away or scratched, in meters, through its layers from the top | |
+| uncut, `field::Written::uncut` | A shape as if nothing had been taken off since its layers were put on it (*Coat Here*). It says how deep a place lies under them | The shape before an undo |
 | paint of an object, `scene::Object::paint` | The topmost of the layers that lie over its material, named by its node | The material, which is what it is made of |
 | mask | Where a layer of paint shows, 0 to 1. A value like any other. In sculpting: how much a place is kept from the brushes, 0 to 1. Both are painted with the same strokes (`orrastra_paint::Laid`) | |
 | channel of paint, `nodes::CHANNELS` | One thing a layer can paint, such as roughness | A setting's channel; a color of a picture |

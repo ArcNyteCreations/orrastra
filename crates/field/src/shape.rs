@@ -40,6 +40,8 @@ pub struct Shape {
     has_drawn: bool,
     /// A free shape is in it.
     caged: bool,
+    /// Somewhere in it a step says where the layers of its material lie.
+    pub(crate) coated: bool,
 }
 
 /// A face, where on its solid and where in the shape, and what came of it.
@@ -251,6 +253,8 @@ pub enum Change {
     Material(Arc<Material>),
     /// Every part in it that says what it is made of has these rings or layers, but for the bars. One that has some keeps them.
     Inside(Inside),
+    /// Here its layers are put on. What is taken off later shows them: see [`crate::coat`].
+    Coat,
 }
 
 impl Change {
@@ -315,6 +319,15 @@ impl Spot {
     /// The other way round.
     pub fn outside(&self, p: [f64; 3]) -> [f64; 3] {
         add(self.at, scale(self.turn(p), self.size))
+    }
+
+    /// Where what this is seen from is, seen from here.
+    pub fn back(&self) -> Spot {
+        Spot {
+            at: self.inside([0.0; 3]),
+            size: 1.0 / self.size,
+            axes: std::array::from_fn(|r| std::array::from_fn(|c| self.axes[c][r])),
+        }
     }
 
     /// A place that is seen from this one.
@@ -679,6 +692,7 @@ impl Shape {
             tiled: false,
             has_drawn: false,
             caged: false,
+            coated: false,
         };
         let inside = shape.from().into_iter().fold(0, |all, s| all | s.holds);
         shape.holds = inside | mark(by);
@@ -693,6 +707,14 @@ impl Shape {
         let is_drawn = matches!(&shape.kind, ShapeKind::Joined { seam, .. } if seam.kind == SeamKind::Drawn);
         shape.has_drawn = is_drawn || shape.from().iter().any(|s| s.has_drawn);
         shape.caged = matches!(shape.kind, ShapeKind::Cage(_)) || shape.from().iter().any(|s| s.caged);
+        let coats = matches!(
+            &shape.kind,
+            ShapeKind::Changed {
+                change: Change::Coat,
+                ..
+            }
+        );
+        shape.coated = coats || shape.from().iter().any(|s| s.coated);
         Arc::new(shape)
     }
 
@@ -791,7 +813,7 @@ impl Shape {
         while let ShapeKind::Placed(_, inner)
         | ShapeKind::Changed {
             of: inner,
-            change: Change::Material(_) | Change::Inside(_),
+            change: Change::Material(_) | Change::Inside(_) | Change::Coat,
         } = &of.kind
         {
             of = inner;
@@ -846,7 +868,7 @@ impl Shape {
                 ShapeKind::Placed(at, of) => left.push((of, spot.then(at))),
                 ShapeKind::Joined { .. }
                 | ShapeKind::Changed {
-                    change: Change::Material(_) | Change::Inside(_),
+                    change: Change::Material(_) | Change::Inside(_) | Change::Coat,
                     ..
                 } => left.extend(shape.from().into_iter().map(|of| (&**of, spot))),
                 _ => {}

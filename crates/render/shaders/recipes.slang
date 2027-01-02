@@ -10,3 +10,6 @@ public Marched march_recipe(Form* f, float3 from, float3 way, float most, float 
 }
 
 public float3 recipe_facing(Form* f, float3 p, float3 way) { return facing((Recipe*)f.data, p, way); }
+
+// How deep a place lies under what the form was before it was cut.
+public float depth_under(Form* f, float3 p) { return depth_in((Recipe*)f.uncut, p); }

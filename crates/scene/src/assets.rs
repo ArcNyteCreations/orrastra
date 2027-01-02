@@ -294,6 +294,15 @@ impl Scene {
         all
     }
 
+    /// Whether a node of this type is in the scene or in one of its assets.
+    pub fn holds(&self, kind: &str) -> bool {
+        let is = |node: &Node| *node.kind == *kind;
+        self.nodes().iter().any(|(_, node)| is(node)) || {
+            let mut all = self.assets.values().flatten();
+            all.any(|asset| asset.nodes.iter().any(|(_, node)| is(node)))
+        }
+    }
+
     /// What type a node is of: one of ours, or an asset of this scene.
     pub fn kind(&self, node: &Node) -> Option<&'static NodeKind> {
         kind(&node.kind).or_else(|| self.asset(node).map(|a| &a.kind))

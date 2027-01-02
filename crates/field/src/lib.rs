@@ -8,6 +8,7 @@
 mod apart;
 mod bevel;
 mod cage;
+mod coat;
 mod deform;
 mod flow;
 mod gauge;

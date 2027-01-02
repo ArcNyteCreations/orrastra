@@ -49,7 +49,7 @@ pub use lights::{Doors, Front, Lamp, LampKind, Slide};
 pub use masked::{Masked, MaskedOnCard, MaskedThere};
 pub use matcap::{MATCAPS, MatCap};
 pub use material::{
-    Column, GlassShadow, KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot,
+    Column, GlassShadow, KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot, UNDER,
 };
 pub use moved::{Finder, Moved, Sight};
 pub use plain::{Plain, Point};

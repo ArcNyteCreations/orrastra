@@ -814,6 +814,7 @@ impl Gauge {
             ..a
         };
         match change {
+            Change::Coat => a,
             Change::Shell(thick) => more(Node::Shell(of, 0.5 * thick), 0.5 * thick),
             Change::Offset(by) => more(Node::Offset(of, *by), by.max(0.0)),
             Change::Relief { relief, depth, scale } => more(Node::Relief(of, *relief, *depth, *scale), depth.abs()),

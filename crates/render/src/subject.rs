@@ -46,6 +46,19 @@ pub enum Kind {
     Strands(Plain),
 }
 
+impl Kind {
+    /// What the card needs of a shape of steps: itself, and then how it was before it was cut.
+    pub(crate) fn recipes(&self) -> impl Iterator<Item = &Arc<Written>> {
+        let own = match self {
+            Kind::Recipe(written) => Some(written),
+            _ => None,
+        };
+        own.into_iter()
+            .flat_map(|written| [Some(written), written.uncut.as_ref()])
+            .flatten()
+    }
+}
+
 impl Form {
     /// Whether it is the same form, be it made a second time.
     pub(crate) fn same(self: &Arc<Form>, other: &Arc<Form>) -> bool {

@@ -132,7 +132,7 @@ fn layers(of: &Arc<Shape>, steps: &[&Name]) -> Result<Vec<Layer>> {
             ShapeKind::Placed(spot, a) => (there, at) = (there.then(spot), a),
             ShapeKind::Changed {
                 of,
-                change: Change::Material(_) | Change::Inside(_),
+                change: Change::Material(_) | Change::Inside(_) | Change::Coat,
             } => at = of,
             _ => break,
         }

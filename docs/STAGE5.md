@@ -431,7 +431,7 @@ For the pieces that are being written now. Nothing has to be built for it, only 
 | S3 15, hair | Hairs whose points move each frame, hang on places of a moving skin and come from a few guides on the card; flat vanes with barbs |
 | S3 16, blur | Motion from a run, with shards that are born and go; the shutter reads places between frames |
 | S3 13, glass | A pane lets shadow rays through, or every lamp behind a window goes dark |
-| S3 17, S4 22, layers | How wet, how brittle and how well a layer holds, as numbers that can be painted; a layer of snow or soot that a table or a run writes; a layer cut by cracks of its own beside those of the ground |
+| S3 17, S4 22, layers | How wet, how brittle and how well a layer holds, as numbers that can be painted; a layer of snow or soot that a table or a run writes; a layer cut by cracks of its own beside those of the ground. What a cut bares is there: a wound or a crack is one more thing taken off after *Coat Here* (DESIGN.md, *What a cut shows inside*) |
 | S4 7 and 18, names | Faces and places keep their names when a thing breaks or is bent, for what hangs on them |
 | S4 6, steps | A list beside the recipe (what happened to it) that the step list can show, and that is no step |
 | S4 17, strokes | The same strokes comb hair, paint weights, set alight, wet and press; a stroke's place on something that moves |
