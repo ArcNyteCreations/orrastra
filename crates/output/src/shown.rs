@@ -198,13 +198,15 @@ pub fn save_kept(picture: &KeptPicture, file: Option<&Path>, scene: &Scene, plac
         return Ok(());
     }
     // what a file says about itself has a fixed name for each thing
-    const KNOWN: [&str; 12] = [
+    const KNOWN: [&str; 14] = [
         "Software",
         "Scene",
         "Frame",
         "Size",
         "Samples",
         "Denoised",
+        "Grain",
+        "EndedBy",
         "RenderTime",
         "Date",
         "Time",

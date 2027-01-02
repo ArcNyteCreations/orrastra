@@ -23,7 +23,7 @@ public struct Path
     public uint2 inside;         // what it is in: four materials with their ranks
     public uint at; public float reached; // where a walk stopped that goes on in another work: see walk.slang
     public uint sum_links;       // which sum its light goes to; the links of the surface it left; the last flags below
-    public uint swatch;          // the one it waits for
+    public uint swatch;          // the one it waits for; while its shadow ray is out, the lamp that was asked
     public uint record;          // of learned directions. In programs with KINDS its `Split`, packed
     public uint history;         // what it did on its way: see below
 };
@@ -99,7 +99,24 @@ public static const uint SMOKE = 4;
 public static const uint SUMS = 5;
 
 // One sum: whole numbers of 64 bits, low half first. 48 bytes.
-public struct Sum { public uint2 all[3]; public uint2 half_[3]; }; // half_: of every other sample, to tell how noisy the pixel is
+public struct Sum { public uint2 all[3]; public uint2 half_[3]; }; // half_: of the samples in `in_half`, to tell how noisy the pixel is
+
+// Half of the samples make one picture and the rest another. Both have to be as even as a picture of so few samples is, or they are further apart
+// than the grain: of a row that lies evenly (random.slang) neither every other number does, nor any other pick by single ones, but each stretch
+// of 2, 4, 8 and so on. So the stretch from 16 to 32 gives four of 4 numbers, in turn to one and the other, that from 32 to 64 four of 8.
+public bool in_half(uint sample)
+{
+    uint stretch = sample < 4 ? 0 : firstbithigh(sample) - 2;
+    return ((sample >> stretch) & 1) != 0;
+}
+
+// How many of the first `many` are.
+public uint half_of(uint many)
+{
+    if (many < 4) return many / 2;
+    uint last = firstbithigh(many), part = 1u << (last - 2), over = many - (1u << last);
+    return (1u << (last - 1)) + over / (2 * part) * part + uint(max(int(over % (2 * part)) - int(part), 0));
+}
 
 // What is given out for a pixel beside its light, from the first hit of its first sample. 32 bytes.
 public struct Given

@@ -9,14 +9,14 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use bytemuck::{Pod, Zeroable};
-use orrastra_render::Saved;
+use orrastra_render::{Holds, Saved};
 
 /// The first save comes after so long.
 const FIRST: Duration = Duration::from_secs(60);
 /// More than this is not written in an hour, or a long render would wear the drive out.
 const MOST_AN_HOUR: u64 = 24_000_000_000;
 
-const WORD: [u8; 8] = *b"ORRSUM01";
+const WORD: [u8; 8] = *b"ORRSUM02";
 /// One piece, as it lies in memory.
 const PIECE: usize = 1 << 20;
 const HEAD: u64 = size_of::<Head>() as u64;
@@ -29,6 +29,8 @@ struct Head {
     /// Of which picture: everything it depends on, in one sum.
     of: [u8; 32],
     size: [u32; 2],
+    /// See [`Holds`]: 1 for its kinds of light, and 2 for its rounds.
+    holds: u64,
     samples: u64,
     /// How long it was worked on, in milliseconds.
     spent: u64,
@@ -175,6 +177,7 @@ impl SumsFiles {
             word: WORD,
             of,
             size: saved.size(),
+            holds: u64::from(saved.holds().kinds) | u64::from(saved.holds().rounds) << 1,
             samples: saved.samples(),
             spent: spent.as_millis() as u64,
             turn,
@@ -208,14 +211,13 @@ fn read_head(file: &mut File) -> Result<(Head, Vec<Entry>)> {
 
 fn read_pieces(path: &PathBuf, head: &Head, entries: &[Entry]) -> Result<Kept> {
     let mut file = File::open(path)?;
-    let pixels = head.size.iter().map(|s| u64::from(*s)).product::<u64>();
     let mut entries = entries.iter();
     let mut parts = vec![];
-    // with the kinds of light when there are pieces for it
-    let pieces = |lengths: &[u64]| lengths.iter().map(|l| l.div_ceil(PIECE as u64)).sum::<u64>();
-    let plain = Saved::lengths(pixels, false);
-    let kinds = pieces(&plain) < head.pieces;
-    for long in Saved::lengths(pixels, kinds) {
+    let holds = Holds {
+        kinds: head.holds & 1 != 0,
+        rounds: head.holds & 2 != 0,
+    };
+    for long in Saved::lengths(head.size, holds) {
         let mut part = Vec::with_capacity(long as usize);
         while (part.len() as u64) < long {
             let entry = entries.next().context("a piece is missing")?;
@@ -228,7 +230,7 @@ fn read_pieces(path: &PathBuf, head: &Head, entries: &[Entry]) -> Result<Kept> {
         }
         parts.push(part);
     }
-    let saved = Saved::of(head.size, head.samples, parts).context("the pieces don't fit together")?;
+    let saved = Saved::of(head.size, head.samples, holds, parts).context("the pieces don't fit together")?;
     Ok(Kept {
         saved,
         spent: Duration::from_millis(head.spent),
@@ -242,9 +244,13 @@ mod tests {
     use super::*;
 
     const SIZE: [u32; 2] = [300, 200];
+    const ALL: Holds = Holds {
+        kinds: true,
+        rounds: true,
+    };
 
     fn saved(turn: u8) -> Saved {
-        let mut parts: Vec<Vec<u8>> = Saved::lengths(60_000, true)
+        let mut parts: Vec<Vec<u8>> = Saved::lengths(SIZE, ALL)
             .into_iter()
             .map(|l| vec![0; l as usize])
             .collect();
@@ -253,7 +259,7 @@ mod tests {
             x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             *byte = (x >> 24) as u8;
         }
-        Saved::of(SIZE, u64::from(turn), parts).unwrap()
+        Saved::of(SIZE, u64::from(turn), ALL, parts).unwrap()
     }
 
     fn files(folder: &std::path::Path) -> SumsFiles {

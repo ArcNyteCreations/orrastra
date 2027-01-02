@@ -6,6 +6,7 @@ mod checks;
 #[path = "../../field/tests/dice/mod.rs"]
 mod dice;
 mod exact;
+mod finish;
 mod glass;
 mod kinds;
 mod lamps;

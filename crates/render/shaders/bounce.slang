@@ -261,6 +261,7 @@ bool in_smoke<L : ILamps>(Engine* e, inout Path p, Asked a, uint by, Chance chan
     {
         InterlockedAdd(e.counts.shadows, 1);
         shadow = to_lamp(p, sample, bounce, sum, true, at, lamp, light, wide);
+        p.swatch = lamp.lamp;
         shadow.inside = p.inside;
         shadow.times = 1.0 / max(weight, 1.0e-6);
         if (THERE_ARE_KINDS) shadow.lamp = split.packed();
@@ -409,6 +410,7 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
         shadow = to_lamp(p, sample, bounce, sum, asks || dot(spot.up, lamp.to) < 0.0, start_of(spot, lamp.to), lamp, light, wide);
         shadow.inside = in_;
         shadow.times = times;
+        p.swatch = lamp.lamp;
         if (THERE_ARE_KINDS) shadow.lamp = parts.packed();
     }
 

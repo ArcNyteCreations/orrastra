@@ -73,7 +73,7 @@ impl Tracer {
         let tell = first.tell(&self.card, self.limits.own_walk)?;
         let [wide, high] = self.size().context("no picture was begun")?;
         let engine = self.engine.as_ref().context("no picture was begun")?.address();
-        let many = self.samples_all.div_ceil(u64::from(wide) * u64::from(high)) as u32;
+        let many = self.rounds.as_ref().context("no picture was begun")?.deepest();
         let rows = (AT_ONCE / wide / 8 * 8).max(8);
         let bytes = |rows: u32| u64::from(rows) * u64::from(wide) * size_of::<Shows>() as u64;
         let all = Buffer::new(&self.card, bytes(rows), Memory::Card)?;

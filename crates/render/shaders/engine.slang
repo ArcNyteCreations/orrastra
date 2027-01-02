@@ -37,6 +37,32 @@ public struct Counts
     public uint spent, slow_spent, shadow_spent;  // what the bounces, the slow rays and the shadow rays of this work cost: `spent` in cost.slang
 };
 
+// A render with a noise limit (src/finish.rs) goes in rounds: in each, the tiles of 8 by 8 pixels that are not clean yet get more samples.
+public struct Tile
+{
+    public uint until;               // samples each of its pixels gets, as far as is settled
+    public uint first;               // in the order of this round, where its pixels begin. NONE: it is clean, and not in it
+};
+// Tiles side by side in that order.
+public struct Run { public uint first, turn; };   // the place in the round, and `turn_of` the pixel that is there
+
+// Lamps whose light never came through to a tile, in so many heaps: in each the strongest that one of them would have given a sample, as the
+// bits of a number, or FOUND_ONE once a lamp of the heap got through.
+public static const uint HEAPS = 64;
+public static const uint FOUND_ONE = 0xffffffff;
+
+public struct Finish
+{
+    public uint64_t before;          // samples of pixels that were begun before this round
+    public uint pixels;              // in this round
+    public uint from;                // samples that each of them has already
+    public uint runs_many;
+    public uint tiles_wide;
+    public Tile* tiles;
+    public uint* missed;             // HEAPS for each tile
+    public Run* runs;
+};
+
 public struct Engine
 {
     public Subject subject;
@@ -56,6 +82,7 @@ public struct Engine
     public Shutter shutter;
     public Aim* aims;                // where chosen lamps send their light by themselves: see thrown.slang
     public uint aims_many; public uint spare;
+    public Finish* finish;           // 0 without a noise limit: then all pixels get the same
 };
 
 public struct Told
@@ -86,6 +113,62 @@ public uint turn_of(uint2 size, uint2 pixel)
 {
     uint2 square = pixel / 8, in_ = pixel % 8;
     return square.y * 8 * size.x + square.x * 8 * min(8, size.y - 8 * square.y) + in_.y * min(8, size.x - 8 * square.x) + in_.x;
+}
+
+public uint tile_of(Finish* f, uint2 pixel) { return pixel.y / 8 * f.tiles_wide + pixel.x / 8; }
+
+// The sample of a pixel that is begun as number `number` of all.
+public uint sample_at(Engine* e, uint64_t number, out uint2 pixel)
+{
+    uint2 size = e.pixels.size;
+    Finish* f = e.finish;
+    if (uint64_t(f) == 0)
+    {
+        uint64_t all_ = uint64_t(size.x) * size.y;
+        pixel = pixel_at(size, uint(number % all_));
+        return uint(number / all_);
+    }
+    number -= f.before;
+    uint at = uint(number % f.pixels), low = 0, high = f.runs_many;
+    while (high - low > 1)
+    {
+        uint middle = (low + high) / 2;
+        if (f.runs[middle].first <= at) low = middle; else high = middle;
+    }
+    pixel = pixel_at(size, f.runs[low].turn + at - f.runs[low].first);
+    return f.from + uint(number / f.pixels);
+}
+
+// How many samples of a pixel are begun.
+public uint begun_of(Engine* e, uint2 pixel)
+{
+    uint2 size = e.pixels.size;
+    uint64_t begun = e.counts.begun;
+    uint turn = turn_of(size, pixel);
+    Finish* f = e.finish;
+    if (uint64_t(f) == 0)
+    {
+        uint64_t all_ = uint64_t(size.x) * size.y;
+        return uint(begun / all_) + (turn < uint(begun % all_) ? 1 : 0);
+    }
+    Tile tile = f.tiles[tile_of(f, pixel)];
+    if (tile.first == NONE) return tile.until;
+    begun -= f.before;
+    uint place = tile.first + turn - turn_of(size, pixel / 8 * 8);
+    return f.from + uint(begun / f.pixels) + (place < uint(begun % f.pixels) ? 1 : 0);
+}
+
+// Notes for the tile of a pixel whether a lamp got through to it: `light` is what came, `would` what would have with nothing in the way.
+public void note_lamp(Engine* e, uint pixel, uint lamp, float3 light, float3 would)
+{
+    Finish* f = e.finish;
+    if (uint64_t(f) == 0) return;
+    uint tile = tile_of(f, pixel_of(pixel));
+    // The first 64 lamps have a heap each. Of more, others share one in each tile, so that what one misses a tile beside it sees.
+    uint heap = (lamp + (lamp >> 6) * (1 + 2 * (tile & 31))) & (HEAPS - 1);
+    uint* to = f.missed + tile * HEAPS + heap;
+    uint says = any(light > 0.0) ? FOUND_ONE : asuint(min(max(would.x, max(would.y, would.z)), MOST));
+    if (*to < says) InterlockedMax(*to, says);
 }
 
 // What 1 of light is stands at the top of src/subject.rs.
@@ -133,7 +216,7 @@ public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, floa
     {
         if (v[i] == 0.0) continue;
         add_whole(&to.all[i], v[i]);
-        if ((sample & 1) != 0) add_whole(&to.half_[i], v[i]);
+        if (in_half(sample)) add_whole(&to.half_[i], v[i]);
     }
     if (!THERE_ARE_KINDS || uint64_t(e.pixels.kinds) == 0) return;
     Kinds* kinds = e.pixels.kinds + place_of(e, pixel);
@@ -165,6 +248,7 @@ public void end(Engine* e, uint path, uint pixel)
 public uint throws_of(Engine* e) { return max(e.pixels.size.x * e.pixels.size.y / 4, 1); }
 public uint64_t thrown_by(Engine* e, uint64_t begun)
 {
-    uint64_t all_ = uint64_t(e.pixels.size.x) * e.pixels.size.y, many = throws_of(e);
-    return begun / all_ * many + begun % all_ * many / all_;
+    uint64_t all_ = uint64_t(e.pixels.size.x) * e.pixels.size.y, many = throws_of(e), from = 0;
+    if (uint64_t(e.finish) != 0) { begun -= e.finish.before; all_ = e.finish.pixels; from = uint64_t(e.finish.from) * many; }
+    return from + begun / all_ * many + begun % all_ * many / all_;
 }

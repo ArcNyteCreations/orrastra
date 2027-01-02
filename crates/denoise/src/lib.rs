@@ -27,7 +27,7 @@ const CODE: Code = orrastra_gpu::code!("denoise");
 #[repr(C)]
 pub struct Grainy {
     pub light: [f32; 3],
-    /// How much brighter the mean of every other sample is.
+    /// How much brighter the mean of half of the samples is.
     pub off: f32,
     /// Which way the surface faces: the mean of ways of length 1, or of 0 where nothing is.
     pub facing: [f16; 3],
