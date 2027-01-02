@@ -228,11 +228,11 @@ uint after(Plain* m, uint at, float3 way)
 }
 
 // Goes through a form from its box `at` on, past `most` boxes at the most, and puts what is nearer into `met`. True once it is done.
-public bool meet_plain(Subject* subject, uint page, uint thing, Asked a, inout Met met, inout uint at, uint most)
+public bool meet_plain(Subject* subject, uint thing, Asked a, inout Met met, inout uint at, uint most)
 {
     Shapes* s = &subject.shapes;
     Thing t = thing_at(s, thing, a.time);
-    Form* f = s.forms + t.form;
+    Form* f = t.form;
     Plain* m = (Plain*)f.data;
     uint kind = f.kind;
     bool strand = THERE_ARE_STRANDS && kind == STRANDS, wire_ = is_wire(kind), round_ = wire_ || strand && (s.strands & NEVER_THIN) != 0;
@@ -285,7 +285,7 @@ public bool meet_plain(Subject* subject, uint page, uint thing, Asked a, inout M
             if (!is_met || !(far >= 0.0)) continue;
             far = wire_ ? e.enter / e.scale + far : (e.enter + far) / e.scale;
             if (!(far < looks_to(a, met)) && !is_nearer(far, thing, met)) continue;
-            Met now = { far, page, thing, first + k, 0 };
+            Met now = { far, page_of(thing), thing, first + k, 0 };
             bool ends = ends_at(subject, a, now);
             if (ends || is_nearer(far, thing, met)) met = now;
             if (ends) return true;
@@ -300,7 +300,7 @@ public bool meet_plain(Subject* subject, uint page, uint thing, Asked a, inout M
 public float triangle_far(Shapes* s, uint thing, uint triangle, Asked a, float found)
 {
     Thing t = thing_at(s, thing, a.time);
-    Form* f = s.forms + t.form;
+    Form* f = t.form;
     Entered e = entered(t, f, a, 0.0);
     float far;
     float3 part;
@@ -312,8 +312,8 @@ public float triangle_far(Shapes* s, uint thing, uint triangle, Asked a, float f
 // Where the corners of a triangle are in the world, from the middle of its thing.
 public void corners_of(Shapes* s, uint thing, uint triangle, out float3 p[3])
 {
-    Thing t = s.things[thing];
-    Plain* m = (Plain*)s.forms[t.form].data;
+    Thing t = thing_of(s, thing);
+    Plain* m = (Plain*)t.form.data;
     Out o = outward(t);
     for (uint k = 0; k < 3; k++) p[k] = by(o, m.points[m.corners[3 * triangle + k]].at);
 }
@@ -323,7 +323,7 @@ public void corners_of(Shapes* s, uint thing, uint triangle, out float3 p[3])
 public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 own, out float3 up, out float off, out float3 part)
 {
     Thing t = thing_at(s, met.thing, a.time);
-    Form* f = s.forms + t.form;
+    Form* f = t.form;
     Plain* m = (Plain*)f.data;
     at = a.from + a.way * met.far;
     // where it is is as exact as the numbers around here
@@ -412,9 +412,8 @@ public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 o
 }
 
 // What the corners say that a ray met there: `many` columns of three numbers at the first of them, and then at the next.
-public float* columns_at(Shapes* s, uint form, uint box, out uint many)
+public float* columns_at(Form* f, uint box, out uint many)
 {
-    Form* f = s.forms + form;
     many = 0;
     if (!is_plain(f.kind)) return nullptr;
     Plain* m = (Plain*)f.data;
