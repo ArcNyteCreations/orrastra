@@ -1053,6 +1053,49 @@ fn screws_are_dropped_on_a_face() {
     assert_eq!(screw.setting("what").and_then(Value::text), Some("screw"));
     let on = screw.setting("on").and_then(Value::list).unwrap();
     assert_eq!(on.len(), 1, "it hangs on the face");
+
+    // a click on it puts no other there but picks it, and G takes it along
+    s.key("Escape");
+    s.window.desk().run("select_nodes", [("nodes", Value::List([].into()))]);
+    s.until(|n| n.nodes.is_empty());
+    run(&mut s, "tool_cut_screw");
+    let there = at(&mut s, [0.2, 0.1, 1.0]);
+    s.go([there[0] + 1.0, there[1]]);
+    s.until(|_| true);
+    s.click([there[0] + 1.0, there[1]]);
+    s.until(|n| n.nodes == now.nodes);
+    assert_eq!(s.now().scene.nodes().len(), 2);
+    let center = |s: &Stage| -> [f64; 3] {
+        let now = s.now();
+        let screw = now.scene.nodes().get(&now.nodes[0]).unwrap();
+        screw.setting("center").and_then(Value::numbers).unwrap()
+    };
+    let (was, object) = (center(&s), now.scene.objects().get(&now.picked[0]).unwrap().transform());
+    s.key("G");
+    let to = at(&mut s, [-0.1, -0.2, 1.0]);
+    s.go([to[0] + 1.0, to[1]]);
+    s.until(|n| n.scene.write() != now.scene.write());
+    s.click([to[0] + 1.0, to[1]]);
+    s.until(|_| true);
+    let went: [f64; 3] = std::array::from_fn(|i| center(&s)[i] - was[i]);
+    let near = went.iter().zip([-0.3, -0.3, 0.0]).all(|(a, b)| (a - b).abs() < 0.02);
+    assert!(near, "{went:?}");
+    assert_eq!(s.now().scene.objects().get(&now.picked[0]).unwrap().transform(), object);
+    photo(&mut s, &mut camera, "screw-moved");
+    s.key("Ctrl+Z");
+    s.until(|_| true);
+    assert_eq!(center(&s), was);
+
+    // the Shape tool takes it along by its head
+    run(&mut s, "tool_shape");
+    s.go(there);
+    s.until(|_| true);
+    s.drag(there, to);
+    s.key("Return");
+    s.until(|_| true);
+    let went: [f64; 3] = std::array::from_fn(|i| center(&s)[i] - was[i]);
+    let near = went.iter().zip([-0.3, -0.3, 0.0]).all(|(a, b)| (a - b).abs() < 0.02);
+    assert!(near, "{went:?}");
     s.key("Escape");
 
     let (object, of) = (
@@ -1065,12 +1108,24 @@ fn screws_are_dropped_on_a_face() {
             .0,
     );
     let face = format!(
-        r#"[{{"object": "{object}", "kind": "face", "of": [{{"shape": "{of}", "face": "+x"}}], "rest": [0.5, 0, 0]}}]"#
+        r#"[{{"object": "{object}", "kind": "face", "of": [{{"shape": "{of}", "face": "+z"}}], "rest": [0.4, 0.4, 0.5]}}]"#
     );
     s.window
         .desk()
         .run("select_parts", [("parts", Value::read(&face).unwrap())]);
     s.until(|n| n.parts.len() == 1);
+    // the window of this asks nothing about vents, and all of it can be reached
+    s.key("F3");
+    s.write("Screws along Edges");
+    s.key("Return");
+    s.step(vec![]);
+    assert!(s.find("Spacing").is_some() && s.find("Slots").is_none() && s.find("Span Width").is_none());
+    let does = s.find("Cancel").unwrap().1;
+    assert!(does.bottom() < s.size[1], "{does:?}");
+    photo(&mut s, &mut camera, "screws-along-edges-asked");
+    s.key("Escape");
+    s.until(|_| true);
+    // it goes along the outside of the face, not around the screw in it
     let big = [
         ("inset", 0.12.into()),
         ("spacing", 0.25.into()),
@@ -1110,4 +1165,62 @@ fn a_vent_fills_the_box_that_is_drawn() {
     let span: [f64; 2] = vent.setting("span").and_then(Value::numbers).unwrap();
     assert!(span.iter().all(|x| (x - 0.4).abs() < 0.02), "{span:?}");
     assert!(center[..2].iter().all(|x| (x + 0.1).abs() < 0.01), "{center:?}");
+}
+
+/// With K a circle is only drawn: its inside is a face, picked and ready to be pulled. Pressed later, what was deep already is flat.
+#[test]
+fn a_face_is_drawn_and_pulled() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    run(&mut s, "tool_cut_circle");
+    let [from, to] = [[0.0, -0.1, 1.0], [0.25, -0.1, 1.0]].map(|p| at(&mut s, p));
+    s.go(from);
+    s.until(|_| true);
+    s.press();
+    s.go(to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    s.key("K");
+    photo(&mut s, &mut camera, "face-while-drawn");
+    s.release();
+    s.until(|n| n.nodes.len() == 1 && n.parts.len() == 1);
+    photo(&mut s, &mut camera, "face-drawn");
+    let height = |s: &Stage, i: usize| cuts(s)[i].setting("height").and_then(Value::number);
+    assert_eq!(height(&s, 0), Some(0.0));
+
+    // the tool that pulls it is in the hand
+    let up = at(&mut s, [0.0, -0.1, 1.2]);
+    s.go(from);
+    s.key("G");
+    s.go(up);
+    s.until(|n| {
+        n.scene
+            .nodes()
+            .iter()
+            .any(|(_, n)| n.setting("height").and_then(Value::number) > Some(0.1))
+    });
+    photo(&mut s, &mut camera, "face-pulled");
+    s.write("-0.1");
+    s.key("Return");
+    s.until(|n| {
+        n.scene
+            .nodes()
+            .iter()
+            .any(|(_, n)| n.setting("height").and_then(Value::number) == Some(-0.1))
+    });
+    photo(&mut s, &mut camera, "face-pushed");
+    assert_eq!(s.now().scene.nodes().len(), 2, "it is the same step");
+
+    run(&mut s, "tool_cut_box");
+    let [from, to] = [[-0.45, -0.4, 1.0], [-0.3, 0.3, 1.0]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 3);
+    s.go([to[0], to[1] + 40.0]);
+    s.until(|_| true);
+    s.key("K");
+    s.until(|n| n.nodes.len() == 1 && n.parts.len() == 1 && n.scene.nodes().len() == 3);
+    let flat = |c: &std::sync::Arc<Node>| {
+        c.setting("mode").and_then(Value::text) == Some("face")
+            && c.setting("height").and_then(Value::number) == Some(0.0)
+    };
+    assert_eq!(cuts(&s).iter().filter(|c| flat(c)).count(), 1);
 }

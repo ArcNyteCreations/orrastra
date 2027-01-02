@@ -241,7 +241,7 @@ fn work_out(
         parts.put_shapes(&mut subject, &all_of, &all);
         let shutter = shutter.clone();
         subject = in_job(desk, who, move |job| {
-            subject.moves = parts.moves(&subject, &scene, &shutter, job)?;
+            subject.moves = parts.moves(&subject, &results, &shutter, job)?;
             Ok(subject)
         })?;
     }

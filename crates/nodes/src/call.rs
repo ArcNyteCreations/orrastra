@@ -51,6 +51,8 @@ pub enum Reads {
     Objects,
     /// Where the origins of the objects stand that these settings name, as seen from the one that `from` names. What they look like doesn't count.
     Places(&'static [&'static str]),
+    /// What these settings were at every half frame from frame 0 to now, when one of them has keys: for what shows its own past.
+    Past(&'static [&'static str]),
     /// How long the pass of the simulation it is in is, or one frame.
     Step,
     /// The same, and all simulations that feel each other as they were a pass before. That makes the one it is in one of them. It
@@ -97,6 +99,15 @@ pub enum Sort {
 /// The frame a node of [`Sort::Held`] shows.
 pub type HeldAt = fn(setting: &dyn Fn(&str) -> Value, now: Time) -> f64;
 
+/// What settings were before. Empty when none of them has keys.
+#[derive(Clone, Default)]
+pub struct Past {
+    /// The moments, from frame 0 to now.
+    pub seconds: Vec<f64>,
+    /// Each setting at all of them.
+    pub of: Vec<(&'static str, Vec<f64>)>,
+}
+
 /// All that a node's function gets.
 pub struct Call<'a> {
     pub bench: &'a Bench,
@@ -112,6 +123,7 @@ pub struct Call<'a> {
     pub(crate) camera: Option<&'a Seen>,
     /// Where the objects stand that it reads. What they are made of comes in behind its own inputs, one input each.
     pub(crate) placed: &'a [Option<Placing>],
+    pub(crate) past: &'a Past,
     /// The scene, when the name of a file comes in by a wire: it says which may be opened.
     pub(crate) names: Option<&'a Scene>,
     pub(crate) upstream: Option<Upstream<'a>>,
@@ -238,6 +250,11 @@ impl Call<'_> {
     /// Where the objects stand that it reads the places of, in the order its code names the settings. None where there is no such object.
     pub fn places(&self) -> impl Iterator<Item = Option<[f64; 3]>> {
         self.placed.iter().map(|place| place.map(|place| place.at))
+    }
+
+    /// What its settings were before, for a type that says it reads it.
+    pub fn past(&self) -> &Past {
+        self.past
     }
 
     /// The graph before it, for a type that has it worked out itself.

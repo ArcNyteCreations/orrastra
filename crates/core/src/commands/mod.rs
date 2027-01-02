@@ -35,6 +35,7 @@ mod matching;
 mod materials;
 mod models;
 mod move_faces;
+mod move_on_face;
 mod naming;
 mod nearby;
 mod nodes;
@@ -64,6 +65,7 @@ mod tied;
 mod tools;
 mod towards;
 mod view;
+mod windows;
 
 pub use bevels::{BEVEL, bevel_of, beveled_by, is_left_over};
 pub use custom::custom_values;
@@ -701,6 +703,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         expressions::list(),
         materials::list(),
         cables::list(),
+        windows::list(),
         paint::list(),
         layers::list(),
         collections::list(),
@@ -712,6 +715,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         cut::list(),
         face_lines::list(),
         hardware::list(),
+        move_on_face::list(),
         pull::list(),
         extrude::list(),
         bridge::list(),

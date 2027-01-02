@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
-use orrastra_field::{Gauge, Ground, Shape, Stand, Standing, Twin, cross, dot, long, scale, sub, unit};
+use orrastra_field::{Gauge, Ground, Shape, Spot, Stand, Standing, Twin, cross, dot, long, scale, sub, unit};
 use orrastra_geometry::Bench;
 use orrastra_jobs::Job;
 use orrastra_scene::{Frames, Map, Matrix, Name, Scene, Time, V3, Value};
@@ -16,6 +16,7 @@ use orrastra_store::{Budget, Store};
 
 use crate::engine::by_code;
 use crate::plan::{Codes, How, Plan, Spec, Within};
+use crate::shapes::cut::carried;
 use crate::{Anchor, Data, Key, Sort, codes};
 
 /// A part that something goes along with, as a file has it: an [`Anchor`], and beside it
@@ -225,6 +226,25 @@ fn make(spec: &Spec, made: &HashMap<Key, Option<Arc<[Data]>>>) -> Option<Arc<[Da
         }
         How::Cannot(_) | How::Kept(_) | How::Facts => None,
     }
+}
+
+/// Where a cut or a piece of hardware stands on its face at a moment, in the space of the shape: its own axes, Z out of the face. And
+/// the radius there, when the face is a round wall.
+pub fn stands_now(scene: &Scene, step: &Name, time: Time) -> Option<(Matrix, Option<f64>)> {
+    let node = scene.nodes().get(step)?;
+    let three = |name: &str| node.setting(name).and_then(Value::numbers).unwrap_or_default();
+    let was = Spot::new(three("center"), three("rotation"), 1.0);
+    let on = node.setting("on").and_then(Value::list).and_then(<[_]>::first);
+    let on = on.filter(|_| node.setting("stays") != Some(&Value::Bool(true)));
+    let now = on.and_then(|on| {
+        let anchor = Anchor::read(on).ok()?;
+        let shape = footing(scene, step, time).shape?;
+        let now = orrastra_field::stand(&shape, &anchor.handle.of[0], anchor.rest, anchor.at).ok()?;
+        Some((carried(was, &anchor, &now), now.radius))
+    });
+    let (Spot { at, axes, .. }, radius) = now.unwrap_or((was, None));
+    let turn = orrastra_scene::flipped(&axes);
+    Some((Matrix { turn, at }, radius))
 }
 
 impl Followed {

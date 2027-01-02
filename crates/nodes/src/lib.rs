@@ -25,6 +25,7 @@ mod paint;
 mod plan;
 mod points;
 mod runs;
+mod screens;
 mod shapes;
 mod simulations;
 pub mod sky;
@@ -46,7 +47,7 @@ pub use center::{Center, bounds};
 pub use channels::{at, places, setting_at};
 pub use engine::{Engine, Outcome, Results, Want, Wrong};
 pub use expressions::{Thing, in_circle, looked_at, read_by, try_at};
-pub use follow::{Followed, Footing, footing, footings_before, let_go};
+pub use follow::{Followed, Footing, footing, footings_before, let_go, stands_now};
 pub use kept::Big;
 pub use key::Key;
 pub use language::Expression;
@@ -82,7 +83,7 @@ pub enum Data {
     Camera(Arc<[camera::Stage]>),
     /// Where a camera is and what it sees over a whole shot. Camera gives it.
     CameraPath(Arc<camera::Path>),
-    Light(light::Light),
+    Light(Box<(light::Light, light::front::InFront)>),
     Sky(Arc<sky::Sky>),
     /// How to turn and move something: the rows of a matrix, each number a formula.
     Matrix(Box<Matrix>),
@@ -154,6 +155,7 @@ pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
         models::CODES,
         moves::CODES,
         paint::CODES,
+        screens::CODES,
         shapes::CODES,
         zones::CODES,
         simulations::CODES,

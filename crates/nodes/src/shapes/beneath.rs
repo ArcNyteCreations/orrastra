@@ -5,14 +5,14 @@
 use std::sync::Arc;
 
 use orrastra_field::{
-    Bevel, Bevels, Ends, Eye, Gauge, HandleKind, Kinds, Operation, Reached, Rims, SeamKind, Shape, ShapeKind, Twin,
-    Wall, add, cross, dot, long, scale, sub, unit,
+    Bevel, Bevels, Eye, Gauge, HandleKind, Kinds, Operation, Reached, Rims, SeamKind, Shape, ShapeKind, Twin, Wall,
+    add, cross, dot, long, scale, sub, unit,
 };
 
 use super::P3;
 use super::edges::{put_on, solids};
 use super::extrude::wide;
-use super::move_faces::{Moved, highest};
+use super::move_faces::Moved;
 use super::pattern::longer;
 
 /// How straight up something has to stand on a face to go along with it.
@@ -38,9 +38,9 @@ pub(super) struct Beneath<'a> {
 }
 
 impl<'a> Beneath<'a> {
-    /// None when nothing at these faces has a bevel that was made after them. Where the faces go straight `into` the shape, a cut in one
-    /// counts as well, whichever way that goes.
-    pub fn of(shape: &'a Arc<Shape>, faces: &[Moved], into: bool) -> Option<Beneath<'a>> {
+    /// None when nothing at these faces has a bevel that was made after them. With `cuts` a cut in one counts as well. Where the faces go
+    /// straight `into` the shape, that may go whichever way it likes.
+    pub fn of(shape: &'a Arc<Shape>, faces: &[Moved], cuts: bool, into: bool) -> Option<Beneath<'a>> {
         let (mut next, mut steps, mut found) = (shape, vec![], None);
         while let ShapeKind::Joined { a, b, how, seam } = &next.kind {
             let meets = if let Some(mut all) = bevels(b) {
@@ -62,7 +62,7 @@ impl<'a> Beneath<'a> {
                 let Some(here) = here else { break };
                 steps.push(Step::Solids(next));
                 next = a;
-                let counts = into && *how == Operation::Subtract || seam.kind != SeamKind::Sharp && seam.size > 0.0;
+                let counts = cuts && *how == Operation::Subtract || seam.kind != SeamKind::Sharp && seam.size > 0.0;
                 counts && here.contains(&true)
             };
             if meets {
@@ -112,12 +112,12 @@ impl<'a> Beneath<'a> {
                     let p: P3 = std::array::from_fn(|k| if way[k] * up > 0.0 { high[k] } else { low[k] });
                     dot(way, sub(p, at.at))
                 };
-                let new = highest(&face.plane, face.rims.all.iter(), 1.0);
+                let [floor, top] = face.under([low, high]);
                 if stands.contains(&std::ptr::from_ref(face)) {
-                    return end(1.0) <= new;
+                    return end(1.0) <= top;
                 }
                 let [x, y, _] = at.inside(middle);
-                end(-1.0) > new && face.rims.all.iter().any(|rim| rim.is_hole && rim.has([x, y]))
+                end(-1.0) > floor && face.rims.all.iter().any(|rim| rim.is_hole && rim.has([x, y]))
             })
         })
     }
@@ -194,14 +194,11 @@ fn beside<'f>(solid: &'f Shape, faces: &'f [Moved]) -> impl Iterator<Item = (&'f
         },
         _ => None,
     };
-    let is_beside = |face: &&Moved| {
-        let mut sides = face.rims.all.iter().flat_map(|rim| &rim.sides);
-        sides.any(|side| side.beside.by == solid.by)
-    };
+    let is_beside = |face: &&Moved| face.beside.contains(&solid.by);
     let up = move |face: &Moved| {
         let (axis, ends) = axis?;
         let up = dot(axis, face.rims.at.axes[2]);
-        (up > UP || up < -UP && matches!(ends, Ends::Open([air, _]) if air > 0.0)).then_some(up)
+        (up > UP || up < -UP && ends.air().is_some_and(|[air, _]| air > 0.0)).then_some(up)
     };
     faces.iter().filter(is_beside).map(move |face| (face, up(face)))
 }
@@ -227,8 +224,7 @@ fn reaching(solid: &Arc<Shape>, how: Operation, faces: &[Moved]) -> Arc<Shape> {
     let [mut low, mut high] = [0f64; 2];
     for (face, up) in beside(solid, faces) {
         let Some(up) = up else { continue };
-        let goes = |way: f64| (way * highest(&face.plane, face.rims.all.iter(), way)).max(0.0) / up.abs();
-        let (out, into) = (goes(1.0), goes(-1.0));
+        let [into, out] = [-face.goes[0], face.goes[1]].map(|far| far.max(0.0) / up.abs());
         match how {
             Operation::Union => low = low.max(into),
             _ if up > 0.0 => high = high.max(out),

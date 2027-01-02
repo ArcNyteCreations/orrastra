@@ -117,6 +117,12 @@ impl Bend {
     }
 }
 
+/// The corners of a regular shape, the first at the top and then round to the left.
+fn on_circle(r: f64, i: u32, many: u32) -> [f64; 2] {
+    let (sin, cos) = libm::sincos(std::f64::consts::TAU * f64::from(i) / f64::from(many));
+    [-r * sin, r * cos]
+}
+
 impl Leaf {
     pub fn pulled(p: &Pulled) -> Leaf {
         let outline = match &p.outline {
@@ -236,6 +242,25 @@ impl Leaf {
         match self {
             Leaf::Pulled(o) => [1, 2, 3].map(|i| (o.along + i) % 3),
             _ => [0, 1, 2],
+        }
+    }
+
+    /// Whether this is a face drawn on another, see [`Ends::Drawn`].
+    pub fn is_drawn(&self) -> bool {
+        matches!(self, Leaf::Pulled(o) if o.ends == Ends::Drawn)
+    }
+
+    /// Whether a side is the line around a drawn face, which has no height.
+    pub fn is_outline(&self, side: u32) -> bool {
+        side >= WALL && self.is_drawn()
+    }
+
+    /// The lines around a drawn face in its own plane and how high that lies, in straight pieces no more than `fine` off. There
+    /// can be more lines than are around it, where they come near each other.
+    pub fn lines(&self, fine: f64) -> (Vec<Vec<[f64; 2]>>, f64) {
+        match self {
+            Leaf::Pulled(o) if self.is_drawn() => (o.lines(fine), o.tall),
+            _ => (vec![], 0.0),
         }
     }
 
@@ -627,7 +652,7 @@ fn lattice(pattern: Pattern, cell: f64, p: P3) -> f64 {
 
 /// The numbers of sides: the two ends, then those around. Of an outline every second is the inside of a wall.
 const LOW: u32 = 0;
-const HIGH: u32 = 1;
+pub(crate) const HIGH: u32 = 1;
 const WALL: u32 = 2;
 
 fn end(z: f64) -> u32 {
@@ -884,10 +909,53 @@ impl Outlined {
         Some([0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.0])
     }
 
+    fn lines(&self, fine: f64) -> Vec<Vec<[f64; 2]>> {
+        let inner = (self.wall > 0.0).then_some(self.wall);
+        let all = std::iter::once(0.0).chain(inner).flat_map(|deep| {
+            let (size, flat) = (self.corner.size.max(0.0), self.corner.flat);
+            // a line, and how far from it the end is
+            let (corners, far) = match &self.outline {
+                Outline::Drawn(points) => {
+                    return outline::lines_beside(points, self.corner.size - deep, fine);
+                }
+                Outline::Circle => {
+                    let r = self.half[0] - deep;
+                    let whole = std::f64::consts::TAU;
+                    let many = outline::pieces(whole * r, whole, fine) as u32;
+                    return vec![(0..=many).map(|i| on_circle(r, i % many, many)).collect()];
+                }
+                Outline::Box if flat && size > 0.0 => {
+                    let [x, y] = self.half;
+                    let [u, v] = [x - size, y - size];
+                    let cut = [[x, v], [u, y], [-u, y], [-x, v], [-x, -v], [-u, -y], [u, -y], [x, -v]];
+                    let line = outline::moved(&outline::straight_line(cut), deep);
+                    return outline::lines_beside(&line, 0.0, fine);
+                }
+                Outline::Box => {
+                    let [x, y] = self.half.map(|half| half - size.max(deep));
+                    (vec![[x, y], [-x, y], [-x, -y], [x, -y]], size.max(deep) - deep)
+                }
+                Outline::Sides(n) => {
+                    let n = (*n).max(3);
+                    let cos = libm::cos(std::f64::consts::PI / f64::from(n));
+                    let less = size.min(0.999 * self.half[0] * cos).max(deep);
+                    let corner = |i| on_circle(self.half[0] - less / cos, i, n);
+                    ((0..n).map(corner).collect(), less - deep)
+                }
+            };
+            outline::lines_beside(&outline::straight_line(corners), far, fine)
+        });
+        all.collect()
+    }
+
     /// As [`Pulled::side`] reads it. The inside of a wall says so.
     fn side_name(&self, side: u32) -> String {
         if side < WALL {
-            return ["-", "+"][side as usize].to_owned() + AXES[self.along];
+            let ends = match self.ends {
+                Ends::Pushed(_) => ["+", "-"],
+                _ => ["-", "+"],
+            };
+            return ends[side as usize].to_owned() + AXES[self.along];
         }
         let i = (side - WALL) as usize / 2;
         let name = match &self.outline {

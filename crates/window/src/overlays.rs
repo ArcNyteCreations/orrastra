@@ -2,7 +2,7 @@
 //! What lies over the picture of the 3D view: words, the origins, the empties and the 3D cursor.
 
 use orrastra_core::{Camera, Kinds, command};
-use orrastra_nodes::light::Shines;
+use orrastra_nodes::light::{Light, Shines};
 use orrastra_nodes::places;
 use orrastra_scene::{Name, V3};
 use orrastra_ui::{Button, Color, Face, Id, Quad, Rect, Ui, accesskit::Role, rect, theme as t};
@@ -404,7 +404,7 @@ pub(crate) fn lines_of(empty: &Empty) -> impl Iterator<Item = [V3; 2]> {
         "LIGHT" => empty
             .light
             .iter()
-            .flat_map(|light| lines_of_light(&light.shape))
+            .flat_map(|light| lines_of_light(&light.shape).into_iter().chain(lines_in_front(light)))
             .collect(),
         "ARROWS" => (0..3).map(|i| axis(i, 0.0)).collect(),
         "CUBE" | UNLOADED | BOUNDS => {
@@ -443,6 +443,44 @@ pub(crate) fn lines_of(empty: &Empty) -> impl Iterator<Item = [V3; 2]> {
     lines
         .into_iter()
         .map(move |l| l.map(|p: V3| frame.point(p.map(|x| x * size))))
+}
+
+/// The edges of the pattern and the barn doors in front of a light.
+fn lines_in_front(light: &Light) -> Vec<[V3; 2]> {
+    let round = |all: [V3; 4]| (0..4).map(move |i| [all[i], all[(i + 1) % 4]]);
+    let mut lines = vec![];
+    if let Some(slide) = light.slide() {
+        let ([wide, high], [x, y]) = slide.lies();
+        let (sin, cos) = slide.turn.to_radians().sin_cos();
+        lines.extend(round([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(
+            |[a, b]| {
+                let [a, b] = [a * wide / 2.0, b * high / 2.0];
+                [x + a * cos - b * sin, y + a * sin + b * cos, -slide.before]
+            },
+        )));
+    }
+    let half = match light.shape {
+        Shines::Point { radius } | Shines::Spot { radius, .. } => [radius; 2],
+        Shines::Area { size, .. } => size.map(|s| s / 2.0),
+        Shines::Sun { .. } => return lines,
+    };
+    for (i, open) in light.doors.iter().flat_map(|d| d.open.into_iter().enumerate()) {
+        let (k, side) = (i / 2, if i % 2 == 0 { -1.0 } else { 1.0 });
+        let long = light.doors.map_or(0.0, |d| d.long);
+        let (sin, cos) = open.clamp(-90.0, 90.0).to_radians().sin_cos();
+        let corner = |along: f64, out: f64| {
+            let mut p = [0.0, 0.0, -out * cos];
+            (p[k], p[1 - k]) = (side * (half[k] + out * sin), along * half[1 - k]);
+            p
+        };
+        lines.extend(round([
+            corner(-1.0, 0.0),
+            corner(1.0, 0.0),
+            corner(1.0, long),
+            corner(-1.0, long),
+        ]));
+    }
+    lines
 }
 
 /// The lines that stand for a light, in meters. It shines along -Z. A sheet has its real size, a cone its real width, and a ball its
