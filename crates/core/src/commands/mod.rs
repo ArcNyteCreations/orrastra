@@ -3,6 +3,7 @@
 //! here and nowhere else.
 
 mod bevels;
+mod bridge;
 mod bring;
 mod cables;
 pub(crate) mod cameras;
@@ -64,6 +65,7 @@ mod tied;
 mod tools;
 mod towards;
 mod view;
+mod windows;
 
 pub use bevels::{BEVEL, bevel_of, beveled_by, is_left_over};
 pub use custom::custom_values;
@@ -701,6 +703,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         expressions::list(),
         materials::list(),
         cables::list(),
+        windows::list(),
         paint::list(),
         layers::list(),
         collections::list(),
@@ -715,6 +718,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         move_on_face::list(),
         pull::list(),
         extrude::list(),
+        bridge::list(),
         patterns::list(),
         move_faces::list(),
         remove_parts::list(),

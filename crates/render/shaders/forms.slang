@@ -2,6 +2,7 @@
 // How a ray meets each kind of form, and which way that faces there. The same code for the card's ray hardware and for our own tree: both
 // only find the boxes.
 module forms;
+import paths;
 import plain;
 import recipe;
 import shapes;

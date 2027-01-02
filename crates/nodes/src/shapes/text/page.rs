@@ -10,7 +10,7 @@ use super::marks::Mark;
 const MOST: usize = 100_000;
 
 /// What a text is written with.
-pub(super) struct Writing {
+pub(crate) struct Writing {
     pub letters: Vec<char>,
     /// How each letter is written. Empty for a text without marks.
     pub marks: Vec<Mark>,
@@ -22,7 +22,7 @@ pub(super) struct Writing {
 
 /// What one letter is drawn as.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct Drawn {
+pub(crate) struct Drawn {
     pub letter: char,
     pub face: usize,
     pub size: f64,
@@ -65,7 +65,7 @@ impl Writing {
     }
 }
 
-pub(super) struct Layout<'a> {
+pub(crate) struct Layout<'a> {
     pub size: f64,
     /// How far apart letters, words and lines are: 1 is what the font says.
     pub spacing: [f64; 3],
@@ -78,7 +78,7 @@ pub(super) struct Layout<'a> {
 }
 
 /// Where each letter starts on its base line, for those that fit.
-pub(super) struct Page {
+pub(crate) struct Page {
     pub at: Vec<[f64; 2]>,
     pub line: Vec<i64>,
     pub word: Vec<i64>,
@@ -140,7 +140,7 @@ impl Line {
     }
 }
 
-pub(super) fn laid_out(text: &Writing, how: &Layout) -> Result<Page> {
+pub(crate) fn laid_out(text: &Writing, how: &Layout) -> Result<Page> {
     let letters = &text.letters;
     ensure!(
         letters.len() <= MOST,

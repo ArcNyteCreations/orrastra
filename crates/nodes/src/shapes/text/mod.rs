@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Text as shapes: each letter a copy of its own, so letters can fly in, turn or fall one by one.
 
-mod area;
-mod font;
-mod marks;
-mod page;
+pub(crate) mod area;
+pub(crate) mod font;
+pub(crate) mod marks;
+pub(crate) mod page;
 
 use std::sync::Arc;
 
@@ -23,8 +23,8 @@ use crate::values::typed;
 use crate::{Call, Data};
 
 /// How far an italic leans that is made from a font without one, and how much wider the lines of such a bold are on each side.
-const SLOPE: f64 = 0.2;
-const FAT: f64 = 0.012;
+pub(crate) const SLOPE: f64 = 0.2;
+pub(crate) const FAT: f64 = 0.012;
 /// Where the top of an underline lies, in lines.
 const UNDER: f64 = -0.05;
 /// How far an outline may move, in lines, and how far it may lean for each line up. Areas are worked out in whole numbers, and
@@ -49,7 +49,7 @@ pub(super) fn shape(call: &Call) -> Result<Vec<Data>> {
     let main = call.word("font").trim();
     let marked = call.on("marks");
     let (letters, marks) = if marked {
-        marks::read(&text)
+        marks::read(&text, &[])
     } else {
         (text.chars().collect(), vec![])
     };

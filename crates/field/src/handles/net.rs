@@ -230,6 +230,8 @@ pub struct NetPiece {
 /// An edge that is not joined to others yet.
 struct Run {
     is: Reached,
+    /// What lies on its two sides, and which way that faces. Around a drawn face the second is the one it was drawn on.
+    faces: [(Side, P3); 2],
     line: Vec<P3>,
     closed: bool,
     ends: [Option<Reached>; 2],
@@ -336,12 +338,12 @@ impl NetMaker {
                 Some(i)
             });
             let faces = [0, 1].map(|i| {
-                let side = &run.is.sides[i];
+                let (side, out) = &run.faces[i];
                 let next = net.faces.len() as u32;
                 // so narrow that no place was met on it: the edge itself lies on it
                 let face = *known.entry((side.route.clone(), side.side)).or_insert(next);
                 if face == next {
-                    let on = find.reached(HandleKind::Face, run.is.at, vec![(side.clone(), run.is.out[i])]);
+                    let on = find.reached(HandleKind::Face, run.is.at, vec![(side.clone(), *out)]);
                     net.faces.push(NetFace {
                         is: on,
                         edges: vec![],
@@ -894,17 +896,19 @@ impl Finder<'_> {
                 let to = to.map_or(along, |w| sub(w[1], w[0]));
                 scale(along, dot(along, to).signum())
             };
-            let left = [0, 1].map(|i| self.is_left(&is, i, along));
+            let Some(faces) = self.beside(&is, &near) else { continue };
+            let left = [0, 1].map(|i| self.is_left(is.at, &faces[i], along));
             // the first face goes on away from what the other faces, or toward it
             let to = cross(is.out[0], along);
             let inside = left[0].is_some_and(|l| dot(to, is.out[1]) * if l { 1.0 } else { -1.0 } > 0.0);
             let share = [0, 1].map(|i| {
                 let left = left[i]?;
-                let swept = self.swept(&is.sides[i], is.out[i], &line)?;
+                let swept = self.swept(&faces[i].0, faces[i].1, &line)?;
                 Some(if left { swept } else { -swept })
             });
             piece.edges.push(Run {
                 is,
+                faces,
                 closed: closed && curve.closed,
                 line,
                 ends: [start, end],
@@ -964,7 +968,9 @@ impl Finder<'_> {
             let all = self.showing(p, &near);
             for (i, (s, n)) in all.iter().enumerate() {
                 for (t, m) in &all[i + 1..] {
-                    if dot(*n, *m) > 1.0 - 1e-9 && s != t && !(s.route == t.route && self.is_level(s)) {
+                    let is_drawn = |s: &Side| self.drawn && self.of.leaf(&s.route).is_drawn();
+                    let apart = s.route == t.route && self.is_level(s) || is_drawn(s) || is_drawn(t);
+                    if dot(*n, *m) > 1.0 - 1e-9 && s != t && !apart {
                         flush.push([s.clone(), t.clone()]);
                     }
                 }
@@ -1098,14 +1104,20 @@ impl Finder<'_> {
         }
     }
 
-    /// Whether a side of an edge goes on to the left of the way along it, seen from outside.
-    fn is_left(&mut self, edge: &Reached, i: usize, along: P3) -> Option<bool> {
-        let (side, n) = (edge.sides[i].clone(), edge.out[i]);
-        let left = cross(n, along);
-        let mut shows = |by: f64| {
-            self.surface(&side, n, add(edge.at, scale(left, by * self.fine)))
-                .is_some()
-        };
+    /// What lies on the two sides of an edge, and which way that faces.
+    fn beside(&mut self, edge: &Reached, near: &[Side]) -> Option<[(Side, P3); 2]> {
+        let mut faces = [0, 1].map(|i| (edge.sides[i].clone(), edge.out[i]));
+        if let Some(i) = (0..2).find(|i| self.is_outline(&faces[*i].0)) {
+            let all = self.showing(edge.at, near);
+            faces[i] = self.beside_line(&faces[i].0, &all)?[1].clone();
+        }
+        Some(faces)
+    }
+
+    /// Whether a side goes on to the left of the way along an edge, seen from outside.
+    fn is_left(&mut self, at: P3, (side, n): &(Side, P3), along: P3) -> Option<bool> {
+        let left = cross(*n, along);
+        let mut shows = |by: f64| self.surface(side, *n, add(at, scale(left, by * self.fine))).is_some();
         match (shows(2.0), shows(-2.0)) {
             (true, false) => Some(true),
             (false, true) => Some(false),

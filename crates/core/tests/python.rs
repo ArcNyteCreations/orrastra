@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Desk, Folders, LineKind, Start, Who};
+use orrastra_core::{Desk, Folders, LineKind, Stage, Start, Who};
 use orrastra_scene::{Time, Value};
 
 /// Runs a script to its end, and gives what it printed and why it failed.
@@ -103,6 +103,25 @@ fn a_script_asks_for_renders() {
     );
     let name = place.file_name().unwrap().to_string_lossy().into_owned();
     assert!(name.starts_with("untitled 2") && name.ends_with("_####.exr"), "{name}");
+    // a script that is stopped takes what it was rendering with it
+    let before: Vec<_> = desk.finals().iter().map(|f| f.of.id.clone()).collect();
+    let code = "app.render_final(frames='1-3')\nprint('asked')\nwhile True: pass";
+    desk.run("run_script", [("code", code.into()), ("name", "Test".into())]);
+    let until = |what: &dyn Fn() -> bool| {
+        let began = Instant::now();
+        while !what() {
+            assert!(began.elapsed() < Duration::from_secs(20), "{:?}", printed(&desk));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    until(&|| printed(&desk).contains("asked"));
+    desk.python().stop();
+    let stops = || {
+        desk.finals()
+            .iter()
+            .any(|f| !before.contains(&f.of.id) && f.now.stage == Stage::Stopped)
+    };
+    until(&stops);
     desk.close();
 }
 

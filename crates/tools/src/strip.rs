@@ -115,7 +115,16 @@ pub fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<Value>) 
     let around = line && on("around");
     let by_width = banded && !is("profile", "square") && now("profile").is_some();
     let sunk = banded && (by_width || around || on("follow"));
+    // flat it has no walls yet
+    let face = is("mode", "face");
     match &*setting.id {
+        "height" => face,
+        "depth" | "until" | "past" | "gap" | "lift" | "wrap" if face => false,
+        "bevel" | "floor" | "taper" | "wedge" | "bevel_style" | "floor_style" | "wedge_side"
+            if face && !some("height") =>
+        {
+            false
+        }
         "center" | "location" | "rotation" | "centered" | "across" | "on" | "up_to" | "points" => false,
         "depth" => !by_width && (sunk || !out && !is("until", "face")),
         "until" => !around,

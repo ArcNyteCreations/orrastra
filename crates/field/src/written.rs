@@ -290,7 +290,7 @@ impl Written {
                     left.push((*a, spot, Some(*said)));
                     continue;
                 }
-                Node::Inside(a, _) => {
+                Node::Inside(a, _) | Node::Drawn(a, ..) => {
                     left.push((*a, spot, said));
                     continue;
                 }
@@ -475,7 +475,7 @@ impl Gauge {
     fn has_copies(&self, mut node: usize) -> bool {
         loop {
             match &self.nodes[node] {
-                Node::Placed(_, a) | Node::Material(a, _) | Node::Inside(a, _) => node = *a,
+                Node::Placed(_, a) | Node::Material(a, _) | Node::Inside(a, _) | Node::Drawn(a, ..) => node = *a,
                 Node::Least(group) => return group.items.iter().any(|i| i.spot.is_some()),
                 _ => return false,
             }
@@ -501,6 +501,7 @@ fn parts(of: &Gauge) -> Vec<Parts> {
             Node::Shell(a, _) | Node::Between(a, ..) | Node::Tiles(a, _) => first(*a),
             Node::Placed(_, a)
             | Node::Inside(a, _)
+            | Node::Drawn(a, ..)
             | Node::Without(a, _)
             | Node::Chain(a, _)
             | Node::Offset(a, _)
@@ -536,7 +537,7 @@ impl Wanted {
         while let Some(node) = left.pop() {
             match &of.nodes[node] {
                 _ if parts[node].len() < 2 => all.push(node),
-                Node::Without(a, _) | Node::Inside(a, _) => left.push(*a),
+                Node::Without(a, _) | Node::Inside(a, _) | Node::Drawn(a, ..) => left.push(*a),
                 Node::Least(group) if group.items.iter().all(|i| i.spot.is_none()) => {
                     left.extend(group.items.iter().map(|i| i.node).filter(|i| self.takes(&parts[*i])));
                 }
@@ -569,7 +570,7 @@ fn needs(of: &Gauge) -> Vec<Needs> {
                 solid: true,
                 ..Needs::default()
             },
-            Node::Placed(_, a) | Node::Material(a, _) | Node::Inside(a, _) => of(*a),
+            Node::Placed(_, a) | Node::Material(a, _) | Node::Inside(a, _) | Node::Drawn(a, ..) => of(*a),
             Node::Shell(a, _)
             | Node::Offset(a, _)
             | Node::Mirror(a, ..)
@@ -679,7 +680,7 @@ impl Writer<'_> {
             Node::Nothing => bail!("there is nothing of it"),
             Node::Leaf(..) => self.join(node, f, &Joint::sharp(How::Begins, deep)),
             Node::Placed(at, a) => self.node(*a, &f.spot(at), deep),
-            Node::Material(a, _) | Node::Inside(a, _) => self.node(*a, f, deep),
+            Node::Material(a, _) | Node::Inside(a, _) | Node::Drawn(a, ..) => self.node(*a, f, deep),
             Node::Matrix(a, at, back, least) => self.node(*a, &f.then(*at, *back, *least), deep),
             Node::Least(group) => {
                 let taken: Vec<_> = group.items.iter().filter(|i| self.takes(i.node)).collect();
@@ -897,7 +898,7 @@ impl Writer<'_> {
         match &of.nodes[node] {
             Node::Leaf(_, leaf) => self.solid(leaf, f, joint),
             Node::Placed(at, a) => self.join(*a, &f.spot(at), joint),
-            Node::Material(a, _) | Node::Inside(a, _) => self.join(*a, f, joint),
+            Node::Material(a, _) | Node::Inside(a, _) | Node::Drawn(a, ..) => self.join(*a, f, joint),
             Node::Matrix(a, at, back, least) => self.join(*a, &f.then(*at, *back, *least), joint),
             // one after the other is the same, without a seam
             Node::Least(group) if joint.kind == SeamKind::Sharp && matches!(joint.how, How::Union | How::Subtract) => {
@@ -1405,7 +1406,6 @@ impl Writer<'_> {
         };
         if let Profile::Round(r) = &of.profile {
             for (i, leg) in swept.legs.iter().enumerate() {
-                let [z, x, y] = leg.axes;
                 let ends = [false, true].map(|after| {
                     if swept.neighbor(i, after).is_none() && of.flat {
                         1.0
@@ -1432,13 +1432,14 @@ impl Writer<'_> {
                         grows,
                         ends[0] + 2.0 * ends[1],
                     ];
-                    let at = f.turned(bend.middle, [x, z, y]);
+                    let at = f.turned(bend.middle, [bend.out, leg.axes[0], bend.side]);
                     self.push(
                         step(Kind::Arc as u32 | joint.bits(), &at, &numbers, joint.size, joint.deep),
                         1,
                     )?;
                     continue;
                 }
+                let [z, x, y] = leg.axes;
                 let at = f.turned(leg.from.at, [x, y, z]);
                 self.push(
                     step(Kind::Tube as u32 | joint.bits(), &at, &numbers, joint.size, joint.deep),
@@ -1468,8 +1469,11 @@ impl Writer<'_> {
                 rows.push(row(leg.axes[0], leg.to.size));
                 rows.push(row(leg.axes[1], leg.from.tilt));
                 rows.push(row(leg.axes[2], leg.to.tilt));
+                let bends = leg.bend.as_ref().map(|b| (scale(b.out, b.round / k), -b.end[0] * k));
+                let (round, high) = bends.unwrap_or_default();
+                rows.push(row(round, high));
             }
-            rows.extend(points.iter().map(|[x, y]| row([x * k, y * k, 0.0], 0.0)));
+            rows.extend(points.iter().map(|[x, y, bend]| row([x * k, y * k, 0.0], *bend)));
             let first = self.data(rows);
             for i in 0..many {
                 let joint = own(i);

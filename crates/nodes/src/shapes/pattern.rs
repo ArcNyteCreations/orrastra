@@ -286,7 +286,7 @@ pub(super) fn longer(solid: &Arc<Shape>, how: Operation, by: f64) -> Arc<Shape> 
     at[2] += far;
     off[2] += far;
     let mut ends = pulled.ends;
-    if let Ends::Open([low, high]) = &mut ends {
+    if let Ends::Open([low, high]) | Ends::Pushed([low, high]) = &mut ends {
         let air = if how == Operation::Union { high } else { low };
         *air = (*air - by.max(0.0)).max(0.0);
     }

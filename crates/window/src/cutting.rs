@@ -465,9 +465,9 @@ impl Inside {
         self.drag = Some(run);
     }
 
-    /// Whether a cut is done now that its outline is, as the person chose.
+    /// Whether a cut is done now that its outline is: as the person chose, and where only a face is drawn, which has no depth.
     pub(crate) fn cuts_at_once(&self, run: &Running) -> bool {
-        is_cutter(run.drag.tool().id) && !run.drag.draws() && self.chosen.is("cut_at_once")
+        is_cutter(run.drag.tool().id) && !run.drag.draws() && (self.chosen.is("cut_at_once") || draws_face(run))
     }
 
     /// Whether the person has the keys of BoxCutter while cutting.
@@ -656,6 +656,21 @@ impl Inside {
     /// The same while one is drawn. Only what can be done now.
     pub(crate) fn cutter_says(&self, run: &Running, numbers: String) -> [String; 2] {
         let (drag, id) = (&run.drag, run.drag.tool().id);
+        let face = drag
+            .tool()
+            .keys
+            .iter()
+            .find(|(.., through)| through.first() == Some(&"face"));
+        let face = face.map_or(String::new(), |(key, ..)| {
+            format!("   {key}: {}", if draws_face(run) { "cut" } else { "only draw a face" })
+        });
+        let then = if draws_face(run) {
+            "Let go: keep"
+        } else {
+            "Let go: how deep"
+        }
+        .to_owned()
+            + &face;
         let keys = match drag.follows() {
             _ if !run.typing.is_empty() => {
                 "Enter: keep   Escape: leave it   Tab: next number   =: sums   Backspace: delete".into()
@@ -669,18 +684,16 @@ impl Inside {
                     .into()
             }
             Some(Follows::Drawn { free: false }) => {
-                "Click: next point   First point, Enter: close it   A: arc   Shift: straight   Ctrl: snap   Backspace: point back   \
-                 Escape: leave it"
-                    .into()
+                "Click: next point   First point, Enter: close it   A: arc".to_owned()
+                    + &face
+                    + "   Shift: straight   Ctrl: snap   Backspace: point back   Escape: leave it"
             }
             Some(Follows::Side) => "E: the other side   Shift: straight   Ctrl: snap   \
                                     Escape: leave it"
                 .into(),
             Some(Follows::Drawn { free: true }) => "Let go: close it   Escape: leave it".into(),
             Some(Follows::Across) if id == "cut_box" => {
-                "Let go: how deep   Shift: square   Alt: from the middle   X Y: one side   Digits: exact   Ctrl: snap   \
-                 Escape: leave it"
-                    .into()
+                then + "   Shift: square   Alt: from the middle   X Y: one side   Digits: exact   Ctrl: snap   Escape: leave it"
             }
             Some(Follows::Across) if PLATES.contains(&id) => {
                 let keys = match id {
@@ -691,7 +704,7 @@ impl Inside {
                 "Let go: keep   Shift: square   Alt: from the middle   Digits: exact".to_owned() + keys + "   Escape: leave it"
             }
             Some(Follows::Across) => {
-                "Let go: how deep   Alt: from edge to edge   Digits: exact   Ctrl: snap   Escape: leave it".to_owned() + wheel(id)
+                then + "   Alt: from edge to edge   Digits: exact   Ctrl: snap   Escape: leave it" + wheel(id)
             }
             _ if PUTS.contains(&id) => {
                 const SAYS: [(&str, &str); 13] = [
@@ -784,6 +797,12 @@ impl Inside {
         } + &word("until");
         [format!("{}   {how}{numbers}", name(id)).trim_end().to_owned(), keys]
     }
+}
+
+/// Whether a cutter only parts a face, and takes nothing out.
+pub(crate) fn draws_face(run: &Running) -> bool {
+    let asked = run.drag.asked();
+    asked.and_then(|a| a.text("mode")).is_some_and(|mode| **mode == *"face")
 }
 
 fn hold(start: &Start) -> Hold {

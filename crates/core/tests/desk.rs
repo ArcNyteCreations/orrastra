@@ -341,6 +341,13 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             args([("parts", top()), ("tilt_x", 5.0.into()), ("new", TILT.into())]),
         ),
         ("remove_parts", args([("parts", top_of(TILT))])),
+        (
+            "bridge_faces",
+            args([(
+                "parts",
+                Value::List(["+x", "-x"].map(|side| part("Cube", &[side]).write()).to_vec().into()),
+            )]),
+        ),
         ("clear_location", args([])),
         ("clear_rotation", args([])),
         ("clear_scale", args([])),
@@ -487,6 +494,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             "hang_cable",
             args([("objects", "Cube, Sphere".into()), ("kind", "chain".into())]),
         ),
+        ("create_window", args([("kind", "monitor".into())])),
         (
             "add_materials",
             args([

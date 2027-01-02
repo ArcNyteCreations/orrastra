@@ -493,7 +493,7 @@ struct Ahead {
     /// Looked at last. Another one may want other programs.
     of: Option<Arc<Subject>>,
     /// With bevels or not, with lamps or not.
-    made: Vec<(bool, bool)>,
+    made: Vec<[bool; 3]>,
 }
 
 struct Making<'a, 's, 'e> {
@@ -836,14 +836,14 @@ impl<'s> Making<'_, 's, '_> {
         // no sky is for the lone sun, and its picture is not on the card yet
         let has_sky = subject.lamps.iter().any(|l| matches!(l.kind, LampKind::Sky { .. }));
         let lamps = has_sky || !Lamps::new(&subject.lamps, &[], Default::default(), &[]).are_plain();
-        let what = (subject.has_pieces(), lamps);
+        let what = [subject.has_pieces(), subject.has_glass(), lamps];
         self.ahead.of = Some(subject);
         if self.ahead.made.contains(&what) {
             return;
         }
         self.ahead.made.push(what);
         let own = self.own_walk || !self.card.asks_rays();
-        for (code, name) in Rest::for_paint(self.card, own, what.0, what.1) {
+        for (code, name) in Rest::for_paint(self.card, own, what) {
             let card = self.card.clone();
             // one that can't be made is told by whoever wants it
             self.scope.spawn(move || drop(Compute::new(&card, code, name)));
