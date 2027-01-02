@@ -243,7 +243,11 @@ impl SubjectThere {
         // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
         // one before it sees that no ray is left to ask for it.
         let skies = pictures.skies(card, turns, &subject.light_pictures)?;
-        let mut lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies);
+        let mut smokes_held = vec![];
+        let (air, fires) = pictures
+            .smokes
+            .ready(card, turns, &subject.smokes, middle, &mut smokes_held)?;
+        let mut lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies, fires);
         if !lamps.fronts.is_empty() {
             lamps.hang(send(turns, bytemuck::cast_slice(&lamps.fronts))?);
         }
@@ -269,11 +273,6 @@ impl SubjectThere {
             skies_many: lamps.skies,
         };
         let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
-
-        let mut smokes_held = vec![];
-        let air = pictures
-            .smokes
-            .ready(card, turns, &subject.smokes, middle, &mut smokes_held)?;
 
         // as `is_solid` in shaders/records.slang
         let open = flags::OPEN_SHADOWS | flags::HIDDEN_BACK_SHADOWS | flags::STRAIGHT_SHADOWS;
@@ -345,6 +344,7 @@ impl SubjectThere {
             _ => (vec![], None),
         };
         let (pages_at, pages_many) = kept.pages_at(card, turns, subject, &larges, middle)?;
+        let deep = subject.materials.iter().any(Material::goes_under);
         Ok(SubjectThere {
             told: SubjectOnCard {
                 shapes: ShapesOnCard {
@@ -368,7 +368,8 @@ impl SubjectThere {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject.has_pieces(),
                 hair: subject.has_strands(),
-                glass: clear.len() > 1 || aims_many > 0,
+                glass: clear.len() > 1 || aims_many > 0 || deep,
+                deep,
                 straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0),
                 moves: !subject.moves.is_empty(),
                 turned: !(subject.crowds.is_empty() && subject.larges.is_empty()),

@@ -145,6 +145,15 @@ public struct AllLamps : ILamps
         while (search.next(l.tree, o.at, o.way, o.far, i))
         {
             OneLamp lamp = lamp_at(l, i, o.time);
+#ifdef SMOKES
+            if (lamp.kind == FIRE)
+            {
+                // nobody has to come to its end: what glows on the way counts
+                Sent f = through_fire(lamp, o.at, o.way, o.near, o.far);
+                if (any(f.light > 0.0)) light += f.light * counts(l, lamp, o, f.chance);
+                continue;
+            }
+#endif
             Sent s = hit(lamp, o.at, o.way);
             if (any(s.light > 0.0) && s.far > o.near && s.far <= o.far) light += s.light * through(lamp, o.at, o.way, s.far) * counts(l, lamp, o, s.chance);
         }

@@ -552,7 +552,7 @@ fn a_material_goes_out_by_the_menu() {
     assert!(s.says("Stays behind") && s.says("the IOR of its coat"));
     s.click_on("Export...");
     assert_eq!(s.window.wants_file(), Some(File::SendMaterial));
-    assert_eq!(s.window.material_file_name(), "Pane_2");
+    assert_eq!(s.window.material_file_name(), "Pane_2.glb");
     let to = folder.file("Pane.glb");
     s.window.chosen(File::SendMaterial, Some(&to));
     s.until(|_| to.exists());

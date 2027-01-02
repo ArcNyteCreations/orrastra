@@ -72,7 +72,7 @@ SeparateXYZ	Separate XYZ	value_separate[as=vector]
 ShaderToRGB	Shader to RGB	look_light	EEVEE only. Light of the sun on a white surface, and its shadow, as in the old app
 ShadowRaycast	Shadow Raycast		not supported: EEVEE only
 Squeeze	Squeeze Value (Legacy)	value_math	A formula of three Math nodes
-SubsurfaceScattering	Subsurface Scattering	look_lobe[kind=subsurface]	Drawn as a matt surface. Light under it: piece 17
+SubsurfaceScattering	Subsurface Scattering	look_lobe[kind=subsurface]	Its anisotropy goes from 0 to 1
 Tangent	Tangent	look_face	Radial round Z, or by the UV map called uv where the geometry has one
 TexBrick	Brick Texture	value_brick
 TexChecker	Checker Texture	value_checker

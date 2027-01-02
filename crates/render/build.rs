@@ -27,6 +27,7 @@ pub fn main() {
             (&["PIECES"], &paths),
             (&[], &paths),
             (&["FORMULAS", "GLASS"], &["shaders/surfaces.slang"]),
+            (&["MOVES", "PIECES"], &["shaders/deep.slang"]),
             (&["HAIR"], &["tests/strand_rays.slang"]),
             (&["HAIR", "PIECES"], &["shaders/solid.slang"]),
             (
@@ -40,6 +41,7 @@ pub fn main() {
                 &[],
                 &[
                     "shaders/calm.slang",
+                    "shaders/deep.slang",
                     "shaders/look.slang",
                     "shaders/moved.slang",
                     "shaders/queues.slang",

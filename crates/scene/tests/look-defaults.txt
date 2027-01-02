@@ -6,6 +6,8 @@ principled.alpha 1.0
 principled.thin_wall false
 principled.diffuse_roughness 0.0
 principled.subsurface_weight 0.0
+principled.subsurface_radius [1.0, 0.2, 0.1]
+principled.subsurface_scale 0.05
 principled.subsurface_anisotropy 0.0
 principled.specular_ior_level 0.5
 principled.specular_tint [1.0, 1.0, 1.0]
@@ -46,6 +48,8 @@ openpbr.transmission_dispersion_scale 0.0
 openpbr.transmission_dispersion_abbe_number 20.0
 openpbr.subsurface_weight 0.0
 openpbr.subsurface_color [0.8, 0.8, 0.8]
+openpbr.subsurface_radius 1.0
+openpbr.subsurface_radius_scale [1.0, 0.5, 0.25]
 openpbr.subsurface_scatter_anisotropy 0.0
 openpbr.coat_weight 0.0
 openpbr.coat_color [1.0, 1.0, 1.0]

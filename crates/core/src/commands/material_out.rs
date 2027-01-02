@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A material goes into a file for other programs.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use orrastra_jobs::Job;
 use orrastra_nodes::Time;
 use orrastra_scene::{Name, Scene, outside};
 
 use super::{Args, Command, Run, one_of, plain, text};
-use crate::gltf_out::Leaving;
+use crate::leaving::{Leaving, MaterialFile};
 use crate::surface::wants;
 use crate::{Desk, State, Urgency, paper};
 
@@ -21,13 +21,17 @@ pub const SIZES: [&str; 6] = ["auto", "512", "1024", "2048", "4096", "8192"];
 
 pub(super) fn list() -> Vec<Command> {
     vec![Command {
-        words: "gltf glb shader textures bake save write send",
+        words: "gltf glb mtlx materialx openpbr shader textures bake save write send",
         refuses: |s| {
             let none = s.scene.materials().iter().next().is_none();
             none.then_some("The scene has no materials")
         },
         inputs: vec![
-            text("path", "File", "Where to write it. It ends with .glb"),
+            text(
+                "path",
+                "File",
+                "Where to write it: .glb is glTF with all in one file, .mtlx is MaterialX with its pictures in a folder beside it",
+            ),
             text("material", "Material", "Which one. Left out: that of what is picked"),
             one_of(
                 "size",
@@ -40,7 +44,7 @@ pub(super) fn list() -> Vec<Command> {
             "export_material",
             "Export Material to File...",
             ("File", 3),
-            "Write a material as glTF, on a ball, for other programs. What is made by nodes becomes pictures, and what a glTF can't say is listed",
+            "Write a material for other programs, as glTF on a ball or as MaterialX. What is made by nodes becomes pictures, and what the file can't say is listed",
             Run::Outside(export),
         )
     }]
@@ -66,15 +70,22 @@ fn export(desk: &Desk, state: &State, args: &Args) -> Result<()> {
     if path.extension().is_none() {
         path.set_extension("glb");
     }
-    let is_ours = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
-    ensure!(is_ours, "A material can be written as .glb so far");
+    let file = MaterialFile::of(&path);
+    let file = file.ok_or_else(|| anyhow!("A material can be written as .glb or .mtlx"))?;
     let size = args.text("size").parse().ok().map(|x: usize| [x; 2]);
-    leave(desk, state, &id, move |desk, leaving, job| {
+    leave(desk, state, &id, file, move |desk, leaving, job| {
         let leaving = leaving?;
         let size = size.unwrap_or(leaving.size);
         let (name, lost, baked) = (leaving.name.clone(), leaving.lost.clone(), !leaving.baked.is_empty());
-        let bytes = leaving.write(&desk.engine().bench(job), size)?;
-        paper::write(&path, &bytes)?;
+        let files = leaving.files(&path, &desk.engine().bench(job), size)?;
+        for (path, bytes) in &files[1..] {
+            let folder = path.parent().unwrap_or(Path::new(""));
+            let why = || format!("The folder {} can't be made", folder.display());
+            std::fs::create_dir_all(folder).with_context(why)?;
+            paper::write(path, bytes)?;
+        }
+        // last, so that it names nothing that isn't there
+        paper::write(&files[0].0, &files[0].1)?;
         let file = outside::file_name(&path.to_string_lossy()).to_owned();
         let mut said = format!("Exported {name} to {file}");
         if baked {
@@ -94,6 +105,7 @@ pub fn leave(
     desk: &Desk,
     state: &State,
     id: &Name,
+    file: MaterialFile,
     does: impl FnOnce(&Desk, Result<Leaving>, &Arc<Job>) -> Result<()> + Send + 'static,
 ) {
     static ROUND: AtomicU64 = AtomicU64::new(1);
@@ -111,6 +123,7 @@ pub fn leave(
             scene,
             time,
             id: id.clone(),
+            file,
         },
         does,
     );
@@ -122,6 +135,7 @@ struct Waiting {
     scene: Scene,
     time: Time,
     id: Name,
+    file: MaterialFile,
 }
 
 fn wait<F>(desk: &Desk, of: Waiting, does: F)
@@ -147,7 +161,7 @@ where
                 .materials()
                 .get(&of.id)
                 .ok_or_else(|| anyhow!("The material is gone"))?;
-            let leaving = Leaving::of(&of.scene, material, &results);
+            let leaving = Leaving::of(&of.scene, material, &results, of.file);
             let leaving = leaving.map_err(|why| anyhow!("{title} can't be exported: {why:#}"));
             let did = does(&here, leaving, job);
             // nobody wants it any more: what was worked out may go

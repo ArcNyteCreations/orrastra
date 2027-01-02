@@ -8,6 +8,7 @@ use orrastra_field::dot;
 use orrastra_scene::{Setting, Turn, V3, Value, back, flipped, lengths, minus, read_setting, way};
 use orrastra_strokes::{Brush, Dab, Stroke};
 
+use crate::carry::CARRIES;
 use crate::grain::{Grain, noise};
 use crate::mask::{CLEARS, INVERTS};
 
@@ -68,6 +69,8 @@ pub(crate) enum Does {
     Relax,
     Fillet,
     Randomize,
+    /// No brush: see [`crate::Carry`].
+    Carry,
 }
 
 impl Does {
@@ -75,6 +78,7 @@ impl Does {
         Ok(match name {
             // those that mask never lay anything
             "" | "draw" | INVERTS | CLEARS => Does::Draw,
+            CARRIES => Does::Carry,
             "inflate" => Does::Inflate,
             "clay" => Does::Clay,
             "flatten" => Does::Flatten,
@@ -278,7 +282,7 @@ pub(crate) const SOLID: f64 = 2.75;
 pub(crate) const POSE: f64 = 2.0;
 
 /// Cells smaller than 8 thousandths of a millimeter, or larger than 1 km, are a mistake.
-const FINES: [i32; 2] = [-10, 17];
+pub(crate) const FINES: [i32; 2] = [-10, 17];
 
 impl Rule {
     pub fn of(stroke: &Stroke, world: &Turn) -> Result<Rule> {

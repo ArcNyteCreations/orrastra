@@ -23,8 +23,8 @@ public static const bool THERE_IS_SMOKE = true;
 public static const bool THERE_IS_SMOKE = false;
 #endif
 
-static const int CELLS = 8;          // along each side of a brick
-static const int CORNERS = 9;
+public static const int CELLS = 8;          // along each side of a brick
+public static const int CORNERS = 9;
 static const float FEW = 12.0;       // looks in a brick up to which they are taken by chance
 static const float ALL_GONE = 40.0;  // behind so much smoke nothing of a light is left
 
@@ -49,10 +49,10 @@ public struct Drift
 };
 
 // Numbers for as many looks as it takes, from one that a path has for this.
-struct Dice
+public struct Dice
 {
-    uint state;
-    [mutating] float next() { state = state * 747796405u + 2891336453u; return min(float(mix(state)) * 2.3283064e-10, 0.99999994); }
+    public uint state;
+    [mutating] public float next() { state = state * 747796405u + 2891336453u; return min(float(mix(state)) * 2.3283064e-10, 0.99999994); }
 };
 
 // A ray in the cells of a smoke, and its walk from brick to brick, or in one from cell to cell.
@@ -93,7 +93,7 @@ Line line_in(Smoke* s, float3 from, float3 way)
 }
 
 // The part of a ray that is in a box.
-float2 part_in(float3 low, float3 high, float3 from, float3 way, float near, float far)
+public float2 part_in(float3 low, float3 high, float3 from, float3 way, float near, float far)
 {
     float3 over = 1.0 / select(abs(way) < 1.0e-20, float3(1.0e-20), way), a = (low - from) * over, b = (high - from) * over;
     float3 first = min(a, b), last = max(a, b);
