@@ -256,16 +256,24 @@ impl Scene {
             driven.contains(&id) || which.contains(&now)
         };
         if *node.kind == *"pattern" {
-            let [ring, row] = ["ring", "row"].map(|layout| is("layout", "row", &[layout]));
+            let [ring, row, along, area] =
+                ["ring", "row", "along", "area"].map(|layout| is("layout", "row", &[layout]));
             let fit = |which: &[&str]| is("fit", "spacing", which);
             let rows = node.setting("rows").and_then(Value::number).unwrap_or(1.0);
             return match setting {
-                "angle" | "turns" | "center" => ring,
-                "count" => ring || fit(&["spacing", "length"]),
-                "fit" | "rows" | "turn" => row,
-                "spacing" => row && fit(&["spacing", "fill"]),
+                "angle" => ring,
+                "turns" => ring || along,
+                "center" => !row,
+                "count" => ring || (row || along) && fit(&["spacing", "length"]),
+                "centered" => !area,
+                "fit" => row || along,
+                "rows" => row,
+                "turn" => row || area,
+                "margin" | "clipped" => area,
+                "path" => along || area,
+                "spacing" => area || (row || along) && fit(&["spacing", "fill"]),
                 "length" => row && fit(&["length", "fill"]),
-                "row_spacing" | "stagger" => row && (rows > 1.0 || driven.contains(&"rows")),
+                "row_spacing" | "stagger" => area || row && (rows > 1.0 || driven.contains(&"rows")),
                 _ => true,
             };
         }

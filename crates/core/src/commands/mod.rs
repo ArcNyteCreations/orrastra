@@ -33,6 +33,7 @@ mod lines;
 mod loading;
 mod matching;
 mod materials;
+mod mirrored;
 mod models;
 mod move_faces;
 mod move_on_face;
@@ -40,6 +41,7 @@ mod naming;
 mod nearby;
 mod nodes;
 mod objects;
+mod on_lines;
 mod origins;
 mod paint;
 mod paints;
@@ -73,6 +75,7 @@ pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
 pub use layers::{is_off, layers_stay};
+pub use mirrored::{MirrorPlane, has_mirrors, mirror_plane};
 pub use nearby::nearby;
 pub use paints::painted_by;
 pub(crate) use parents::hold;
@@ -720,7 +723,9 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         extrude::list(),
         bridge::list(),
         patterns::list(),
+        on_lines::list(),
         move_faces::list(),
+        mirrored::list(),
         remove_parts::list(),
         frames::list(),
         groups::list(),

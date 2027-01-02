@@ -749,6 +749,132 @@ fn a_cut_is_repeated_by_hand() {
     has(&ring, "center", &[0.0, 0.0, 0.5]);
 }
 
+/// On the side of a mirrored part that is the image, a cut and its copies go as the hand does, and the plane goes with its arrow.
+#[test]
+fn a_mirrored_part_is_cut_and_repeated_on_either_side() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    s.window.desk().run("mirror_part", []);
+    s.until(|n| n.scene.nodes().len() == 2);
+    let mirror = s.now().nodes[0].clone();
+
+    run(&mut s, "tool_cut_circle");
+    let [from, to] = [[-0.3, 0.1, 1.0], [-0.25, 0.1, 1.0]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 3);
+    s.write("100mm");
+    s.key("V");
+    for _ in 0..3 {
+        let to = at(&mut s, [-0.15, 0.1, 1.0]);
+        s.go([to[0] + 3.0, to[1]]);
+        s.go(to);
+        s.until(|_| true);
+    }
+    s.key("X");
+    s.write("150mm");
+    // a click on a button over the view is for the button
+    let magnet = s.place("Snap   Shift+Tab");
+    let was = s.window.look().handling.snapping.on;
+    s.click(magnet);
+    assert_ne!(s.window.look().handling.snapping.on, was);
+    let to = at(&mut s, [-0.15, 0.1, 1.0]);
+    s.click(to);
+    s.until(|n| n.scene.nodes().len() == 4 && n.nodes.len() == 1);
+    photo(&mut s, &mut camera, "pattern-on-mirrored");
+    let row = pattern(&s).unwrap();
+    has(&row, "spacing", &[0.15]);
+    has(&cuts(&s)[0], "center", &[0.3, 0.1, 0.5]); // on the half that is there
+    let top = |s: &Stage| s.now().scene.objects().iter().next().unwrap().1.node().cloned();
+    assert_eq!(top(&s), Some(mirror.clone()));
+
+    run(&mut s, "tool_select");
+    let nodes = [("nodes", Value::List([Value::Text(mirror.clone())].into()))];
+    s.window.desk().run("select_nodes", nodes);
+    s.until(|n| n.nodes.first() == Some(&mirror));
+    photo(&mut s, &mut camera, "mirror-plane");
+    let [from, to] = [[0.04, 0.0, 0.5], [0.14, 0.0, 0.5]].map(|p| at(&mut s, p));
+    s.go(from);
+    s.press();
+    s.go([(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0]);
+    s.go(to);
+    s.step(vec![]);
+    photo(&mut s, &mut camera, "mirror-plane-moved");
+    s.release();
+    let center = |n: &orrastra_core::State| {
+        let at = n
+            .scene
+            .nodes()
+            .get(&mirror)
+            .unwrap()
+            .setting("center")
+            .and_then(Value::numbers::<3>);
+        at.unwrap_or_default()[0]
+    };
+    s.until(|n| (center(n) - 0.1).abs() < 0.01);
+}
+
+/// While the hand repeats a cut, E puts it along the edges of its face and F over all of it, as far apart as the hand said, also where
+/// the part is mirrored.
+#[test]
+fn a_cut_is_repeated_along_edges_and_over_a_face() {
+    for (key, layout, next) in [("E", "along", -0.28), ("F", "area", -0.26)] {
+        let mut s = cube();
+        let mut camera = Camera::new(&s);
+        s.window.desk().run("mirror_part", []);
+        s.until(|n| n.scene.nodes().len() == 2);
+        run(&mut s, "tool_cut_circle");
+        let [from, to] = [[-0.4, 0.0, 1.0], [-0.37, 0.0, 1.0]].map(|p| at(&mut s, p));
+        s.drag(from, to);
+        s.until(|n| n.scene.nodes().len() == 3);
+        s.write("100mm");
+        s.key("V");
+        for by in [3.0, 0.0] {
+            s.until(|_| true);
+            let to = at(&mut s, [next, 0.0, 1.0]);
+            s.go([to[0] + by, to[1]]);
+        }
+        s.until(|n| n.scene.nodes().len() == 4);
+        s.key(key);
+        let is = |n: &Node| n.setting("layout").and_then(Value::text) == Some(layout);
+        s.until(|n| n.scene.nodes().iter().any(|(_, n)| is(n)));
+        photo(&mut s, &mut camera, &format!("pattern-{layout}"));
+        assert_eq!(s.now().scene.nodes().len(), 4);
+        has(&pattern(&s).unwrap(), "spacing", &[next + 0.4]);
+        // the cut and its copies are two steps to undo
+        s.key("Ctrl+Z");
+        s.until(|n| n.scene.nodes().len() == 3);
+    }
+}
+
+/// M while cutting mirrors the cut across the part's own planes, which are drawn then. The next cut is not mirrored.
+#[test]
+fn a_cut_is_mirrored_while_it_is_made() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    let draws = |s: &mut Stage, many: usize| {
+        run(s, "tool_cut_box");
+        let [from, to] = [[-0.4, -0.4, 1.0], [-0.15, -0.25, 1.0]].map(|p| at(s, p));
+        s.drag(from, to);
+        s.until(|n| n.scene.nodes().len() == many);
+        s.write("100mm");
+    };
+    draws(&mut s, 2);
+    s.key("M");
+    s.key("M");
+    s.until(|_| true);
+    photo(&mut s, &mut camera, "mirrored-cut");
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    let word = |s: &Stage, i: usize| cuts(s)[i].setting("mirror").and_then(Value::text).map(str::to_owned);
+    assert_eq!(word(&s, 0).as_deref(), Some("y"));
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.nodes().len() == 1);
+    draws(&mut s, 2);
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    assert_eq!(word(&s, 0).as_deref(), Some("none"));
+}
+
 /// A shape of more than 128 cuts has a mesh for the old way of drawing. The hand waited for that at each move.
 #[test]
 fn many_copies_go_with_the_hand() {

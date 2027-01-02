@@ -992,7 +992,7 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **Keep Last** is a setting of the cut. What makes a new last step (`put_on`, `tie_to`, `combine`) moves it under such cuts as if by hand in the step list, so a step that hangs on one of them stays after it. From then on that step is the last, and what is joined on later comes after the cut and is not cut by it.
 - **Done on letting go** is a preference (`cut_at_once`): the cut is kept when its outline is, as deep as the last one.
 - **The keys of BoxCutter** are a preference (`cut_keys`), a second set over the same tools (`tools/keys.rs`). Not in it, each for a reason: `1` `2` `3` are digits of a number here, `G` `S` and its dots are the handles of a cut that is kept, `V` repeats in both sets
-  (*Patterns*) and will mirror with the mirrored part, `K` marks come with the marking of edges, `C` and its wheel are the outlines under *Cut With*, `Shift+V` and `Tab` are not needed as the view turns while it is cut, and every cut stays live without `L` or `Shift`.
+  (*Patterns*) and `M` mirrors (*Mirrored parts*), `K` marks come with the marking of edges, `C` and its wheel are the outlines under *Cut With*, `Shift+V` and `Tab` are not needed as the view turns while it is cut, and every cut stays live without `L` or `Shift`.
 
 ### Other objects as cutters
 
@@ -1046,6 +1046,21 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **By hand** (`window/repeating.rs`, tool `pattern`): the next copy lies under the pointer, and with a ring the pointer is its middle. The command says so in `by`, in the world. V while a cut is made keeps the cut and begins this, so each is a step to undo of its own, and the drag changes one node only. It lands on the part as it was when it began, never on its own copies. Nothing of it is remembered for the next time.
 - **A drag of many copies** doesn't wait for a mesh (`Bodies::by_steps`): above 128 steps in one body the old way to draw needs one, the engine doesn't. 990 copies take about 7 ms on the processor for each move, in a debug build.
 - **Taking the repeated step away** takes the pattern along when nothing is left for it to do.
+- **Along a line and over an area** (`nodes/shapes/path.rs`, layouts `along` and `area`): the line is stored with the pattern, in the plane of its face, and rides along with that face. It doesn't change when the face gets another outline: *Repeat along Edges*
+  and *Fill a Face* find it anew (`core/commands/on_lines.rs`, with the walk along edges that panel lines and screws use). What the step itself cut into the face is no edge. The copies go where the first stands, so the line that is walked lies as far inside as
+  that, and each is turned with it; at a corner they stand half way between both sides. On a closed line *fill* makes the spacing even. In an area a copy goes where all of its outline and the margin have room; with *Cut Off at Edge* its middle is enough.
+- **E and F while the hand repeats** give the drag up and do the same along the edges or over the face, as far apart as the hand was.
+
+## Mirrored parts
+
+- **A mirror is a step** (`field_mirror`): it keeps the half on one side of a plane and shows it on the other side too, or with *Keep Both Halves* joins the whole part with its image. The plane stands in the part, hangs on a face, or goes through another object. Where a part only comes up
+  to the plane, that lies a millionth of the size inside it, so both halves are one and no edge is between them (`overlapping`).
+- **What is done to either side is done to both** (`core/commands/mirrored.rs`, `Under`): a new step goes in before the mirror. What it hangs on is taken to the half that is there, by the plane that the nodes themselves work out (`footing`): places, axes, outlines, tilts. So a step on the
+  image is the one the hand would have made on the other side. It doesn't go past a step that it needs, one that changes the whole shape, or an edge that is there only because both halves meet.
+- **Only on This Side** does a step after the mirror, and *On Both Sides* before it again. New steps have a setting for the same, *This Side Only*. Nothing remembers it.
+- **The plane is drawn while its step is picked,** and its arrow moves it (`window/mirror.rs`, tool `move_mirror`).
+- **M while cutting** mirrors only that cut, across the planes through the object's origin (`mirror`, `mirror_at` of the cut). The solid is joined with its images before it cuts, so where they meet there is one cut, with one bevel around it. The next cut begins without. A drawn face (`K`) has no images: it is no solid while it is flat, and *Mirror the Part* does it.
+- **A pattern on a mirrored part** knows the middle line (a line there and back in `path`), and leaves out what would lie partly in its own image.
 
 ## Brushes and strokes
 

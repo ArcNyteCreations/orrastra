@@ -36,6 +36,7 @@ pub(super) fn list() -> Vec<Command> {
                 three("location", "Location", "m", 10.0),
                 three("rotation", "Rotation", "°", 180.0),
                 on,
+                super::mirrored::one_side(),
             ])
             .chain([Setting {
                 default: true.into(),
@@ -120,7 +121,7 @@ pub(super) fn list() -> Vec<Command> {
                 let (tell, args) = (desk.clone(), args.clone());
                 super::parts::look(desk, state, &args.clone(), "Screws along Edges", move |among| {
                     let asks: Vec<_> =
-                        super::face_lines::along(among, inset, args.0.get("holes") == Some(&true.into()))?
+                        super::face_lines::along(among, inset, None, args.0.get("holes") == Some(&true.into()))?
                             .into_iter()
                             .map(|(face, lines, plane)| ask(among, face, &lines, plane, spacing, &args))
                             .collect::<Result<_>>()?;
@@ -153,7 +154,8 @@ fn put(edit: &mut Edit, args: &Args) -> Result<()> {
     if args.0.get("centered") == Some(&false.into()) {
         at = Matrix { turn, at }.point([0.5 * span[0], 0.5 * span[1], 0.0]);
     }
-    let super::cut::Stands { all, size, side } = super::cut::stands(edit, &object, at, &turn, on.as_ref())?;
+    let super::cut::Stands { all, size, side, under } =
+        super::cut::stands(edit, &object, at, &turn, on.as_ref(), args.is("one_side"))?;
     let [x, y] = edit.place(&shape);
     let node = edit.add_node(KIND, [x + STEP, y])?;
     let mut one = edit.node(&node)?;
@@ -178,11 +180,12 @@ fn put(edit: &mut Edit, args: &Args) -> Result<()> {
     all.iter().for_each(|(name, value)| one.set(name, value.clone()));
     edit.put_node(&node, one);
     put_on(edit, &object, &node, &node)?;
+    under.put(edit, &node, &object)?;
     edit.state.nodes = [node].into();
     Ok(())
 }
 
-fn mirrored(places: &str) -> Result<Value> {
+pub(super) fn mirrored(places: &str) -> Result<Value> {
     let all = Value::read(places)?;
     let all = all.list().unwrap_or_default().iter().map(Value::numbers::<2>);
     let all: Option<Vec<[f64; 2]>> = all.collect();

@@ -8,6 +8,7 @@ use orrastra_field::{Face, HandleKind, add, dot, face_axes, scale};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Kind, Map, Name, Range, Setting, V3, Value, back, flipped, kind, lengths, neat, way};
 
+use super::mirrored::{Under, one_side};
 use super::move_faces::MOVE;
 use super::nodes::STEP;
 use super::steps::put_on;
@@ -58,7 +59,14 @@ pub(super) fn list() -> Vec<Command> {
     vec![
         Command {
             keys: &["E"],
-            inputs: vec![faces(), own("distance"), own("inset"), own("together"), new()],
+            inputs: vec![
+                faces(),
+                own("distance"),
+                own("inset"),
+                own("together"),
+                one_side(),
+                new(),
+            ],
             ..tool(
                 "extrude",
                 "Extrude Faces",
@@ -78,6 +86,7 @@ pub(super) fn list() -> Vec<Command> {
                     "The rim goes around the faces on the outside, and they get larger",
                 ),
                 own("together"),
+                one_side(),
                 new(),
             ],
             ..tool(
@@ -111,7 +120,7 @@ fn makes(edit: &mut Edit, args: &Args, distance: f64, inset: f64) -> Result<()> 
         return Ok(());
     }
     let together = args.is("together");
-    one_step(edit, on, EXTRUDE, |edit, object, faces| {
+    one_step(edit, on, EXTRUDE, args.is("one_side"), |edit, object, faces, _| {
         let even = "a rim would not be as wide everywhere";
         let size = size(edit, object, faces, (inset != 0.0).then_some(even))?;
         let (distance, inset) = (neat(distance / size), neat(inset / size));
@@ -160,7 +169,8 @@ pub(super) fn one_step(
     edit: &mut Edit,
     on: BTreeMap<Name, Vec<Anchor>>,
     kind: &str,
-    made: impl Fn(&Edit, &Name, &[Anchor]) -> Result<Made>,
+    one_side: bool,
+    made: impl Fn(&Edit, &Name, &[Anchor], bool) -> Result<Made>,
 ) -> Result<()> {
     let (mut done, mut nodes, mut parts): (Vec<Name>, Vec<Name>, Vec<Anchor>) = (vec![], vec![], vec![]);
     for (object, faces) in on {
@@ -173,7 +183,27 @@ pub(super) fn one_step(
             ));
             continue;
         }
-        let (settings, ends) = made(edit, &object, &faces)?;
+        // of a mirrored part the faces that these are images of
+        let under = if one_side {
+            Under::default()
+        } else {
+            Under::moving(edit, &shape, &faces)
+        };
+        let (mut own, mut seen, mut turned): (Vec<Anchor>, Vec<Anchor>, bool) = (vec![], vec![], false);
+        for face in faces {
+            let (source, is_turned) = under.source(&face);
+            if !own.iter().any(|f| f.handle == source.handle) {
+                turned |= is_turned && own.is_empty();
+                own.push(source);
+                seen.push(face);
+            }
+        }
+        let faces = own;
+        let (settings, ends) = made(edit, &object, &faces, turned)?;
+        let ends = match ends.len() == seen.len() {
+            true => ends.iter().zip(&seen).map(|(end, of)| under.image(end, of)).collect(),
+            false => ends,
+        };
         let [x, y] = edit.place(&shape);
         let node = edit.add_node(kind, [x + STEP, y])?;
         let mut one = edit.node(&node)?;
@@ -181,6 +211,7 @@ pub(super) fn one_step(
         settings.into_iter().for_each(|(name, value)| one.set(name, value));
         edit.put_node(&node, one);
         put_on(edit, &object, &node, &node)?;
+        under.put(edit, &node, &object)?;
         parts.extend(ends.into_iter().map(|mut end| {
             end.object = Some(object.clone());
             end.handle.of[0].by = (&*node).into();
