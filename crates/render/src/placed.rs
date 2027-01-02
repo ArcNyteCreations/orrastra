@@ -256,6 +256,7 @@ impl SubjectThere {
         pages.push(Page::zeroed());
         let pages_at = send(turns, bytemuck::cast_slice(&pages))?;
 
+        let deep = subject.materials.iter().any(Material::goes_under);
         Ok(SubjectThere {
             told: SubjectOnCard {
                 shapes: ShapesOnCard {
@@ -279,7 +280,8 @@ impl SubjectThere {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject.has_pieces(),
                 hair: subject.has_hair(),
-                glass: clear.len() > 1 || aims_many > 0,
+                glass: clear.len() > 1 || aims_many > 0 || deep,
+                deep,
                 straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0),
                 moves: !subject.moves.is_empty(),
                 crowds: !subject.crowds.is_empty(),

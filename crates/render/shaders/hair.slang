@@ -63,10 +63,12 @@ Fiber fiber_of(Material* m, uint kind, Spot spot, float3 along, float radius, fl
     f.ior = number(m, IOR, 1.0e-3, 100.0);
     f.ior = abs(f.ior - 1.0) < 1.0e-4 ? 1.0001 : f.ior;
     f.tilt = -number(m, ANISOTROPIC_ROTATION, -1.0e3, 1.0e3);
+    // like facets, it is never smoother than a path that came off something dull is told
     f.along = number(m, ROUGHNESS, 0.001, 1.0);
     f.around = number(m, COAT_ROUGHNESS, 0.001, 1.0);
     if (kind == HUANG)
     {
+        f.along = max(f.along, spot.least_alpha);
         f.lobes = three(m, SPECULAR_TINT, 0.0, MOST_LIGHT);
         f.flat_ = number(m, SHEEN_ROUGHNESS, 0.01, 100.0);
         f.y = along;
@@ -98,11 +100,15 @@ Fiber fiber_of(Material* m, uint kind, Spot spot, float3 along, float radius, fl
         f.z = cross(f.x, f.y);
         f.h = clamp(dot(cross(spot.up, f.x), f.z), -1.0, 1.0);
         float first = clamp((1.0 - share(m, COAT)) * f.along, 0.001, 1.0);
-        f.first = spread(first);
-        f.along = spread(f.along);
+        f.first = max(spread(first), spot.least_alpha);
+        f.along = max(spread(f.along), spot.least_alpha);
         float s = f.around;
         f.around = (0.265 * s + 1.194 * s * s + 5.372 * pow(s, 22.0)) * 0.626657069;
+        f.around = max(f.around, spot.least_alpha);
+        return f;
     }
+    f.along = max(f.along, spot.least_alpha);
+    f.around = max(f.around, spot.least_alpha);
     return f;
 }
 

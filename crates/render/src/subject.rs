@@ -219,8 +219,9 @@ impl Subject {
         self.has_strands() || self.materials.iter().any(Material::is_hair)
     }
 
+    /// Or light that goes under a surface: the programs are the same.
     pub(crate) fn has_glass(&self) -> bool {
-        self.materials.iter().any(|m| m.clear().is_some())
+        self.materials.iter().any(|m| m.clear().is_some() || m.goes_under())
     }
 }
 

@@ -167,6 +167,8 @@ impl Inside {
             self.open_box(ui, Boxed::Dropped(path.into()));
         } else if is_model(path) {
             self.import_model(path);
+        } else if ending.eq_ignore_ascii_case("mtlx") {
+            self.import_material(path);
         } else if SKIES.iter().any(|sky| ending.eq_ignore_ascii_case(sky)) {
             self.sky_picture(path);
         } else if ending.eq_ignore_ascii_case("ies") {
@@ -175,7 +177,7 @@ impl Inside {
             let name = outside::file_name(&path.to_string_lossy()).to_owned();
             let kinds = MODELS.map(|ending| format!(".{ending}")).join(" and ");
             let text = format!(
-                "{name} can't be opened this way. Scenes, models ({kinds}), sky pictures (.hdr and .exr) and light files (.ies) can"
+                "{name} can't be opened this way. Scenes, models ({kinds}), materials (.mtlx), sky pictures (.hdr and .exr) and light files (.ies) can"
             );
             self.desk.tell(&text, true);
         }

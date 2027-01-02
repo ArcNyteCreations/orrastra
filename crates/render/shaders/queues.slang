@@ -36,10 +36,14 @@ void plan()
     c.slow_from = c.slow.from;
     c.slow.from += c.slow_many;
     c.goes += c.slow_many;
-    c.spent = c.slow_spent = c.shadow_spent = 0;
+    c.deep_many = min(c.deep.to - c.deep.from, told.most);
+    c.deep_from = c.deep.from;
+    c.deep.from += c.deep_many;
+    c.spent = c.slow_spent = c.shadow_spent = c.deep_spent = 0;
     c.make_groups = groups(c.make_many);
     c.bounce_groups = groups(c.bounce_many);
     c.slow_groups = groups(c.slow_many);
+    c.deep_groups = groups(c.deep_many);
     c.throw_many = 0;
     if (e.aims_many != 0)
     {

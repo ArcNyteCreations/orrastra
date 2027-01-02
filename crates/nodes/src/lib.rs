@@ -70,7 +70,7 @@ pub use shapes::sculpt::with_tiles;
 pub use shapes::sections::{AddedSection, all_sections, read_sections, write_sections};
 pub use stepper::simulate;
 pub use upstream::{Given, Upstream};
-pub use values::{Curve, CurvePoint, Handle, Ramp, RampStop, tangents};
+pub use values::{Curve, CurvePoint, Handle, Ramp, RampStop, in_light, tangents};
 pub use world::{BAKED, END, Run, Step, Wish};
 pub use zones::Zone;
 

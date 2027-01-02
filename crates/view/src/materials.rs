@@ -8,7 +8,7 @@ use orrastra_geometry::{Bench, Formula, ValueKind};
 use orrastra_nodes::{self as nodes, Data, Layers, Results, Shader, Want, Wrong};
 use orrastra_render::{Column, GlassShadow, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Slot};
 use orrastra_scene::{
-    DISPLACEMENT, MODELS, Material as Kept, Name, Object, SURFACE, Scene, Value, material_setting, matter,
+    DISPLACEMENT, MODELS, Material as Kept, NORMAL, Name, Object, SURFACE, Scene, Value, material_setting, matter,
 };
 
 use crate::coats::Coats;
@@ -429,7 +429,8 @@ fn by_nodes(
     let mut numbers = vec![];
     for (to, node, out) in kept.feeds() {
         // the other model keeps its own, and they count when it does
-        let Some(name) = to.strip_prefix(kept.model()).and_then(|rest| rest.strip_prefix('.')) else {
+        let own = to.strip_prefix(kept.model()).and_then(|rest| rest.strip_prefix('.'));
+        let Some(name) = own.or_else(|| Some(NORMAL).filter(|n| **to == **n)) else {
             continue;
         };
         match given(results, node, out)? {
@@ -443,7 +444,10 @@ fn by_nodes(
             much: f,
             lobe: nodes::Lobe::All,
             thin: false,
-            has: vec![],
+            // bumps go on top of the way it faces already
+            has: (numbers.iter().filter(|(name, _)| name == NORMAL))
+                .map(|(_, f)| ("normal", f.clone()))
+                .collect(),
         };
         let bent = Shader {
             parts: vec![of(1.0.into())],
@@ -455,6 +459,7 @@ fn by_nodes(
             .into_iter()
             .flat_map(|p| p.has)
             .find(|(name, _)| *name == "normal");
+        numbers.retain(|(name, _)| name != NORMAL);
         numbers.extend(normal.map(|(name, f)| (name.to_owned(), f)));
     }
     let all: Vec<_> = numbers.iter().map(|(name, f)| (&**name, f)).collect();
@@ -577,6 +582,8 @@ fn slot(look: &Look, name: &str) -> Option<(Slot, usize, f64)> {
             "ior" => one(Slot::IOR),
             "alpha" => one(Slot::ALPHA),
             "diffuse_roughness" => one(Slot::DIFFUSE_ROUGHNESS),
+            "subsurface_radius" => three(Slot::SUBSURFACE_RADIUS),
+            "subsurface_scale" => one(Slot::SUBSURFACE_SCALE),
             "subsurface_anisotropy" => one(Slot::SUBSURFACE_ANISOTROPY),
             "specular_ior_level" => one(Slot::SPECULAR),
             "specular_tint" => three(Slot::SPECULAR_TINT),
@@ -600,6 +607,8 @@ fn slot(look: &Look, name: &str) -> Option<(Slot, usize, f64)> {
             "specular_ior" => one(Slot::IOR),
             "transmission_color" => three(Slot::TRANSMISSION_COLOR),
             "subsurface_color" => three(Slot::SUBSURFACE_COLOR),
+            "subsurface_radius" => one(Slot::SUBSURFACE_SCALE),
+            "subsurface_radius_scale" => three(Slot::SUBSURFACE_RADIUS),
             "subsurface_scatter_anisotropy" => one(Slot::SUBSURFACE_ANISOTROPY),
             "coat_color" => three(Slot::COAT_TINT),
             "coat_roughness_anisotropy" => one(Slot::COAT_ANISOTROPIC),
@@ -710,7 +719,7 @@ macro_rules! numbers {
 
 numbers! { Principled, "principled", principled, set_principled,
     base_color metallic roughness ior alpha thin_wall diffuse_roughness
-    subsurface_weight subsurface_anisotropy
+    subsurface_weight subsurface_radius subsurface_scale subsurface_anisotropy
     specular_ior_level specular_tint anisotropic anisotropic_rotation transmission_weight
     transmission_depth transmission_scatter transmission_scatter_anisotropy
     transmission_dispersion_scale transmission_dispersion_abbe_number
@@ -723,7 +732,7 @@ numbers! { OpenPbr, "openpbr", open_pbr, set_open_pbr,
     specular_weight specular_color specular_roughness specular_roughness_anisotropy specular_ior
     transmission_weight transmission_color transmission_depth transmission_scatter transmission_scatter_anisotropy
     transmission_dispersion_scale transmission_dispersion_abbe_number
-    subsurface_weight subsurface_color subsurface_scatter_anisotropy
+    subsurface_weight subsurface_color subsurface_radius subsurface_radius_scale subsurface_scatter_anisotropy
     coat_weight coat_color coat_roughness coat_roughness_anisotropy coat_ior coat_darkening
     fuzz_weight fuzz_color fuzz_roughness thin_film_weight thin_film_thickness thin_film_ior
     emission_luminance emission_color geometry_opacity geometry_thin_walled

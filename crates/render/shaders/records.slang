@@ -57,7 +57,7 @@ public static const bool THERE_ARE_PROBES = true;
 public static const bool THERE_ARE_PROBES = false;
 #endif
 
-// Whether any is clear and has an inside, so that it matters what a path is in.
+// Whether any is clear and has an inside, so that it matters what a path is in, or light goes under the surface of any (deep.slang).
 #ifdef GLASS
 public static const bool THERE_IS_GLASS = true;
 #else

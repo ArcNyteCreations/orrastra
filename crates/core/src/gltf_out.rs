@@ -2,37 +2,20 @@
 //! A material of the scene as a file of glTF.
 
 use std::collections::HashMap;
-use std::io::Write;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use orrastra_exchange::{Channel, Gives, Lies, Material as Theirs, Outside, Picture, SeeThrough, Shown};
 use orrastra_geometry::{Bench, Formula, Math, ValueKind};
-use orrastra_nodes::Results;
-use orrastra_scene::{FROM_FILE, Map, Material, Scene, Value};
+use orrastra_scene::{FROM_FILE, Map, Material, Value};
 
-use crate::surface::{Surface, bound, by_place, lay};
+use crate::leaving::{Files, Told, flat};
+use crate::sheets::{self, range};
+use crate::surface::Surface;
 
-/// Pictures are so large at most when nobody says how large.
-const LARGEST: usize = 4096;
-const SMALLEST: usize = 64;
-/// Without a picture to go by.
-const USUAL: usize = 1024;
-/// So many dots across are enough to tell how bright it gets.
-const LOOK: usize = 256;
-
-/// What a material becomes in a file, before anything is written.
-pub struct Leaving {
-    /// What it is called in the file.
-    pub name: String,
-    /// What of it goes out as pictures, in words.
-    pub baked: Vec<&'static str>,
-    /// What doesn't go along, in words.
-    pub lost: Vec<String>,
-    /// How many dots its pictures have across and down when nobody says so.
-    pub size: [usize; 2],
-    /// Its pattern goes by the place on the object.
-    pub by_place: bool,
+#[derive(Clone)]
+pub(crate) struct Gltf {
     numbers: HashMap<&'static str, Formula>,
     thin: bool,
     unlit: bool,
@@ -89,16 +72,11 @@ const SHEETS: [Sheet; 11] = [
     sheet("film", false, &[("", 0), ("film", 0), ("", 0)]),
 ];
 
-fn flat(f: &Formula) -> Option<Vec<f32>> {
-    f.everywhere()
-}
-
-impl Leaving {
+impl Gltf {
     /// What glTF makes of it.
-    pub fn of(scene: &Scene, material: &Material, results: &Results) -> Result<Leaving> {
-        let surface = Surface::of(scene, material, results)?;
+    pub fn told(surface: &Surface, material: &Material) -> Told {
         let it = |name: &str| surface.of_it(name);
-        let mut lost = surface.lost.clone();
+        let mut lost: Vec<String> = vec![];
         let mut numbers: HashMap<&'static str, Formula> = HashMap::new();
         let share = |f: Formula| f.max(0.0).min(1.0);
         let dark = |name: &str| surface.is(name, 0.0);
@@ -242,82 +220,79 @@ impl Leaving {
         }
 
         let differ: Vec<Formula> = numbers.values().filter(|f| flat(f).is_none()).cloned().collect();
-        lost.extend(bound(&differ));
         let varies = |name: &str| numbers.get(name).is_some_and(|f| flat(f).is_none());
         let baked = SHEETS
             .iter()
             .filter(|s| s.of.iter().any(|(name, _)| varies(name)))
-            .map(|s| s.name);
-        let size = match Formula::sees(&differ).picture {
-            [0, 0] => [USUAL; 2],
-            size => size.map(|x| x.clamp(SMALLEST, LARGEST)),
-        };
+            .map(|s| s.name.to_owned());
+        let baked = baked.collect();
+        if !surface.open.is_empty() {
+            let brushed = surface.open.get("coat_roughness_anisotropy");
+            if !none_coat(&numbers) && brushed.is_some_and(|f| flat(f).is_none_or(|all| all[0] != 0.0)) {
+                lost.push("the brushing of its coat".into());
+            }
+        }
         let told = material.all().map(FROM_FILE);
         let kept = told
             .and_then(|told| told.map("kept"))
             .map(|kept| goes_on(kept, &mut lost));
-        Ok(Leaving {
-            name: material.label().map_or_else(|| "material".into(), |l| l.to_string()),
-            baked: baked.collect(),
+        Told {
+            differ,
+            baked,
             lost,
-            size,
-            by_place: by_place(&differ),
-            numbers,
-            thin: surface.thin,
-            unlit,
-            kept: kept.flatten(),
-        })
+            what: Box::new(Gltf {
+                numbers,
+                thin: surface.thin,
+                unlit,
+                kept: kept.flatten(),
+            }),
+        }
+    }
+}
+
+fn none_coat(numbers: &HashMap<&'static str, Formula>) -> bool {
+    flat(&numbers["coat"]).is_some_and(|all| all[0] <= 0.0)
+}
+
+impl Files for Gltf {
+    #[cfg(test)]
+    fn color(&self) -> Formula {
+        self.numbers["color"].clone()
     }
 
-    /// The bytes of the file, with pictures of so many dots across and down.
-    pub fn write(mut self, bench: &Bench, size: [usize; 2]) -> Result<Vec<u8>> {
+    /// One file with all in it.
+    fn files(&self, name: &str, path: &Path, bench: &Bench, size: [usize; 2]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
         let varies = |name: &str| self.numbers.get(name).filter(|f| flat(f).is_none());
         // the middle of what a picture can't hold, and the most of what is counted from it
-        let mut look: Vec<(&'static str, Formula)> = vec![];
-        for (name, f) in &self.numbers {
-            if varies(name).is_some() && ["ior", "film_ior", "glow", "film", "opacity", "color"].contains(name) {
-                look.push((name, f.clone()));
-            }
-        }
-        let (mut most, mut sums): (HashMap<&str, f32>, HashMap<&str, f64>) = Default::default();
-        let mut mixed = false;
-        if !look.is_empty() {
-            let all: Vec<Formula> = look.iter().map(|(_, f)| f.clone()).collect();
-            lay(bench, size.map(|x| x.min(LOOK)), &all, |_, made| {
-                for ((name, _), all) in look.iter().zip(made) {
-                    let all = all.iter().filter(|x| x.is_finite());
-                    let (high, sum) = all.fold((0.0f32, 0.0), |(high, sum), x| (high.max(*x), sum + f64::from(*x)));
-                    let old = most.entry(name).or_insert(0.0);
-                    *old = old.max(high);
-                    *sums.entry(name).or_insert(0.0) += sum;
-                }
-                Ok(())
-            })?;
-        }
-        if self.unlit && most.get("color").is_some_and(|most| *most > WHITE) {
+        let look: Vec<&'static str> = ["ior", "film_ior", "glow", "film", "color"]
+            .into_iter()
+            .filter(|name| varies(name).is_some())
+            .collect();
+        let all: Vec<Formula> = look.iter().map(|name| self.numbers[name].clone()).collect();
+        let found: HashMap<&str, (f32, f32)> = look.into_iter().zip(range(bench, size, &all)?).collect();
+        if self.unlit && found.get("color").is_some_and(|(most, _)| *most > WHITE) {
             // brighter than white in places, which only now is known
-            let black = || Formula::fixed(&[0.0; 3], ValueKind::Color);
-            let light = self.numbers.insert("color", black()).expect("it glows");
-            self.numbers.insert("glow", light);
-            self.numbers.insert("specular", 0.0.into());
-            self.unlit = false;
-            return self.write(bench, size);
+            let mut lit = self.clone();
+            let black = Formula::fixed(&[0.0; 3], ValueKind::Color);
+            let light = lit.numbers.insert("color", black).expect("it glows");
+            lit.numbers.extend([("glow", light), ("specular", 0.0.into())]);
+            lit.unlit = false;
+            return lit.files(name, path, bench, size);
         }
-        let dots = size.iter().map(|x| *x.min(&LOOK) as f64).product::<f64>();
         let number = |name: &str| -> [f32; 3] {
             let all = self
                 .numbers
                 .get(name)
                 .and_then(flat)
-                .unwrap_or_else(|| match sums.get(name) {
-                    Some(sum) if name.ends_with("ior") => vec![(sum / dots) as f32],
+                .unwrap_or_else(|| match found.get(name) {
+                    Some((_, middle)) if name.ends_with("ior") => vec![*middle],
                     _ => vec![1.0],
                 });
             std::array::from_fn(|k| all.get(k).or(all.first()).copied().unwrap_or(0.0))
         };
         let one = |name: &str| f64::from(number(name)[0]);
         // brighter than white, or in nanometers: the picture goes up to 1
-        let by = |name: &str| most.get(name).copied().unwrap_or(1.0).max(1e-6);
+        let by = |name: &str| found.get(name).map_or(1.0, |f| f.0).max(1e-6);
         let scale = |name: &str| match name {
             "film" => by("film"),
             "glow" => by("glow").max(1.0),
@@ -336,49 +311,17 @@ impl Leaving {
             }
         }
         let all: Vec<Formula> = asked.iter().map(|name| self.numbers[name].clone()).collect();
-        let files: Vec<Grows> = used.iter().map(|_| Grows::default()).collect();
-        if !used.is_empty() {
-            let mut writers = vec![];
-            for (sheet, file) in used.iter().zip(&files) {
-                let mut encoder = png::Encoder::new(file.clone(), size[0] as u32, size[1] as u32);
-                let four = sheet.of.len() == 4;
-                encoder.set_color(if four {
-                    png::ColorType::Rgba
-                } else {
-                    png::ColorType::Rgb
-                });
-                encoder.set_depth(png::BitDepth::Eight);
-                if sheet.screen {
-                    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-                }
-                writers.push(encoder.write_header()?.into_stream_writer()?);
-            }
-            lay(bench, size, &all, |_, made| {
-                for (sheet, writer) in used.iter().zip(&mut writers) {
-                    let wide = sheet.of.len().max(3);
-                    let dots = made[0].len() / all[0].size();
-                    let mut bytes = vec![255u8; wide * dots];
-                    for (k, (name, which)) in sheet.of.iter().enumerate() {
-                        let Some(at) = asked.iter().position(|a| a == name) else {
-                            continue;
-                        };
-                        let (each, scale) = (all[at].size(), scale(name));
-                        let screen = sheet.screen && k < 3;
-                        for (to, from) in bytes[k..].iter_mut().step_by(wide).zip(made[at].chunks_exact(each)) {
-                            let x = (from[*which % each] / scale).clamp(0.0, 1.0); // none is 0
-                            let x = if screen { on_screen(x) } else { x };
-                            *to = (x * 255.0 + 0.5) as u8;
-                        }
-                    }
-                    if sheet.name == "color" {
-                        mixed |= bytes.as_chunks::<4>().0.iter().any(|dot| dot[3] != 0 && dot[3] != 255);
-                    }
-                    writer.write_all(&bytes)?;
-                }
-                Ok(())
-            })?;
-            writers.into_iter().try_for_each(|w| w.finish())?;
-        }
+        let sheets: Vec<sheets::Sheet> = (used.iter())
+            .map(|sheet| sheets::Sheet {
+                screen: sheet.screen,
+                of: (sheet.of.iter())
+                    .map(|(name, which)| Some((asked.iter().position(|a| a == name)?, *which, scale(name))))
+                    .collect(),
+            })
+            .collect();
+        let made = sheets::pictures(bench, size, &all, &sheets)?;
+        let color = used.iter().position(|s| s.name == "color");
+        let mixed = color.is_some_and(|at| made[at].1);
 
         let shown = |name: &str, channel: Channel| -> Option<Shown> {
             let sheet = used.iter().find(|s| s.of.iter().any(|(n, _)| *n == name))?;
@@ -418,7 +361,7 @@ impl Leaving {
         let [x, y, far] = if turned { number("brushed") } else { [1.0, 0.5, 1.0] };
         let opacity = one("opacity");
         let of = Theirs {
-            name: self.name.as_str().into(),
+            name: name.into(),
             color: number("color").map(|x| x.min(1.0)),
             opacity: if varies("opacity").is_some() { 1.0 } else { opacity },
             see_through: match varies("opacity") {
@@ -466,38 +409,10 @@ impl Leaving {
         let files: Vec<(Arc<str>, Vec<u8>)> = used
             .iter()
             .map(|s| s.name.into())
-            .zip(files.iter().map(Grows::take))
+            .zip(made.into_iter().map(|(bytes, _)| bytes))
             .collect();
-        orrastra_exchange::written(&of, &files).context("the material can't be written")
-    }
-}
-
-/// Bytes that are written in one place and taken in another.
-#[derive(Clone, Default)]
-struct Grows(Arc<Mutex<Vec<u8>>>);
-
-impl Grows {
-    fn take(&self) -> Vec<u8> {
-        std::mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-}
-
-impl Write for Grows {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).write(bytes)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// How screens have light from 0 to 1.
-fn on_screen(x: f32) -> f32 {
-    if x <= 0.003_130_8 {
-        x * 12.92
-    } else {
-        1.055 * x.powf(1.0 / 2.4) - 0.055
+        let bytes = orrastra_exchange::written(&of, &files).context("the material can't be written")?;
+        Ok(vec![(path.to_owned(), bytes)])
     }
 }
 
@@ -511,6 +426,10 @@ fn goes_on(kept: &Map, lost: &mut Vec<String>) -> Option<String> {
         }
     }
     let mut out = Map::default();
+    if kept.get("mtlx").is_some() || kept.get("inputs").is_some() {
+        lost.push("what its MaterialX file said and is not shown here".into());
+        return None;
+    }
     if let Some(all) = kept.map("extensions") {
         let (stay, go): (Vec<_>, Vec<_>) = all.iter().partition(|(_, of)| names_pictures(of));
         lost.extend(

@@ -185,7 +185,7 @@ The plan calls a material worked out once for a small patch a "material card". I
 - **Saved light only aims.** In finals it sets chances, or gives a first guess that rays correct; it is never seen, so it can't make a picture coarser or leak. Borrowing samples from neighbors and earlier frames is for the moving view only, and marked there. Each such helper gets in only when it is measured to reach equal grain sooner.
 - **Finishing in parts.** Running sums for direct light, bounced light, through glass, under the surface and smoke, each with a second sum of half the samples. A part is judged by its share of the error of the whole, after the step to the screen. A tile may stop only when every lamp that the tree says could matter has been hit and settled, or has been tried so often without a hit that what it could still add is under the limit: after N misses a lamp's share is, with 95 of 100 sureness, under 3/N of what it would give unhidden. Stopping by the same samples that make the picture leans the result a little (known for long; Cycles does the same). It gets ever closer to the right picture, and the render says that it stopped this way.
 - **Colors are three numbers;** a path turns to one wavelength only where something splits light.
-- **Clamping is off in finals** unless switched on, and the render says how much light it took.
+- **Clamping** is a setting of the scene, for the view and finals alike (built with piece 9: *Clamp Indirect* and *Filter Glossy*). New scenes start with it, as in Blender, until the owner says otherwise; older ones have it off. Still to come: the render says how much light it took.
 
 ### Glass, smoke, hair, blur
 
@@ -306,7 +306,7 @@ Everything shown is of scenes made for testing. A picture of a private scene is 
 | The moving view: borrowed and smooth, or grainy and honest | 4, 21 | smooth while moving, raw at rest, a key for raw |
 | Scratches and thin cuts after noise removal | 21 | the plain average wins at rest |
 | New materials behave like Principled or like OpenPBR | 5 | Principled; old scenes keep theirs either way |
-| Clamping of sparkles in finals | 19 | off, one switch |
+| Clamping of sparkles in finals | 9, 19 | on in new scenes, set per scene |
 | Our own step from light to screen, against AgX, Standard and the others | 22 | Answered: new scenes begin with our own (DECISIONS.md) |
 | Mixing lamps after the render against a new render | 18 | mixing warns past 2 stops |
 | Flicker in a moving final with hair and smoke | 28 | more samples, no cleaning of that part |
@@ -611,6 +611,8 @@ Walks under the surface that stay inside thin and sharp shapes and inside their 
 
 *Passes if* the wood board against the plan's reference keeps its moving shine; a walk never leaves through a neighbor; shares of coats are within 1 in 100 of a reference at every distance.
 
+It comes in steps. **Built:** light that goes under the surface of wax, marble, milk and leaves, with *Radius*, *Scale* and *Anisotropy* in both models and in the *Subsurface* surface of the nodes: [DESIGN.md](DESIGN.md), *The picture engine*. Held to Cycles, to a plain walk through a plate, and to white wax in a white room, in which nobody must see it. **Next:** layers with a real thickness, so that oil lies on wood and paint on primer on metal; coats as shares; finishes; what a cut shows inside; several things that are one body.
+
 ### 18. Light groups and mixing
 
 *A person can* change a group's brightness and color after the render, and it is the picture a new render would give.
@@ -679,7 +681,7 @@ How it is built is in [DESIGN.md](DESIGN.md), *Renders into files*. The old app'
 
 *Passes if* the Khronos sample materials match their reference pictures; an unknown material stays in the file as it came.
 
-*So far* (DESIGN.md, "Model files"): glTF comes in, with its model or without. Ten of Khronos' sample models rendered and laid beside their pictures, by eye and under another light: coat, sheen, shine, film, glass thin and thick, brushed metal by number and by picture, unlit. Known to differ: light through leaves has no color of its own. Color that deepens with thickness and rainbows wait for piece 13's second part. glTF goes out too, with a list of what stays behind and nodes worked out into pictures: Khronos' validator finds nothing wrong with the 47 materials of twelve of their samples, and their colors, roughness, metal and glow are the numbers of the originals, where sizes let them be compared. Not the same: strongly brushed metal comes back with a roughness up to 0.1 apart, since Blender's two numbers reach only ten times as rough one way as the other, and steep bumps with a strength below 1 are flatter in places, as in Blender. Pictures worked out for an object's own UV map, with its seams padded, wait for the export of models (after launch). Next: MaterialX, then USD.
+*So far* (DESIGN.md, "Model files"): glTF comes in, with its model or without. Ten of Khronos' sample models rendered and laid beside their pictures, by eye and under another light: coat, sheen, shine, film, glass thin and thick, brushed metal by number and by picture, unlit. Known to differ: light through leaves has no color of its own. Color that deepens with thickness and rainbows wait for piece 13's second part. glTF goes out too, with a list of what stays behind and nodes worked out into pictures: Khronos' validator finds nothing wrong with the 47 materials of twelve of their samples, and their colors, roughness, metal and glow are the numbers of the originals, where sizes let them be compared. Not the same: strongly brushed metal comes back with a roughness up to 0.1 apart, since Blender's two numbers reach only ten times as rough one way as the other, and steep bumps with a strength below 1 are flatter in places, as in Blender. Pictures worked out for an object's own UV map, with its seams padded, wait for the export of models (after launch). MaterialX comes in and goes out: all sample files of the standard that have materials, each kind of node compared with MaterialX's own shaders; what goes out passes its checker, and the pictures of four samples were compared dot by dot with its shaders. A length with a unit is read in meters. Next: USD, and hints where a length is far too large or small for the object (K-129).
 
 ### 26. Plain geometry
 

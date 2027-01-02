@@ -17,8 +17,8 @@ use crate::camera::{Projection, View};
 use crate::pace::Pace;
 use crate::pages::Crowds;
 use crate::paths::{
-    Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, ShutterOnCard, SubjectOnCard, Told, USED,
-    ViewOnCard,
+    Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, ShutterOnCard, SubjectOnCard, Told,
+    UNDER, USED, ViewOnCard,
 };
 use crate::placed::{Pictures, SubjectThere, sent};
 use crate::plain::{Plains, Wires};
@@ -31,6 +31,7 @@ use crate::subject::Subject;
 
 /// Where the groups of each step lie in [`Counts`], for the card to read.
 const GROUPS: u64 = std::mem::offset_of!(Counts, groups) as u64;
+const DEEP_GROUPS: u64 = std::mem::offset_of!(Counts, deep_groups) as u64;
 const COUNTS: u64 = size_of::<Counts>() as u64;
 /// Bytes of a pixel in shaders/grainy.slang.
 const GRAINY: u64 = 28;
@@ -70,6 +71,12 @@ pub struct Quality {
     pub samples: u32,
     /// Surfaces a path comes to at most.
     pub bounces: u32,
+    /// Light that one path finds by chance at once after its first surface, at most: Blender's Clamp Indirect. 0: as much as there is. A lamp
+    /// that it asks may bring more, the more samples there are.
+    pub clamp_indirect: f32,
+    /// How much mirrors and glass are blurred for light on its way from something dull, so that lamps are found in them: Blender's Filter
+    /// Glossy. 0: not at all.
+    pub filter_glossy: f32,
     /// Another number gives other grain; the same one the same picture, bit for bit, on the same card and driver.
     pub seed: u32,
     /// It stops then with what it has.
@@ -81,10 +88,19 @@ impl Default for Quality {
         Quality {
             samples: 256,
             bounces: 12,
+            clamp_indirect: 0.0,
+            filter_glossy: 0.0,
             seed: 0,
             time: None,
         }
     }
+}
+
+/// How rough a mirror is for light from something dull. Blender goes by how likely the path's way was. Here it is the same for all that is
+/// dull, so a surface has one look, and a path needs no more room. At 1 the light under a ball of glass keeps most of its strength; the
+/// more, the calmer and the dimmer it gets.
+fn least_alpha(filter: f32) -> f32 {
+    (0.1 * filter).clamp(0.0, 0.5)
 }
 
 /// A plain view.
@@ -162,6 +178,8 @@ struct Pool {
     /// Every path once: what `free` holds at first.
     all: Buffer,
     counts: Buffer,
+    /// The queue of paths under a surface, and what each needs there. Made with the first picture that has such.
+    deep: Option<[Buffer; 2]>,
 }
 
 impl Pool {
@@ -176,7 +194,18 @@ impl Pool {
             rings: Buffer::new(card, 3 * 2 * many * 4, Memory::Card)?,
             all: sent(card, turns, bytemuck::cast_slice(&all))?,
             counts: Buffer::new(card, COUNTS, Memory::Card)?,
+            deep: None,
         })
+    }
+
+    /// Where those are.
+    fn deep(&mut self, card: &Arc<Card>) -> Result<[u64; 2]> {
+        if self.deep.is_none() {
+            let many = u64::from(self.most);
+            let new = |bytes| Buffer::new(card, many * bytes, Memory::Card);
+            self.deep = Some([new(2 * 4)?, new(UNDER)?]);
+        }
+        Ok(self.deep.as_ref().expect("just made").each_ref().map(Buffer::address))
     }
 
     fn ring(&self, i: u64) -> u64 {
@@ -185,8 +214,9 @@ impl Pool {
 
     fn bytes(&self) -> u64 {
         [&self.paths, &self.shadows, &self.rings, &self.all, &self.counts]
+            .into_iter()
+            .chain(self.deep.iter().flatten())
             .map(Buffer::bytes)
-            .iter()
             .sum()
     }
 }
@@ -587,6 +617,10 @@ impl Tracer {
         if self.pool.is_none() {
             self.pool = Some(Pool::new(&self.card, &mut self.turns, self.limits.paths)?);
         }
+        let deep = match (&self.subject, &mut self.pool) {
+            (Some(there), Some(pool)) if there.has.deep => pool.deep(&self.card)?,
+            _ => [0; 2],
+        };
         let (there, pixels, pool) = (self.subject.as_ref(), self.pixels.as_ref(), self.pool.as_ref());
         let (there, pixels) = (there.expect("just made"), pixels.expect("just made"));
         let pool = pool.expect("just made");
@@ -656,10 +690,14 @@ impl Tracer {
             seed: quality.seed,
             picture: pixels.picture.number(),
             inside: there.around(view.at),
+            most_bounced: quality.clamp_indirect.max(0.0),
+            least_alpha: least_alpha(quality.filter_glossy),
             shutter,
             aims: there.aims.0,
             aims_many: if throws { there.aims.1 } else { 0 },
             spare: 0,
+            deep: deep[0],
+            unders: deep[1],
         };
         self.counted = Counts {
             free: [0, pool.most],
@@ -984,6 +1022,10 @@ impl Tracer {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
         let (has, lamps) = (self.has(), self.subject.as_ref().is_some_and(|s| s.lamps));
         let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, has, lamps)?;
+        let deep = match has.deep {
+            true => Some(rest.deep(&self.card, has)?),
+            false => None,
+        };
         let throws = match self.throws {
             true => Some(rest.throws(&self.card, self.limits.own_walk, has)?),
             false => None,
@@ -1010,7 +1052,7 @@ impl Tracer {
                 .zip(took(work.times(), "shadows"))
                 .map(|(a, b)| a + b);
             let cost = [
-                counts.spent as f32 + counts.shadow_spent as f32,
+                counts.spent as f32 + counts.shadow_spent as f32 + counts.deep_spent as f32,
                 counts.slow_spent as f32,
             ];
             let every = cost[0] + cost[1];
@@ -1025,7 +1067,7 @@ impl Tracer {
             self.load.longest = self.load.longest.max(all);
             // what an older picture's work took says nothing about this one
             if sent.picture == self.picture {
-                self.pace[0].took(sent.most[0], counts.many[1], bounces);
+                self.pace[0].took(sent.most[0], counts.many[1].max(counts.deep_many), bounces);
                 self.pace[1].took(sent.most[1], counts.many[2], slow);
                 if let Some(time) = time.filter(|t| *t > 0.05) {
                     let speed = every / time;
@@ -1043,7 +1085,8 @@ impl Tracer {
                 let c = &counts;
                 // only when neither this work nor one that is still in line may have begun some
                 let ends = sent.ends && self.slots.iter().flat_map(|s| &s.sent).all(|s| s.ends);
-                self.still = ends && c.ready[0] == c.ready[1] && c.slow[0] == c.slow[1] && self.done.samples == c.begun;
+                let empty = [c.ready, c.slow, c.deep].iter().all(|q| q[0] == q[1]);
+                self.still = ends && empty && self.done.samples == c.begun;
                 self.load.ready = c.ready[1].wrapping_sub(c.ready[0]);
                 self.load.slow = c.slow[1].wrapping_sub(c.slow[0]);
                 self.counted = counts;
@@ -1081,8 +1124,10 @@ impl Tracer {
         work.compute_by(&rest.make, &told, counts, GROUPS);
         work.part("bounces");
         // The slow rays beside the bounces: a single one of them can take as long as thousands of quick ones, and nothing should wait for it.
-        // The two have no path in common, and what both write is only ever added to.
-        work.compute_beside(&[(bounce, GROUPS + 12), (slow, GROUPS + 24)], &told, counts);
+        // And those under a surface. They have no path in common, and what several write is only ever added to.
+        let beside = [(bounce, GROUPS + 12), (slow, GROUPS + 24)];
+        let beside: Vec<_> = beside.into_iter().chain(deep.map(|d| (d, DEEP_GROUPS))).collect();
+        work.compute_beside(&beside, &told, counts);
         if let Some(throws) = throws {
             work.compute_by(throws, &told, counts, GROUPS + 36);
         }
