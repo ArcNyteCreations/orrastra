@@ -157,6 +157,42 @@ impl Flow {
         }
     }
 
+    /// The box across the axis of all that comes from between `low` and `high` at these heights. However short a floor is, it counts.
+    pub fn bounds(&self, low: P2, high: P2, [from, to]: P2) -> [P2; 2] {
+        let mut all = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
+        let last = self.floors.len() - 1;
+        for (i, floor) in self.floors.iter().enumerate() {
+            for piece in 0..PIECES {
+                let ends = [piece, piece + 1].map(|k| f64::from(k) / f64::from(PIECES));
+                let [bottom, top] = ends.map(|t| floor.low + t * floor.tall);
+                // beyond the first and the last it goes on as there
+                let is_below = to < bottom && !(i == 0 && piece == 0);
+                let is_above = from > top && !(i == last && piece == PIECES - 1);
+                if is_below || is_above {
+                    continue;
+                }
+                let [x, y, w, h, turn] = floor.ways.map(|way| range(&part(&way, ends)));
+                let spread = turn[1] - turn[0];
+                for k in 0..16 {
+                    let pick = |bit: u32, of: P2| of[(k >> bit & 1) as usize];
+                    let u = (pick(0, [low[0], high[0]]) - self.middle[0]) * pick(1, w);
+                    let v = (pick(2, [low[1], high[1]]) - self.middle[1]) * pick(3, h);
+                    // on its way round it goes that much farther than at both ends
+                    let over = u.hypot(v) * (spread * spread / 8.0).min(2.0);
+                    for turn in turn {
+                        let (sin, cos) = libm::sincos(turn);
+                        for (n, (at, aside)) in [(cos * u - sin * v, x), (sin * u + cos * v, y)].into_iter().enumerate()
+                        {
+                            all[0][n] = all[0][n].min(self.middle[n] + aside[0] + at - over);
+                            all[1][n] = all[1][n].max(self.middle[n] + aside[1] + at + over);
+                        }
+                    }
+                }
+            }
+        }
+        all
+    }
+
     pub fn at(&self, height: f64) -> Here {
         let number = self.floors.partition_point(|f| f.low <= height).max(1) - 1;
         let floor = &self.floors[number];

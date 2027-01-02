@@ -708,6 +708,22 @@ fn what_flows_through_sections_goes_where_they_say() {
             assert!(v.abs() < 1e-8, "{v} off the circle at {z}");
         }
     }
+    // a collar of 10 cm is in the box, where a grid of samples would miss it
+    let collar = |at, size| FlowSection {
+        at,
+        moved: [0.0; 2],
+        size: [size; 2],
+        turn: 0.0,
+    };
+    let collared = Change::Deform(Deform::Flow {
+        axis: 2,
+        middle: [0.0; 2],
+        sections: vec![collar(0.01, 1.0), collar(0.06, 2.0), collar(0.11, 1.0)],
+        square: [true; 2],
+    });
+    let gauge = Gauge::new(&changed(shape(ShapeKind::Pulled(block([0.5, 0.5, 1.0]))), collared));
+    let hit = gauge.probe().hit([4.0, 0.0, 0.06], [-1.0, 0.0, 0.0], 9.0).unwrap();
+    assert!((hit.at[0] - 1.0).abs() < 1e-4, "the collar ends at {}", hit.at[0]);
     for i in 0..1500 {
         let mut dice = Dice(9_500_000 + i);
         let of = match i % 2 {

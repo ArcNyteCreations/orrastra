@@ -568,6 +568,15 @@ impl Deformed {
             let all = [low.map(|x| x - height.abs()), high.map(|x| x + height.abs())];
             return [all; 2];
         }
+        if let Deform::Flow { axis, .. } = &self.of {
+            // not by samples: a section that reaches only a little way would stand between them
+            let [u, v] = others(*axis);
+            let across = [low, high].map(|p| [p[u], p[v]]);
+            let found = self.flow().bounds(across[0], across[1], [low[*axis], high[*axis]]);
+            let (mut from, mut to) = (low, high);
+            ([from[u], from[v]], [to[u], to[v]]) = (found[0], found[1]);
+            return [[from, to]; 2];
+        }
         const MANY: usize = 16;
         let (mut from, mut to) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         let mut grows = 1f64;
@@ -599,14 +608,7 @@ impl Deformed {
             let off = off_axis(*axis, low, high);
             sure += off * (1.0 / libm::cos(0.5 * self.corner).max(0.05) - 1.0) + off * self.corner.min(2.0);
         }
-        let mut both = [pad, sure].map(|by| [from.map(|x| x - by), to.map(|x| x + by)]);
-        if let Deform::Flow { axis, .. } = &self.of {
-            // nothing moves along it
-            for all in &mut both {
-                (all[0][*axis], all[1][*axis]) = (low[*axis], high[*axis]);
-            }
-        }
-        both
+        [pad, sure].map(|by| [from.map(|x| x - by), to.map(|x| x + by)])
     }
 
     /// The box to look for the surface in: along a curve what lies along each leg and around each corner, else what
