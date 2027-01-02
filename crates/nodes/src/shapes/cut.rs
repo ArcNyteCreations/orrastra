@@ -1027,7 +1027,11 @@ fn core(call: &Call, there: Spot, face: Option<&Stand>, ends: f64, wide: f64) ->
 /// Where it stands: Z points out of the face.
 pub(super) fn place(call: &Call, face: Option<(&Anchor, &Stand)>) -> Spot {
     let was = Spot::new(call.numbers("center"), call.numbers("rotation"), 1.0);
-    let Some((anchor, now)) = face else { return was };
+    face.map_or(was, |(anchor, now)| carried(was, anchor, now))
+}
+
+/// Where something is now that stood so when its face was written down.
+pub(crate) fn carried(was: Spot, anchor: &Anchor, now: &Stand) -> Spot {
     let axes = anchor.axes.unwrap_or(now.axes);
     let (then, here) = (square(axes), square(now.axes));
     // what pointed along an axis then points along the same one now

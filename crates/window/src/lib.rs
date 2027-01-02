@@ -1547,6 +1547,11 @@ impl Inside {
             }
             // with points, edges and faces in the hand its key takes those
             ("move", _) if self.grabs().is_some() && !self.now.parts.is_empty() => self.pulls_picked(ui),
+            // with a tool of the cutter in the hand its key takes the cut or the screw that is picked
+            ("move", _) if self.look.tool.is_some_and(cutting::is_cutter) && self.now.on_faces().next().is_some() => {
+                self.moves_picked_on_face(ui);
+            }
+            ("move_on_face", _) => self.moves_picked_on_face(ui),
             (id, _) if orrastra_tools::tool(id).is_some() => self.begin_tool(ui, id, None),
             ("save_view", _) => self.save_view(),
             ("render_view", _) => self.render_view(),

@@ -7,7 +7,7 @@ mod between;
 pub(crate) mod bridge;
 pub(crate) mod cage;
 mod curves;
-mod cut;
+pub(crate) mod cut;
 mod deforms;
 mod edges;
 pub(crate) mod extrude;
@@ -94,7 +94,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("cut", cut::cut)
     },
     NodeCode {
-        version: 3,
+        version: 4,
         ..quick("hardware", hardware::hardware)
     },
     NodeCode {

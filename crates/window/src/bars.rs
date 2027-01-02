@@ -252,8 +252,8 @@ const PIES: [(Pie, [&str; 8]); 6] = [
         [
             "tool_cut_path",
             "tool_cut_slot",
-            "line_inside_face",
-            "hardware_along_edges",
+            "tool_cut_panel",
+            "tool_cut_handle",
             "tool_cut_hole",
             "tool_cut_screw",
             "tool_cut_rivet",
@@ -261,6 +261,9 @@ const PIES: [(Pie, [&str; 8]); 6] = [
         ],
     ),
 ];
+
+/// What lies below the pie of details: these work on the faces or edges that are picked.
+const BELOW_DETAILS: [&str; 2] = ["line_inside_face", "hardware_along_edges"];
 
 /// What the menu of the view offers for what is picked and for the empty view, and that of the node editor.
 const ON_OBJECT: &[&[&str]] = &[
@@ -558,7 +561,12 @@ impl Inside {
                 ..Item::default()
             };
             let items: Vec<Item> = all.iter().map(item).collect();
-            if let Some(Some(c)) = ui.pie(Id::of(pie), &items, &[]).map(|i| all[i]) {
+            let below = if pie == Pie::Details { &BELOW_DETAILS[..] } else { &[] };
+            let below: Vec<_> = below.iter().map(|id| command(id)).collect();
+            let more: Vec<Item> = below.iter().map(item).collect();
+            if let Some(i) = ui.pie(Id::of(pie), &items, &more)
+                && let Some(Some(c)) = all.iter().chain(&below).nth(i)
+            {
                 self.go(ui, c.id);
             }
         }

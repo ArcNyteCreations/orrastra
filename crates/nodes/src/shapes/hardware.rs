@@ -9,7 +9,7 @@ use orrastra_field::{
     Bend, Change, Contour, Ends, Gauge, Operation, Pulled, Seam, Shape, ShapeKind, Spot, Stand, Thread, dot, long,
     scale, sub,
 };
-use orrastra_scene::Value;
+use orrastra_scene::{Value, hardware_reads};
 
 use super::cut::{OFF, OVER, air_at, face, place};
 use super::sizes::{Size, size_of};
@@ -38,6 +38,16 @@ pub(super) struct Here {
 }
 
 pub(super) fn hardware(call: &Call) -> Result<Vec<Data>> {
+    // what isn't shown for this kind may still be set from before, and mustn't count
+    let all = call.kind.settings.iter().zip(call.settings);
+    let counts = |id: &str| hardware_reads(id, |of| Some(call.setting(of).clone()));
+    let all = all.map(|(setting, now)| if counts(&setting.id) { now } else { &setting.default });
+    let settings: Vec<Value> = all.cloned().collect();
+    let call = &Call {
+        settings: &settings,
+        upstream: None,
+        ..*call
+    };
     let of = call.shape("field")?;
     let Stood {
         size,
