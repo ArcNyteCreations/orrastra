@@ -339,7 +339,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 
 Numbers are names, not the order. An empty last column means: nothing of stage 3 beyond what the pieces before it already needed. **Who writes a panel** is the piece that brings the settings, in a file of its own under `window/panels`.
 
-Lists that many pieces add to (commands, node types, `LATER` in `core/src/search.rs`, `names.txt`, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted.
+Lists that many pieces add to (commands, node types, `names.txt`, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted.
 
 **Until the library (24) is there,** 3, 11 and 17 keep a person's cutters, kit pieces and brushes as files in their own folder, in the library's form, and 24 takes them over. 26 exports without UVs until 27 is merged, and says so.
 
@@ -367,7 +367,6 @@ Lists that many pieces add to (commands, node types, `LATER` in `core/src/search
 | A box in the view takes what is behind too | A switch, front only or through | 9 |
 | A seam acts wherever two surfaces are near | Where they meet, and held back where a wall is too thin. Acting by nearness stays as a choice for soft joins, and is what `Smooth` always does. A step of a scene saved before keeps it, so the scene looks as it did, and its strip offers the new way | 4 |
 | `crates/cutting`, a program of its own | Gone; its cases are `orrastra --trial --cuts` | 3 |
-| The list `LATER` of the search says "not here yet" | One line fewer for each tool | each |
 | Every node of a chain is a job of its own; old results are cleared all at once; the view goes through all objects twice a move | A thread goes on with the node it made ready; cleared in small portions or at rest; unchanged objects keep their parts | before 1b |
 | A scene holds the assets it uses | They can also be files of the library, linked or copied | 24 |
 

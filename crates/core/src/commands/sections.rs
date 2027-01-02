@@ -56,7 +56,7 @@ pub(super) fn list() -> Vec<Command> {
         Command {
             keys: &["Ctrl+Alt+R"],
             at: Where::View,
-            words: "loft ring loop edge cross profile bulge waist taper organic flow insert scale thickness",
+            words: "loft ring loop edge cross profile bulge swell waist taper organic flow insert scale thickness",
             inputs: vec![
                 object(),
                 axis(),
