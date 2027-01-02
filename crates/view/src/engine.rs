@@ -284,6 +284,7 @@ impl Parts {
                 low,
                 high,
                 random: chance(&part.object),
+                throws: object.is_some_and(|object| object.is("caustics")),
                 ..Object::default()
             });
             let own = part.shape.drawn();
@@ -525,6 +526,7 @@ pub(crate) fn lamp(light: &Light, frame: &Matrix) -> Lamp {
         },
         shadow: light.shadow,
         seen: light.seen,
+        throws: light.caustics,
         shares: light.shares,
     }
 }

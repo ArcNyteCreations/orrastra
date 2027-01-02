@@ -708,6 +708,11 @@ impl Surface {
         } else {
             color
         };
+        let clear_color = match open_pbr {
+            _ if m.flags & flags::DEEP_COLOR != 0 => [1.0; 3],
+            true => three(Slot::TRANSMISSION_COLOR, 1.0),
+            false => color,
+        };
         let tint = three(Slot::SPECULAR_TINT, MOST_LIGHT);
         let edge = each(tint, |c| c.min(1.0));
         let told = one(Slot::IOR, 1.0e-3, 100.0);
@@ -745,7 +750,7 @@ impl Surface {
             let glossy = scaled(edge, f0);
             let solid = both(glossy, color, |g, c| g + (1.0 - g) * c);
             let solid = mixed(solid, under_color, under);
-            let clear = both(glossy, three(Slot::TRANSMISSION_COLOR, 1.0), |g, c| g + (1.0 - f0) * c);
+            let clear = both(glossy, clear_color, |g, c| g + (1.0 - f0) * c);
             let all = mixed(mixed(solid, clear, through), color, metallic);
             let back = 1.0 - (1.0 - coat_mean(coat_ior)) / (coat_ior * coat_ior);
             let straight = dielectric(dot(coat_n, spot.eye).clamp(1.0e-4, 1.0), coat_ior).0;
@@ -783,11 +788,7 @@ impl Surface {
         }
         if through > 0.0 {
             let much = scaled(left, through);
-            let tints = if open_pbr {
-                three(Slot::TRANSMISSION_COLOR, 1.0)
-            } else {
-                color
-            };
+            let tints = clear_color;
             let f0 = match open_pbr {
                 true if coat > 0.0 => shine_f0,
                 true => [f0_of(glass_ior); 3],
@@ -1665,6 +1666,11 @@ mod tests {
                     anisotropic: self.share(),
                     anisotropic_rotation: self.share(),
                     transmission_weight: self.share(),
+                    transmission_depth: f32::from(self.number() < 0.3),
+                    transmission_scatter: [0.0; 3],
+                    transmission_scatter_anisotropy: 0.0,
+                    transmission_dispersion_scale: 0.0,
+                    transmission_dispersion_abbe_number: 20.0,
                     coat_weight: self.share(),
                     coat_roughness: self.share(),
                     coat_ior: self.between(1.0, 2.5),
@@ -1689,6 +1695,11 @@ mod tests {
                 specular_roughness_anisotropy: self.share(),
                 specular_ior: self.between(1.0, 3.0),
                 transmission_weight: self.share(),
+                transmission_depth: f32::from(self.number() < 0.3),
+                transmission_scatter: [0.0; 3],
+                transmission_scatter_anisotropy: 0.0,
+                transmission_dispersion_scale: 0.0,
+                transmission_dispersion_abbe_number: 20.0,
                 transmission_color: self.color(),
                 subsurface_weight: self.share(),
                 subsurface_color: self.color(),

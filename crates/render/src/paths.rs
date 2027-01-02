@@ -16,7 +16,7 @@ pub(crate) use shared;
 
 /// Bytes of a path, of a waiting shadow ray, and of what is held for each pixel.
 pub(crate) const PATH: u64 = 112;
-pub(crate) const SHADOW_RAY: u64 = 88;
+pub(crate) const SHADOW_RAY: u64 = 100;
 pub(crate) const SUM: u64 = 48;
 pub(crate) const GIVEN: u64 = 32;
 
@@ -43,6 +43,7 @@ shared!(ThingOnCard {
     id: u32,
     object: u32,
     moves: u32,
+    throws: u32,
 });
 
 shared!(Page {
@@ -123,6 +124,8 @@ shared!(MaterialsOnCard {
     objects: u64,
     /// [`ClearOnCard`], by rank. The first is air.
     clear: u64,
+    /// Whether light goes straight through any.
+    straight: u64,
 });
 
 shared!(
@@ -133,6 +136,14 @@ shared!(
         tint: V3,
         /// 1: some of what is made of it can't be asked whether a place is inside.
         by_list: u32,
+        /// Of the light in it, with each meter.
+        lost: V3,
+        leans: f32,
+        scattered: V3,
+        /// [`crate::GlassShadow`].
+        shadow: u32,
+        much: f32,
+        splits: f32,
     }
 );
 
@@ -151,6 +162,15 @@ shared!(LightsOnCard {
     seen: u32,
     around: V3,
     skies_many: u32,
+});
+
+shared!(AimOnCard {
+    low: V3,
+    lamp: u32,
+    high: V3,
+    upto: f32,
+    share: f32,
+    spare: [u32; 3],
 });
 
 shared!(LampOnCard {
@@ -253,6 +273,10 @@ shared!(Engine {
     picture: u32,
     inside: [u32; 2],
     shutter: ShutterOnCard,
+    /// [`AimOnCard`].
+    aims: u64,
+    aims_many: u32,
+    spare: u32,
 });
 
 shared!(Counts {
@@ -263,8 +287,10 @@ shared!(Counts {
     many: [u32; 3],
     from: [u32; 3],
     make_first: u64,
-    /// Of new paths, of bounces, of slow rays.
-    groups: [[u32; 3]; 3],
+    /// Of new paths, of bounces, of slow rays, of paths from lamps.
+    groups: [[u32; 3]; 4],
+    throw_first: u64,
+    throw_many: u32,
     ended: u32,
     bounces: u32,
     shadows: u32,
@@ -273,6 +299,8 @@ shared!(Counts {
     goes: u32,
     bad: u32,
     capped: u32,
+    cut: u32,
+    crowded: u32,
     spent: u32,
     slow_spent: u32,
     shadow_spent: u32,

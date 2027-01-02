@@ -4,6 +4,9 @@ import bounce;
 import shadow;
 import engine;
 import light;
+#ifdef GLASS
+import thrown;
+#endif
 import walk;
 
 [[vk::push_constant]] Told told;
@@ -24,3 +27,8 @@ void glance(uint2 at : SV_DispatchThreadID) { one_glance<OwnWalk>(told, at); }
 
 [shader("compute")] [numthreads(8, 8, 1)]
 void learn(uint2 at : SV_DispatchThreadID) { one_learn<OwnWalk>(learns, at); }
+
+#ifdef GLASS
+[shader("compute")] [numthreads(64, 1, 1)]
+void throws(uint i : SV_DispatchThreadID) { one_throw<OwnWalk>(told, i); }
+#endif

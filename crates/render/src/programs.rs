@@ -19,6 +19,8 @@ pub(crate) struct Has {
     pub pieces: bool,
     /// Some of them are clear and have an inside. Those programs have formulas and pieces too. Only bounces ask what a path is in.
     pub glass: bool,
+    /// Light goes straight through some of those, so shadow rays ask it too.
+    pub straight: bool,
     /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
     pub moves: bool,
 }
@@ -38,7 +40,7 @@ impl Has {
     fn plainer(self) -> Has {
         Has {
             asks: self.asks.min(Asks::Formulas),
-            glass: false,
+            glass: self.straight,
             ..self
         }
     }
@@ -74,10 +76,11 @@ fn by(card: &Card, own: bool, has: Has) -> Code {
 }
 
 fn slow(has: Has) -> Code {
-    if has.moves {
+    if has.moves || has.glass && has.pieces {
         return orrastra_gpu::code!("slow_formulas_glass_moves_pieces");
     }
     match (has.asks, has.pieces) {
+        _ if has.glass => orrastra_gpu::code!("slow_formulas_glass"),
         (Asks::Numbers, false) => orrastra_gpu::code!("slow"),
         (_, false) => orrastra_gpu::code!("slow_formulas"),
         (Asks::Numbers, true) => orrastra_gpu::code!("slow_pieces"),
@@ -140,6 +143,8 @@ pub(crate) struct Rest {
     pub calm: crate::calm::Programs,
     /// Without lamps but a sun, and with all.
     bounce: [Each<Compute>; 2],
+    /// What chosen lamps send out.
+    throws: Each<Compute>,
     /// What follows shadow rays, and slow rays.
     beside: Each<[Compute; 2]>,
 }
@@ -211,7 +216,7 @@ impl Rest {
             asks: Asks::Formulas,
             pieces,
             glass,
-            moves: false,
+            ..Default::default()
         };
         let plainer = has.plainer();
         let bounce = if lamps { "bounce_lamps" } else { "bounce" };
@@ -241,8 +246,15 @@ impl Rest {
             make,
             show,
             bounce: [Each::new(bounce), Each::default()],
+            throws: Each::default(),
             beside: Each::new([shadows, slow]),
         })
+    }
+
+    /// Made only once a lamp is chosen for that.
+    pub fn throws(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
+        self.throws
+            .get(has, || Compute::new(card, by(card, own, has), "throws"))
     }
 
     /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays. `lamps`: the

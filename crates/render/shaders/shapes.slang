@@ -31,6 +31,7 @@ public struct Thing
     public uint id;              // what is given out for it
     public uint object;          // which one it belongs to: see values.slang
     public uint moves;           // where its places lie in `ways` while the shutter is open. 0: it stands still
+    public uint throws;          // 1: the bright patterns it makes of the light of chosen lamps are sent out from there: see thrown.slang
 };
 
 // A box of our own tree. The nodes of a tree lie one after the other, a box before what is in it, so a walk is one number that only

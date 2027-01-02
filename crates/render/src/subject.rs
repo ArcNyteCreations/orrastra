@@ -110,6 +110,8 @@ pub struct Object {
     pub index: f32,
     /// 0 to 1, another one for each object.
     pub random: f32,
+    /// Lamps that are chosen for it send light by way of this one: see [`crate::Lamp::throws`].
+    pub throws: bool,
 }
 
 impl Default for Object {
@@ -121,6 +123,7 @@ impl Default for Object {
             color: [1.0; 4],
             index: 0.0,
             random: 0.0,
+            throws: false,
         }
     }
 }

@@ -19,6 +19,7 @@ static const uint SKY = 5;
 public static const uint ALONE = 1;      // only who asks it gets its light, but for mirrors and clear things: what it gives depends on the kind of surface, or it has no shadow
 public static const uint NO_SHADOW = 2;
 public static const uint SEEN = 4;       // by the camera itself
+public static const uint THROWN = 8;     // it sends light out through chosen things: see thrown.slang
 
 public struct Lamp
 {

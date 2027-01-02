@@ -39,7 +39,9 @@ pub use calm::Calm;
 pub use camera::{Bend, Iris, Part, Projection, Ray, View};
 pub use lights::{Lamp, LampKind};
 pub use matcap::{MATCAPS, MatCap};
-pub use material::{Column, KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot};
+pub use material::{
+    Column, GlassShadow, KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot,
+};
 pub use moved::{Finder, Moved, Sight};
 pub use plain::{Plain, Point};
 pub use reference::{Reference, reference};

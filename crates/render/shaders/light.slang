@@ -24,6 +24,15 @@ public struct Lights
     public float3 around; public uint skies_many;   // all the light of the skies as if it came from everywhere alike, for a first look
 };
 
+// A box around things that bend or mirror the light of a lamp, which that lamp sends light to by itself: see thrown.slang.
+public struct Aim
+{
+    public float3 low; public uint lamp;            // its place in Lights::lamps
+    public float3 high; public float upto;          // the shares of this one and all before it
+    public float share;                             // of all that is sent
+    public uint spare[3];
+};
+
 // One lamp, asked.
 public struct Asks
 {
@@ -33,6 +42,7 @@ public struct Asks
     public float chance;         // that this lamp and this way were taken, for each unit of angle; ONLY_WAY when a path can't run into it
     public uint lamp;            // its place in Subject::lamps
     public float3 shares;        // see `Lamp`
+    public bool thrown;          // it sends light out by itself
 
     // What counts of its light on a surface that sends a path this way with that chance.
     public float weight(float other) { return far < ENDLESS && !worth(other) ? 1.0 : weigh(chance, other); }
@@ -52,6 +62,7 @@ public struct Looks_out
     public float near, far;      // the stretch of it that is asked about
     public bool ends;            // it meets nothing at the end of that
     public float time;           // in the shutter
+    public bool gathered;        // the light of lamps that send it out themselves is there already
 
     public bool from_camera() { return (history >> 28) == 0; }
 };
@@ -87,7 +98,7 @@ public struct LoneSun : ILamps
     public static Asks ask(Lights* l, float3 at, float3 up, float which, float2 u, float time)
     {
         float chance = sun_chance(l.sun_wide);
-        return { around(l.sun, u, u.x * l.sun_wide), ENDLESS, sun_glows(l) / chance, chance, l.sun_number, 1.0 };
+        return { around(l.sun, u, u.x * l.sun_wide), ENDLESS, sun_glows(l) / chance, chance, l.sun_number, 1.0, false };
     }
 
     public static float3 met(Lights* l, Looks_out o)
@@ -103,7 +114,7 @@ public struct AllLamps : ILamps
 {
     public static Asks ask(Lights* l, float3 at, float3 up, float which, float2 u, float time)
     {
-        Asks none = { up, 0.0, 0.0, ONLY_WAY, 0, 1.0 };
+        Asks none = { up, 0.0, 0.0, ONLY_WAY, 0, 1.0, false };
         if (l.lamps_many == 0) return none;
         uint i = 0;
         float taken = l.lamps_many == 1 ? 1.0 : choose(l.tree, at, up, which, i);
@@ -114,7 +125,7 @@ public struct AllLamps : ILamps
         // of this lamp alone, also where suns stand in front of each other: each comes to its light by itself
         float chance = s.chance * taken;
         bool alone = (lamp.flags & ALONE) != 0;
-        return { s.to, (lamp.flags & NO_SHADOW) != 0 ? 0.0 : s.far, s.light / chance, alone ? ONLY_WAY : chance, lamp.number, lamp.shares };
+        return { s.to, (lamp.flags & NO_SHADOW) != 0 ? 0.0 : s.far, s.light / chance, alone ? ONLY_WAY : chance, lamp.number, lamp.shares, (lamp.flags & THROWN) != 0 };
     }
 
     public static float3 met(Lights* l, Looks_out o)
@@ -142,6 +153,7 @@ public struct AllLamps : ILamps
     // How much of its light counts for a ray that ran into it. `chance`: that who asks this lamp asks this way.
     static float counts(Lights* l, OneLamp lamp, Looks_out o, float chance)
     {
+        if (o.gathered && (lamp.flags & THROWN) != 0) return 0.0;
         if (o.from_camera()) return (lamp.flags & SEEN) != 0 ? 1.0 : 0.0;
         if ((lamp.flags & ALONE) != 0) return o.chance < ONLY_WAY ? 0.0 : (o.history & WAS_THROUGH) != 0 ? lamp.shares.z : lamp.shares.y;
         return o.chance >= ONLY_WAY ? 1.0 : weigh(o.chance, chance * chance_of(l.tree, o.at, o.up, lamp.trail));

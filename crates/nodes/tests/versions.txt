@@ -104,7 +104,7 @@ instance_set_transform 1 1e088302ba119058
 instance_split 1 07f9453df46a3e30
 instance_to_points 1 aeb5ea41bee8ac4c
 instance_transform 1 3887b72ccc0f0441
-light 2 57522e3723f68e16
+light 3 f60954bddc62cc15
 line 1 6c29e0e2c08f96cc
 linked_scene 1 e9ddda72fefec0f6
 list_count 1 556c442baf246205
