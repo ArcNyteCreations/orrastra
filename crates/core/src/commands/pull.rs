@@ -729,6 +729,11 @@ impl<'a> Solid<'a> {
                         self.grow(end, by.max(-least))?;
                     }
                 }
+                // out of the surface it stands on it, and below that it lies in it
+                ("cut", Some((2, sign))) if self.word("mode") == "face" => {
+                    let high = self.within("height", self.number("height") + sign * goes[2]);
+                    self.set("height", high.into())?;
+                }
                 ("cut", Some((2, sign))) => {
                     // the other end lies in the face, or in the air over it
                     let adds = ["add", "make"].contains(&&*self.word("mode"));

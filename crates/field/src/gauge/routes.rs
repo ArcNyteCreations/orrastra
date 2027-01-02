@@ -108,6 +108,12 @@ impl Gauge {
             Node::Material(of, _) | Node::Inside(of, _) => next(*of, 0, p, d),
             // it is not known how far these move a surface
             Node::Tiles(of, _) => next(*of, 0, p, f64::INFINITY),
+            Node::Drawn(a, b, _, around) => {
+                next(*a, 0, p, d);
+                if around.least(p, 0.0) <= d {
+                    next(*b, 1, p, d);
+                }
+            }
             Node::Between(a, b, ..) => [a, b]
                 .into_iter()
                 .zip(0..)
@@ -252,15 +258,21 @@ impl Gauge {
     }
 
     /// As [`super::Owner::copy`] has it.
-    fn copy(&self, route: &Route) -> u64 {
+    pub(crate) fn copy(&self, route: &Route) -> u64 {
         self.taken(route).fold(0, |all, (.., copy)| all.wrapping_add(copy))
+    }
+
+    /// Whether two solids were made by the same step.
+    pub(crate) fn is_one_step(&self, a: u32, b: u32) -> bool {
+        self.leaves[a as usize] == self.leaves[b as usize]
     }
 
     pub(crate) fn leaf(&self, route: &Route) -> &Leaf {
         self.solid(route.leaf)
     }
 
-    fn solid(&self, leaf: u32) -> &Leaf {
+    /// A solid by its place in the list of them.
+    pub(crate) fn solid(&self, leaf: u32) -> &Leaf {
         match &self.nodes[self.places[leaf as usize] as usize] {
             Node::Leaf(_, leaf) => leaf,
             _ => unreachable!("a solid stays where it was put"),
