@@ -11,7 +11,7 @@ use orrastra_nodes::Results;
 use orrastra_render::{Limits, Pane, Tracer};
 use orrastra_scene::{Material, Name, Object, SURFACE, Scene, Wire, matter};
 use orrastra_view::{Iris, Parts, Surfaces, Viewer};
-use stage::{made, pixels, seen, shape};
+use stage::{made, pixels, seen, shape, wired};
 
 /// Shapes, meshes, lines and dots, their colors, what is picked and under the mouse, the grid, X-ray, stripes, fronts and backs of
 /// faces, and a view without perspective: only along edges, also those of stripes, is a pixel here and there another one.
@@ -83,6 +83,53 @@ fn the_engine_draws_solid_as_before() {
         let other = old.chunks(4).zip(new.chunks(4)).filter(differs).count();
         assert!(other < 400, "{name}: {other} pixels are others");
     }
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// A curve with a radius is as thick as it says, and a hair stays whole where it is far thinner than a pixel.
+#[test]
+fn a_hair_is_never_lost() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let camera = Camera {
+        target: [0.0; 3],
+        distance: 6.0,
+        flat: true,
+        ..Camera::FIRST
+    };
+    let size = [240, 160];
+    let mut drawn = |radius: f64| {
+        let wide = format!(r#"{{"radius": {radius}}}"#);
+        let line = r#"{"origin": [0, 0, -9], "length": 18, "points": 7}"#;
+        let scene = wired(
+            &[("line", "line", line), ("all", "curve_radius", &wide)],
+            &["line.geometry all.geometry"],
+        );
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let subject = Arc::new(stage::subject(&desk, &parts, &Scene::new(), &Arc::new(Results::default())).0);
+        let mut pane = Pane::new(&card, size).unwrap();
+        let into = Image::new(&card, size, Format::Color).unwrap();
+        tracer
+            .plain(&mut pane, &seen(&parts, &camera).plainly(&subject), None, &into)
+            .unwrap();
+        into.read(&mut turns).unwrap()
+    };
+    let none = drawn(1e-9)[..4].to_vec();
+    let mut across = |radius: f64| -> Vec<usize> {
+        let differs = |pixel: &&[u8]| (0..3).any(|k| pixel[k].abs_diff(none[k]) > 24);
+        let all = drawn(radius);
+        let rows = all.chunks(4 * size[0] as usize);
+        rows.map(|row| row.chunks(4).filter(differs).count()).collect()
+    };
+    let hair = across(0.00004);
+    assert!(hair.iter().all(|many| (1..=4).contains(many)), "{hair:?}");
+    let tube = across(0.25);
+    let pixels = 0.5 * f64::from(size[1]) / (2.0 * camera.half());
+    assert!(
+        tube.iter().all(|many| (*many as f64 - pixels).abs() < 2.5),
+        "{tube:?}, not {pixels}"
+    );
     assert_eq!(card.mistakes(), 0);
 }
 

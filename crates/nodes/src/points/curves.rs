@@ -19,6 +19,7 @@ pub(super) const CODES: &[NodeCode] = &[
     code("curve_from_edges", Sort::Whole(needs), from_edges),
     code("curve_make", Sort::Whole(needs), make),
     code("curve_normal", Sort::Whole(needs), normal),
+    code("curve_radius", Sort::Whole(needs), radius),
     code("curve_resample", Sort::Whole(needs), resample),
     code("curve_reverse", Sort::Whole(needs), reverse),
     code("curve_to_points", Sort::Whole(needs), to_points),
@@ -26,6 +27,9 @@ pub(super) const CODES: &[NodeCode] = &[
     code("curve_tube", Sort::Whole(needs), tube),
     code("edge_paths_curves", Sort::Whole(needs), paths),
 ];
+
+/// How thick a curve or a ball is at a point, in meters.
+const RADIUS: &str = "radius";
 
 fn needs(call: &Call) -> Result<u64> {
     let one = call.geometries("geometry").next();
@@ -654,6 +658,38 @@ fn normal(call: &Call) -> Result<Vec<Data>> {
     }
     let mut made = geometry.clone().into_owned();
     made.points.set("N", here.column(normal, 3)?);
+    Ok(vec![made.into()])
+}
+
+/// How thick each curve is from its first point to its last, in the column pictures read.
+fn radius(call: &Call) -> Result<Vec<Data>> {
+    let geometry = call.geometry("geometry")?;
+    let here = Here::new(&geometry, call.bench, Domain::Point);
+    let wide = call.wired("radius", ValueKind::Number);
+    let wide = here.read(&wide.unwrap_or_else(|| Formula::number(call.number("radius"))))?;
+    let only = here.mask(call.wired("where", ValueKind::Yes).as_ref())?;
+    let (tip, shape) = (call.number("tip"), call.number("shape"));
+    // what Blender's hair does with its Strand Shape
+    let power = if shape < 0.0 { 1.0 + shape } else { 1.0 / (1.0 - shape) };
+    let mut all = match geometry.points.get(RADIUS).filter(|c| c.kind == ColumnKind::Real(1)) {
+        Some(c) => c.all::<f32>()?,
+        None => vec![0.0; wide.len()],
+    };
+    let lines = geometry.held(call.bench)?.lines();
+    for line in 0..lines.many() {
+        let length = lines.length(line);
+        for i in lines.steps(line) {
+            let p = lines.point[i];
+            if only.as_ref().is_some_and(|only| !only[p]) {
+                continue;
+            }
+            let left = 1.0 - if length > 0.0 { lines.along[i] / length } else { 0.0 };
+            let share = tip + (1.0 - tip) * left.max(0.0).powf(power);
+            all[p] = (f64::from(wide[p]) * share).max(0.0) as f32;
+        }
+    }
+    let mut made = geometry.clone().into_owned();
+    made.points.set(RADIUS, here.column(all, 1)?);
     Ok(vec![made.into()])
 }
 

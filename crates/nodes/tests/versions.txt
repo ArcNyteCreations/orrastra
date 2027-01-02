@@ -33,6 +33,7 @@ curve_make 1 b037d26c558d14f5
 curve_normal 1 e2f7455cb4b1cb3d
 curve_point 1 59de632699507d0a
 curve_quad 1 125086da7976f92c
+curve_radius 1 6fee93067016fa90
 curve_resample 1 d851de51fd8c42cc
 curve_reverse 1 d9d73fa3c9cfec2f
 curve_sample 1 67eff3ec80832338
