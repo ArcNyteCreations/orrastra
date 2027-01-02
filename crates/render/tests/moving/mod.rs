@@ -93,6 +93,7 @@ fn at(t: f64) -> (Subject, View) {
         slide: Some(Slide {
             picture: 0,
             before: 0.5,
+            focus: t,
             size: [0.6, 0.6],
             middle: [0.0; 2],
             turn: 30.0 * t,

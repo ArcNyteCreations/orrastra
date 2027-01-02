@@ -544,3 +544,30 @@ fn copies_along_a_line_do_not_come_late_to_a_part_that_was_changed() {
     let said = desk.notice().unwrap();
     assert!(said.bad && said.text.contains("was changed"), "{}", said.text);
 }
+
+/// A screw held by the image that a mirror makes of it goes there as the hand does, and the one it is an image of the other way.
+#[test]
+fn a_screw_held_in_its_image_goes_with_the_hand() {
+    let mut edit = plate();
+    let mut put = there(&edit, TOP).to_vec();
+    put.extend([
+        ("on", Value::List([face(&edit, TOP).write()].into())),
+        ("what", "screw".into()),
+        ("size", "own".into()),
+        ("diameter", 0.1.into()),
+    ]);
+    go(&mut edit, "put_hardware", &put).unwrap();
+    // on the head, beside the socket in its middle
+    let image = [-TOP[0], TOP[1] + 0.065, 0.3];
+    let over = |edit: &Edit, [x, y, z]: V3| Gauge::new(&shape(edit)).probe().value([x, y, z]) < 0.0;
+    assert!(over(&edit, [image[0], image[1], 0.25]), "no screw is there");
+    let held = face(&edit, [image[0], image[1], 0.3]);
+    let world = edit.world(&object(&edit));
+    let by = orrastra_scene::way(&world.turn, [0.2, 0.15, 0.0]);
+    let parts = Value::List([held.write()].into());
+    go(&mut edit, "move_on_face", &[("by", by.into()), ("parts", parts)]).unwrap();
+    for side in [1.0, -1.0] {
+        assert!(over(&edit, [side * (image[0] + 0.2), image[1] + 0.15, 0.25]), "{side}");
+        assert!(!over(&edit, [side * image[0], image[1], 0.25]), "{side}");
+    }
+}
