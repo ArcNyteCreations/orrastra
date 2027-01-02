@@ -76,8 +76,7 @@ fn across(tracer: &mut Tracer, subject: &Subject, aside: f64, samples: u32) -> [
 /// picture moves by parts of a pixel: nothing of it goes out and comes back.
 #[test]
 fn strands_are_as_wide_as_they_are() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     const SAMPLES: u32 = 128;
     let mut tracer = stage.tracer(SMALL);
     for strands in [Strands::Round, Strands::Straight, Strands::Ribbons] {
@@ -97,8 +96,7 @@ fn strands_are_as_wide_as_they_are() {
 /// Flat ones that turn to who looks are lit as round ones are. Those wider than a pixel or two are no hair.
 #[test]
 fn flat_strands_are_lit_as_if_they_were_round() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     let mut tracer = stage.tracer(SMALL);
     let lamps = vec![sun([0.8, -0.5, 0.2], [3.0; 3], 0.5)];
     let [round, flat] = [Strands::Round, Strands::Ribbons].map(|strands| {

@@ -65,11 +65,10 @@ fn render(stage: &Stage, scene: &(Subject, View), samples: u32) -> Picture {
 
 #[test]
 fn pictures_stay_as_they_are() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     let mut all = vec![];
     for check in checks() {
-        let picture = render(stage, &check.scene, check.samples);
+        let picture = render(&stage, &check.scene, check.samples);
         let wrong = wrong(&Picture::read(&file(check.name)).unwrap(), &picture, check.looks);
         if !wrong.is_empty() {
             let now = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{}.exr", check.name));
@@ -79,7 +78,7 @@ fn pictures_stay_as_they_are() {
     }
     assert!(all.is_empty(), "{}", all.join("\n"));
     // and that a scratch as wide as a pixel is gone would be seen, by the limit it has above
-    let lost = render(stage, &scratched(false), 256);
+    let lost = render(&stage, &scratched(false), 256);
     let lost = wrong(&Picture::read(&file("scratched")).unwrap(), &lost, 0.5).join("; ");
     assert!(lost.contains("the worst tile"), "{lost}");
     assert_eq!(stage.card.mistakes(), 0);
@@ -88,8 +87,7 @@ fn pictures_stay_as_they_are() {
 /// It is made in rounds, each of which goes on from the one before, and comes out as the mean of two plain renders. In its file too.
 #[test]
 fn a_reference_is_two_plain_renders() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     let (subject, view) = scratched(true);
     let mut rounds = vec![];
     let done = reference(&mut stage.tracer(SMALL), &subject, &view, SIZE, quality(100), |now| {
@@ -118,8 +116,7 @@ fn a_reference_is_two_plain_renders() {
 #[test]
 #[ignore = "it makes what the check above reads"]
 fn make_the_references() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     for check in checks() {
         let long = Quality {
             seed: 1,

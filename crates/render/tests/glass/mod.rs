@@ -87,8 +87,7 @@ fn gets_through(iors: &[f32], aslant: f64) -> f64 {
 /// into each other the one that stands above counts.
 #[test]
 fn clear_things_in_each_other_have_one_surface_between_them() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     let (red, blue) = ([0.81, 0.49, 0.36], [0.25, 0.36, 0.64]);
     let both = |a: [f32; 3], b: [f32; 3]| std::array::from_fn(|k| a[k] * b[k]);
     let none = |_: usize| false;
@@ -715,8 +714,7 @@ fn how_long_glass_takes() {
 /// and for the other half in the air over a colored one.
 #[test]
 fn what_is_gone_is_not_around_a_path() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     let plates = [Plate(0.1, 1.5, GLASS, WHITE, 0), Plate(0.0, 0.3, GLASS, [0.25; 3], 0)];
     let mut subject = stack(&plates, |_| false);
     subject.moves.whiles = vec![(0, [0.0, 0.5]), (1, [0.5, 1.0])];
@@ -737,8 +735,7 @@ fn what_is_gone_is_not_around_a_path() {
 /// only a glass, water that reaches into its wall, and ice.
 #[test]
 fn a_glass_of_water_is_as_in_cycles() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     let from = |low: f64, high: f64, radius| {
         put(
             hole(radius, 0.25 * (high - low)),
