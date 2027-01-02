@@ -323,8 +323,13 @@ impl Camera {
     /// The picture as it is once everything in it is drawn: shapes come over several pictures, and pixels in strips.
     pub fn whole(&mut self, picture: &Picture, size: [f32; 2]) -> Vec<u8> {
         let canvas = Image::new(&self.card, size.map(|s| s as u32), Format::Color).unwrap();
-        let began = Instant::now();
-        while began.elapsed() < 2 * PATIENCE {
+        // A software driver takes long for some programs, and for many pictures of a large view: time counts from the last program on.
+        let (mut made, mut since) = (0, Instant::now());
+        while since.elapsed() < 2 * PATIENCE {
+            let [now, _] = self.card.programs();
+            if now > made {
+                (made, since) = (now, Instant::now());
+            }
             let mut work = self.turns.begin(Duration::MAX).unwrap().unwrap();
             let again = self.pen.draw(&mut work, &canvas, picture).unwrap();
             work.send().unwrap();
