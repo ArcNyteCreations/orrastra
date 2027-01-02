@@ -314,6 +314,9 @@ impl ViewPen {
 
     /// Whether a view has all its pixels, or draws them in parts by now. How long the parts take is the card's matter.
     pub fn sharpens(&self, view: usize) -> bool {
+        if let Some(engine) = self.engine.as_ref().filter(|e| e.picture(view).is_some()) {
+            return !engine.is_rough(view);
+        }
         let last = self.views.get(view).and_then(|kept| kept.last.as_ref());
         last.is_some_and(|last| last.fewer == 1 || last.parts.is_some())
     }

@@ -447,18 +447,19 @@ impl Written {
 
     /// Whether it has steps that read many pieces, bevels, sides that lean or lofts: only programs with `PIECES` in recipe.slang know them.
     pub fn has_pieces(&self) -> bool {
-        let of_pieces = [Kind::Sheets, Kind::Tiles, Kind::Bevel, Kind::Leaned, Kind::Loft].map(|kind| kind as u32);
-        self.steps
-            .iter()
-            .map(|step| step[0][3].to_bits())
-            .any(|bits| of_pieces.contains(&(bits & 0xff)) || bits & 0xff == Kind::Curve as u32 && bits & IN_BALLS != 0)
+        self.has_many_pieces() || self.has(&[Kind::Bevel, Kind::Leaned])
     }
 
-    /// Whether each ray takes long in it, as in bevels. Those with a sculpt over them don't count: only the picture engine shows a stroke at
-    /// once and as it is.
-    pub fn is_slow(&self) -> bool {
-        let has = |kind: Kind| self.steps.iter().any(|step| step[0][3].to_bits() & 0xff == kind as u32);
-        has(Kind::Bevel) && !has(Kind::Tiles)
+    /// The same without bevels and sides that lean, which the programs with `BEVELS` know too.
+    pub fn has_many_pieces(&self) -> bool {
+        let in_balls = |bits: u32| bits & 0xff == Kind::Curve as u32 && bits & IN_BALLS != 0;
+        self.has(&[Kind::Sheets, Kind::Tiles, Kind::Loft])
+            || self.steps.iter().any(|step| in_balls(step[0][3].to_bits()))
+    }
+
+    fn has(&self, kinds: &[Kind]) -> bool {
+        let is = |bits: u32| kinds.iter().any(|kind| bits & 0xff == *kind as u32);
+        self.steps.iter().any(|step| is(step[0][3].to_bits()))
     }
 
     /// Where it stands in the shape's space, for a copy at `spot`: rows that bring its units to meters.

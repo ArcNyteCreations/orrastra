@@ -205,6 +205,12 @@ impl Subject {
         self.forms.iter().any(has)
     }
 
+    /// None of them is of many pieces, but some have bevels.
+    pub(crate) fn has_only_bevels(&self) -> bool {
+        let many = |f: &Arc<Form>| matches!(&f.kind, Kind::Recipe(written) if written.has_many_pieces());
+        self.has_pieces() && !self.forms.iter().any(many)
+    }
+
     pub(crate) fn has_strands(&self) -> bool {
         self.forms.iter().any(|f| matches!(f.kind, Kind::Strands(_)))
     }

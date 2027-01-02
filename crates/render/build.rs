@@ -25,6 +25,7 @@ pub fn main() {
             (&["FORMULAS", "GLASS"], &["shaders/surfaces.slang"]),
             (&["HAIR"], &["tests/strand_rays.slang"]),
             (&["HAIR", "PIECES"], &["shaders/solid.slang"]),
+            (&["BEVELS"], &["shaders/solid.slang"]),
             (
                 &["PIECES"],
                 &["shaders/solid.slang", "shaders/sort.slang", "tests/meet.slang"],

@@ -39,11 +39,16 @@ public struct Recipe
 
 // Whether any shape has steps that read many pieces, one after the other, or bevels. Even where no ray meets one, that code keeps numbers of
 // every ray waiting (on an RTX 4080 a hall without pieces was drawn 22 % slower, on an RTX 4090 one without bevels 6 %), so programs come with
-// and without it.
+// and without it. Those with pieces know bevels too.
 #ifdef PIECES
-public static const bool THERE_ARE_PIECES = true;
+public static const bool THERE_ARE_PIECES = true, THERE_ARE_BEVELS = true;
 #else
 public static const bool THERE_ARE_PIECES = false;
+#ifdef BEVELS
+public static const bool THERE_ARE_BEVELS = true;
+#else
+public static const bool THERE_ARE_BEVELS = false;
+#endif
 #endif
 
 // The kinds of step: `Kind` in src/written.rs.
@@ -925,11 +930,21 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
         case EDGE: return edge(r, s, l);
         case RIM: return rim(s, l);
         case FACET: return facet(r, s, l);
-        case BEVEL: if (ALL && THERE_ARE_PIECES) return bevel(r.data + uint(s.a), l, s.c); else return FAR;
-        case LEANED: if (ALL && THERE_ARE_PIECES) return leaned(r, s, l); else return FAR;
+        case BEVEL:
+            if (!THERE_ARE_BEVELS) return FAR;
+            float off = bevel(r.data + uint(s.a), l, s.c);
+            if (was_quick) solids -= uint(s.cost) - 1;
+            return off;
+        case LEANED: if (THERE_ARE_BEVELS) return leaned(r, s, l); else return FAR;
         case LOFT: if (ALL && THERE_ARE_PIECES) return loft(r, s, l); else return FAR;
         default: return lattice(s, kind, l);
     }
+}
+
+// From how far on a solid doesn't matter to the value in hand. Only bevels ask, as they take long.
+float enough_of(Step* s, uint how, float now)
+{
+    return seam_of(s) != SHARP ? FAR : how == SUBTRACT ? -now : how == UNION ? now : FAR;
 }
 
 // How fast the value of a solid grows with the distance, at most.
@@ -1849,6 +1864,7 @@ Value simple(Recipe* r, uint first, uint many, float3 p, out uint owner)
         if (as_ == TURN) { now = opposite(now); continue; }
         Step* s = r.steps + i;
         uint how = as_ == AS_WRITTEN ? how_of(s) : BEGINS;
+        if (THERE_ARE_BEVELS) enough = enough_of(s, how, now.v);
         Value one = plain(solid<false>(r, s, p), steep(s));
         bool takes = true;
         if (how == BEGINS) now = as_ == OPPOSITE ? opposite(one) : one;
@@ -1936,7 +1952,11 @@ public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
                 two = plain(to_smooth(r, r.lists + first + k, steps, i, p, false, is_smooth && at_least, other), 1.0);
                 k += steps - 1;
             }
-            else two = plain(solid<true>(r, s, p), steep(s));
+            else
+            {
+                if (THERE_ARE_BEVELS) enough = enough_of(s, how, now.v);
+                two = plain(solid<true>(r, s, p), steep(s));
+            }
             if (how == BEGINS)
             {
                 if (k + 1 > steps && up < ASIDE) { aside[up] = now; owners[up] = owner; }
@@ -2041,6 +2061,7 @@ float beside_it<let UP : int, let DEEP : int>(Recipe* r, uint first, uint many, 
             {
                 on_planes = !asks && (sides & bit) == 0;
                 is_beside = false;
+                if (THERE_ARE_BEVELS) enough = asks ? enough_of(s, how, now) : FAR;
                 b = solid<DEEP != 1>(r, s, p);
                 on_planes = false;
                 if (notes && k < BITS && is_beside) sides |= bit;
@@ -2121,7 +2142,7 @@ public float3 facing(Recipe* r, float3 p, float3 way)
     if (c.many == 0) return -way;
     uint64_t picks = 0, sides = 0;
     float3 all_ = 0.0;
-    if (THERE_ARE_PIECES) to_sides = 2.0 * APART;
+    if (THERE_ARE_BEVELS) to_sides = 2.0 * APART;
     near_step = NUMBER;
     kept_many = 0;
     for (uint i = 0; i <= AROUND; i++)
@@ -2133,10 +2154,10 @@ public float3 facing(Recipe* r, float3 p, float3 way)
         if ((c.many & SIMPLE) != 0) v = beside_it<1, 1>(r, c.first, c.many & ~SIMPLE, at, i == 0, picks, sides);
         else v = beside_it<ASIDE, FOLDS>(r, c.first, c.many, at, i == 0, picks, sides);
         if (THERE_ARE_PIECES && is_smooth && any(near_up != 0.0)) return near_up;
-        if (THERE_ARE_PIECES && i == 0) { goes_by_one = true; to_sides += 2.0 * abs(v); } // a ray ends a little before what it meets
+        if (THERE_ARE_BEVELS && i == 0) { goes_by_one = true; to_sides += 2.0 * abs(v); } // a ray ends a little before what it meets
         all_ += beside * v;
     }
-    if (THERE_ARE_PIECES) { to_sides = 0.0; goes_by_one = false; }
+    if (THERE_ARE_BEVELS) { to_sides = 0.0; goes_by_one = false; }
     return upward(all_, way);
 }
 

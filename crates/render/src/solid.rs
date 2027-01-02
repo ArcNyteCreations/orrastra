@@ -426,6 +426,7 @@ fn code(has: Has) -> Code {
         (true, true, _) => orrastra_gpu::code!("solid_hair_pieces_turned"),
         (true, false, _) => orrastra_gpu::code!("solid_pieces_turned"),
         (_, true, _) => orrastra_gpu::code!("solid_hair_pieces"),
+        _ if has.bevels => orrastra_gpu::code!("solid_bevels"),
         (_, _, true) => orrastra_gpu::code!("solid_pieces"),
         _ => orrastra_gpu::code!("solid"),
     }
@@ -443,9 +444,11 @@ pub(crate) fn later(own_walk: bool) -> Vec<(Code, &'static str)> {
         pieces: true,
         ..Has::default()
     };
+    let bevels = Has { bevels: true, ..pieces };
     let mut all = vec![(code(Has::default()), "through")];
-    all.extend(rays(own_walk, pieces)); // the first stroke of sculpting
     all.extend(crate::recipes::programs(true));
+    all.extend(rays(own_walk, bevels));
+    all.extend(rays(own_walk, pieces)); // the first stroke of sculpting
     all.push((code(pieces), "through"));
     all.push((orrastra_gpu::code!("look"), "deepen"));
     all.push((orrastra_gpu::code!("look"), "cavity"));
@@ -577,6 +580,7 @@ impl Solid {
         // no material is asked here
         let has = Has {
             asks: Asks::Numbers,
+            bevels: subject.only_bevels && !subject.has.crowds && !subject.has.hair,
             ..subject.has
         };
         let programs = self
