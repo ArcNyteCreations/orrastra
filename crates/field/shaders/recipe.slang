@@ -2566,7 +2566,9 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
             v = begun_v;
             first = home;
             many = home_many;
-            free = max(free, 1.0e-3);
+            // no surface is as near as the value says, and what is thinner than this may be missed: else a ray crawls along a cut's
+            // open end, checking at each look
+            free = max(free, max(1.0e-3, 0.3 * close));
         }
         free = max(free, 2.0e-4);
         old = v;

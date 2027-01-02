@@ -124,6 +124,7 @@ void go_on(uint i : SV_DispatchThreadID)
     uint2 at = uint2(l.pixel & 0xffff, l.pixel >> 16);
     Asked a = ray_of(at);
     a.near = max(a.near, told.seen[at.y * told.size.x + at.x].far);
+    hurries = true;
     if (walk(told.subject, a, l.met, l.stand, 512, told.most)) keep(at, a, l.met);
     else leave_it(l.pixel, l.stand, l.met, a.near);
 }

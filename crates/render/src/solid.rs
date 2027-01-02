@@ -28,7 +28,7 @@ const LEFT: u64 = 32;
 const HEAD: u64 = 16;
 /// Rays go on so many times in one work, before anyone looks whether there are some left, and each time may cost so much (`spent` in
 /// shaders/cost.slang). Little at first: 64 of them wait for the slowest one.
-const ROUNDS: [u32; 6] = [512, 1024, 2048, 4096, 8192, 16384];
+const ROUNDS: [u32; 3] = [512, 4096, 16384];
 /// Rows of the first work of a new pane.
 const ROWS: u32 = 128;
 /// In place of an image, where there is none.
