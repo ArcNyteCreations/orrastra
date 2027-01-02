@@ -7,13 +7,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use orrastra_core::ai::{Shot, Shown as AiPicture};
 use orrastra_core::{CardMemory, Desk, Jobs, Urgency};
-use orrastra_gpu::{Card, Turns};
+use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_nodes::{Engine, Wrong};
+use orrastra_render::{Limits, Pane, Tracer};
 use orrastra_scene::{Map, Name, Value};
-use orrastra_view::{Part, Parts, Shown, Viewer};
+use orrastra_view::{Part, Parts, Shown};
 
 use crate::view::eye_of;
 use crate::worked_out::{Called, Patient};
@@ -27,8 +28,8 @@ const CLOSER: usize = 5;
 const TRIES: usize = 40_000_000;
 /// Objects that are named.
 const NAMED: usize = 40;
-/// The picture comes in so many parts, so the window's own have not long to wait.
-const STRIPS: u32 = 8;
+/// Edges are smooth, as the mean of so many pictures.
+const SMOOTH: u32 = 16;
 
 /// Gives AI programs eyes. `card` is the name of the one the window draws on.
 pub fn open(desk: &Desk, card: &Arc<Mutex<String>>) {
@@ -214,19 +215,23 @@ fn look(engine: &Engine, jobs: &Jobs, (card, memory): (&str, &Arc<CardMemory>), 
         hover: None,
         rendering: None,
     };
+    let of = (scene.clone(), parts);
+    let subject = waits.worked(move |bench| of.1.plain_subject(&of.0, bench))?;
+    let plainly = shown.plainly(&Arc::new(subject));
     let card = Arc::new(Card::open_named(None, card)?);
-    let (mut turns, mut viewer) = (Turns::new(&card)?, Viewer::new(&card, jobs, memory.share())?);
-    let (began, mut strip) = (Instant::now(), 0);
-    while strip < STRIPS {
-        let mut work = turns.begin(PATIENCE)?.context("The graphics card is too busy")?;
-        viewer.draw_part(&mut work, 0, &shown, size, [strip, STRIPS], "part of the view")?;
-        work.send()?;
-        // the first one is drawn again until all shapes are on the card
-        if strip > 0 || !viewer.waits() || began.elapsed() > PATIENCE {
-            strip += 1;
-        }
+    let (share, mut tracer) = (memory.share(), Tracer::new(&card, Limits::default())?);
+    let (mut pane, into) = (Pane::new(&card, size)?, Image::new(&card, size, Format::Color)?);
+    // large geometry comes finer and finer
+    let began = Instant::now();
+    tracer.room(share.room(card.memory_free()).0);
+    tracer.watch([(&plainly, size)].into_iter())?;
+    while tracer.details().0 && began.elapsed() < PATIENCE {
+        std::thread::sleep(Duration::from_millis(1));
     }
-    let pixels = viewer.picture(0).context("Nothing was drawn")?.read(&mut turns)?;
+    for number in 0..SMOOTH {
+        tracer.plain(&mut pane, &plainly, Some(number), &into)?;
+    }
+    let pixels = into.read(&mut Turns::new(&card)?)?;
     let pixels: Vec<u8> = pixels
         .as_chunks::<4>()
         .0
