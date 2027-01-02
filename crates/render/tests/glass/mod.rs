@@ -191,8 +191,7 @@ fn clear_things_in_each_other_have_one_surface_between_them() {
 /// meter: what is left is e to the power of less its absorption.
 #[test]
 fn color_comes_with_the_way_through() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     let color = [0.8, 0.4, 0.1_f32];
     let deep = |depth: f32, open: bool, scatter: f32| {
         let (weight, scatter) = (1.0, [scatter; 3]);
@@ -277,8 +276,7 @@ fn color_comes_with_the_way_through() {
 /// since a plate only moves it aside, and it comes once: by the shadow ray, and not again by a path that runs into the sun.
 #[test]
 fn glass_throws_the_shadow_it_is_told_to() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     let color = [0.9, 0.6, 0.3];
     let lit = |pane: Option<(GlassShadow, f32, f32)>, triangles: bool, own_walk: bool| {
         let mut subject = stack(&[Plate(1.0, 1.5, GLASS, color, 0)], |i| triangles && i == 0);
@@ -353,8 +351,7 @@ fn glass_throws_the_shadow_it_is_told_to() {
 /// channel ends where light of its color does, by the law of Snell and the IOR that the Abbe number gives; and white stays white.
 #[test]
 fn a_prism_splits_light_into_its_colors() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     let abbe = 20.0;
     // for a wavelength in micrometers
     let ior = |long: f64| {
@@ -467,8 +464,7 @@ fn a_prism_splits_light_into_its_colors() {
 /// into those lamps, only with much less grain: in mirrors and for the eye, for a lens, and for every kind of lamp.
 #[test]
 fn bright_patterns_are_the_light_that_paths_find() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     let of = |look| Material::new(Look::Principled(look));
     let materials = vec![
         of(Principled {
@@ -607,8 +603,7 @@ fn bright_patterns_are_the_light_that_paths_find() {
 /// A floor under water, with an eye in the water, and a lamp over it. Light is bundled closer in water, and paths from the eye leave that out.
 #[test]
 fn patterns_under_water_are_as_bright_as_paths_find_them() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     let floor = Material::new(Look::Principled(Principled {
         base_color: [0.6; 3],
         specular_ior_level: 0.0,
@@ -641,8 +636,7 @@ fn patterns_under_water_are_as_bright_as_paths_find_them() {
 /// A picture says when its glass is darker than it should be for want of bounces, and when a path is in more clear things than it can keep.
 #[test]
 fn glass_that_is_cut_short_is_told() {
-    let mut turn = turn();
-    let stage = stage(&mut turn);
+    let stage = stage();
     let mut tracer = stage.tracer(SMALL);
     let mut seen = |plates: &[Plate], bounces| {
         let quality = Quality { bounces, ..quality(16) };
