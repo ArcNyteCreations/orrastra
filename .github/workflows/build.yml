@@ -316,8 +316,11 @@ jobs:
           - part: render engine  # what the picture engine gets of the view: with the part above it neared 15 minutes
             crates: -p orrastra-view --test 'e*'
             pack: shapes
-          - part: window
-            crates: -p orrastra-window --lib --test '[lw]*'
+          - part: window  # the window as a whole. With "looking around" it neared 15 minutes
+            crates: -p orrastra-window --test 'w*'
+            pack: panels
+          - part: looking  # looking around, and lights
+            crates: -p orrastra-window --lib --test 'l*'
             pack: panels
           - part: render brushes  # brushes, paint and pulling in the view, much of it drawn by the picture engine
             crates: -p orrastra-window --test 'b*'

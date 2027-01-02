@@ -72,7 +72,8 @@ pub fn ask_file(file: File, material: String, now: &State, window: &Window, to: 
         File::Bring => ("Bring In from Scene", &["orrastra", "orrun"]),
         File::Link => ("Link Scene", &["orrastra", "orrun"]),
         File::Model => ("Import Model", &orrastra_exchange::ENDINGS),
-        File::Material => ("Import Material", &orrastra_exchange::ENDINGS),
+        File::Material => ("Import Material", &["glb", "gltf", "mtlx", "fbx", "obj"]),
+        File::SendMaterial if material.ends_with(".mtlx") => ("Export Material", &["mtlx"]),
         File::SendMaterial => ("Export Material", &["glb"]),
         File::Sky => (
             "Sky Picture",
@@ -105,6 +106,7 @@ pub fn ask_file(file: File, material: String, now: &State, window: &Window, to: 
             "svg" => "Drawing",
             _ if matches!(file, File::Model | File::Material) => "Model",
             "glb" if file == File::SendMaterial => "glTF",
+            "mtlx" => "MaterialX",
             _ if matches!(file, File::Sky | File::SaveRender) => "Picture",
             _ => "Scene",
         };
@@ -137,7 +139,7 @@ pub fn ask_file(file: File, material: String, now: &State, window: &Window, to: 
             | File::Addon => dialog.pick_file(),
             File::Folder => dialog.pick_folder(),
             File::Save => save(name),
-            File::SendMaterial => dialog.set_file_name(format!("{material}.glb")).save_file(),
+            File::SendMaterial => dialog.set_file_name(material).save_file(),
             File::Town => save("town".into()),
             File::Copy => save(format!("{name} copy")),
             File::Pack => save(format!("{name} packed")),

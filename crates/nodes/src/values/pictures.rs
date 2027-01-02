@@ -68,6 +68,12 @@ pub(crate) enum Space {
     WideScreen([[f32; 3]; 3]),
 }
 
+/// A color as light in our red, green and blue, from a color space by its name on Image Texture.
+pub fn in_light(space: &str, [r, g, b]: [f32; 3]) -> [f32; 3] {
+    let [r, g, b, _] = Space::of(space).light([r, g, b, 1.0], false);
+    [r, g, b]
+}
+
 impl Space {
     fn of(name: &str) -> Space {
         match name {
