@@ -250,7 +250,10 @@ pub(crate) const CODES: &[NodeCode] = &[
             number("temperature", 293.15),
         ])
     }),
-    quick("look_lobe", lobe),
+    NodeCode {
+        version: 2,
+        ..quick("look_lobe", lobe)
+    },
     quick("look_mix", |call| {
         let [a, b] = ["a", "b"].map(|id| shader(call, id));
         if call.word("mode") == "add" {
@@ -673,6 +676,7 @@ fn lobe(call: &Call) -> Result<Vec<Data>> {
             ("subsurface_weight", one()),
             ("subsurface_radius", call.color("radius")),
             ("subsurface_scale", call.value("scale")),
+            ("subsurface_anisotropy", call.value("anisotropy")),
             ("specular_ior_level", 0.0.into()),
             ("ior", call.value("ior")),
         ]),

@@ -17,8 +17,10 @@ pub(crate) struct Has {
     pub asks: Asks,
     /// Some of its shapes are of many pieces, or have bevels (`PIECES` in recipe.slang).
     pub pieces: bool,
-    /// Some of them are clear and have an inside. Those programs have formulas and pieces too. Only bounces ask what a path is in.
+    /// Some of them are clear and have an inside, or light goes under their surface. Those programs have formulas and pieces too. Only bounces ask what a path is in.
     pub glass: bool,
+    /// Light goes under the surface of some. Then those for glass are taken: nothing else asks for more code in a bounce.
+    pub deep: bool,
     /// Light goes straight through some of those, so shadow rays ask it too.
     pub straight: bool,
     /// Hair, fur or tubes. Those programs have formulas and pieces too, and with glass or probes they are those for what moves.
@@ -121,6 +123,14 @@ fn slow(has: Has) -> Code {
     }
 }
 
+fn deep(all: bool) -> Code {
+    if all {
+        orrastra_gpu::code!("deep_moves_pieces")
+    } else {
+        orrastra_gpu::code!("deep")
+    }
+}
+
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
 pub(crate) struct Each<T>([OnceLock<T>; 12]);
 
@@ -178,6 +188,8 @@ pub(crate) struct Rest {
     throws: Each<Compute>,
     /// What follows shadow rays, and slow rays.
     beside: Each<[Compute; 2]>,
+    /// What takes paths further that are under a surface: for shapes of few pieces that stand still, and for all.
+    deep: [OnceLock<Compute>; 2],
 }
 
 impl First {
@@ -215,7 +227,11 @@ impl Rest {
             ..Has::default()
         };
         let plain = Has::default();
-        let mut all = vec![(by(card, own, plain), "bounce_lamps")];
+        let mut all = vec![
+            (by(card, own, plain), "bounce_lamps"),
+            (deep(false), "deep"),
+            (deep(true), "deep"),
+        ];
         for has in [
             has(Asks::Formulas, false),
             has(Asks::Formulas, true), // paint on what has bevels or was sculpted
@@ -278,7 +294,19 @@ impl Rest {
             bounce: [Each::new(bounce), Each::default()],
             throws: Each::default(),
             beside: Each::new([shadows, slow]),
+            deep: Default::default(),
         })
+    }
+
+    /// Made only once light goes under a surface.
+    pub fn deep(&self, card: &Arc<Card>, has: Has) -> Result<&Compute> {
+        let all = has.pieces || has.moves;
+        let place = &self.deep[usize::from(all)];
+        if let Some(made) = place.get() {
+            return Ok(made);
+        }
+        let made = Compute::new(card, deep(all), "deep")?;
+        Ok(place.get_or_init(|| made))
     }
 
     /// Made only once a lamp is chosen for that. There is one for plain glass and one for all else.

@@ -51,7 +51,7 @@ public void arrives(Engine* e, uint path, float3 light)
     bool last = (p.sample_state & LAST) != 0;
     p.sample_state &= ~(SHADOW | LAST);
     if (last) end(e, path, p.pixel);
-    else put_ready(e, path);
+    else put_next(e, path);
 }
 
 static const uint PANES = 4;         // that a shadow ray goes through at once. For more it gets in line with the slow ones

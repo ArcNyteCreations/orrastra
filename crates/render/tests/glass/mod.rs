@@ -6,7 +6,7 @@ use orrastra_render::{Doors, Front, GlassShadow, Iris, OpenPbr};
 
 /// A wide plate: from where to where it goes up, its IOR, its color and its priority.
 #[derive(Clone, Copy)]
-struct Plate(f64, f64, f32, [f32; 3], i32);
+pub(super) struct Plate(pub f64, pub f64, pub f32, pub [f32; 3], pub i32);
 
 const WHITE: [f32; 3] = [1.0; 3];
 const GLASS: f32 = 1.5;
@@ -26,7 +26,7 @@ pub(super) fn clear(ior: f32, color: [f32; 3]) -> Material {
 }
 
 /// The plates over a sheet that glows, in the dark.
-fn stack(plates: &[Plate], triangles: impl Fn(usize) -> bool) -> Subject {
+pub(super) fn stack(plates: &[Plate], triangles: impl Fn(usize) -> bool) -> Subject {
     let all = plates.iter().copied().chain([Plate(-2.0, -1.9, 1.0, WHITE, 0)]);
     let (mut forms, mut things, mut materials) = (vec![], vec![], vec![]);
     for (i, Plate(low, high, ior, color, priority)) in all.enumerate() {
@@ -664,7 +664,7 @@ fn glass_that_is_cut_short_is_told() {
     assert!(seen(&nested, 40)[1] > 90);
 }
 
-/// What one clear ball costs in a set of ten thousand blocks. On the graphics card of the PC:
+/// What one clear ball costs in a set of ten thousand blocks, and one that light goes into. On the graphics card of the PC:
 /// `cargo test --release --workspace --test pictures how_long_glass -- --ignored --nocapture`. ORRASTRA_SMALL makes it quick, to try it.
 #[test]
 #[ignore = "a measurement, not a check"]
@@ -694,6 +694,16 @@ fn how_long_glass_takes() {
         ("solid", solid, false),
         ("clear", clear(GLASS, WHITE), false),
         ("clear, with a bright pattern", clear(GLASS, WHITE), true),
+        (
+            "wax",
+            under::of(under::wax([0.9, 0.6, 0.3], [1.0, 0.3, 0.1], 0.1)),
+            false,
+        ),
+        (
+            "white marble",
+            under::of(under::wax([0.95; 3], [1.0, 0.8, 0.6], 0.01)),
+            false,
+        ),
     ] {
         subject.materials[2] = material;
         subject.objects[1].throws = throws;

@@ -54,6 +54,8 @@ public static const uint LOST = 49;
 public static const uint TANGENT = 52;
 public static const uint NORMAL = 55;
 public static const uint COAT_NORMAL = 58;
+public static const uint SUBSURFACE_RADIUS = 61;
+public static const uint SUBSURFACE_SCALE = 64;
 static const uint LOOK_SLOTS = 81;
 // What the formulas of a mixed one give instead: three numbers for each part from 0 on, and these.
 public static const uint MIXED_GLOW = 72;

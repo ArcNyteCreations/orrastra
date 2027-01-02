@@ -129,7 +129,7 @@ look_gas 1 a6e3ed6b32e4956e
 look_lamp 1 38d861e5b9c87dcf
 look_light 1 c2f970b27f3efda4
 look_lines 1 213814b7a10d9d61
-look_lobe 1 4579d3ea0e23ed26
+look_lobe 2 4579d3ea0e23ed26
 look_mix 1 3f8d38edf6384e64
 look_normal_map 1 eb3815fe53df9142
 look_object 1 802a5c671e2f8269

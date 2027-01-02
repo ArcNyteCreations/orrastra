@@ -547,6 +547,10 @@ static SETTINGS: LazyLock<Vec<Part>> = LazyLock::new(|| {
             default.into(),
         )
     };
+    let three = |id, name, help, default: [f64; 3]| {
+        let kind = Kind::Numbers(range([0.0, 1e6], Some([0.0, 1.0]), 0.01, 3));
+        setting(id, name, help, "", kind, default.into())
+    };
     let ior = |id, name, default| {
         let help = "How strongly light bends on its way in: water 1.33, glass 1.5, diamond 2.42";
         number(id, name, help, "", [1.0, 1000.0], [1.0, 2.5], default)
@@ -627,13 +631,28 @@ static SETTINGS: LazyLock<Vec<Part>> = LazyLock::new(|| {
                 part(
                     "principled.subsurface_weight",
                     "Weight",
-                    "How much light goes under the surface. Drawn on thin walls only, by now",
+                    "How much light goes under the surface and comes out elsewhere, as in wax, marble, milk and leaves",
                     0.0,
+                ),
+                three(
+                    "principled.subsurface_radius",
+                    "Radius",
+                    "How far red, green and blue go under the surface, times the scale",
+                    [1.0, 0.2, 0.1],
+                ),
+                number(
+                    "principled.subsurface_scale",
+                    "Scale",
+                    "How far light goes where the radius is 1. Skin takes about a millimeter, wax and marble up to a few centimeters",
+                    "m",
+                    [0.0, 1e6],
+                    [0.0, 0.1],
+                    0.05,
                 ),
                 number(
                     "principled.subsurface_anisotropy",
                     "Anisotropy",
-                    "Of a thin wall: how much of that light goes on behind it, from none at -1 to all at 1",
+                    "Where light under the surface goes when it is scattered: 1 on ahead, 0 to all sides, -1 back. Of a thin wall: how much goes on behind it, from none at -1 to all at 1",
                     "",
                     [-1.0, 1.0],
                     [-1.0, 1.0],
@@ -862,14 +881,29 @@ static SETTINGS: LazyLock<Vec<Part>> = LazyLock::new(|| {
                 part(
                     "openpbr.subsurface_weight",
                     "Weight",
-                    "How much light goes under the surface. Drawn on thin walls only, by now",
+                    "How much light goes under the surface and comes out elsewhere, as in wax, marble, milk and leaves",
                     0.0,
                 ),
                 color("openpbr.subsurface_color", "Color", "", 0.8),
                 number(
+                    "openpbr.subsurface_radius",
+                    "Radius",
+                    "How far light goes under the surface, on the mean, before it is scattered",
+                    "m",
+                    [0.0, 1e6],
+                    [0.0, 1.0],
+                    1.0,
+                ),
+                three(
+                    "openpbr.subsurface_radius_scale",
+                    "Radius Scale",
+                    "How much of that red, green and blue get",
+                    [1.0, 0.5, 0.25],
+                ),
+                number(
                     "openpbr.subsurface_scatter_anisotropy",
                     "Anisotropy",
-                    "Of a thin wall: how much of that light goes on behind it, from none at -1 to all at 1",
+                    "Where light under the surface goes when it is scattered: 1 on ahead, 0 to all sides, -1 back. Of a thin wall: how much goes on behind it, from none at -1 to all at 1",
                     "",
                     [-1.0, 1.0],
                     [-1.0, 1.0],
