@@ -96,6 +96,12 @@ impl FormsThere {
         })
     }
 
+    /// The forms, and apart from them what they share. Whoever lets go of a form then gives back its tree, which is the larger part of it.
+    pub fn apart(mut self) -> (Vec<FormThere>, FormsThere) {
+        self._plain.iter_mut().flatten().for_each(|plain| plain.tree = None);
+        (std::mem::take(&mut self.all), self)
+    }
+
     pub fn bytes(&self) -> u64 {
         self.records.bytes()
     }
@@ -301,6 +307,8 @@ pub(crate) struct CrowdThere {
     pub pages: PagesThere,
     /// Several crowds may share some.
     pub forms: Vec<Arc<FormsThere>>,
+    /// Of forms that are [`FormsThere::apart`].
+    pub _trees: Vec<FormThere>,
 }
 
 impl CrowdThere {
@@ -431,5 +439,6 @@ fn crowd_there(
         middle,
         pages,
         forms: vec![Arc::new(forms)],
+        _trees: vec![],
     })
 }
