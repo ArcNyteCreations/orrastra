@@ -1021,10 +1021,11 @@ impl<'s> Making<'_, 's, '_> {
         } else {
             there.pane(card, *size, false)?.many()
         };
+        let is_old = there.is_old();
         let pane = there.pane(card, *size, false)?;
         if hovers && pane.many() > 0 {
             tracer.hover(pane, &plainly.view, &plainly.looks, &image)?;
-        } else {
+        } else if !is_old || !tracer.plain_part(pane, plainly, &image)? {
             tracer.plain(pane, plainly, Some(next), &image)?;
         }
         let finished = pane.many() >= SMOOTH && !tracer.details().0;

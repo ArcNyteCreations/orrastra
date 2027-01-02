@@ -12,6 +12,7 @@
 
 mod calm;
 mod camera;
+mod changed;
 mod detail;
 pub mod judge;
 mod lights;

@@ -29,6 +29,8 @@ pub struct Form {
     /// The box around it. It should be 100 to 1,000 units long: then the card's numbers are fine enough for it.
     pub low: V3,
     pub high: V3,
+    /// What it was written from.
+    pub(crate) shape: Option<Arc<Shape>>,
 }
 
 /// Each with what it alone needs.
@@ -60,11 +62,12 @@ impl Form {
                 }
     }
 
-    fn recipe(written: Written) -> Form {
+    fn recipe(written: Written, shape: &Arc<Shape>) -> Form {
         Form {
             low: written.low,
             high: written.high,
             kind: Kind::Recipe(Arc::new(written)),
+            shape: Some(shape.clone()),
         }
     }
 
@@ -79,7 +82,7 @@ impl Form {
         let (all, left_out) = Written::all(gauge);
         let form = |(written, spots): (Written, Vec<Spot>)| {
             let places = spots.iter().map(|spot| written.place(spot)).collect();
-            (Arc::new(Form::recipe(written)), places)
+            (Arc::new(Form::recipe(written, gauge.shape())), places)
         };
         (all.into_iter().map(form).collect(), left_out.is_empty())
     }

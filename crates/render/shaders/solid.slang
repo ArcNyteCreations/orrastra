@@ -33,6 +33,7 @@ struct Told
     uint rows, again;                        // `again`: only the pixels that the list had no room for
     Look* look;
     uint2* faces;                            // see `Look.faces`. 0: nobody wants them
+    uint2 low, high;                         // only pixels from here to before there are asked for
     uint most;                               // what a ray that goes on may cost until it has to wait for the others again
 };
 [[vk::push_constant]] Told told;
@@ -84,9 +85,9 @@ void leave_it(uint pixel, Stand stand, Met met, float near)
 bool asks(inout uint2 at, out Asked a)
 {
     outside_only = true;
-    at.y += told.rows;
+    at += uint2(told.low.x, told.rows);
     a = {};
-    if (any(at >= told.size) || told.again != 0 && told.seen[at.y * told.size.x + at.x].id != NO_ROOM) return false;
+    if (any(at >= told.high) || told.again != 0 && told.seen[at.y * told.size.x + at.x].id != NO_ROOM) return false;
     a = ray_of(at);
     a.near = max(a.near, told.begins[at.y / SIDE * blocks().x + at.x / SIDE]);
     return true;
@@ -149,7 +150,8 @@ float clear_of(Shapes* s, uint n, Asked a, float wide, float grows, float enter)
 [shader("compute")] [numthreads(8, 8, 1)]
 void blocks_begin(uint2 block : SV_DispatchThreadID)
 {
-    if (any(block >= blocks())) return;
+    block += told.low / SIDE;
+    if (any(block * SIDE >= told.high)) return;
     Shapes* s = &told.subject.shapes;
     float share, far;
     Asked a = camera_ray(*told.view, block * SIDE + SIDE / 2, told.shift, 0.5, 0.0, share);

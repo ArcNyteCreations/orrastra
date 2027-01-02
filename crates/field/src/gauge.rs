@@ -380,6 +380,11 @@ impl Gauge {
     }
 
     /// Whether there is anything.
+    /// What it measures.
+    pub fn shape(&self) -> &Arc<Shape> {
+        &self.shape
+    }
+
     pub fn is_empty(&self) -> bool {
         matches!(self.nodes[self.root], Node::Nothing)
     }
