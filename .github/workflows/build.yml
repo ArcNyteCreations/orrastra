@@ -10,6 +10,28 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
+  encoder:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: encoder
+        with:
+          path: encoder
+          key: encoder-${{ hashFiles('ci/ffmpeg.sh') }}
+      - name: Build it
+        if: steps.encoder.outputs.cache-hit != 'true'
+        run: |
+          ci/linux-packages.sh ~/linux-packages nasm gcc-mingw-w64-x86-64
+          ci/ffmpeg.sh encoder
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: encoder
+          path: encoder
+          if-no-files-found: error
+          overwrite: true  # when the job runs again
+
   windows-tests:
     name: windows-tests (${{ matrix.part }}, ${{ matrix.perf }})
     runs-on: windows-latest
@@ -18,90 +40,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: render
-            perf: nopt
-            gallivm: 'nopt'
-            crates: -p orrastra-render --test pictures
-            later: "-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass::"
-            pack: render
-          - part: render
-            perf: plain
-            gallivm: ''
-            crates: -p orrastra-render --test pictures
-            later: "-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass::"
-            pack: render
-          - part: render glass
-            perf: nopt
-            gallivm: 'nopt'
-            crates: -p orrastra-render --test pictures
-            later: "-- glass::"
-            pack: render
-          - part: render glass
-            perf: plain
-            gallivm: ''
-            crates: -p orrastra-render --test pictures
-            later: "-- glass::"
-            pack: render
-          - part: render blur
-            perf: nopt
-            gallivm: 'nopt'
-            crates: -p orrastra-render --test pictures
-            later: "-- moving:: lens::"
-            pack: render
-          - part: render blur
-            perf: plain
-            gallivm: ''
-            crates: -p orrastra-render --test pictures
-            later: "-- moving:: lens::"
-            pack: render
-          - part: render formulas
-            perf: nopt
-            gallivm: 'nopt'
-            crates: -p orrastra-render --test pictures
-            later: "-- no_material_stops the_same_picture_whatever"
-            pack: render
-          - part: render formulas
-            perf: plain
-            gallivm: ''
-            crates: -p orrastra-render --test pictures
-            later: "-- no_material_stops the_same_picture_whatever"
-            pack: render
-          - part: solid and calm
-            perf: nopt
-            gallivm: 'nopt'
-            crates: -p orrastra-render --test '[!p]*' --test 'pictures_*'
-            later: ""
-            pack: render
-          - part: solid and calm
-            perf: plain
-            gallivm: ''
-            crates: -p orrastra-render --test '[!p]*' --test 'pictures_*'
-            later: ""
-            pack: render
-          - part: render view
-            perf: nopt
-            gallivm: 'nopt'
-            crates: -p orrastra-view --test '[eps]*'
-            later: ""
-            pack: shapes
-          - part: render view
-            perf: plain
-            gallivm: ''
-            crates: -p orrastra-view --test '[eps]*'
-            later: ""
-            pack: shapes
-          - part: files stopped
-            perf: nopt
-            gallivm: 'nopt'
-            crates: -p orrastra-output --test finals
-            later: "-- killed_again pause_stop an_animation what_moves"
-            pack: files
-          - part: files stopped
-            perf: plain
-            gallivm: 'no_rho_approx'
-            crates: -p orrastra-output --test finals
-            later: "-- killed_again pause_stop an_animation what_moves"
-            pack: files
           - part: files
             perf: nopt
             gallivm: 'nopt'
@@ -114,18 +52,18 @@ jobs:
             crates: -p orrastra-output
             later: "-- --skip killed_again --skip pause_stop --skip an_animation --skip what_moves"
             pack: files
-          - part: render window
+          - part: files stopped
             perf: nopt
             gallivm: 'nopt'
-            crates: -p orrastra-window --test 'r*'
-            later: ""
-            pack: panels
-          - part: render window
+            crates: -p orrastra-output --test finals
+            later: "-- killed_again pause_stop an_animation what_moves"
+            pack: files
+          - part: files stopped
             perf: plain
             gallivm: 'no_rho_approx'
-            crates: -p orrastra-window --test 'r*'
-            later: ""
-            pack: panels
+            crates: -p orrastra-output --test finals
+            later: "-- killed_again pause_stop an_animation what_moves"
+            pack: files
     env:
       GALLIVM_PERF: ${{ matrix.gallivm }}
     steps:
@@ -171,3 +109,176 @@ jobs:
         run: |
           $env:ORRASTRA_PYTHON = (Get-Command python).Source
           cargo test --locked --no-fail-fast ${{ matrix.crates }} ${{ matrix.later }}  # so one run says all that Windows does otherwise
+  linux:
+    name: linux (${{ matrix.part }}, ${{ matrix.perf }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: render
+            perf: nopt
+            gallivm: 'nopt'
+            crates: -p orrastra-render --test pictures
+            later: "-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass::"
+            pack: render
+          - part: render
+            perf: plain
+            gallivm: ''
+            crates: -p orrastra-render --test pictures
+            later: "-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass::"
+            pack: render
+          - part: render glass
+            perf: nopt
+            gallivm: 'nopt'
+            crates: -p orrastra-render --test pictures
+            later: "-- glass::"
+            pack: render
+          - part: render glass
+            perf: plain
+            gallivm: ''
+            crates: -p orrastra-render --test pictures
+            later: "-- glass::"
+            pack: render
+          - part: render blur
+            perf: nopt
+            gallivm: 'nopt'
+            crates: -p orrastra-render --test pictures
+            later: "-- moving:: lens::"
+            pack: render
+          - part: render blur
+            perf: plain
+            gallivm: ''
+            crates: -p orrastra-render --test pictures
+            later: "-- moving:: lens::"
+            pack: render
+          - part: render works
+            perf: nopt
+            gallivm: 'nopt'
+            crates: -p orrastra-render --test pictures
+            later: "-- the_thread no_material_stops the_same_picture_whatever"
+            pack: render
+          - part: render works
+            perf: plain
+            gallivm: ''
+            crates: -p orrastra-render --test pictures
+            later: "-- the_thread no_material_stops the_same_picture_whatever"
+            pack: render
+          - part: materials
+            perf: nopt
+            gallivm: 'nopt'
+            crates: -p orrastra-view --test like_cycles -- nodes pictures
+            later: ""
+            pack: shapes
+          - part: materials
+            perf: plain
+            gallivm: ''
+            crates: -p orrastra-view --test like_cycles -- nodes pictures
+            later: ""
+            pack: shapes
+          - part: surfaces
+            perf: nopt
+            gallivm: 'nopt'
+            crates: -p orrastra-view --test like_cycles --test 'e*' -- --skip nodes --skip pictures
+            later: ""
+            pack: shapes
+          - part: surfaces
+            perf: plain
+            gallivm: ''
+            crates: -p orrastra-view --test like_cycles --test 'e*' -- --skip nodes --skip pictures
+            later: ""
+            pack: shapes
+          - part: files
+            perf: nopt
+            gallivm: 'nopt'
+            crates: -p orrastra-output
+            later: ""
+            pack: files
+          - part: files
+            perf: plain
+            gallivm: 'no_rho_approx'
+            crates: -p orrastra-output
+            later: ""
+            pack: files
+          - part: render window
+            perf: nopt
+            gallivm: 'nopt'
+            crates: -p orrastra-window --test '[lr]*'
+            later: ""
+            pack: window tests
+          - part: render window
+            perf: plain
+            gallivm: 'no_rho_approx'
+            crates: -p orrastra-window --test '[lr]*'
+            later: ""
+            pack: window tests
+    env:
+      ORRASTRA_NEED_CHECKER: 1
+      GALLIVM_PERF: ${{ matrix.gallivm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: echo "SHADERS=${{ hashFiles('crates/**/*.slang', 'crates/*/build.rs', 'crates/slang/**') }}" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: deps-2-linux-${{ matrix.pack }}-none
+          restore-keys: deps-2-linux-${{ matrix.pack }}-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            target/CACHEDIR.TAG
+            target/shaders
+          key: shaders-1-${{ env.SHADERS }}
+          enableCrossOsArchive: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            target/CACHEDIR.TAG
+            target/shaders
+          key: shaders-2-${{ env.SHADERS }}
+          enableCrossOsArchive: true
+      - name: Which Linux packages
+        id: packages
+        run: |
+          echo "list=mesa-vulkan-drivers vulkan-validationlayers libfontconfig-dev ${{ matrix.part == 'window' && 'xvfb openbox xdotool wmctrl x11-apps libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1' || '' }}" >> "$GITHUB_OUTPUT"
+          echo "machine=$ImageVersion" >> "$GITHUB_OUTPUT"  # what is missing depends on what GitHub puts on it
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/linux-packages
+          key: linux-packages-${{ steps.packages.outputs.machine }}-${{ steps.packages.outputs.list }}
+      - run: ci/linux-packages.sh ~/linux-packages ${{ steps.packages.outputs.list }}
+      - name: Software graphics driver
+        run: ci/software-vulkan.sh
+      - run: cargo fmt --check
+        if: matrix.part == 'window'
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        if: matrix.part == 'window'
+      - name: Build
+        id: build
+        run: cargo ${{ matrix.crates && format('test --no-run --locked {0}', matrix.crates) || 'build --locked' }}
+      - name: Get what makes the videos
+        if: matrix.part == 'files'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ci/get-ffmpeg.sh linux
+          echo "ORRASTRA_FFMPEG=$PWD/ffmpeg/ffmpeg" >> "$GITHUB_ENV"
+      - if: matrix.crates
+        run: |
+          ulimit -s 65536  # what the driver's threads get: it asks for much where it improves nothing
+          cargo test --locked ${{ matrix.crates }} ${{ matrix.later }}
+      - name: Resize, hide and close the window under Vulkan's checker
+        if: matrix.part == 'window'
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra
+          ORRASTRA_PLAIN_WINDOW=1 xvfb-run -a -s "-screen 0 1600x1000x24" ci/see-window.sh target/debug/orrastra
+      - name: Lose the graphics card, twice and then three times
+        if: matrix.part == 'window'
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1000x24" ci/lose-card.sh target/debug/orrastra & first=$!
+          ORRASTRA_PLAIN_WINDOW=1 xvfb-run -a -s "-screen 0 1600x1000x24" ci/lose-card.sh target/debug/orrastra
+          wait $first
