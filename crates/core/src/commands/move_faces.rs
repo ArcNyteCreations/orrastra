@@ -7,6 +7,7 @@ use orrastra_nodes::Anchor;
 use orrastra_scene::{Setting, V3, Value, kind, neat};
 
 use super::extrude::{end, one_step, picked, size};
+use super::mirrored::one_side;
 use super::{Args, Command, Run, Where, maybe, new, plain, text};
 use crate::Edit;
 
@@ -32,7 +33,7 @@ pub(super) fn list() -> Vec<Command> {
     };
     vec![
         Command {
-            inputs: vec![faces(), own("distance"), new()],
+            inputs: vec![faces(), own("distance"), one_side(), new()],
             ..tool(
                 "offset_faces",
                 "Offset Faces",
@@ -42,7 +43,7 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
-            inputs: vec![faces(), own("tilt_x"), own("tilt_y"), own("hinge"), new()],
+            inputs: vec![faces(), own("tilt_x"), own("tilt_y"), own("hinge"), one_side(), new()],
             ..tool(
                 "tilt_faces",
                 "Tilt Faces",
@@ -60,7 +61,7 @@ fn offset(edit: &mut Edit, args: &Args) -> Result<()> {
     if distance == 0.0 {
         return Ok(());
     }
-    one_step(edit, on, MOVE, |edit, object, faces| {
+    one_step(edit, on, MOVE, args.is("one_side"), |edit, object, faces, _| {
         let distance = neat(distance / size(edit, object, faces, None)?);
         Ok((vec![("distance", distance.into())], ends(faces, distance, [0.0; 2])))
     })
@@ -73,14 +74,14 @@ fn tilt(edit: &mut Edit, args: &Args) -> Result<()> {
     if [x, y] == [0.0; 2] {
         return Ok(());
     }
-    one_step(edit, on, MOVE, |edit, object, faces| {
+    one_step(edit, on, MOVE, args.is("one_side"), |edit, object, faces, turned| {
         size(edit, object, faces, Some("the angle would not be what it says"))?;
         // seen in a mirror it goes the other way about X: Y is turned around there
         let turn = edit.world(object).turn;
         let column = |i: usize| -> V3 { std::array::from_fn(|k| turn[k][i]) };
         let [a, b, c] = [0, 1, 2].map(column);
         let across = std::array::from_fn(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3]);
-        let x = if dot(across, c) < 0.0 { -x } else { x };
+        let x = if (dot(across, c) < 0.0) != turned { -x } else { x };
         let settings = vec![
             ("tilt_x", x.into()),
             ("tilt_y", y.into()),

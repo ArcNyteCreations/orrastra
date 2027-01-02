@@ -232,12 +232,13 @@ impl Inside {
         if !ui.held(Button::Left) {
             (self.steps.held, self.steps.sweep) = (None, None);
         }
-        let menu: [&[&str]; 4] = match layers {
+        let menu: [&[&str]; 5] = match layers {
             true => [
                 &["rename_nodes", "mute_nodes", "add_mask"],
                 &["duplicate_layers", "copy_layers"],
                 &["comment_nodes"],
                 &["delete_layers", "remove_paint"],
+                &[],
             ],
             false => [
                 &["rename_nodes", "mute_nodes"],
@@ -248,6 +249,7 @@ impl Inside {
                     "pattern",
                     "bring_back_copies",
                 ],
+                &["move_mirror", "one_side_only", "on_both_sides"],
                 &["comment_nodes"],
                 &["delete_steps"],
             ],

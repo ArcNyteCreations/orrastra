@@ -19,6 +19,8 @@ pub(crate) struct Has {
     pub pieces: bool,
     /// Some of them are clear and have an inside. Those programs have formulas and pieces too. Only bounces ask what a path is in.
     pub glass: bool,
+    /// Hair, fur or tubes. Those programs have formulas and pieces too, and with glass or probes they are those for what moves.
+    pub hair: bool,
     /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
     pub moves: bool,
 }
@@ -33,7 +35,26 @@ pub(crate) enum Asks {
     Probes,
 }
 
+/// The programs for what few pictures have. Each more of them takes minutes to build, so what is rarely there together is in one.
+#[derive(Clone, Copy)]
+enum More {
+    Glass,
+    Hair,
+    All,
+    AndProbes,
+}
+
 impl Has {
+    fn more(self) -> Option<More> {
+        Some(match self {
+            _ if !self.moves && !self.glass && !self.hair => return None,
+            _ if self.asks == Asks::Probes => More::AndProbes,
+            _ if self.moves || self.glass && (self.pieces || self.hair) => More::All,
+            _ if self.glass => More::Glass,
+            _ => More::Hair,
+        })
+    }
+
     /// As much as what follows no path any farther needs.
     fn plainer(self) -> Has {
         Has {
@@ -46,15 +67,16 @@ impl Has {
 
 /// How first rays are asked on this card, for pictures that have at most this.
 fn by(card: &Card, own: bool, has: Has) -> Code {
-    if has.moves || has.glass {
-        let probes = has.asks == Asks::Probes;
-        return match (card.asks_rays() && !own, has.moves || has.pieces, probes) {
-            (true, _, true) => orrastra_gpu::code!("by_rays_formulas_glass_moves_pieces_probes"),
-            (true, true, _) => orrastra_gpu::code!("by_rays_formulas_glass_moves_pieces"),
-            (true, false, _) => orrastra_gpu::code!("by_rays_formulas_glass"),
-            (false, _, true) => orrastra_gpu::code!("by_own_formulas_glass_moves_pieces_probes"),
-            (false, true, _) => orrastra_gpu::code!("by_own_formulas_glass_moves_pieces"),
-            (false, false, _) => orrastra_gpu::code!("by_own_formulas_glass"),
+    if let Some(more) = has.more() {
+        return match (card.asks_rays() && !own, more) {
+            (true, More::Glass) => orrastra_gpu::code!("by_rays_formulas_glass"),
+            (true, More::Hair) => orrastra_gpu::code!("by_rays_formulas_hair_pieces"),
+            (true, More::All) => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces"),
+            (true, More::AndProbes) => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces_probes"),
+            (false, More::Glass) => orrastra_gpu::code!("by_own_formulas_glass"),
+            (false, More::Hair) => orrastra_gpu::code!("by_own_formulas_hair_pieces"),
+            (false, More::All) => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces"),
+            (false, More::AndProbes) => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces_probes"),
         };
     }
     match (card.asks_rays() && !own, has.asks, has.pieces) {
@@ -75,7 +97,10 @@ fn by(card: &Card, own: bool, has: Has) -> Code {
 
 fn slow(has: Has) -> Code {
     if has.moves {
-        return orrastra_gpu::code!("slow_formulas_glass_moves_pieces");
+        return orrastra_gpu::code!("slow_formulas_glass_hair_moves_pieces");
+    }
+    if has.hair {
+        return orrastra_gpu::code!("slow_formulas_hair_pieces");
     }
     match (has.asks, has.pieces) {
         (Asks::Numbers, false) => orrastra_gpu::code!("slow"),
@@ -86,7 +111,7 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 9]);
+pub(crate) struct Each<T>([OnceLock<T>; 10]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -103,12 +128,9 @@ impl<T> Each<T> {
     }
 
     fn of(&self, has: Has) -> &OnceLock<T> {
-        let plain = has.asks as usize + 3 * usize::from(has.pieces);
-        &self.0[match has {
-            _ if !has.moves && !has.glass => plain,
-            Has { asks: Asks::Probes, .. } => 8,
-            Has { moves: true, .. } | Has { pieces: true, .. } => 7,
-            _ => 6,
+        &self.0[match has.more() {
+            None => has.asks as usize + 3 * usize::from(has.pieces),
+            Some(more) => 6 + more as usize,
         }]
     }
 
@@ -211,7 +233,7 @@ impl Rest {
             asks: Asks::Formulas,
             pieces,
             glass,
-            moves: false,
+            ..Default::default()
         };
         let plainer = has.plainer();
         let bounce = if lamps { "bounce_lamps" } else { "bounce" };
