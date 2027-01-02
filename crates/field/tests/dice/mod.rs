@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use orrastra_field::nurbs::Surface;
 use orrastra_field::{
-    Bend, Bevel, BevelEnd, BevelStop, Cage, Change, Contour, Corner, Deform, Ends, Gauge, Heights, Lean, Loft,
-    Operation, Pattern, Profile, Pulled, Relief, Seam, SeamKind, Section, SectionForm, Shape, ShapeKind, Spot, Stop,
-    Sweep, Tile, Tiles, Wall, Within, add, cross, dot, scale, sub, unit,
+    Bend, Bevel, BevelEnd, BevelStop, Cage, Change, Contour, Corner, Deform, Ends, FlowSection, Gauge, Heights, Lean,
+    Loft, Operation, Pattern, Profile, Pulled, Relief, Seam, SeamKind, Section, SectionForm, Shape, ShapeKind, Spot,
+    Stop, Sweep, Tile, Tiles, Wall, Within, add, cross, dot, scale, sub, unit,
 };
 
 type P3 = [f64; 3];
@@ -78,12 +78,44 @@ impl Dice {
     }
 
     /// Through two to five outlines of any form.
+    /// Something flowing through two to four sections.
+    /// From one section to the next. A person also pushes them close together.
+    fn gap(&mut self, low: f64, high: f64) -> f64 {
+        match self.of(5) {
+            0 => self.roll(0.003, 0.03),
+            _ => self.roll(low, high),
+        }
+    }
+
+    pub fn flow(&mut self) -> Deform {
+        let many = 2 + self.of(3);
+        let even = self.of(2) == 0;
+        let mut at = self.roll(-1.0, -0.5);
+        let mut one = |_| {
+            at += self.gap(0.3, 0.9);
+            let size = self.roll(0.5, 1.8);
+            FlowSection {
+                at,
+                moved: [0; 2].map(|_| self.roll(-0.4, 0.4)),
+                size: [size, if even { size } else { self.roll(0.5, 1.8) }],
+                turn: self.roll(-0.8, 0.8),
+            }
+        };
+        let sections = (0..many).map(&mut one).collect();
+        Deform::Flow {
+            axis: self.of(3) as usize,
+            middle: [0; 2].map(|_| self.roll(-0.3, 0.3)),
+            sections,
+            square: [0; 2].map(|_| self.of(2) == 0),
+        }
+    }
+
     pub fn loft(&mut self) -> Loft {
         let many = 2 + self.of(4);
         let (turns, squeezed) = (self.of(2) == 0, self.of(2) == 0);
         let mut z = self.roll(-1.0, -0.5);
         let sections = (0..many).map(|_| {
-            z += self.roll(0.15, 0.7);
+            z += self.gap(0.15, 0.7);
             let [x, y, _] = self.place(0.25);
             let (wide, high) = (self.roll(0.1, 0.7), self.roll(0.1, 0.7));
             let line = vec![

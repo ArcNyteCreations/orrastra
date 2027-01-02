@@ -430,6 +430,36 @@ fn lofted_shapes() -> Vec<Arc<Shape>> {
     (0..60).map(one).collect()
 }
 
+/// Blocks with a round hole, lofts and chance shapes that end somewhere, flowing through sections, and some of them made thicker.
+fn flowing_shapes() -> Vec<Arc<Shape>> {
+    let mut dice = Dice(92);
+    let ends = |of: &Arc<Shape>| Gauge::new(of).whole().iter().flatten().all(|x| x.abs() < 1e3);
+    let mut chance = (91_000..).map(chance_shape).filter(ends);
+    let one = |i: usize| {
+        let loft = shape(ShapeKind::Loft(dice.loft()));
+        let of = match i % 3 {
+            0 => shape(ShapeKind::Joined {
+                a: trials::block([0.7, 0.6, 0.8]),
+                b: vec![loft.placed([0.0; 3], dice.place(90.0), 0.6)],
+                how: Operation::Subtract,
+                seam: Seam::SHARP,
+            }),
+            1 => loft,
+            _ => chance.next().expect("there is always one more"),
+        };
+        let change = Change::Deform(dice.flow());
+        let flows = shape(ShapeKind::Changed { of, change });
+        match i % 5 {
+            0 => shape(ShapeKind::Changed {
+                of: flows,
+                change: Change::Offset(0.05),
+            }),
+            _ => flows,
+        }
+    };
+    (0..60).map(one).collect()
+}
+
 /// Lines sunk into chance shapes, which follow every bend and edge of them, and a second one across the first.
 fn sunk_shapes() -> Vec<Arc<Shape>> {
     let mut dice = Dice(34);
@@ -517,8 +547,9 @@ fn bent_shapes() -> Vec<Arc<Shape>> {
 fn chance_shapes_are_met_where_they_are() {
     let mut bench = Bench::new();
     let (mut bad, mut seen) = (vec![], HashSet::new());
-    for seed in 0..8 {
+    for seed in 0..9 {
         let (recipes, rays) = match seed {
+            8 => (flowing_shapes(), 200),
             7 => (lofted_shapes(), 300),
             6 => (bent_shapes(), 200),
             5 => (threaded_shapes(), 300),
@@ -1088,6 +1119,74 @@ fn a_weight_that_ends_at_once_makes_no_ray_creep() {
     });
     println!("looks of half the rays and of the worst: {work:?}");
     assert!(work[1][0] < 2 * work[0][0] && work[1][1] < 2 * work[0][1], "{work:?}");
+    assert_eq!(bench.card.mistakes(), 0);
+}
+
+/// A person pushes two rings close together. That is steep there, and only there: it may cost nothing beside it. Each ray once took a hundred
+/// times as long.
+#[test]
+fn rays_are_as_quick_past_sections_close_together() {
+    use orrastra_field::{FlowSection, Loft, Section, SectionForm};
+    let heights = |gap: f64| [-1.0, -0.5 * gap, 0.5 * gap, 1.0];
+    let loft = |gap: f64| {
+        let form = [
+            SectionForm::Circle,
+            SectionForm::Circle,
+            SectionForm::Box,
+            SectionForm::Box,
+        ];
+        let sections = heights(gap).into_iter().zip(form).enumerate();
+        dice::shape(ShapeKind::Loft(Loft {
+            sections: sections
+                .map(|(i, (z, form))| Section {
+                    form,
+                    at: [0.0, 0.0, z],
+                    half: [if i < 2 { 0.25 } else { 0.5 }; 2],
+                    turn: 0.0,
+                })
+                .collect(),
+            square: [false; 2],
+        }))
+    };
+    let flow = |gap: f64| {
+        let sections = heights(gap).into_iter().enumerate().map(|(i, at)| FlowSection {
+            at,
+            moved: [0.0; 2],
+            size: [if i < 2 { 1.0 } else { 2.0 }; 2],
+            turn: 0.0,
+        });
+        dice::shape(ShapeKind::Changed {
+            of: trials::block([0.25, 0.25, 1.0]),
+            change: Change::Deform(Deform::Flow {
+                axis: 2,
+                middle: [0.0; 2],
+                sections: sections.collect(),
+                square: [false; 2],
+            }),
+        })
+    };
+    let mut bench = Bench::new();
+    for (name, shapes) in [
+        ("loft", [0.3, 0.03, 0.003].map(loft)),
+        ("flow", [0.3, 0.03, 0.003].map(flow)),
+    ] {
+        let bad = compare(&mut bench, &shapes, 300, &mut Dice(7)).1;
+        assert!(bad.is_empty(), "{name}: {} wrong: {}", bad.len(), bad[0]);
+        let work = shapes.map(|shape| {
+            let parts = bench.parts(&[Gauge::new(&shape)]);
+            let mut dice = Dice(8);
+            let mut ray = || {
+                let from = scale(unit(dice.place(1.0)), 9.0);
+                let way = unit(sub(dice.place(1.0), from));
+                parts[0].as_ref().unwrap()[0].ray(from, way).0
+            };
+            let rays: Vec<_> = (0..2000).map(|_| ray()).collect();
+            let looks = bench.meet(&rays).iter().map(|hit| f64::from(hit.looks)).sum::<f64>();
+            looks / rays.len() as f64
+        });
+        println!("{name}: {work:.1?} looks for each ray, 30 cm, 3 cm and 3 mm apart");
+        assert!(work[1].max(work[2]) < 3.0 * work[0], "{name}: {work:?}");
+    }
     assert_eq!(bench.card.mistakes(), 0);
 }
 
