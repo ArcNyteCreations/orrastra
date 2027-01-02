@@ -967,6 +967,46 @@ fn a_sky_is_what_is_around_a_scene() {
     );
 }
 
+/// Smoke is where the lines of its box are, as large as its settings and its object say, and hidden smoke is not there.
+#[test]
+fn smoke_stands_where_its_object_does() {
+    let desk = Desk::open(|| {});
+    let mut scene = Scene::new();
+    let settings = r#"{"shape": "box", "size": [1, 2, 4], "cells": 32, "density": 3, "color": [1, 0.5, 0]}"#;
+    scene.set_node("smoke", shape("smoke", settings));
+    for (id, x) in [("one", 1.0), ("two", 9.0)] {
+        let mut object = Object::new(id, Some("smoke"));
+        object.set("location", [x, 2.0, 3.0].into());
+        object.set("rotation", [0.0, 0.0, 90.0].into());
+        object.set("scale", [2.0, 1.0, 1.0].into());
+        scene.set_object(id, object);
+    }
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+    assert!(wrong.is_empty() && subject.smokes.len() == 2, "{wrong:?}");
+    let one = &subject.smokes[0];
+    assert!(
+        Arc::ptr_eq(&one.bricks, &subject.smokes[1].bricks),
+        "both show the same one"
+    );
+    assert_eq!(
+        (one.bricks.bricks(), one.thick, one.color),
+        ([1, 2, 4], 3.0, [1.0, 0.5, 0.0])
+    );
+    let at = |cell: [f64; 3]| {
+        one.place
+            .map(|[x, y, z, at]| x * cell[0] + y * cell[1] + z * cell[2] + at)
+    };
+    for (cell, is) in [([0.0; 3], [2.0, 1.0, 1.0]), ([8.0, 16.0, 32.0], [0.0, 3.0, 5.0])] {
+        let off = at(cell).iter().zip(is).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        assert!(off < 1e-9, "{cell:?}: {:?}, and not {is:?}", at(cell));
+    }
+    let views = [(Arc::new([Name::from("one")].into_iter().collect()), Tells::Lit)];
+    let (_, _, results) = stage::with_looks(&desk, &scene, &parts);
+    let made = stage::next(&desk, &Subjects::default(), &parts, &scene, &results, &views);
+    assert_eq!(made.get(&views[0]).unwrap().smokes.len(), 1);
+}
+
 /// A shape that is bent more often than a card can follow comes from distances in tiles, not as faces. Solid waits for them, a render doesn't,
 /// and its material can move it.
 #[test]

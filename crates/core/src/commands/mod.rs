@@ -65,6 +65,7 @@ mod separate;
 mod settings;
 pub(crate) mod simulations;
 mod slots;
+mod smoke;
 mod step_list;
 mod steps;
 mod their_materials;
@@ -690,6 +691,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         matching::list(),
         cameras::list(),
         lights::list(),
+        smoke::list(),
         history::list(),
         select::list(),
         parts::list(),
