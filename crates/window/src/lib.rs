@@ -983,7 +983,7 @@ impl Window {
         self.inside.file.take()
     }
 
-    /// What a file for a material is called when nobody says so, without its ending.
+    /// What a file for a material is called when nobody says so.
     pub fn material_file_name(&self) -> String {
         self.inside.sent_name()
     }

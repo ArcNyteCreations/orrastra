@@ -6,7 +6,7 @@ use orrastra_render::{Doors, Front, GlassShadow, Iris, OpenPbr};
 
 /// A wide plate: from where to where it goes up, its IOR, its color and its priority.
 #[derive(Clone, Copy)]
-struct Plate(f64, f64, f32, [f32; 3], i32);
+pub(super) struct Plate(pub f64, pub f64, pub f32, pub [f32; 3], pub i32);
 
 const WHITE: [f32; 3] = [1.0; 3];
 const GLASS: f32 = 1.5;
@@ -26,7 +26,7 @@ pub(super) fn clear(ior: f32, color: [f32; 3]) -> Material {
 }
 
 /// The plates over a sheet that glows, in the dark.
-fn stack(plates: &[Plate], triangles: impl Fn(usize) -> bool) -> Subject {
+pub(super) fn stack(plates: &[Plate], triangles: impl Fn(usize) -> bool) -> Subject {
     let all = plates.iter().copied().chain([Plate(-2.0, -1.9, 1.0, WHITE, 0)]);
     let (mut forms, mut things, mut materials) = (vec![], vec![], vec![]);
     for (i, Plate(low, high, ior, color, priority)) in all.enumerate() {
@@ -531,11 +531,12 @@ fn bright_patterns_are_the_light_that_paths_find() {
         }),
         ..eye
     };
-    let mut lit = |lamp: Lamp, view: &View, limits, samples, seed| {
+    let mut limited = |lamp: Lamp, view: &View, limits, samples, seed, clamp_indirect| {
         subject.lamps = vec![lamp];
         let mut tracer = stage.tracer(limits);
         let quality = Quality {
             seed,
+            clamp_indirect,
             ..quality(samples)
         };
         tracer.begin(&subject, false, view, [96, 96], quality, None).unwrap();
@@ -554,6 +555,7 @@ fn bright_patterns_are_the_light_that_paths_find() {
             open: [60.0, 5.0, 60.0, 60.0],
         }),
     });
+    let mut lit = |lamp, view: &View, limits, samples, seed| limited(lamp, view, limits, samples, seed, 0.0);
     for (lamp, view) in [
         (Lamp::new([200.0; 3], LampKind::Point { at, radius: 0.3 }), eye),
         (doors, lens),
@@ -590,13 +592,21 @@ fn bright_patterns_are_the_light_that_paths_find() {
             lamp.kind
         );
     }
+    // where the patterns are seen on the floor itself: below the ball and up to the gold
+    let there = || (44..54).flat_map(|y| (18..64).map(move |x| y * 96 + x));
+    // what a lamp sends is no speck, so the limit on those leaves it alone
+    let [all, held] = [0.0, 0.3].map(|most| {
+        let seen = limited(sends(small), &eye, SMALL, 32, 2, most);
+        there().map(|at| seen[at][1]).sum::<f32>()
+    });
+    println!("{all} {held}");
+    assert!((all - held).abs() < 0.02 * all, "{all} {held}");
+    let mut lit = |lamp, view: &View, limits, samples, seed| limited(lamp, view, limits, samples, seed, 0.0);
     // a lamp so small that hardly any path runs into it: how far a quick picture is from a long one
     let long = lit(sends(small), &eye, SMALL, 64, 1);
     let mut off = |lamp| {
         let quick = lit(lamp, &eye, SMALL, 16, 2);
-        // where the patterns are seen on the floor itself: below the ball and up to the gold
-        let there = (44..54).flat_map(|y| (18..64).map(move |x| y * 96 + x));
-        let all = there.map(|at| (quick[at][1] - long[at][1]).powi(2));
+        let all = there().map(|at| (quick[at][1] - long[at][1]).powi(2));
         (all.sum::<f32>() / 460.0).sqrt()
     };
     let [without, with] = [off(small), off(sends(small))];
@@ -664,7 +674,7 @@ fn glass_that_is_cut_short_is_told() {
     assert!(seen(&nested, 40)[1] > 90);
 }
 
-/// What one clear ball costs in a set of ten thousand blocks. On the graphics card of the PC:
+/// What one clear ball costs in a set of ten thousand blocks, and one that light goes into. On the graphics card of the PC:
 /// `cargo test --release --workspace --test pictures how_long_glass -- --ignored --nocapture`. ORRASTRA_SMALL makes it quick, to try it.
 #[test]
 #[ignore = "a measurement, not a check"]
@@ -694,6 +704,16 @@ fn how_long_glass_takes() {
         ("solid", solid, false),
         ("clear", clear(GLASS, WHITE), false),
         ("clear, with a bright pattern", clear(GLASS, WHITE), true),
+        (
+            "wax",
+            under::of(under::wax([0.9, 0.6, 0.3], [1.0, 0.3, 0.1], 0.1)),
+            false,
+        ),
+        (
+            "white marble",
+            under::of(under::wax([0.95; 3], [1.0, 0.8, 0.6], 0.01)),
+            false,
+        ),
     ] {
         subject.materials[2] = material;
         subject.objects[1].throws = throws;

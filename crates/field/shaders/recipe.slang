@@ -2358,6 +2358,22 @@ public float off_it(Recipe* r, float3 p)
     return value(r, c.first, c.many, p, owner).v;
 }
 
+// How far around a place inside there surely is no surface. 0: nobody knows, or it is not inside.
+public float free_inside(Recipe* r, float3 p)
+{
+    if (any(p < r.low) || any(p > r.low + r.size * float3(r.count))) return 0.0;
+    Place c = place_at(r, p);
+    float3 off = p - c.corner - 0.5 * c.size;
+    if (c.many == 0) return max(-c.clear - length(off), 0.0);
+    near_step = NUMBER;
+    if (THERE_ARE_PIECES) { along = 0.0; to_jump = FAR; at_least = false; }
+    uint owner;
+    Value now = value(r, c.first, c.many, p, owner);
+    // what a cell says holds only inside it
+    float3 left = 0.5 * c.size - abs(off);
+    return now.v < 0.0 ? clamp(min(left.x, min(left.y, left.z)), 0.0, max(-now.clear, 0.0)) : 0.0;
+}
+
 static const float LEAP = 0.05;
 // Less than this is as exact as the numbers are.
 public static const float OUTSIDE = 1.0e-4;

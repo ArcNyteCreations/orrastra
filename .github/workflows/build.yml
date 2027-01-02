@@ -316,8 +316,11 @@ jobs:
           - part: render engine  # what the picture engine gets of the view: with the part above it neared 15 minutes
             crates: -p orrastra-view --test 'e*'
             pack: shapes
-          - part: window
-            crates: -p orrastra-window --lib --test '[lw]*'
+          - part: window  # the window as a whole. With "looking around" it neared 15 minutes
+            crates: -p orrastra-window --test 'w*'
+            pack: panels
+          - part: looking  # looking around, and lights
+            crates: -p orrastra-window --lib --test 'l*'
             pack: panels
           - part: render brushes  # brushes, paint and pulling in the view, much of it drawn by the picture engine
             crates: -p orrastra-window --test 'b*'
@@ -339,14 +342,22 @@ jobs:
           # from being two minutes). A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip smoke::'
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under:: --skip smoke::'
           - part: render glass
             crates: -p orrastra-render --test pictures
-            later: '-- glass:: --skip patterns'
+            later: '-- glass:: --skip patterns --skip glass_of_water --skip color_comes'
+            pack: render
+          - part: render water  # the two of those that take longest
+            crates: -p orrastra-render --test pictures
+            later: '-- glass_of_water color_comes'
             pack: render
           - part: render patterns  # the bright ones that glass throws
             crates: -p orrastra-render --test pictures
             later: '-- patterns'
+            pack: render
+          - part: render wax  # light that goes under a surface
+            crates: -p orrastra-render --test pictures
+            later: '-- under::'
             pack: render
           - part: render lamps
             crates: -p orrastra-render --test pictures
@@ -484,14 +495,22 @@ jobs:
             crates: -p orrastra-output
           - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip smoke::'
+            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under:: --skip smoke::'
           - part: render glass
             crates: -p orrastra-render --test pictures
-            later: '-- glass:: --skip patterns'
+            later: '-- glass:: --skip patterns --skip glass_of_water --skip color_comes'
+            pack: render
+          - part: render water  # the two of those that take longest
+            crates: -p orrastra-render --test pictures
+            later: '-- glass_of_water color_comes'
             pack: render
           - part: render patterns  # the bright ones that glass throws
             crates: -p orrastra-render --test pictures
             later: '-- patterns'
+            pack: render
+          - part: render wax  # light that goes under a surface
+            crates: -p orrastra-render --test pictures
+            later: '-- under::'
             pack: render
           - part: render lamps
             crates: -p orrastra-render --test pictures

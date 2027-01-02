@@ -17,6 +17,8 @@ pub(crate) use shared;
 /// Bytes of a path, of a waiting shadow ray, and of what is held for each pixel.
 pub(crate) const PATH: u64 = 112;
 pub(crate) const SHADOW_RAY: u64 = 100;
+/// What a path needs more under a surface.
+pub(crate) const UNDER: u64 = 68;
 pub(crate) const SUM: u64 = 48;
 pub(crate) const GIVEN: u64 = 32;
 
@@ -327,11 +329,16 @@ shared!(Engine {
     seed: u32,
     picture: u32,
     inside: [u32; 2],
+    most_bounced: f32,
+    least_alpha: f32,
     shutter: ShutterOnCard,
     /// [`AimOnCard`].
     aims: u64,
     aims_many: u32,
     spare: u32,
+    /// Paths under a surface, and what each needs there. 0: there are none.
+    deep: u64,
+    unders: u64,
 });
 
 shared!(Counts {
@@ -359,6 +366,11 @@ shared!(Counts {
     spent: u32,
     slow_spent: u32,
     shadow_spent: u32,
+    deep: [u32; 2],
+    deep_many: u32,
+    deep_from: u32,
+    deep_groups: [u32; 3],
+    deep_spent: u32,
 });
 
 shared!(Told {

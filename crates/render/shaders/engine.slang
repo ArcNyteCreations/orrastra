@@ -34,6 +34,10 @@ public struct Counts
     public uint cut;                             // paths that came to their last surface inside of glass or water: that looks darker than it is
     public uint crowded;                         // times that a path was inside of more clear things than it can keep
     public uint spent, slow_spent, shadow_spent;  // what the bounces, the slow rays and the shadow rays of this work cost: `spent` in cost.slang
+    public Ends deep;                            // paths under a surface, and as above
+    public uint deep_many, deep_from;
+    public uint deep_groups[3];
+    public uint deep_spent;
 };
 
 public struct Engine
@@ -50,9 +54,13 @@ public struct Engine
     public uint seed;
     public uint picture;             // light, one image for all of it
     public uint2 inside;             // the clear things among triangles and balls that the eye is in: see inside.slang
+    public float most_bounced;       // light that one path finds by chance after its first surface, at once. 0: as much as there is
+    public float least_alpha;        // of the facets that a path meets once it came off something dull
     public Shutter shutter;
     public Aim* aims;                // where chosen lamps send their light by themselves: see thrown.slang
     public uint aims_many; public uint spare;
+    public uint* deep;
+    public Under* unders;            // one for each path. 0 where light goes under no surface
 };
 
 public struct Told
@@ -100,12 +108,23 @@ void add_whole(uint2* to, float v)
 // By the pixel's place in the whole picture, so a part of it comes out as it does in there.
 public Chance chance_at(Engine* e, uint2 pixel, uint sample) { return chance_of(uint2(int2(pixel) + e.view.begin), sample, e.seed); }
 
+// The most that light from a lamp that was asked may be at once, in limits of what is found by chance. Where glass gathers light it is strong,
+// but the picture is the mean of its samples: what is a speck among 64 of them is none among 1024. So the limit rises with the samples, one
+// of them never stands out, a quick picture is calm, and a long one keeps the light.
+static const float ASKED_MOST = 30.0;
+static const float ASKED_RISES = 1.0 / 32.0; // with each sample
+public float asked_most(uint sample) { return clamp(float(sample) * ASKED_RISES, 1.0, ASKED_MOST); }
+// What a lamp sends out by itself is no speck at all: many small parts make one pattern.
+public static const float SENT_MOST = 1.0e30;
+
 // Adds light to a pixel, in whole numbers: they come out the same in any order. What is left below 1 counts as 1 as often as it is large,
-// by the path's own random number.
-public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, float3 light)
+// by the path's own random number. `limits`: how many times the limit on bounced light it may be.
+public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, float3 light, float limits = 1.0)
 {
     if (!all(light >= 0.0) || any(isinf(light))) { InterlockedAdd(e.counts.bad, 1); return; }
     if (all(light == 0.0)) return;
+    float much = max(light.x, max(light.y, light.z)), most = e.most_bounced * limits;
+    if (sum == BOUNCED && most > 0.0 && much > most) light *= most / much;
     if (any(light > MOST)) { InterlockedAdd(e.counts.capped, 1); light = min(light, MOST); }
     float3 v = floor(light * ONE + chance_at(e, pixel_of(pixel), sample).two(bounce, ROUNDING).x);
     Sum* to = e.pixels.sums[sum] + place_of(e, pixel);
@@ -118,6 +137,13 @@ public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, floa
 }
 
 public void put_ready(Engine* e, uint path) { uint at; InterlockedAdd(e.counts.ready.to, 1, at); e.ready[in_ring(e, at)] = path; }
+public void put_deep(Engine* e, uint path) { uint at; InterlockedAdd(e.counts.deep.to, 1, at); e.deep[in_ring(e, at)] = path; }
+// Where a path waits that is done with a surface.
+public void put_next(Engine* e, uint path)
+{
+    if ((e.paths[path].sum_links & UNDER) != 0) put_deep(e, path);
+    else put_ready(e, path);
+}
 public void put_slow(Engine* e, uint path) { uint at; InterlockedAdd(e.counts.slow.to, 1, at); e.slow[in_ring(e, at)] = path; }
 
 // The path is over, and its place is free.
