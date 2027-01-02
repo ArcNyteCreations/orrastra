@@ -340,9 +340,13 @@ jobs:
           - part: render
             crates: -p orrastra-render --test pictures
             later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip smoke::'
-          - part: render glass
+          - part: render glass  # in two halves, each of six minutes; a new test lands in the first by itself
             crates: -p orrastra-render --test pictures
-            later: '-- glass:: --skip patterns'
+            later: '-- glass:: --skip patterns --skip glass::a_ --skip glass::c'
+            pack: render
+          - part: render clear  # the other half
+            crates: -p orrastra-render --test pictures
+            later: '-- glass::a_ glass::c'
             pack: render
           - part: render patterns  # the bright ones that glass throws
             crates: -p orrastra-render --test pictures
