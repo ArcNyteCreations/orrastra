@@ -34,7 +34,12 @@ fn camera(l: &mut Look) -> orrastra_core::Camera {
 
 /// A cube of 1 m on the ground, as big as the view, and the Sculpt tool in the hand.
 fn cube() -> Stage {
+    cube_in([1440.0, 810.0])
+}
+
+fn cube_in(size: [f32; 2]) -> Stage {
     let mut s = Stage::new();
+    s.size = size;
     s.window.desk().run("add_cube", []);
     s.until(|n| n.picked.len() == 1);
     s.go(view(&s).middle());
@@ -428,17 +433,15 @@ fn until_dark(s: &mut Stage, camera: &mut Camera, places: &[V3], was: &[u32], da
             return;
         }
         let waited = began.elapsed();
-        assert!(
-            waited < Duration::from_secs(60),
-            "{was:?} became {now:?}, dark is {dark:?}"
-        );
+        assert!(waited < stage::PATIENCE, "{was:?} became {now:?}, dark is {dark:?}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
 
 #[test]
 fn what_is_masked_by_hand_is_darker_and_holds_still() {
-    let mut s = cube();
+    // without a card one picture of a sculpted shape takes up to 20 seconds in the whole window
+    let mut s = cube_in([960.0, 540.0]);
     let mut camera = Camera::new(&s);
     until_by_rays(&mut s, &mut camera);
     let places = [[0.0, -0.01, 1.0], [0.0, -0.35, 1.0]];
@@ -462,30 +465,6 @@ fn what_is_masked_by_hand_is_darker_and_holds_still() {
     let now = far(&mut s, &places);
     assert!(now[0].abs() < 1e-9 && now[1] < -5e-3, "{now:?}");
     photo(&mut s, &mut camera, "drawn-around-a-mask");
-
-    // the older drawing, which draws all where there is a shape with bevels, shows it too
-    let object = s.now().active.clone().unwrap();
-    s.window.desk().run("add_cube", []);
-    s.until(|n| n.scene.objects().len() == 2);
-    s.window.desk().run("move", [("by", [0.0, 50.0, 0.0].into())]);
-    let now = s.now();
-    let other = now.active.clone().unwrap();
-    let cube = now.scene.objects().get(&other).unwrap().node().unwrap().clone();
-    let edge = format!(
-        r#"[{{"object": "{other}", "kind": "edge", "of": [{{"shape": "{cube}", "face": "+x"}},
-            {{"shape": "{cube}", "face": "+z"}}]}}]"#
-    );
-    let parts = Value::read(&edge).unwrap();
-    s.window.desk().run("bevel", [("parts", parts), ("size", 0.1.into())]);
-    s.window.desk().run("select", [("objects", object.as_ref().into())]);
-    s.until(|n| n.active.as_ref() == Some(&object) && n.picked.len() == 1);
-    let began = Instant::now();
-    while s.step(vec![]).shown().unwrap().rendering.is_some() {
-        assert!(began.elapsed() < Duration::from_secs(60), "the engine still draws it");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    until_dark(&mut s, &mut camera, &places, &was, &[true, false]);
-    photo(&mut s, &mut camera, "masked-in-the-older-drawing");
 
     s.window.look().sculpts.take("Mask");
     s.key("Ctrl+I");

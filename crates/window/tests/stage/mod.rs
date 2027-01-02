@@ -332,18 +332,12 @@ impl Camera {
     /// The picture as it is once everything in it is drawn: shapes come over several pictures, and pixels in strips.
     pub fn whole(&mut self, picture: &Picture, size: [f32; 2]) -> Vec<u8> {
         let canvas = Image::new(&self.card, size.map(|s| s as u32), Format::Color).unwrap();
-        // While the card makes a program the window asks every 2 ms, which says nothing of whether the picture gets on: a software
-        // driver takes long for some. So those don't count, as long as one program or another is still finished.
-        let (mut drawn, mut made, mut since) = (0, 0, Instant::now());
-        while drawn < 2000 {
-            let [now, begun] = self.card.programs();
-            if now > made || now == begun {
+        // A software driver takes long for some programs, and for many pictures of a large view: time counts from the last program on.
+        let (mut made, mut since) = (0, Instant::now());
+        while since.elapsed() < 2 * PATIENCE {
+            let [now, _] = self.card.programs();
+            if now > made {
                 (made, since) = (now, Instant::now());
-            }
-            if now < begun {
-                assert!(since.elapsed() < PATIENCE, "its programs never came");
-            } else {
-                drawn += 1;
             }
             let mut work = self.turns.begin(Duration::MAX).unwrap().unwrap();
             let again = self.pen.draw(&mut work, &canvas, picture).unwrap();

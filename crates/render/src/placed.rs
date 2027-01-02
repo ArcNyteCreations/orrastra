@@ -40,6 +40,8 @@ pub(crate) struct SubjectThere {
     pub middle: [f64; 3],
     pub bytes: u64,
     pub has: Has,
+    /// It has bevels and nothing else that is for the programs with pieces.
+    pub only_bevels: bool,
     /// Whether it needs the program for all kinds of lamp, and not only the one for a lone sun.
     pub lamps: bool,
     /// Where chosen lamps send their light: the address, and how many.
@@ -365,6 +367,7 @@ impl SubjectThere {
             middle,
             lamps: !lamps.are_plain() || aims_many > 0,
             aims: (aims_at, aims_many),
+            only_bevels: subject.has_only_bevels(),
             has: Has {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject.has_pieces(),
@@ -374,6 +377,7 @@ impl SubjectThere {
                 straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0),
                 moves: !subject.moves.is_empty(),
                 turned: !(subject.crowds.is_empty() && subject.larges.is_empty()),
+                bevels: false, // what follows light has no programs for them alone
                 smoke: air != 0,
             },
             bytes,
