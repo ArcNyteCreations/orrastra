@@ -19,7 +19,7 @@ use crate::{Desk, Edit, State, Urgency, kit, lock};
 pub(super) const KIND: &str = "kit_piece";
 const NONE: &str = "Pick a kit piece first: with Kit Piece in the hand, click one that is on a part";
 /// What of a piece joins and what cuts: an input of the step, and what its asset calls that.
-const ROLES: [&str; 2] = ["joins", "cuts"];
+pub(super) const ROLES: [&str; 2] = ["joins", "cuts"];
 
 /// What can be said about one anywhere: not where it is.
 fn looks() -> impl Iterator<Item = &'static Setting> {
@@ -84,7 +84,7 @@ pub(super) fn list() -> Vec<Command> {
     let swaps = Command {
         words: "replace insert exchange kitops",
         inputs: vec![nodes(), piece(), called(), new()],
-        refuses: |s| of_kit(s).next().is_none().then_some(NONE),
+        refuses: |s| s.kit_pieces().next().is_none().then_some(NONE),
         ..plain(
             "swap_kit_piece",
             "Swap a Kit Piece...",
@@ -126,9 +126,12 @@ pub(super) fn list() -> Vec<Command> {
     vec![shows, keep, puts, swaps, removes]
 }
 
-fn of_kit(state: &State) -> impl Iterator<Item = &Name> {
-    let is = |n: &&Name| state.scene.nodes().get(n).is_some_and(|n| *n.kind == *KIND);
-    state.nodes.iter().filter(is)
+impl State {
+    /// The picked steps that are kit pieces on a face.
+    pub fn kit_pieces(&self) -> impl Iterator<Item = &Name> {
+        let is = |n: &&Name| self.scene.nodes().get(n).is_some_and(|n| *n.kind == *KIND);
+        self.nodes.iter().filter(is)
+    }
 }
 
 // Keeping one
@@ -422,7 +425,7 @@ fn put(edit: &mut Edit, args: &Args) -> Result<()> {
 fn swap(edit: &mut Edit, args: &Args) -> Result<()> {
     let steps: Vec<Name> = match args.given("nodes")? {
         Some(all) => all,
-        None => of_kit(&edit.state).cloned().collect(),
+        None => edit.state.kit_pieces().cloned().collect(),
     };
     ensure!(!steps.is_empty(), NONE);
     for step in &steps {

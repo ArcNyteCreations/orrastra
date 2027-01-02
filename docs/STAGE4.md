@@ -340,7 +340,7 @@ Numbers are names, not the order. An empty last column means: nothing of stage 3
 
 Lists that many pieces add to (commands, node types, `LATER` in `core/src/search.rs`, `names.txt`, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted.
 
-**Until the library (24) is there,** 3 and 17 keep a person's cutters and brushes as files in their own folder, in the library's form, and 24 takes them over. 26 exports without UVs until 27 is merged, and says so.
+**Until the library (24) is there,** 3, 11 and 17 keep a person's cutters, kit pieces and brushes as files in their own folder, in the library's form, and 24 takes them over. 26 exports without UVs until 27 is merged, and says so.
 
 **Order.** Three groups, and the first carries the stage.
 
@@ -668,7 +668,7 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *A person can* draw a panel line along edges or freely, cut slots, vents and real holes for real screws, and drop in bolts, rivets and small parts that ride on the face.
 
-**Built:** lines and slots as kinds of cut, clicked point by point with arcs, closed on the first point or with round or flat ends; square, V or round; straight in, or following the surface over edges and round walls, or round the whole part; pulled point by point; lines beside the edges of picked faces; crossings closed. Holes, screws, rivets, vents, panels and handles in metric and inch sizes, dropped, drawn as a box, or along edges, and moved along their face by hand; threads as real ridges when asked for. How it works: DESIGN.md, *The cutter*. **Left:** parts of one's own as hardware; greebles; a material of its own for a screw; shading only; a line where two shapes cross; thin lines without breaks when seen from afar in Solid; moving from one face to another; round bevels on lines that follow the surface.
+**Built:** lines and slots as kinds of cut, clicked point by point with arcs, closed on the first point or with round or flat ends; square, V or round; straight in, or following the surface over edges and round walls, or round the whole part; pulled point by point; lines beside the edges of picked faces; crossings closed. Holes, screws, rivets, vents, panels and handles in metric and inch sizes, dropped, drawn as a box, or along edges, and moved along their face by hand; threads as real ridges when asked for. Kit pieces: parts of one's own, kept with a picture, found in a box, put on a face with a click, joined or cut in, bent around a round wall, and swapped for others. How it works: DESIGN.md, *The cutter*. **Left:** points where kit pieces snap to each other, and walls filled with them; paint and sculpted shapes in a kit piece; greebles; a material of its own for a screw; shading only; a line where two shapes cross; thin lines without breaks when seen from afar in Solid; moving from one face to another; round bevels on lines that follow the surface.
 
 The old Slot, Panel Line and Plug as kinds of cut. Panel lines may stand as shading only, and be made real by a switch.
 

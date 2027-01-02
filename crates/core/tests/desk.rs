@@ -736,6 +736,14 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("put_hardware", args([("location", [0.0, 0.0, 50.0].into())])),
         ("move_on_face", args([("by", [0.0, 0.2, 0.0].into())])),
         (
+            "put_kit_piece",
+            args([("location", [0.0, 0.0, 50.0].into()), ("piece", PIECE.into())]),
+        ),
+        (
+            "swap_kit_piece",
+            args([("piece", PIECE.into()), ("called", "Lid".into())]),
+        ),
+        (
             "pattern",
             args([("nodes", HOLE.into()), ("count", 4.into()), ("new", ROW.into())]),
         ),

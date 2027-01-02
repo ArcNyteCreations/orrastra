@@ -181,6 +181,8 @@ pub struct Look {
     pub cuts: &'static str,
     /// What it cuts with again, when that is not what was cut with last.
     pub cutter: Option<Map>,
+    /// The kit piece that goes on a face with the next click: its name, and what is in its file.
+    pub kit: Option<(Name, Name)>,
     /// While an outline is drawn, the walls and the floor of what it cuts are shown too.
     pub cut_body: bool,
     /// With Shape only these light up. None: points, edges and faces.
@@ -216,7 +218,7 @@ pub struct Look {
     /// Set when a view is to do this; the window does it and clears it.
     pub task: Option<Task>,
     pub search: bool,
-    /// Set when a box about files is to open: "recent", "older", "files", "unused". The window does it and clears it.
+    /// Set when a box about files is to open: "recent", "older", "files", "unused", "kit". The window does it and clears it.
     pub boxed: Option<&'static str>,
     /// The list of steps to undo is open.
     pub history: bool,
@@ -738,6 +740,7 @@ impl Default for Look {
             tool: None,
             cuts: "cut_box",
             cutter: None,
+            kit: None,
             cut_body: true,
             only: None,
             handling: Handling::default(),

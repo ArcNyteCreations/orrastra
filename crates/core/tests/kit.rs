@@ -218,6 +218,18 @@ fn a_part_is_kept_put_on_faces_and_swapped() {
     });
     bare(&shape(&works, &edit, &plate), [-43.0, 0.0], 30.0);
 
+    // it is done again in a row like any other step, hole and all
+    let row = [
+        ("nodes", Value::Text(first.clone())),
+        ("object", Value::Text(plate.clone())),
+        ("count", 2.into()),
+        ("spacing", 0.05.into()),
+    ];
+    change_by(&mut edit, "pattern", row);
+    let now = shape(&works, &edit, &plate);
+    bare(&now, [7.0, 0.0], 30.0);
+    bare(&now, [0.0, 0.0], 10.0);
+
     // taken out of the box its file is still there
     desk.run("forget_kit_piece", [("name", "Vent".into())]);
     until(&desk, || (names(&kept()) == ["Knob"]).then_some(()));
