@@ -424,6 +424,43 @@ def Scope "Looks" {
     assert!(kept.text("usd").unwrap().contains(r#"info:id = "Glint""#));
 }
 
+/// Opening it would tell the server who asks, and on Windows sends it the person's login. What can't be brought in is said.
+#[test]
+fn a_file_cannot_make_us_ask_a_server() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("far.usda");
+    let far = r#"#usda 1.0
+def Material "Far" {
+    token outputs:surface.connect = <S.outputs:surface>
+    def Shader "S" { uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = <../T.outputs:rgb>
+        token outputs:surface }
+    def Shader "T" { uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @//far.invalid/share/x.usdz[a.png]@
+        float3 outputs:rgb }
+}
+def Material "Round" {
+    token outputs:surface.connect = <S.outputs:surface>
+    def Shader "S" { uniform token info:id = "UsdPreviewSurface"
+        float inputs:roughness.connect = <../S.outputs:surface>
+        token outputs:surface }
+}"#;
+    std::fs::write(&file, far).unwrap();
+    bench.run("import_materials_of", [("path", file.to_str().unwrap().into())]);
+    bench.until(|s| s.scene.material_said("Far").is_some());
+    let now = bench.0.now();
+    let pictures: Vec<_> = now
+        .scene
+        .nodes()
+        .iter()
+        .filter_map(|(_, n)| n.setting("image"))
+        .collect();
+    assert_eq!(pictures, [&folder.path().join("x.usdz").to_str().unwrap().into()]);
+    let said = bench.0.notice().unwrap().text.to_string();
+    assert!(said.contains("one material is left out: its nodes go round"), "{said}");
+}
+
 /// A length that is far off for the thing a material is on is named, and one that fits is not.
 #[test]
 fn far_too_long_bumps_are_named() {

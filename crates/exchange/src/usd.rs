@@ -12,13 +12,13 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use openusd::ar::{Asset, DefaultResolver, ResolvedPath, Resolver};
 use openusd::pcp::CompositionDiagnostic as Lack;
-use openusd::sdf::Path as At;
+use openusd::sdf::{AbstractData, Layer, Path as At, copy_spec};
 use openusd::usd::{Attribute, Prim, PrimPredicate, Stage, StagePopulationMask};
 use openusd::vt::Value;
 
 pub use out::written;
 
-use crate::mtlx::{DEEPEST, From, Input, MOST_NODES, Recipe, Recipes, Told};
+use crate::mtlx::{DEEPEST, From, Input, Recipe, Recipes, Told, has_room};
 
 pub const ENDINGS: [&str; 4] = ["usdz", "usd", "usda", "usdc"];
 /// A file is held in memory as a whole.
@@ -102,14 +102,14 @@ pub fn recipes(path: &Path, known: fn(&str) -> bool) -> Result<Recipes> {
     read.with_context(|| format!("{name} can't be read as USD"))
 }
 
-fn open(path: &str, only: Option<&At>) -> Result<Stage> {
+fn open(path: &str, only: Option<StagePopulationMask>) -> Result<Stage> {
     let near = Near {
         files: DefaultResolver::new(),
         server: server(path),
     };
     let mut stage = Stage::builder().resolver(near);
     if let Some(only) = only {
-        stage = stage.mask(StagePopulationMask::new([only.clone()])?);
+        stage = stage.mask(only);
     }
     Ok(stage.open(path)?)
 }
@@ -134,20 +134,22 @@ fn read(path: &Path, known: fn(&str) -> bool) -> Result<Recipes> {
         known: HashMap::new(),
         unit: unit(meters),
         deep: 0,
+        first: 0,
     };
     let mut materials: Vec<Recipe> = vec![];
     let mut seen: HashMap<String, Vec<String>> = HashMap::new();
-    let mut wrong = None;
+    let mut wrong: Option<(usize, anyhow::Error)> = None;
+    let mut strange = vec![];
     for at in all {
         let material = stage.prim(at.clone())?;
         let before = reads.nodes.len();
-        reads.deep = 0;
-        let mut recipe = match reads.material(&material, known) {
+        (reads.deep, reads.first) = (0, before);
+        let recipe = match reads.material(&material, known) {
             Ok(recipe) => recipe,
             // the others are whole
             Err(why) => {
                 reads.forget(before);
-                wrong.get_or_insert(why);
+                wrong.get_or_insert((0, why)).0 += 1;
                 continue;
             }
         };
@@ -160,13 +162,18 @@ fn read(path: &Path, known: fn(&str) -> bool) -> Result<Recipes> {
         }
         alike.push(same);
         if !(recipe.surface).is_some_and(|at| known(&reads.nodes[at].kind)) {
-            let text = || open(&path, Some(&at)).ok()?.flatten().ok()?.export_to_string().ok();
-            recipe.text = text().unwrap_or_default().into();
+            strange.push((materials.len(), at));
         }
         materials.push(recipe);
     }
-    if let Some(why) = wrong.filter(|_| materials.is_empty()) {
+    if materials.is_empty()
+        && let Some((_, why)) = wrong
+    {
         return Err(why);
+    }
+    // without their text they are still there
+    for (at, text) in texts(&path, &strange).unwrap_or_default() {
+        materials[at].text = text.into();
     }
     let mut nodes = reads.nodes;
     if maker.is_some_and(|m| m.starts_with("Blender")) {
@@ -209,7 +216,59 @@ fn read(path: &Path, known: fn(&str) -> bool) -> Result<Recipes> {
         materials,
         names,
         meters,
+        left_out: wrong.map(|(many, why)| (many, why.to_string())),
     })
+}
+
+/// Materials as files of their own, by their numbers. The stage is put together only once for all of them, and only where they lie.
+fn texts(path: &str, of: &[(usize, At)]) -> Result<Vec<(usize, String)>> {
+    if of.is_empty() {
+        return Ok(vec![]);
+    }
+    let stage = open(
+        path,
+        Some(StagePopulationMask::new(of.iter().map(|(_, at)| at.clone()))?),
+    )?;
+    let flat = stage.flatten()?;
+    let (flat, root) = (flat.data(), At::abs_root());
+    let meters = flat.try_field(&root, "metersPerUnit")?;
+    let mut all = vec![];
+    for (number, at) in of {
+        let Some(from) = whole(flat, at) else { continue };
+        let Some(name) = at.name() else { continue };
+        let mut alone = Layer::new_anonymous("material");
+        let to = root.append_path(name)?;
+        alone.edit(|edit| {
+            copy_spec(flat, &from, edit.data_mut(), &to)?;
+            if let Some(meters) = &meters {
+                edit.data_mut()
+                    .set_field(&root, "metersPerUnit", meters.clone().into_owned());
+            }
+            edit.set_default_prim(name)
+        })?;
+        all.push((*number, alone.export_to_string()?));
+    }
+    Ok(all)
+}
+
+/// Where a thing lies in a flattened stage: what is in an instance is there only once, at the place that the instance names.
+fn whole(flat: &dyn AbstractData, at: &At) -> Option<At> {
+    let mut at = at.clone();
+    for _ in 0..DEEPEST {
+        if flat.has_spec(&at) {
+            return Some(at);
+        }
+        let mut above = at.parent()?;
+        while !flat.has_spec(&above) {
+            above = above.parent()?;
+        }
+        let Value::ReferenceListOp(named) = flat.try_field(&above, "references").ok()??.into_owned() else {
+            return None;
+        };
+        let once = named.flatten().into_iter().next()?.prim_path;
+        at = at.replace_prefix(&above, &once)?;
+    }
+    None
 }
 
 fn taken_in(nodes: &mut Vec<Told>, materials: &mut Vec<Recipe>, more: Recipes, file: &Path) {
@@ -273,6 +332,8 @@ struct Reads<'a> {
     known: HashMap<At, usize>,
     unit: &'static str,
     deep: usize,
+    /// How many nodes there were before the material that is read now.
+    first: usize,
 }
 
 impl Reads<'_> {
@@ -400,7 +461,7 @@ impl Reads<'_> {
             return Ok(*at);
         }
         ensure!(self.deep < DEEPEST, "its nodes go round in a circle, or lie too deep");
-        ensure!(self.nodes.len() < MOST_NODES, "it has too many nodes");
+        has_room(self.nodes.len(), self.first)?;
         self.deep += 1;
         let text = |name: &str| -> Option<String> {
             let value: Value = prim.attribute(name).get().ok()??;

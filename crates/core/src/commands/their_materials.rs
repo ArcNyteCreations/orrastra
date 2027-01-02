@@ -38,6 +38,7 @@ pub(super) fn list() -> Vec<Command> {
             inputs: vec![
                 text("path", "File", "Where they are from"),
                 described(),
+                text("left_out", "Left Out", "What the file has and can't be brought in"),
                 objects(),
                 new(),
             ],
@@ -90,20 +91,25 @@ fn import(desk: &Desk, state: &State, args: &Args) -> Result<()> {
                 }
                 ensure!(!all.materials.is_empty(), "{file} has no materials");
                 let made = all.materials.iter().map(|m| their_recipes::described(&all, m, &from));
-                return Ok(made.collect::<Map>());
+                let left = all.left_out.as_ref().map_or(String::new(), |(many, why)| match many {
+                    1 => format!("one material is left out: {why}"),
+                    _ => format!("{many} materials are left out. The first: {why}"),
+                });
+                return Ok((made.collect::<Map>(), left));
             }
             let model = Model::open(&from, fps)?;
             job.check()?;
             ensure!(!model.materials.is_empty(), "{} has no materials", model.name());
             let all = model.materials.iter().map(|m| described_as(m, false));
-            Ok(all.collect::<Map>())
+            Ok((all.collect::<Map>(), String::new()))
         },
         move |found| match found {
-            Ok(found) => to.run(
+            Ok((found, left)) => to.run(
                 "add_file_materials",
                 [
                     ("path", path.to_string_lossy().as_ref().into()),
                     ("materials", Value::Map(found)),
+                    ("left_out", left.as_str().into()),
                     ("objects", Value::List(on.into_iter().map(Value::Text).collect())),
                 ],
             ),
@@ -153,6 +159,10 @@ fn add(edit: &mut Edit, args: &Args) -> Result<()> {
             all.len()
         ),
     };
+    let left = args.text("left_out");
+    if !left.is_empty() {
+        said += &format!(". But {left}");
+    }
     let mut lost: Vec<String> = vec![];
     for id in &made {
         let scene = &edit.state.scene;

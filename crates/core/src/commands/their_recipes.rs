@@ -488,11 +488,7 @@ impl Turns<'_> {
         }
         // a picture in a package has no place of its own
         let packed = usd::in_package(file);
-        let path = match packed {
-            Some((package, _)) => Some(package.to_owned()),
-            None => picture_path(self.folder, file),
-        };
-        let Some(path) = path else {
+        let Some(path) = picture_path(self.folder, packed.map_or(file, |(package, _)| package)) else {
             self.lost.push(format!(
                 "its picture {}: the file says no place beside it",
                 outside::file_name(file)
