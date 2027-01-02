@@ -5,6 +5,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -45,6 +46,9 @@ const THICKER: f32 = 1.5;
 const WAITS: Duration = Duration::from_millis(250);
 /// One that comes in place of nothing, as while a scene is opened, is shown only once it is as fine as it gets, or after so long.
 const HOLDS: Duration = Duration::from_millis(500);
+
+/// See [`Details::number`]. 0: nothing is there yet.
+static NUMBERS: AtomicU64 = AtomicU64::new(1);
 
 /// A large geometry as the engine asks for it, on a thread that may take its time and read from the disk.
 pub trait Detail: Send + Sync {
@@ -312,7 +316,7 @@ struct Talk {
     there: HashMap<At, Arc<CrowdThere>>,
     /// Those that are not shown yet, and since when: see [`HOLDS`]. No picture waits for them.
     held: HashMap<At, Instant>,
-    /// Grows with each change of `there`.
+    /// Another one after each change of `there`, never one that a thread before had.
     number: u64,
     /// It is at work, or has to be.
     works: bool,
@@ -391,6 +395,12 @@ impl Details {
     /// Something finer is on its way.
     pub fn works(&self) -> bool {
         lock(&self.shared).works
+    }
+
+    /// What broke it was told, and nothing comes any more.
+    pub fn is_over(&self) -> bool {
+        let talk = lock(&self.shared);
+        talk.over && talk.wrong.is_none()
     }
 
     pub fn bytes(&self) -> u64 {
@@ -530,7 +540,7 @@ fn run(shared: &Shared, card: &Arc<Card>, most: usize) -> Result<()> {
         rest = round_began.elapsed().as_secs_f64() - took;
         let mut talk = lock(shared);
         if !made.is_empty() {
-            talk.number += 1;
+            talk.number = NUMBERS.fetch_add(1, Relaxed);
             made.iter().for_each(|(at, _)| {
                 talk.held.remove(at);
             });

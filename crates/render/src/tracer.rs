@@ -830,7 +830,8 @@ impl Tracer {
             self.details = None;
             return Ok(());
         }
-        if self.details.is_none() {
+        // after something went wrong, as for want of room, it begins anew
+        if self.details.as_ref().is_none_or(Details::is_over) {
             self.details = Some(Details::new(&self.card, self.limits.page)?);
         }
         self.details.as_ref().expect("just made").watch(watched, self.room);
