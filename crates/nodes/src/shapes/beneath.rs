@@ -257,6 +257,8 @@ fn beveled(shape: Arc<Shape>, by: &Arc<str>, all: &[&Bevel], faces: &[Moved]) ->
         flat: first.flat,
         ratio: first.ratio,
         held: first.held,
+        // those it went around to are here as well
+        follow: false,
     };
     let places: Vec<_> = edges.iter().map(|(_, e)| (&e.handle, e.on, e.rest)).collect();
     let mut made = twin.bevels(&places, want).all;

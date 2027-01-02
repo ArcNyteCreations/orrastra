@@ -9,8 +9,8 @@ mod works;
 use std::sync::Arc;
 
 use dice::Dice;
-use orrastra_field::{Gauge, Shape, Twin};
-use orrastra_nodes::Data;
+use orrastra_field::{Gauge, NetMaker, Shape, Twin};
+use orrastra_nodes::{Anchor, Data};
 use orrastra_scene::{Map, Node, Scene, Value};
 
 use works::{Works, want, wire};
@@ -536,6 +536,35 @@ fn bevels_go_on_from_one_half_of_a_tilted_face_to_the_other() {
         let all = [("cut", 0.2), ("block", 0.5)].map(|of| [0, 1, 2, 3].map(|i| edge(of, i)));
         format!(r#"{{"edges": [{}], "size": 0.05}}"#, all.as_flattened().join(", "))
     };
+    // as a hand picks them afterwards, each edge by one click
+    let clicked = |shape: &Arc<Shape>| {
+        let twin = Arc::new(Twin::new(shape));
+        let maker = NetMaker::new(&twin);
+        let net = maker.join((0..maker.many()).map(|i| maker.piece(i)).collect());
+        let places = [0.2, 0.5].map(|far| [[far, 0.0], [-far, 0.0], [0.5 * far, far], [-0.5 * far, -far]]);
+        let all = places.as_flattened().iter().map(|[x, y]| {
+            let near = |p: &P3| (p[0] - x).hypot(p[1] - y) < 1e-6;
+            let on = |line: &[P3]| {
+                let (a, b) = (line[0], line[line.len() - 1]);
+                let part = ((x - a[0]) * (b[0] - a[0]) + (y - a[1]) * (b[1] - a[1]))
+                    / ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).max(1e-12);
+                let p = [0, 1, 2].map(|k| a[k] + part * (b[k] - a[k]));
+                (0.0..=1.0).contains(&part) && near(&p) && p[2] > 0.31
+            };
+            let edge = &net.edges.iter().find(|e| on(&e.line)).expect("an edge is there").is;
+            let anchor = Anchor {
+                object: None,
+                handle: edge.handle.clone(),
+                on: edge.on,
+                rest: edge.rest,
+                at: edge.at,
+                axes: None,
+                out: None,
+            };
+            anchor.write().write_short()
+        });
+        format!(r#"{{"edges": [{}], "size": 0.05}}"#, all.collect::<Vec<_>>().join(", "))
+    };
     let top = face("block", "+z", [0.0, 0.4, 0.5]);
     for tilt in [5.0, 15.0] {
         let cut = |lift: f64| format!(r#"{{"center": [0, 0, 0.5], "size": [0.4, 0.4], "depth": 0.2, "lift": {lift}}}"#);
@@ -552,21 +581,31 @@ fn bevels_go_on_from_one_half_of_a_tilted_face_to_the_other() {
             ("cut", "cut", cut(0.3)),
             ("bevel", "field_edge_bevel", bevels("lid -z", tilt, 0.25)),
         ]);
+        // beveled after it, each edge by the name of one of its halves
+        let tilted = [
+            ("block", "field_box", r#"{"size": [1, 1, 1]}"#.into()),
+            ("cut", "cut", cut(0.01)),
+            ("go", "move_faces", format!(r#"{{"tilt_y": {tilt}, "faces": [{top}]}}"#)),
+        ];
+        let edges = clicked(&made(&tilted));
+        let after = made(&[&tilted[..], &[("bevel", "field_edge_bevel", edges)]].concat());
         let is = made(&[
             ("block", "field_box", r#"{"size": [1, 1, 1]}"#.into()),
             ("cut", "cut", cut(0.01)),
             ("bevel", "field_edge_bevel", bevels("block +z", 0.0, 0.0)),
             ("go", "move_faces", format!(r#"{{"tilt_y": {tilt}, "faces": [{top}]}}"#)),
         ]);
-        let [is, want] = [is, want].map(|shape| Gauge::new(&shape));
-        let (mut is, mut want, mut dice) = (is.probe(), want.probe(), Dice(5));
+        let [is, after, want] = [is, after, want].map(|shape| Gauge::new(&shape));
+        let (mut is, mut after, mut want, mut dice) = (is.probe(), after.probe(), want.probe(), Dice(5));
         for _ in 0..20_000 {
             let p = [dice.roll(-0.51, 0.51), dice.roll(-0.51, 0.51), dice.roll(0.25, 0.65)];
-            let (a, b) = (is.value(p), want.value(p));
-            assert!(
-                (a < 0.0) == (b < 0.0) || a.abs().min(b.abs()) < 1e-6,
-                "{tilt}: {a}, not {b}, at {p:?}"
-            );
+            let b = want.value(p);
+            for (what, a) in [("before", is.value(p)), ("after", after.value(p))] {
+                assert!(
+                    (a < 0.0) == (b < 0.0) || a.abs().min(b.abs()) < 1e-6,
+                    "beveled {what} {tilt}: {a}, not {b}, at {p:?}"
+                );
+            }
         }
     }
 }
@@ -607,6 +646,52 @@ fn the_top_past_a_slot_stays() {
         for (x, top) in [(0.3, 0.04), (-0.1, 0.04 + far)] {
             let [over, under] = [0.001, -0.001].map(|by| probe.value([x, 0.0, top + by]));
             assert!(over > 0.0 && under < 0.0, "{kind} {far}: at {x} {over} and {under}");
+        }
+    }
+}
+
+/// The end of a side that was pushed out and the side of it that goes on from the top once had one name, so no edge between them could be beveled.
+#[test]
+fn the_end_of_an_extruded_face_gets_bevels() {
+    for (side, at) in [
+        ("+x", [0.5, 0.0, 0.0]),
+        ("-y", [0.0, -0.5, 0.0]),
+        ("+z", [0.0, 0.0, 0.5]),
+    ] {
+        let face = face("block", side, at);
+        let shape = made(&[
+            ("block", "field_box", r#"{"size": [1, 1, 1]}"#.into()),
+            (
+                "go",
+                "extrude_faces",
+                format!(r#"{{"distance": 0.2, "faces": [{face}], "together": true}}"#),
+            ),
+        ]);
+        let twin = Arc::new(Twin::new(&shape));
+        let maker = NetMaker::new(&twin);
+        let net = maker.join((0..maker.many()).map(|i| maker.piece(i)).collect());
+        let end = |p: &P3| dot(*p, at) > 0.34;
+        let edges: Vec<_> = net.edges.iter().filter(|e| e.line.iter().all(end)).collect();
+        assert_eq!(edges.len(), 4, "{side}");
+        for edge in edges {
+            let anchor = Anchor {
+                object: None,
+                handle: edge.is.handle.clone(),
+                on: edge.is.on,
+                rest: edge.is.rest,
+                at: edge.is.at,
+                axes: None,
+                out: None,
+            };
+            let read = Anchor::read(&anchor.write()).unwrap_or_else(|e| panic!("{side}: {e}"));
+            let want = orrastra_field::Bevels {
+                size: 0.05,
+                flat: false,
+                ratio: 1.0,
+                held: true,
+                follow: true,
+            };
+            assert_eq!(shape.bevels(&[read.place()], want).without, [], "{side}");
         }
     }
 }

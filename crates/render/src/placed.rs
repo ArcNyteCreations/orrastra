@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A [`Subject`] on the card.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use bytemuck::Zeroable;
 use orrastra_field::V3;
-use orrastra_geometry::Dots;
+use orrastra_geometry::{Dots, LightPicture};
 use orrastra_gpu::{BoxTree, Buffer, Card, Memory, Placed, PlacedTree, TriangleTree, Turns};
 
 use crate::lights::Lamps;
 use crate::material::{Beside, Material, Packed, flags};
 use crate::paths::{
-    FormOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page, PictureOnCard, ShapesOnCard,
-    SubjectOnCard, ThingOnCard,
+    ClearOnCard, FormOnCard, LightPictureOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page,
+    PictureOnCard, ShapesOnCard, SubjectOnCard, ThingOnCard,
 };
 use crate::plain::{PlainThere, Plains, Wires};
 use crate::programs::{Asks, Has};
 use crate::recipes::{RecipeThere, Recipes};
-use crate::subject::{Form, Kind, Object, Rows, Subject};
+use crate::subject::{Form, Kind, Object, Rows, Subject, Thing};
 use crate::tables::tables;
 use crate::tree::{NONE, Node, Tree};
 
@@ -47,6 +47,8 @@ pub(crate) struct SubjectThere {
     pub has: Has,
     /// Whether it needs the program for all kinds of lamp, and not only the one for a lone sun.
     pub lamps: bool,
+    /// What is clear among triangles and balls, and whether it can be around the eye.
+    clear: Vec<(Thing, Arc<Form>, u32)>,
     /// How thick lines and dots may get before their boxes are too small. None without any.
     wires: Option<Wires>,
     _plain: Vec<Option<PlainThere>>,
@@ -62,6 +64,24 @@ impl SubjectThere {
     /// Whether it is good for lines this thick.
     pub fn holds(&self, wires: &Wires) -> bool {
         self.wires.is_none_or(|w| w.holds(wires))
+    }
+
+    /// What the eye is in, of what a path can't ask by itself: see shaders/inside.slang.
+    pub fn around(&self, eye: [f64; 3]) -> [u32; 2] {
+        let holds = |(thing, form, _): &&(Thing, Arc<Form>, u32)| {
+            let back = undone(&thing.place);
+            let p = back.map(|row| (0..3).map(|k| row[k] * (eye[k] - thing.place[k][3])).sum::<f64>() as f32);
+            let near = (0..3).all(|k| form.low[k] <= p[k] && p[k] <= form.high[k]);
+            near && match &form.kind {
+                Kind::Triangles(plain) => plain.holds(p, false),
+                Kind::Balls(plain) => plain.holds(p, true),
+                _ => false,
+            }
+        };
+        let mut ranks: Vec<u32> = self.clear.iter().filter(holds).map(|(_, _, rank)| *rank).collect();
+        ranks.sort_by(|a, b| b.cmp(a));
+        ranks.resize(4, 0);
+        [ranks[0] | ranks[1] << 16, ranks[2] | ranks[3] << 16]
     }
 
     /// `recipes`, `plains` and `pictures` have what is already on the card. `most` is how many things a page holds, and `wires` how thick lines may get.
@@ -106,7 +126,7 @@ impl SubjectThere {
                 low: form.low,
                 kind,
                 high: form.high,
-                spare: 0,
+                hollow: u32::from(!form.kind.is_closed()),
                 data,
             }
         };
@@ -184,12 +204,19 @@ impl SubjectThere {
         let nodes_at = send(turns, bytemuck::cast_slice(&nodes))?;
         // the numbers and formulas of all materials one after the other
         let packed: Vec<_> = subject.materials.iter().map(Material::packed).collect();
+        let marched = |t: &&Thing| matches!(subject.forms[t.form as usize].kind, Kind::Recipe(_));
+        let by_list = subject.things.iter().filter(|t| !marched(t)).map(|t| t.material);
+        let (ranks, clear) = ranks(&subject.materials, &by_list.collect());
+        let mut clear_nodes = Tree::pruned(&nodes, |thing| ranks[things[thing as usize].material as usize] > 0);
+        let clear_many = clear_nodes.len() as u32;
+        clear_nodes.push(nothing);
+        let clear_nodes_at = send(turns, bytemuck::cast_slice(&clear_nodes))?;
         let (mut data, mut materials) = (vec![], Vec::with_capacity(packed.len()));
         let all = packed.iter().chain(packed.iter().flat_map(|m| &m.parts));
         pictures.ready(card, turns, all.flat_map(|m| &m.beside))?;
         // the parts of mixed ones come after all that things can name
         let mut next = packed.len() as u32;
-        for m in packed.iter().chain(packed.iter().flat_map(|m| &m.parts)) {
+        for (i, m) in packed.iter().chain(packed.iter().flat_map(|m| &m.parts)).enumerate() {
             let mut put = |bytes: &[u8]| {
                 data.resize(data.len().next_multiple_of(8), 0);
                 let at = data.len() as u64;
@@ -207,7 +234,7 @@ impl SubjectThere {
                 flags: m.flags,
                 first: next,
                 group: m.group,
-                spare: 0,
+                rank: ranks.get(i).copied().unwrap_or(0),
             });
             next += m.parts.len() as u32;
         }
@@ -235,11 +262,13 @@ impl SubjectThere {
             all: send(turns, bytemuck::cast_slice(&materials))?,
             tables: send(turns, bytemuck::cast_slice(tables().numbers()))?,
             objects: send(turns, bytemuck::cast_slice(&objects))?,
+            clear: send(turns, bytemuck::cast_slice(&clear))?,
         };
         let materials_at = send(turns, bytemuck::bytes_of(&all))?;
         // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
         // one before it sees that no ray is left to ask for it.
-        let lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle);
+        let skies = pictures.skies(card, turns, &subject.skies)?;
+        let lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies);
         let lamps_all = lamps.all.iter().copied().chain([Zeroable::zeroed()]);
         let lamps_all: Vec<_> = lamps_all.chain(lamps.moments.iter().copied()).collect();
         let sun = lamps.strongest_sun();
@@ -254,6 +283,8 @@ impl SubjectThere {
             tree: send(turns, bytemuck::cast_slice(&lamps.tree))?,
             sun_number: sun.map_or(0, |s| s.number),
             seen: lamps.seen(),
+            around: lamps.around,
+            skies_many: lamps.skies,
         };
         let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
 
@@ -322,6 +353,8 @@ impl SubjectThere {
                     forms: forms_at,
                     things: things_at,
                     nodes: nodes_at,
+                    clear_nodes: clear_nodes_at,
+                    clear_many,
                     pages: pages_at,
                     pages_many,
                     nodes_many: nodes.len() as u32,
@@ -335,11 +368,19 @@ impl SubjectThere {
             lamps: !lamps.are_plain(),
             has: Has {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
-                pieces: subject
-                    .forms
-                    .iter()
-                    .any(|f| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces())),
+                pieces: subject.has_pieces(),
+                glass: clear.len() > 1,
                 moves: !subject.moves.is_empty(),
+            },
+            clear: {
+                let all = subject.things.iter().map(|t| {
+                    let form = &subject.forms[t.form as usize];
+                    (*t, form.clone(), ranks[t.material as usize])
+                });
+                all.filter(|(_, form, rank)| {
+                    *rank > 0 && form.kind.is_closed() && !matches!(form.kind, Kind::Recipe(_))
+                })
+                .collect()
             },
             bytes: held.iter().map(Buffer::bytes).sum::<u64>() + trees.iter().map(PlacedTree::bytes).sum::<u64>(),
             wires: subject.forms.iter().any(|f| f.kind.is_wire()).then_some(wires),
@@ -347,15 +388,44 @@ impl SubjectThere {
             _held: held,
             _recipes: there,
             _trees: trees,
+            // of this subject alone: what is held here stays on the card
             _pictures: packed
                 .iter()
                 .chain(packed.iter().flat_map(|m| &m.parts))
                 .flat_map(|m| &m.beside)
-                .map(|one| pictures.known[&one.key()].dots.clone())
+                .map(|one| &pictures.known[&one.key()].dots)
+                .chain(subject.skies.iter().flat_map(|sky| &pictures.skies[&place_of(sky)].all))
+                .cloned()
                 .collect(),
             _box: one_box,
         })
     }
+}
+
+/// The rank of each material where clear things reach into each other, 0 for one that is not clear, and what is known of those, by rank.
+fn ranks(all: &[Material], by_list: &HashSet<u32>) -> (Vec<u32>, Vec<ClearOnCard>) {
+    let clear = all.iter().enumerate();
+    let mut clear: Vec<_> = clear.filter_map(|(i, m)| Some((m.priority, m.clear()?, i))).collect();
+    clear.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.0.total_cmp(&b.1.0)).then(a.2.cmp(&b.2)));
+    let mut ranks = vec![0; all.len()];
+    let air = ClearOnCard {
+        ior: 1.0,
+        tint: [1.0; 3],
+        ..Default::default()
+    };
+    let mut known = vec![air];
+    // a path keeps 16 bits of each
+    let least = clear.len().saturating_sub(0xffff);
+    for (_, (ior, tint), i) in clear.into_iter().skip(least) {
+        ranks[i] = known.len() as u32;
+        known.push(ClearOnCard {
+            material: i as u32,
+            ior,
+            tint,
+            by_list: by_list.contains(&(i as u32)).into(),
+        });
+    }
+    (ranks, known)
 }
 
 /// Where all that moves is while the shutter is open, as the card reads it: `placing_at` in shaders/shapes.slang.
@@ -519,6 +589,20 @@ fn put_all(card: &Arc<Card>, turns: &mut Turns, all: &[&[u8]], to: &Buffer, firs
 pub(crate) struct Pictures {
     /// By where each is kept.
     known: HashMap<usize, PictureThere>,
+    /// By [`place_of`].
+    skies: HashMap<usize, LightPictureThere>,
+}
+
+/// Where a sky's picture is kept.
+fn place_of(sky: &Arc<LightPicture>) -> usize {
+    Arc::as_ptr(sky).addr()
+}
+
+struct LightPictureThere {
+    /// Its dots, its chances and what is told of them.
+    all: [Arc<Buffer>; 3],
+    /// No other can lie in its place as long as it is held.
+    _of: Arc<LightPicture>,
 }
 
 struct PictureThere {
@@ -553,8 +637,48 @@ impl Pictures {
         Ok(())
     }
 
+    fn skies(
+        &mut self,
+        card: &Arc<Card>,
+        turns: &mut Turns,
+        wanted: &[Arc<LightPicture>],
+    ) -> Result<Vec<(Arc<LightPicture>, u64)>> {
+        // as in `ready`, what is still shown elsewhere stays
+        let is_used = |old: &LightPictureThere| Arc::strong_count(&old.all[2]) > 1;
+        self.skies
+            .retain(|at, old| is_used(old) || wanted.iter().any(|sky| place_of(sky) == *at));
+        let mut all = vec![];
+        for sky in wanted {
+            if let Entry::Vacant(new) = self.skies.entry(place_of(sky)) {
+                let mut send = |what: &[u8]| Ok::<_, anyhow::Error>(Arc::new(sent(card, turns, what)?));
+                let dots = send(bytemuck::cast_slice(sky.dots()))?;
+                let chances = send(bytemuck::cast_slice(sky.chances()))?;
+                let told = LightPictureOnCard {
+                    dots: dots.address(),
+                    chances: chances.address(),
+                    size: sky.size().map(|n| n as u32),
+                    cells: sky.cells().map(|n| n as u32),
+                    fine: sky.is_fine().into(),
+                    spare: 0,
+                };
+                let told = send(bytemuck::bytes_of(&told))?;
+                new.insert(LightPictureThere {
+                    all: [dots, chances, told],
+                    _of: sky.clone(),
+                });
+            }
+            all.push((sky.clone(), self.skies[&place_of(sky)].all[2].address()));
+        }
+        Ok(all)
+    }
+
+    fn buffers(&self) -> impl Iterator<Item = &Arc<Buffer>> {
+        let skies = self.skies.values().flat_map(|sky| &sky.all);
+        self.known.values().map(|p| &p.dots).chain(skies)
+    }
+
     pub fn bytes(&self) -> u64 {
-        self.known.values().map(|p| p.dots.bytes()).sum()
+        self.buffers().map(|b| b.bytes()).sum()
     }
 }
 

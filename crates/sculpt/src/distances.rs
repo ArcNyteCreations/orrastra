@@ -2,13 +2,14 @@
 //! How far places beside a bevel are from the surface. Its own numbers say that only on the surface: a little farther away they stay as
 //! they are, or jump. A brush that moves such numbers along, or keeps what lies between them, would leave splinters.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use orrastra_field::{Probe, Tiles, add, dot, long, scale, sub};
 use rustc_hash::FxHashMap;
 
 use crate::Below;
-use crate::blocks::{MANY, between};
+use crate::below::{Base, KEPT};
+use crate::blocks::MANY;
 use crate::clay::{P3, Slot, ways};
 
 /// So many cells around a tile are looked at, and no distance is followed farther.
@@ -24,7 +25,7 @@ const NEAR: f64 = 0.25;
 const ON: f64 = 1e-3;
 
 /// The distances at the corners of a tile. None where the shape's own numbers are right.
-pub(crate) type Measured = Option<Arc<[f32]>>;
+pub(crate) type Measured = Option<Base>;
 
 /// What was worked out, for each tile.
 #[derive(Default)]
@@ -39,16 +40,13 @@ impl Distances {
         }
         // two may work out the same at once, and get the same
         let made = measured(below, probe, slot);
-        all().insert(slot, made.clone());
+        let mut all = all();
+        if all.len() >= KEPT {
+            all.clear();
+        }
+        all.insert(slot, made.clone());
         made
     }
-}
-
-/// The distance at a place in a tile, from those at its corners.
-pub(crate) fn at(probe: &mut Probe, p: P3, slot: Slot, all: &[f32]) -> f64 {
-    let low = slot.low();
-    let on = std::array::from_fn(|k| (p[k] - low[k]) / slot.cell());
-    toward(between(on, |i| f64::from(all[i])), slot, || probe.value(p))
 }
 
 /// A distance, or near the surface more and more the shape's own number.
@@ -120,7 +118,7 @@ fn measured(below: &Below, probe: &mut Probe, slot: Slot) -> Measured {
         let out = *out.get_or_insert_with(|| probe.normal(*q, 1e-3 * cell));
         (sign * nearer(probe, p, *q, out, cell)) as f32
     };
-    Some((0..MANY).map(one).collect())
+    Some(Base::new((0..MANY).map(one).collect(), cell))
 }
 
 /// The shape's own numbers at the corners in and around a tile. Where the surface is not, one that no corner is nearer than.
