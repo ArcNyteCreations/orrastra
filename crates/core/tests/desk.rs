@@ -343,6 +343,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("add_sky", args([])),
         ("add_smoke", args([])),
         ("add_fire", args([])),
+        ("add_fog", args([])),
         ("add_sky_picture", args([("path", "day.hdr".into())])),
         ("add_flag", args([])),
         ("add_net", args([])),

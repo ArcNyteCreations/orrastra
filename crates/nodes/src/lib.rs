@@ -10,6 +10,7 @@ mod center;
 mod channels;
 mod engine;
 mod expressions;
+pub mod fog;
 mod follow;
 mod kept;
 mod key;
@@ -88,6 +89,7 @@ pub enum Data {
     Light(Box<(light::Light, light::front::InFront)>),
     Sky(Arc<sky::Sky>),
     Smoke(Arc<smoke::Smoke>),
+    Fog(fog::Fog),
     /// How to turn and move something: the rows of a matrix, each number a formula.
     Matrix(Box<Matrix>),
     Geometry(Arc<Geometry>),
@@ -152,6 +154,7 @@ pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
         light::CODES,
         sky::CODES,
         smoke::CODES,
+        fog::CODES,
         materials::CODES,
         materials::MORE[0],
         materials::MORE[1],

@@ -4,7 +4,7 @@
 use std::f64::consts::PI;
 
 use orrastra_geometry::{Brick, CELLS, CORNERS, IN_BRICK};
-use orrastra_render::Smoke;
+use orrastra_render::{Fog, Smoke};
 
 use super::*;
 
@@ -277,6 +277,101 @@ fn a_fire_lights_as_lamps_of_its_shape_do(tracer: &mut Tracer) {
     }
 }
 
+/// Full up to a height of 0 and thinner above it.
+fn fog(thick: f32, color: f32, leans: f32) -> Fog {
+    Fog {
+        thick,
+        color: [color; 3],
+        leans,
+        level: 0.0,
+        fades: 10.0,
+    }
+}
+
+/// Large and white, as high as -1.4.
+fn with_floor(mut subject: Subject, white: f32) -> Subject {
+    let (floor, own) = Form::all_of(&block([5000.0, 5000.0, 5.0])).remove(0);
+    subject.forms = vec![floor];
+    subject.things = vec![Thing {
+        form: 0,
+        place: within(&upright([0.0, 0.0, -1.4], 0.1), &own[0]),
+        material: 0,
+        id: 7,
+        object: 0,
+    }];
+    subject.materials = vec![Material::plain([white; 3])];
+    subject
+}
+
+fn fog_is_as_the_formulas_say(tracer: &mut Tracer) {
+    const FLOOR: f64 = -0.9;
+    // how much lies over each square meter between two heights
+    let over = |low: f64, high: f64| {
+        let above = |z: f64| 10.0 * (1.0 - (-z.max(0.0) / 10.0).exp());
+        high.min(0.0) - low.min(0.0) + above(high) - above(low)
+    };
+    // upward before a white sky, from below its height and from far above, through two at once
+    for (z, up) in [(-3.0, 0.5), (4.0, 0.2), (-2.0, 0.9)] {
+        let subject = Subject {
+            sky: [1.0; 3],
+            fogs: vec![fog(0.02, 0.0, 0.0), fog(0.03, 0.0, 0.0)],
+            ..Default::default()
+        };
+        let is = (-0.05 * over(z, 1e9) / up).exp();
+        let view = look([0.0, 0.0, z], [(1.0f64 - up * up).sqrt(), 0.0, z + up], 1e-4);
+        let [seen, ..] = mean(tracer, &subject, &view, 256);
+        assert!((seen - is).abs() < 0.008, "{z} {up}: {seen}, and not {is}");
+    }
+    // down to a floor in the sun, which lights it through the fog
+    let mut subject = with_floor(Subject::default(), 1.0);
+    subject.lamps = vec![sun([0.0, 0.0, 1.0], [PI as f32; 3], 0.01)];
+    subject.fogs = vec![fog(0.05, 0.0, 0.0)];
+    for z in [-0.5, 3.0, 200.0] {
+        let is = (-0.05 * (over(FLOOR, 1e9) + over(FLOOR, z) * 2.0f64.sqrt())).exp();
+        let view = look([0.0, 0.0, z], [z - FLOOR, 0.0, FLOOR], 1e-4);
+        let [seen, ..] = mean(tracer, &subject, &view, 256);
+        assert!((seen - is).abs() < 0.008, "down from {z}: {seen}, and not {is}");
+    }
+    // white fog over a white floor under a white sky is not seen
+    let mut subject = with_floor(Subject::default(), 1.0);
+    (subject.sky, subject.fogs) = ([1.0; 3], vec![fog(0.1, 1.0, 0.5)]);
+    let [white, ..] = mean(tracer, &subject, &look([0.0; 3], [5.0, 0.0, 0.1], 0.3), 64);
+    assert!((white - 1.0).abs() < 0.01, "{white}");
+}
+
+/// The glow of fog around a small lamp, against the sum along the ray, and the same behind smoke.
+fn fog_glows_around_a_lamp(tracer: &mut Tracer) {
+    const THICK: f64 = 0.01;
+    const COLOR: f64 = 0.02; // so little that what is scattered twice is nothing
+    let (at, watts): ([f64; 3], f64) = ([0.5, 0.0, -2.0], 1e4);
+    let mut subject = Subject {
+        lamps: vec![Lamp::new([watts as f32; 3], LampKind::Point { at, radius: 0.01 })],
+        ..Default::default()
+    };
+    for (leans, smoke) in [(0.0, 0.0), (0.5, 0.7)] {
+        subject.fogs = vec![fog(THICK as f32, COLOR as f32, leans as f32)];
+        // black, so it only takes: on the way to the ray or from there to the eye, as much everywhere. It is turned a little
+        subject.smokes = match smoke > 0.0 {
+            true => vec![cube([-3.5, 0.0, -2.0], 1.0, 1, smoke as f32, |_| 1.0)],
+            false => vec![],
+        };
+        let eye = [-5.0, 0.3, -2.0];
+        let (mut is, fine) = (0.0, 1e-3);
+        for i in 0..200_000 {
+            let far = (i as f64 + 0.5) * fine;
+            let to = [at[0] - eye[0] - far, at[1] - eye[1]];
+            let off = to[0].hypot(to[1]);
+            let d = 1.0 + leans * leans - 2.0 * leans * to[0] / off;
+            let glow = watts / (4.0 * PI * off * off) * (1.0 - leans * leans) / (4.0 * PI * d * d.sqrt());
+            is += COLOR * THICK * fine * glow * (-THICK * (far + off)).exp();
+        }
+        is *= (-smoke / 0.3f64.cos()).exp();
+        let view = look(eye, [0.0, 0.3, -2.0], 1e-4);
+        let [seen, ..] = mean(tracer, &subject, &view, 256);
+        assert!((seen / is - 1.0).abs() < 0.01, "{leans} {smoke}: {seen}, and not {is}");
+    }
+}
+
 /// One test, since making the programs takes far longer than the pictures.
 #[test]
 fn smoke_is_as_the_formulas_say() {
@@ -288,6 +383,8 @@ fn smoke_is_as_the_formulas_say() {
     smoke_is_lit_as_the_formula_says(&mut tracer);
     smoke_far_from_the_middle_looks_the_same(&mut tracer);
     a_fire_lights_as_lamps_of_its_shape_do(&mut tracer);
+    fog_is_as_the_formulas_say(&mut tracer);
+    fog_glows_around_a_lamp(&mut tracer);
     assert_eq!(stage.card.mistakes(), 0);
 }
 
