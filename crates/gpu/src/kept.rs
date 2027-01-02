@@ -31,7 +31,9 @@ pub(crate) struct Kept {
     begun: AtomicU32,
     /// Those that are being made, each by its name: whoever wants one of these waits for it.
     making: (Mutex<HashSet<String>>, Condvar),
-    /// Those that were made here, by name.
+    /// Those that somebody wanted here, by name.
+    wanted: Mutex<BTreeSet<String>>,
+    /// Those of them that were made here and are in `cache`. Nothing gets in before it is made, or a file would promise what it doesn't have.
     here: Mutex<BTreeSet<String>>,
     /// Those that another process made for this one. They are in the file, and not in `cache`.
     elsewhere: Mutex<HashSet<String>>,
@@ -59,6 +61,8 @@ struct Inner {
     file: PathBuf,
     /// What the file belongs to.
     stamp: u64,
+    /// The names of those that `cache` had from the file at the start.
+    loaded: BTreeSet<String>,
 }
 
 /// What a file holds.
@@ -140,12 +144,20 @@ impl Card {
             cache: vk::PipelineCache::null(),
             file,
             stamp,
+            loaded: BTreeSet::new(),
         };
-        let Ok(cache) = self.cache_of(&new.in_file().data).or_else(|_| self.cache_of(&[])) else {
+        let there = new.in_file();
+        new.cache = if let Ok(cache) = self.cache_of(&there.data) {
+            new.loaded = there.names.lines().map(Into::into).collect();
+            cache
+        } else if let Ok(cache) = self.cache_of(&[]) {
+            cache
+        } else {
             return; // it goes without; a lost card is noticed by the next who asks
         };
-        new.cache = cache;
         let mut inner = self.kept.inner.write().unwrap_or_else(PoisonError::into_inner);
+        lock(&self.kept.here).clear(); // they are not in this one
+        lock(&self.kept.elsewhere).clear();
         let old = std::mem::replace(&mut *inner, new);
         // SAFETY: the lock says that nobody makes programs with it.
         unsafe { self.device.destroy_pipeline_cache(old.cache, None) };
@@ -159,15 +171,20 @@ impl Card {
     }
 
     /// Runs `make` for the program of this name, and keeps what it makes. One that another process made comes from the file.
-    pub(crate) fn with_kept<T>(&self, name: &str, make: impl FnOnce(vk::PipelineCache) -> T) -> T {
-        lock(&self.kept.here).insert(name.to_string());
-        let there = lock(&self.kept.elsewhere).contains(name).then(|| {
+    pub(crate) fn with_kept<T>(&self, name: &str, make: impl FnOnce(vk::PipelineCache) -> VkResult<T>) -> VkResult<T> {
+        lock(&self.kept.wanted).insert(name.to_string());
+        let is_elsewhere = lock(&self.kept.elsewhere).contains(name);
+        let there = is_elsewhere.then(|| {
             let inner = self.kept.inner.read().unwrap_or_else(PoisonError::into_inner);
             inner.in_file().data
         });
         // only for this one: what else is in there nobody may ever want, and it would be held in memory
         let Some(Ok(there)) = there.map(|data| self.cache_of(&data)) else {
-            return self.kept.with(make);
+            return self.kept.with(|kept| {
+                let made = make(kept)?;
+                lock(&self.kept.here).insert(name.to_string());
+                Ok(made)
+            });
         };
         let made = self.kept.with(|_| make(there));
         // SAFETY: `make` is done with it, and nobody else knows it.
@@ -185,7 +202,8 @@ impl Card {
         let Some(_making) = self.kept.alone(&name) else {
             return false; // nothing is kept, so it would be for nothing
         };
-        if lock(&self.kept.here).contains(&name) {
+        let has = |inner: &Inner| inner.loaded.contains(&name) || lock(&self.kept.here).contains(&name);
+        if has(&self.kept.inner.read().unwrap_or_else(PoisonError::into_inner)) {
             return true;
         }
         let is_there = || {
@@ -264,9 +282,10 @@ impl Card {
         let _held = door.and_then(|d| d.lock().map(|()| d));
         let here = lock(&self.kept.here).clone();
         if !self.kept.for_another.load(Ordering::Acquire) {
+            let wanted = lock(&self.kept.wanted).clone();
             let file = inner.wanted();
             let before = std::fs::read_to_string(&file).unwrap_or_default();
-            let all: BTreeSet<&str> = before.lines().chain(here.iter().map(|n| &**n)).collect();
+            let all: BTreeSet<&str> = before.lines().chain(wanted.iter().map(|n| &**n)).collect();
             let all = lines(&all);
             if all != before {
                 let _ = std::fs::write(file, all); // without it the first picture after an update takes longer
@@ -284,7 +303,11 @@ impl Card {
             data
         });
         let Ok(data) = data else { return };
-        let names = there.names.lines().chain(here.iter().map(|n| &**n)).collect();
+        let names = there
+            .names
+            .lines()
+            .chain(inner.loaded.iter().chain(&here).map(|n| &**n))
+            .collect();
         let now = There {
             names: lines(&names),
             data,
@@ -360,4 +383,22 @@ pub fn make_for_another(folder: &Path, card: &str, code: Code, entry: &str) -> R
     Compute::new(&card, code, entry)?;
     card.save_programs();
     Ok(())
+}
+
+/// A file that names a program which isn't in it would keep everybody from making that one ahead, at each start.
+#[test]
+fn only_what_was_made_is_in_the_file() {
+    let folder = std::env::temp_dir().join(format!("orrastra-made-{}", std::process::id()));
+    let card = Card::open_named(None, "").unwrap();
+    card.keep_programs(&folder);
+    card.with_kept("made", |_| Ok(())).unwrap();
+    let refused = card.with_kept("refused", |_| {
+        card.save_programs(); // somebody else does, while the driver works
+        Err::<(), _>(vk::Result::ERROR_UNKNOWN)
+    });
+    assert!(refused.is_err());
+    card.save_programs();
+    let names = card.kept.inner.read().unwrap().in_file().names;
+    assert_eq!(names, "made\n");
+    std::fs::remove_dir_all(&folder).unwrap();
 }

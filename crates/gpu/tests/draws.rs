@@ -316,6 +316,13 @@ fn another_process_makes_programs_ahead() {
         "it is there already"
     );
     assert!(next.wanted_before()(code, "bright"));
+    for file in std::fs::read_dir(&folder).unwrap() {
+        std::fs::remove_file(file.unwrap().path()).unwrap();
+    }
+    assert!(
+        next.make_elsewhere(code, "bright", &mut nothing, || true),
+        "it was loaded at the start, so nobody reads the file again"
+    );
     assert!(!next.make_elsewhere(drawing, "bright", &mut nothing, || true));
     std::fs::remove_dir_all(&folder).unwrap();
 }
