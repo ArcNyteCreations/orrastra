@@ -727,7 +727,7 @@ fn stands(
         }
     }
     // no plain view asks whether something is solid
-    let pages = PagesThere::new(card, turns, standing, most, &|_| true, &|_| false)?;
+    let pages = PagesThere::new(card, turns, standing, most, &|_| true, &|_| false, None)?;
     Ok(CrowdThere {
         middle,
         pages,

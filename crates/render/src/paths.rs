@@ -74,6 +74,8 @@ shared!(
         /// Only those that say how open it is.
         open: u64,
         pictures: u64,
+        /// See [`crate::holes`]. 0: there is no map.
+        holes: u64,
         words_many: u32,
         open_many: u32,
         flags: u32,
@@ -171,6 +173,8 @@ shared!(MaterialsOnCard {
     clear: u64,
     /// Whether light goes straight through any.
     straight: u64,
+    /// Whether any has a map of its holes.
+    holes: u64,
 });
 
 shared!(

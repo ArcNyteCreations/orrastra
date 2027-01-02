@@ -181,6 +181,7 @@ wrong way costs a reader more than no name at all.
 | unloaded, `Object::unloaded` | Left out of the views to save memory, with a box in its place. Still in the scene | Hidden; deleted |
 | Point Code, `PointCode` | Lines a person types that change attributes; becomes formulas | |
 | look, `Formula::look` | A step of a formula that needs the whole geometry it is worked out on, which it gets as `Here` | `core::Look`: camera, workspace, open panels |
+| span, `geometry::Span` | The least and the most a formula gives over a whole stretch of what it reads | `field`'s, which is private there |
 | shape, `field::Shape` | A recipe as nodes make it. Never changes; shared by all that are made from it | `view::Body`, which is a shape made ready to draw |
 | face, `field::Face` | A side of a shape, with a name that lasts | `geometry`: a row of a mesh. A font's face, in `nodes/shapes/text` |
 | material, `scene::Material` | What an object is made of and how it looks, a record of the scene that objects share | The stuff alone; a tag of a shape |

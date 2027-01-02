@@ -16,7 +16,7 @@ use crate::calm::{self, Calm, Grainy};
 use crate::camera::{Projection, View};
 use crate::detail::{Details, Eyes, Watched};
 use crate::pace::Pace;
-use crate::pages::Crowds;
+use crate::pages::{Crowds, MANY};
 use crate::paths::{
     Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, ShutterOnCard, SubjectOnCard, Told,
     UNDER, USED, ViewOnCard,
@@ -25,6 +25,7 @@ use crate::placed::{Pictures, SubjectThere, sent};
 use crate::plain::{Plains, Wires};
 use crate::programs::{Asks, First, Has, QUEUES, Rest};
 use crate::recipes::Recipes;
+use crate::recount::Recount;
 use crate::screen::ToScreen;
 use crate::shutter::Exposure;
 use crate::solid::{Aim, Looks, Pane, Placed, Seen, Solid, shift};
@@ -455,6 +456,8 @@ pub struct Tracer {
     plain: Plains,
     pictures: Pictures,
     crowds: Crowds,
+    /// Once there are many things.
+    recount: Option<Recount>,
     /// Once something large is looked at.
     details: Option<Details>,
     room: u64,
@@ -529,6 +532,7 @@ impl Tracer {
             plain: Plains::default(),
             pictures: Pictures::default(),
             crowds: Crowds::default(),
+            recount: None,
             details: None,
             room: ROOM,
             first,
@@ -793,11 +797,39 @@ impl Tracer {
         let fits = |s: &SubjectThere| counts(s.middle) && s.holds(&wires);
         if !same || !self.subject.as_ref().is_some_and(fits) {
             known = false;
-            self.subject = None; // first, or the card has to hold two
-            let there = self.put(subject, view, size)?;
-            self.subject = Some(there);
+            let old = self.subject.take(); // first, or the card has to hold two
+            let old = old.filter(|s| same && s.holds(&wires));
+            let there = match old {
+                Some(old) => self.goes_on(old, subject, view, size)?,
+                None => None,
+            };
+            self.subject = Some(match there {
+                Some(there) => there,
+                None => self.put(subject, view, size)?,
+            });
         }
         Ok((known, wires))
+    }
+
+    /// The subject counted from where the eye is now. None: it has to be put there anew.
+    fn goes_on(
+        &mut self,
+        old: SubjectThere,
+        subject: &Subject,
+        view: &View,
+        size: [u32; 2],
+    ) -> Result<Option<SubjectThere>> {
+        let Some(recount) = &self.recount else { return Ok(None) };
+        old.goes_on(
+            &self.card,
+            &mut self.turns,
+            recount,
+            &mut self.pictures,
+            self.details.as_ref(),
+            subject,
+            view.middle(),
+            Wires::roomy(view, size),
+        )
     }
 
     /// Draws a plain view into an image: by what each pixel sees first and the light of a studio. `number`: the picture stands for itself, or is
@@ -990,6 +1022,9 @@ impl Tracer {
     }
 
     fn put(&mut self, subject: &Subject, view: &View, size: [u32; 2]) -> Result<SubjectThere> {
+        if self.recount.is_none() && subject.things.len() >= MANY {
+            self.recount = Some(Recount::new(&self.card)?);
+        }
         SubjectThere::new(
             &self.card,
             &mut self.turns,
@@ -998,6 +1033,7 @@ impl Tracer {
             &mut self.pictures,
             &mut self.crowds,
             self.details.as_ref(),
+            self.recount.as_ref(),
             subject,
             view.middle(),
             self.limits.page,

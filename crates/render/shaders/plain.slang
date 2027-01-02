@@ -13,6 +13,7 @@ import paths;
 import shapes;
 import subject;
 import strands;
+import holes;
 
 struct Point { float3 at; uint up; };               // up: see `pack_way16`; NO_UP: its triangles look flat. Of a ball how wide it is, from its middle
 // `one`: the line or dot that may stand for all in it, and no part of any other is farther than `apart` from that.
@@ -199,10 +200,25 @@ bool meet_strand(Shapes* s, Thing t, Plain* m, uint i, Entered e, out On_strand 
 
 float3 wider_by(Thing t, float r) { return r * float3(length(t.back[0]), length(t.back[1]), length(t.back[2])); }
 
+// In place of a step, for a shadow's ray that met a triangle where its surface is surely CLOSED.
+public static const uint STOPS = 0x80000000;
+
+// What is known of the holes in a triangle there. For rays that a whole surface ends anyway, all of it is UNSURE.
+public uint hole_in(Subject* subject, uint thing, uint triangle, float3 part)
+{
+    if (!THERE_ARE_FORMULAS || subject.materials.holes == 0) return UNSURE;
+    Shapes* s = &subject.shapes;
+    Material* m = subject.materials.all + material_of(s, thing);
+    if (m.holes == nullptr) return UNSURE;
+    uint many;
+    float* corners = columns_at(thing_of(s, thing).form, triangle, many);
+    return hole_at(m, corners, many, part);
+}
+
 // Whether what a shadow's ray met is the end of it.
 public bool ends_at(Subject* subject, Asked a, Met met)
 {
-    return a.any && met.thing != NONE && is_solid(subject.materials, material_of(&subject.shapes, met));
+    return a.any && met.thing != NONE && (met.step == STOPS || is_solid(subject.materials, material_of(&subject.shapes, met)));
 }
 
 // The first box to look into of the two in one, and the other.
@@ -271,7 +287,7 @@ public bool meet_plain(Subject* subject, uint thing, Asked a, inout Met met, ino
         for (uint k = 0; k < many; k++)
         {
             float far;
-            float3 unused;
+            float3 part = 0.0;
             bool is_met;
             if (strand)
             {
@@ -279,13 +295,15 @@ public bool meet_plain(Subject* subject, uint thing, Asked a, inout Met met, ino
                 is_met = meet_strand(s, t, m, first + k, e, on);
                 far = on.far;
             }
-            else is_met = wire_ ? meet_wire(s, wire(m, kind, first + k, o, t.at), start, a.way, far, unused)
+            else is_met = wire_ ? meet_wire(s, wire(m, kind, first + k, o, t.at), start, a.way, far, part)
                          : kind == BALLS ? meet_ball(m, first + k, e.from, e.way, far)
-                                 : meet_triangle(m, first + k, e.from, slant, far, unused);
+                                 : meet_triangle(m, first + k, e.from, slant, far, part);
             if (!is_met || !(far >= 0.0)) continue;
             far = wire_ ? e.enter / e.scale + far : (e.enter + far) / e.scale;
             if (!(far < looks_to(a, met)) && !is_nearer(far, thing, met)) continue;
-            Met now = { far, page_of(thing), thing, first + k, 0 };
+            uint hole = kind == TRIANGLES ? hole_in(subject, thing, first + k, part) : UNSURE;
+            if (hole == OPEN) continue;
+            Met now = { far, page_of(thing), thing, first + k, a.any && hole == CLOSED ? STOPS : 0 };
             bool ends = ends_at(subject, a, now);
             if (ends || is_nearer(far, thing, met)) met = now;
             if (ends) return true;
@@ -297,13 +315,13 @@ public bool meet_plain(Subject* subject, uint thing, Asked a, inout Met met, ino
 
 // How far away a triangle is that the ray hardware met: its own number is another one than ours, and for a tiny
 // triangle seen from nearby it may be a rough one.
-public float triangle_far(Shapes* s, uint thing, uint triangle, Asked a, float found)
+// `part`: how much each corner counts there, or nothing that can be.
+public float triangle_far(Shapes* s, uint thing, uint triangle, Asked a, float found, out float3 part)
 {
     Thing t = thing_at(s, thing, a.time);
     Form* f = t.form;
     Entered e = entered(t, f, a, 0.0);
     float far;
-    float3 part;
     meet_triangle((Plain*)f.data, triangle, e.from, slanted(e.way), far, part);
     far = (e.enter + far) / e.scale;
     return is_sound(part) ? far : found;

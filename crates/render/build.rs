@@ -45,6 +45,7 @@ pub fn main() {
                     "shaders/look.slang",
                     "shaders/moved.slang",
                     "shaders/queues.slang",
+                    "shaders/recount.slang",
                     "shaders/screen.slang",
                     "shaders/solid.slang",
                     "shaders/sort.slang",

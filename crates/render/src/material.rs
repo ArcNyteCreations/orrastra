@@ -8,12 +8,12 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use orrastra_field::V3;
-use orrastra_geometry::{Formula, ValueKind};
+use orrastra_geometry::{Evaluator, Formula, ValueKind};
 
 pub(crate) use formulas::Beside;
 pub use formulas::KNOWN;
-pub(crate) use formulas::at_a_surface;
 use formulas::{Constants, words};
+pub(crate) use formulas::{at_a_surface, column_of};
 
 /// One material. Its look keeps the names, the units and the numbers of its own model, and is never turned into the other's.
 #[derive(Clone, Debug, PartialEq)]
@@ -720,6 +720,20 @@ impl Material {
         packed
     }
 
+    /// What is cut out of it by a formula, if that can be told beforehand.
+    pub(crate) fn cut(&self) -> Option<Cut> {
+        let flags = self.packed().flags;
+        if self.mixture.is_some() || flags & flags::OPEN_SHADOWS == 0 {
+            return None;
+        }
+        let (_, alpha) = self.given.iter().rev().find(|(slot, _)| *slot == Slot::ALPHA)?;
+        let others = flags::CLEAR | flags::HIDDEN_BACK_SHADOWS | flags::STRAIGHT_SHADOWS;
+        Some(Cut {
+            alpha: formulas::at_a_surface(std::slice::from_ref(alpha)),
+            stops: flags & others == 0,
+        })
+    }
+
     /// How much light goes straight through its holes, 0 to 1.
     fn openness(&self) -> Formula {
         let formula = self
@@ -736,6 +750,14 @@ impl Material {
         });
         1.0 - alpha.max(0.0).min(1.0)
     }
+}
+
+/// A surface with holes that a formula makes.
+pub(crate) struct Cut {
+    /// 0 where nothing is, 1 where all of it is.
+    pub alpha: Evaluator,
+    /// Whether a shadow ray ends where all of it is.
+    pub stops: bool,
 }
 
 /// What is inside of a clear thing.

@@ -78,6 +78,7 @@ impl Bench {
             &mut pictures,
             &mut Crowds::default(),
             None,
+            None,
             &subject,
             [0.0; 3],
             1 << 20,

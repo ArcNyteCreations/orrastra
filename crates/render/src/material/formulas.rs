@@ -119,6 +119,12 @@ fn place_of(name: &str) -> Option<u32> {
     known(name).map(|k| k.1).or_else(|| Some(COLUMNS + 4 * column()?))
 }
 
+/// Which column an attribute of that name is. `None`: it is something else, or a way along the surface.
+pub(crate) fn column_of(name: &str) -> Option<u32> {
+    let column = name.strip_prefix(COLUMN)?.parse::<u32>().ok()?;
+    ((column as usize) < COLUMNS_MOST).then_some(column)
+}
+
 /// Two numbers and a 0.
 const WINDOW: (&str, u32, ValueKind) = ("cam_window", 100, ValueKind::Vector);
 

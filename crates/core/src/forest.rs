@@ -380,7 +380,7 @@ pub fn forest(woods: Woods, across: f64, thick: f64) -> Scene {
     let first = -0.45 * across;
     let water = |y: f64, z: f64| [14.0 * (y / 45.0).sin(), y, z];
     match woods {
-        Woods::River => all.camera(water(-30.0, 2.5), water(0.0, 3.0)),
+        Woods::River => all.camera(water((-0.4 * across).max(-30.0), 2.5), water(0.0, 3.0)),
         Woods::Valley => all.camera([20.0, first, 15.0], [-10.0, first + 0.5 * across, 12.0]),
     }
     all.scene

@@ -21,6 +21,7 @@ public struct Material
     public uint* words;          // the formulas: see formulas.slang
     public uint* open;           // only those that say how open it is
     public Picture* pictures;
+    public uint* holes;          // what is surely open, or closed: see holes.slang. None: nothing is known
     public uint words_many, open_many;
     public uint flags;           // in the top half how many parts it has
     public uint first;           // of its parts, which come after all the materials
@@ -107,6 +108,7 @@ public struct Materials
     public Object* objects;
     public Clear* clear;         // by rank. The first is air
     public uint64_t straight;    // not 0: light of lamps goes STRAIGHT through some of them
+    public uint64_t holes;       // not 0: some have a map of their holes
 };
 
 // Whether nothing gets through it, not even a shadow ray.

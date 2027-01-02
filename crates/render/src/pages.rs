@@ -13,11 +13,14 @@ use crate::paths::{FormOnCard, Page, ThingOnCard};
 use crate::placed::{box_of, box_of_all, counted_from, longest, rows_of, sent, turned_back};
 use crate::plain::PlainThere;
 use crate::recipes::RecipeThere;
+use crate::recount::{Counted, Origin, Recount, box_from, nodes_from};
 use crate::subject::{Crowd, CrowdPlaced, Form, Kind, Rows, Thing};
 use crate::tree::{NONE, Node, Tree};
 
 /// The tree of a page with fewer things waits on the card for what comes next, and goes with it.
 const FEW: usize = 1 << 12;
+/// So many things are counted from elsewhere by the card itself.
+pub(crate) const MANY: usize = 1 << 12;
 
 /// The kinds of form as shaders/shapes.slang numbers them.
 const RECIPE: u32 = 0;
@@ -118,9 +121,16 @@ pub(crate) struct Standing<'a> {
     /// How thick lines and dots get at most in a box.
     thick: &'a dyn Fn([V3; 2]) -> f32,
     boxes: Vec<[V3; 2]>,
+    /// Of what is in the boxes, in the world: see [`Tree::new`].
+    middles: Vec<V3>,
+    /// As the ray hardware gets them, counted from where each thing stands: see [`Counted::was`].
+    from_there: Vec<[[f32; 4]; 3]>,
     /// For the ray hardware: the rows that bring the box from 0 to 1 around it, or triangles to where they are.
     rows: Vec<[[f32; 4]; 3]>,
     trees: Vec<Option<&'a TriangleTree>>,
+    stands: Vec<Origin>,
+    /// Nothing in it depends on where it is counted from but where it stands.
+    can_go: bool,
 }
 
 impl<'a> Standing<'a> {
@@ -131,8 +141,12 @@ impl<'a> Standing<'a> {
             middle,
             thick,
             boxes: vec![],
+            middles: vec![],
+            from_there: vec![],
             rows: vec![],
             trees: vec![],
+            stands: vec![],
+            can_go: true,
         }
     }
 
@@ -147,9 +161,13 @@ impl<'a> Standing<'a> {
             least = least.min((1.0 / longest(place)) as f32);
         }
         let middle = self.middle;
+        let stand = Origin::new(thing.place.map(|row| row[3]), form.tree.is_none());
+        let at = stand.off(middle);
+        self.stands.push(stand);
+        self.can_go &= moves == 0 && !throws && !form.is_thickened;
         self.things.push(ThingOnCard {
             back,
-            at: std::array::from_fn(|k| (thing.place[k][3] - middle[k]) as f32),
+            at,
             least,
             form: form.at,
             material: thing.material,
@@ -158,11 +176,17 @@ impl<'a> Standing<'a> {
             moves,
             throws: throws.into(),
         });
+        self.middles.push(thing.place.map(|[x, y, z, at]| {
+            let own = [x, y, z].into_iter().zip(form.low.iter().zip(&form.high));
+            let own = own.map(|(x, (low, high))| x * 0.5 * (f64::from(*low) + f64::from(*high)));
+            (own.sum::<f64>() + at) as f32
+        }));
         if moves != 0 {
             // the hardware knows one place for each: what moves is a box that our own code looks into
             let around = box_of_all(moments, middle, form, self.thick);
             self.boxes.push(around);
             self.rows.push(rows_of(around));
+            self.from_there.push(rows_of(around));
             self.trees.push(None);
             return Ok(());
         }
@@ -178,7 +202,12 @@ impl<'a> Standing<'a> {
         }
         if form.tree.is_some() {
             rows = counted_from(&thing.place, middle);
+            (0..3).for_each(|k| rows[k][3] = at[k]);
         }
+        self.from_there.push(match form.tree {
+            Some(_) => rows,
+            None => box_of(&thing.place, thing.place.map(|row| row[3]), form.low, form.high).1,
+        });
         self.boxes.push(around);
         self.rows.push(rows);
         self.trees.push(form.tree.as_deref());
@@ -202,12 +231,57 @@ pub(crate) struct PagesThere {
     pub clear: Vec<Node>,
     held: [Buffer; 2],
     trees: Vec<PlacedTree>,
+    again: Option<Again>,
     _box: Option<BoxTree>,
 }
 
+/// What it takes to count pages from elsewhere.
+struct Again {
+    stands: Buffer,
+    /// See [`Counted::was`], for each page.
+    placed: Vec<Buffer>,
+    /// Of the things and nodes of each page.
+    runs: Vec<[u32; 2]>,
+}
+
 impl PagesThere {
+    /// Counts all of it from `to` instead of `from`. False: it can't, and nothing happened.
+    pub fn go(
+        &mut self,
+        card: &Arc<Card>,
+        turns: &mut Turns,
+        recount: &Recount,
+        [from, to]: [[f64; 3]; 2],
+    ) -> Result<bool> {
+        let Some(again) = &self.again else { return Ok(false) };
+        let went = std::array::from_fn(|k| (to[k] - from[k]) as f32);
+        let mut stands = again.stands.address();
+        for (i, page) in self.all.iter_mut().enumerate() {
+            let [many, nodes_many] = again.runs[i];
+            let of = Counted {
+                things: page.things,
+                many,
+                stands,
+                was: &again.placed[i],
+                nodes: page.nodes,
+                nodes_many,
+            };
+            stands += u64::from(many) * size_of::<Origin>() as u64;
+            let mut work = turns
+                .begin(Duration::MAX)?
+                .context("the graphics card did not finish")?;
+            let placed = recount.count(card, &mut work, &of, from, to)?;
+            self.trees[i].build(&mut work, &placed, many)?;
+            work.send()?;
+            [page.low, page.high] = box_from([page.low, page.high], went);
+        }
+        nodes_from(&mut self.clear, went);
+        Ok(true)
+    }
+
     /// Of no more than `most` things each. `is_solid`: whether nothing gets through what is made of this material, and `is_clear`:
-    /// whether a path can be inside of it.
+    /// whether a path can be inside of it. With `recount` it can be counted
+    /// from elsewhere later, which takes more of the card's memory.
     pub fn new(
         card: &Arc<Card>,
         turns: &mut Turns,
@@ -215,8 +289,9 @@ impl PagesThere {
         most: usize,
         is_solid: &dyn Fn(u32) -> bool,
         is_clear: &dyn Fn(u32) -> bool,
+        recount: Option<&Recount>,
     ) -> Result<PagesThere> {
-        let tree = Tree::new(&standing.boxes, most);
+        let tree = Tree::new(&standing.boxes, &standing.middles, most);
         let order = || tree.order.iter().map(|i| *i as usize);
         let things: Vec<_> = order().map(|i| standing.things[i]).collect();
         let held = [
@@ -253,17 +328,31 @@ impl PagesThere {
                 ..Page::default()
             })
             .collect();
-        let (mut trees, mut one_box) = (vec![], None);
+        let recount = recount.filter(|_| standing.can_go && things.len() >= MANY);
+        let (mut trees, mut one_box, mut again) = (vec![], None, None);
         if card.asks_rays() && !things.is_empty() {
             let mut work = turns
                 .begin(Duration::MAX)?
                 .context("the graphics card did not finish")?;
             let one = BoxTree::new(card, &mut work)?;
             work.keep()?;
+            if recount.is_some() {
+                let stands: Vec<_> = order().map(|i| standing.stands[i]).collect();
+                again = Some(Again {
+                    stands: sent(card, turns, bytemuck::cast_slice(&stands))?,
+                    placed: vec![],
+                    runs: vec![],
+                });
+            }
             for (page, run) in all.iter_mut().zip(&tree.pages) {
                 let those = tree.order[run.things.clone()].iter().map(|i| *i as usize);
                 let placed = (0..).zip(those).map(|(number, i)| {
-                    let (rows, solid) = (standing.rows[i], is_solid(standing.things[i].material));
+                    let rows = if recount.is_some() {
+                        &standing.from_there
+                    } else {
+                        &standing.rows
+                    };
+                    let (rows, solid) = (rows[i], is_solid(standing.things[i].material));
                     match standing.trees[i] {
                         Some(triangles) => Placed::triangles(rows, number, 0xff, solid, triangles),
                         None => Placed::new(rows, number, 0xff, &one),
@@ -275,7 +364,25 @@ impl PagesThere {
                 let mut work = turns
                     .begin(Duration::MAX)?
                     .context("the graphics card did not finish")?;
-                made.build(&mut work, &from, many as u32)?;
+                let stands = again.as_ref().map(|a: &Again| a.stands.address());
+                let begins = (run.things.start * size_of::<Origin>()) as u64;
+                match recount.zip(stands) {
+                    // by the same way as later, so that it is the same to the last bit
+                    Some((recount, stands)) => {
+                        let of = Counted {
+                            things: page.things,
+                            many: many as u32,
+                            stands: stands + begins,
+                            was: &from,
+                            nodes: page.nodes,
+                            nodes_many: page.nodes_many,
+                        };
+                        let middle = standing.middle;
+                        let placed = recount.count(card, &mut work, &of, middle, middle)?;
+                        made.build(&mut work, &placed, many as u32)?;
+                    }
+                    None => made.build(&mut work, &from, many as u32)?,
+                }
                 if many < FEW {
                     work.keep()?;
                 } else {
@@ -283,6 +390,10 @@ impl PagesThere {
                 }
                 page.tree = made.address();
                 trees.push(made);
+                if let Some(again) = &mut again {
+                    again.placed.push(from);
+                    again.runs.push([many as u32, run.nodes.len() as u32]);
+                }
             }
             one_box = Some(one);
         }
@@ -291,12 +402,15 @@ impl PagesThere {
             clear,
             held,
             trees,
+            again,
             _box: one_box,
         })
     }
 
     pub fn bytes(&self) -> u64 {
-        self.held.iter().map(Buffer::bytes).sum::<u64>() + self.trees.iter().map(PlacedTree::bytes).sum::<u64>()
+        let again = self.again.iter().flat_map(|a| a.placed.iter().chain([&a.stands]));
+        let held = self.held.iter().chain(again).map(Buffer::bytes).sum::<u64>();
+        held + self.trees.iter().map(PlacedTree::bytes).sum::<u64>()
     }
 }
 
@@ -434,7 +548,7 @@ fn crowd_there(
     let mut standing = Standing::new(&forms.all, middle, &|_| 0.0);
     let mut things = crowd.things.iter();
     things.try_for_each(|thing| standing.add(thing, STILL, false))?;
-    let pages = PagesThere::new(card, turns, standing, most, is_solid, &|_| false)?;
+    let pages = PagesThere::new(card, turns, standing, most, is_solid, &|_| false, None)?;
     Ok(CrowdThere {
         middle,
         pages,

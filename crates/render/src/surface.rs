@@ -1828,6 +1828,7 @@ mod tests {
             &mut pictures,
             &mut Default::default(),
             None,
+            None,
             &subject,
             [0.0; 3],
             64,
