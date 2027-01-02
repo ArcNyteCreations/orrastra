@@ -1098,6 +1098,11 @@ fn a_face_drawn_on_a_round_wall_goes_round_with_it() {
             face_at(&shape, [0.1 * 0.6f64.cos(), 0.1 * 0.6f64.sin(), 0.03]).0,
             "plate 0 wall"
         );
+        // the line around it lies on the wall as well. Pulled, its edges show without
+        let long = |[a, b]: [[f64; 3]; 2]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt();
+        let around: f64 = shape.partings().into_iter().map(|(ends, _)| long(ends)).sum();
+        let told = if high == 0.0 { 0.4 } else { 0.0 };
+        assert!((around - told).abs() < 1e-3, "{around}");
     }
 }
 

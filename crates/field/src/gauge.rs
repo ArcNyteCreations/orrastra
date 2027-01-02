@@ -147,7 +147,7 @@ pub(crate) enum Node {
     Material(usize, u32),
     Inside(usize, Inside),
     /// The first, where the top of the second is a face of its own that lies in its surface, no farther than this from it.
-    Drawn(usize, usize, f64),
+    Drawn(usize, usize, f64, Around),
 }
 
 /// A box that holds all of a node, and how fast the value grows outside of it with the distance to it, at least.
@@ -636,7 +636,7 @@ impl Gauge {
             return if how == Operation::Union && !marks { b } else { a };
         }
         if seam.kind == SeamKind::Drawn {
-            let node = self.put(Node::Drawn(a.node, b.node, seam.size));
+            let node = self.put(Node::Drawn(a.node, b.node, seam.size, b.around()));
             return Known { node, ..a };
         }
         let sharp = seam.kind == SeamKind::Sharp || seam.size <= 0.0;
@@ -1021,7 +1021,7 @@ impl Node {
             | Node::Tiles(a, _)
             | Node::Material(a, _)
             | Node::Inside(a, _) => each(*a),
-            Node::Between(a, b, ..) | Node::Drawn(a, b, _) => [*a, *b].into_iter().for_each(each),
+            Node::Between(a, b, ..) | Node::Drawn(a, b, ..) => [*a, *b].into_iter().for_each(each),
             Node::Least(group) => group.items.iter().for_each(|i| each(i.node)),
             Node::Without(a, group) => {
                 each(*a);
@@ -1421,14 +1421,31 @@ impl<'a> Probe<'a> {
                 }
                 seen
             }
-            Node::Drawn(of, face, near) => {
-                let mut seen = self.node(*of, p, d);
-                let drawn = self.node(*face, p, 0.0);
-                // beside the surface both only say about how far it is
-                let (v, top) = (0.5 * (seen.low + seen.high), drawn.low);
-                let is_top = gauge.solid(drawn.who.leaf).side_at(drawn.who.at) == HIGH;
-                if is_top && (v - top).abs() <= near + 0.5 * v.abs() {
-                    (seen.who.leaf, seen.who.copy, seen.who.at) = (drawn.who.leaf, drawn.who.copy, drawn.who.at);
+            Node::Drawn(..) => {
+                // many can be drawn on one part, and all of them leave it as it was
+                let (mut of, mut all) = (i, i);
+                while let Node::Drawn(next, ..) = &gauge.nodes[of] {
+                    of = *next;
+                }
+                let mut seen = self.node(of, p, d);
+                let v = 0.5 * (seen.low + seen.high);
+                // the last one drawn lies over the others
+                while let Node::Drawn(next, face, near, around) = &gauge.nodes[all] {
+                    all = *next;
+                    if around.least(p, 0.0) > near + 2.0 * v.abs() {
+                        continue;
+                    }
+                    let drawn = self.node(*face, p, 0.0);
+                    let (solid, at, own) = (gauge.solid(drawn.who.leaf), drawn.who.at, drawn.low);
+                    // how far over its plane, and under or over the face itself. An offset can make a surface of both
+                    let size = own / solid.value(at);
+                    let high = solid.side(HIGH, at) * if size.is_finite() { size } else { 1.0 };
+                    let is_in = own < 0.0 || own <= high * (1.0 + 1e-9) + near;
+                    // beside the surface both only say about how far it is
+                    if is_in && (v - high).abs() <= near + 0.5 * v.abs() {
+                        (seen.who.leaf, seen.who.copy, seen.who.at) = (drawn.who.leaf, drawn.who.copy, drawn.who.at);
+                        break;
+                    }
                 }
                 seen
             }

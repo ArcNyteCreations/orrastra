@@ -5,8 +5,8 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 
 use orrastra_field::{
-    Bend, Contour, Ends, Eye, Gauge, HandleKind, Kinds, Lean, Net, NetMaker, Operation, Pulled, Seam, SeamKind, Shape,
-    ShapeKind, Standing, Twin,
+    Bend, Change, Contour, Ends, Eye, Gauge, HandleKind, Kinds, Lean, Net, NetMaker, Operation, Pulled, Seam, SeamKind,
+    Shape, ShapeKind, Standing, Twin, outline,
 };
 
 type P3 = [f64; 3];
@@ -40,7 +40,11 @@ fn plate() -> Arc<Shape> {
 
 /// With a face drawn on the top of a plate.
 fn drawn(a: Arc<Shape>, by: &str, outline: Contour, [x, y]: [f64; 2], half: [f64; 2]) -> Arc<Shape> {
-    let b = vec![bar(by, outline, [x, y, 0.015], half, 0.005, Ends::Drawn)];
+    on(a, by, bar(by, outline, [x, y, 0.015], half, 0.005, Ends::Drawn))
+}
+
+fn on(a: Arc<Shape>, by: &str, face: Arc<Shape>) -> Arc<Shape> {
+    let b = vec![face];
     let seam = Seam {
         kind: SeamKind::Drawn,
         size: 1e-10,
@@ -181,4 +185,58 @@ fn the_line_around_it_shows_only_where_it_ends_in_the_face() {
     // over the corner of the plate two of its sides are left
     let corner = long(&drawn(plate(), "one", Contour::Box, [0.2, 0.1], [0.05, 0.04]));
     assert!((corner - 0.09).abs() < 1e-6, "{corner}");
+
+    // what is round is shown round: a box with round corners, a frame, and a slot
+    let with = |outline: Contour, half: [f64; 2], corner: f64, wall: f64| {
+        let face = bar("one", outline, [0.0, 0.0, 0.015], half, 0.005, Ends::Drawn);
+        let ShapeKind::Pulled(of) = &face.kind else {
+            unreachable!()
+        };
+        let mut of = of.clone();
+        (of.corner.size, of.wall) = (corner, wall);
+        long(&on(plate(), "one", Shape::new(ShapeKind::Pulled(of), &"one".into())))
+    };
+    let all = [
+        with(Contour::Box, [0.05, 0.04], 0.01, 0.0),
+        with(Contour::Box, [0.05, 0.04], 0.01, 0.02),
+        with(
+            Contour::Drawn(vec![[-0.05, 0.0, 0.0], [0.05, 0.0, outline::LIFTED]]),
+            [0.06, 0.01],
+            0.01,
+            0.0,
+        ),
+        with(
+            Contour::Drawn(vec![[-0.05, 0.0, 0.0], [0.05, 0.0, 0.0], [0.0, 0.05, 0.0]]),
+            [0.06; 2],
+            0.0,
+            0.0,
+        ),
+    ];
+    let round = 0.36 - 0.08 + 0.02 * PI;
+    let told = [
+        round,
+        round + 0.36 - 8.0 * 0.02,
+        0.2 + 0.02 * PI,
+        0.1 + 0.1 * 2f64.sqrt(),
+    ];
+    for (is, told) in all.into_iter().zip(told) {
+        assert!((is - told).abs() < 2e-4, "{is} and not {told}");
+    }
+}
+
+#[test]
+fn an_offset_leaves_a_drawn_face_its_own() {
+    let of = drawn(plate(), "ring", Contour::Circle, [0.05, 0.0], [0.03; 2]);
+    for by in [0.005, -0.005, -0.009] {
+        let change = Change::Offset(by);
+        let gauge = Gauge::new(&Shape::new(
+            ShapeKind::Changed { of: of.clone(), change },
+            &"more".into(),
+        ));
+        let face = |x: f64, z: f64| gauge.probe().face([x, 0.0, z + by]).unwrap();
+        assert_eq!(&*face(0.05, 0.02).by, "ring", "{by}");
+        assert_eq!(&*face(0.077, 0.02).by, "ring", "{by}");
+        assert_eq!(&*face(0.083, 0.02).by, "plate", "{by}");
+        assert_eq!(face(0.05, -0.02 - 2.0 * by).side, "-z", "{by}");
+    }
 }

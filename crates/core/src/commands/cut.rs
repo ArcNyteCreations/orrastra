@@ -686,7 +686,6 @@ fn reaches(edit: &Edit, object: &Name, shape: &Name, outline: &Outline, args: &A
     let deep = number(args, "depth").abs();
     let [bottom, top] = match (mode, args.text("until")) {
         ("add" | "make", _) => [0.0, deep],
-        ("face", _) => [0.0; 2],
         (_, "both") => [-deep, deep],
         (_, "through" | "wall" | "face") => [f64::MIN, 0.0],
         _ => [-deep, 0.0],
@@ -701,14 +700,10 @@ fn reaches(edit: &Edit, object: &Name, shape: &Name, outline: &Outline, args: &A
         };
     let edge = 1e-6 * wide;
     let beside = (0..2).all(|i| low[i] < wide - edge && high[i] > edge - wide);
+    if mode == "face" {
+        // one that the plane goes through may have no face there
+        return beside && high[2].abs() <= 1e-4 * wide;
+    }
     // what is added has to touch it, a cut to go into it
-    beside
-        && low[2]
-            < top
-                + if ["add", "make", "face"].contains(&mode) {
-                    edge
-                } else {
-                    -edge
-                }
-        && high[2] > bottom - edge
+    beside && low[2] < top + if ["add", "make"].contains(&mode) { edge } else { -edge } && high[2] > bottom - edge
 }

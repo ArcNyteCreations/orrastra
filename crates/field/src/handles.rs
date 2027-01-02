@@ -6,6 +6,7 @@
 //! is found that way counts only if there is surface on each of them right beside it.
 
 mod bevels;
+mod drawn;
 mod net;
 mod sizes;
 
@@ -28,6 +29,7 @@ type P2 = [f64; 2];
 
 pub(crate) use bevels::Asked as AskedBevels;
 pub use bevels::{Bevels, Made, Unbeveled};
+pub(crate) use drawn::drawn_lines;
 
 /// How many rays go out beside the pointer, on two rings.
 const RINGS: [(f64, u32); 2] = [(0.55, 6), (1.0, 12)];

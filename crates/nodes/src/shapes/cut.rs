@@ -816,7 +816,8 @@ fn flat(
     // it is only looked at from above, and its own ground is never the other side of the part
     let most = below.map_or(f64::INFINITY, |[_, ends]| 0.5 * ends);
     let most = round.map_or(most, |wall| most.min(0.5 * wall.radius.abs()));
-    let foot = (OFF * solid.wide).min(most);
+    // as deep as that, so it is still there when an offset takes the top away
+    let foot = if most.is_finite() { most } else { solid.wide };
     let ([x, y], [off_x, off_y]) = (solid.aside, solid.off);
     let top = Pulled {
         at: [x, y, -0.5 * foot],

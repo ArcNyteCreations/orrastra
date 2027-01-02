@@ -6,7 +6,7 @@ use crate::bevel::Bevel;
 use crate::cage::Cage;
 use crate::deform::Deform;
 use crate::gauge::{Face, Gauge};
-use crate::handles::{Rims, Twin};
+use crate::handles::{Rims, Twin, drawn_lines};
 use crate::hang::mark;
 use crate::nurbs::Surface;
 use crate::outline::LinePoint;
@@ -733,7 +733,7 @@ impl Shape {
             lines.map(move |(ends, out)| (ends.map(|p| spot.outside(p)), spot.turn(out)))
         });
         let drawn = match self.has_drawn {
-            true => Twin::new(self).drawn_lines(),
+            true => drawn_lines(&Gauge::new(self)),
             false => vec![],
         };
         all.chain(drawn).collect()

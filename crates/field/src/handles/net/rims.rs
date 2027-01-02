@@ -8,7 +8,6 @@ use super::{Lies, NetPiece, Run, lies};
 use crate::gauge::{Face, Gone};
 use crate::handles::{Finder, LEVEL, Side, Twin, center_of};
 use crate::hang::Stand;
-use crate::leaf::HIGH;
 use crate::outline;
 use crate::shape::{Bend, Spot};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
@@ -149,52 +148,6 @@ impl Twin {
         };
         let pieces = self.around(&mut find, &first, &at, with.unwrap_or_default());
         Ok(chained(pieces, 1e-5 * self.real.long()).map(|loops| Rims::new(at, self.ordered(&find, loops))))
-    }
-
-    /// The lines around faces that were drawn on others, where they show, and which way the surface faces there.
-    pub(crate) fn drawn_lines(&self) -> Vec<([P3; 2], P3)> {
-        let mut find = self.finder(1e-6 * self.real.long());
-        if !find.drawn {
-            return vec![];
-        }
-        let (routes, _) = find.of.all_routes(MOST);
-        let routes = routes.into_iter().filter(|route| find.of.leaf(route).is_drawn());
-        let drawn: Vec<Lies> = routes.filter_map(|route| lies(&find, route)).collect();
-        let mut found = NetPiece::default();
-        for (i, one) in drawn.iter().enumerate() {
-            let top = Lies {
-                sides: vec![HIGH],
-                ..one.clone()
-            };
-            let inside = Side {
-                route: one.route.clone(),
-                side: HIGH,
-            };
-            for (k, other) in drawn.iter().enumerate() {
-                let walls = other.sides.iter().copied().filter(|side| *side > HIGH);
-                let line = Side {
-                    route: other.route.clone(),
-                    side: HIGH + 1,
-                };
-                if i == k {
-                    // of one solid each side meets those behind it in the list
-                    let sides = std::iter::once(HIGH).chain(walls).collect();
-                    find.between(&top, &Lies { sides, ..other.clone() }, &mut found);
-                } else if find.is_inside(&line, &inside) {
-                    let sides = walls.collect();
-                    find.between(&top, &Lies { sides, ..other.clone() }, &mut found);
-                }
-            }
-        }
-        let pieces = found.edges.iter().flat_map(|run| {
-            let pieces = run.line.windows(2);
-            pieces.map(|two| {
-                let middle = scale(add(two[0], two[1]), 0.5);
-                let out = find.slope(&run.faces[0].0, middle).1;
-                ([two[0], two[1]], unit(out))
-            })
-        });
-        pieces.collect()
     }
 
     /// Every piece of an edge that ends this side, or one that goes on in its plane.
