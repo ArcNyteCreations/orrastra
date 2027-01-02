@@ -39,6 +39,9 @@ pub struct Leaving {
     kept: Option<String>,
 }
 
+/// What a color can say at most, and what gets lost in working it out.
+const WHITE: f32 = 1.0001;
+
 /// A picture of the file: what its four channels are, by the name of a number and which of it. `screen`: its colors are as screens have them.
 struct Sheet {
     name: &'static str,
@@ -102,8 +105,9 @@ impl Leaving {
 
         let glow = it("emission_color").max(0.0);
         let glows = flat(&glow).is_none_or(|all| all.iter().any(|x| *x > 0.0));
-        // nothing but light of its own: a sign, a cartoon, a sky
+        // nothing but light of its own: a sign, a cartoon, a sky. A color can't say what is brighter than white
         let unlit = glows
+            && flat(&glow).is_none_or(|all| all.iter().all(|x| *x <= WHITE))
             && [
                 "base_color",
                 "specular_ior_level",
@@ -169,6 +173,7 @@ impl Leaving {
         }
 
         let coated = !dark("coat_weight");
+        let clear = !dark("transmission_weight");
         for (is, what) in [
             (
                 !surface.thin && !dark("subsurface_weight"),
@@ -179,6 +184,10 @@ impl Leaving {
                 "the chalky roughness of its color",
             ),
             (coated && !surface.is("coat_tint", 1.0), "the tint of its coat"),
+            (
+                clear && more,
+                "how little its glass bends light: for so much shine its IOR goes up",
+            ),
             (
                 coated && !surface.is("coat_ior", 1.5),
                 "the IOR of its coat: it goes out as 1.5",
@@ -261,7 +270,7 @@ impl Leaving {
     }
 
     /// The bytes of the file, with pictures of so many dots across and down.
-    pub fn write(self, bench: &Bench, size: [usize; 2]) -> Result<Vec<u8>> {
+    pub fn write(mut self, bench: &Bench, size: [usize; 2]) -> Result<Vec<u8>> {
         let varies = |name: &str| self.numbers.get(name).filter(|f| flat(f).is_none());
         // the middle of what a picture can't hold, and the most of what is counted from it
         let mut look: Vec<(&'static str, Formula)> = vec![];
@@ -284,6 +293,15 @@ impl Leaving {
                 }
                 Ok(())
             })?;
+        }
+        if self.unlit && most.get("color").is_some_and(|most| *most > WHITE) {
+            // brighter than white in places, which only now is known
+            let black = || Formula::fixed(&[0.0; 3], ValueKind::Color);
+            let light = self.numbers.insert("color", black()).expect("it glows");
+            self.numbers.insert("glow", light);
+            self.numbers.insert("specular", 0.0.into());
+            self.unlit = false;
+            return self.write(bench, size);
         }
         let dots = size.iter().map(|x| *x.min(&LOOK) as f64).product::<f64>();
         let number = |name: &str| -> [f32; 3] {

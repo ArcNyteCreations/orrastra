@@ -235,6 +235,132 @@ fn nodes_go_out_as_pictures() {
     );
 }
 
+/// A mix is told as one surface. Light of its own stays as bright as it is, also above white and on what one sees through, and what no
+/// part of the mix has is neither in the file nor on the list.
+#[test]
+fn mixes_go_out_as_they_look() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let text = |x: &Name| Value::Text(x.clone());
+    let node = |kind: &str, settings: &[(&str, Value)]| {
+        bench.run("add_node", [("type", kind.into())]);
+        let id = bench.0.now().nodes.last().unwrap().clone();
+        for (name, value) in settings {
+            let all = [("node", text(&id)), ("param", (*name).into()), ("value", value.clone())];
+            bench.run("set_node_param", all);
+        }
+        id
+    };
+    let wire = |from: &Name, out: &str, to: &Name, into: &str| {
+        let all = [
+            ("source", text(from)),
+            ("output", out.into()),
+            ("target", text(to)),
+            ("input", into.into()),
+        ];
+        bench.run("connect", all);
+    };
+    let lobe = |kind: &str, color: [f64; 3], strength: f64| {
+        let mut all = vec![("kind", Value::from(kind)), ("colour", color.into())];
+        if kind == "glow" {
+            all.push(("strength", strength.into()));
+        }
+        node("look_lobe", &all)
+    };
+    let goes = |name: &str, surface: &Name| {
+        let all = [
+            ("label", name.into()),
+            ("stuff", "plastic".into()),
+            ("objects", names(&["a"])),
+        ];
+        bench.run("new_material", all);
+        let id = bench.0.now().scene.material_said(name).unwrap().0.clone();
+        let all = [
+            ("material", text(&id)),
+            ("param", "surface".into()),
+            ("node", text(surface)),
+        ];
+        bench.run("feed_material", all);
+        let to = folder.path().join(format!("{name}.glb"));
+        let said = bench.exported(name, &to, "512");
+        let bytes = std::fs::read(&to).unwrap();
+        let long = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + long]).unwrap();
+        (json["materials"][0].clone(), said)
+    };
+    let mix = |mode: &str, a: &Name, b: &Name| {
+        let mix = node("look_mix", &[("mode", mode.into())]);
+        wire(a, "shader", &mix, "a");
+        wire(b, "shader", &mix, "b");
+        mix
+    };
+    // what comes of its light: its color, its strength and how much of it is seen
+    let light = |of: &serde_json::Value| -> [f64; 3] {
+        let plain = &of["pbrMetallicRoughness"]["baseColorFactor"];
+        let seen = if of["alphaMode"] == "BLEND" {
+            plain[3].as_f64().unwrap()
+        } else {
+            1.0
+        };
+        let more = &of["extensions"];
+        let strong = more["KHR_materials_emissive_strength"]["emissiveStrength"]
+            .as_f64()
+            .unwrap_or(1.0);
+        let color = if more["KHR_materials_unlit"].is_null() {
+            &of["emissiveFactor"]
+        } else {
+            plain
+        };
+        [0, 1, 2].map(|k| color[k].as_f64().unwrap_or(0.0) * strong * seen)
+    };
+    let is = |got: [f64; 3], all: [f64; 3]| {
+        let same = got.iter().zip(all).all(|(a, b)| (a - b).abs() < 1e-3 * b.max(1.0));
+        assert!(same, "{got:?} {all:?}");
+    };
+
+    let red = [1.0, 0.2, 0.1];
+    let (sign, _) = goes("Sign", &lobe("glow", red, 1.0));
+    assert!(!sign["extensions"]["KHR_materials_unlit"].is_null());
+    is(light(&sign), red);
+    let (lamp, _) = goes("Lamp", &lobe("glow", red, 5.0));
+    assert!(lamp["extensions"]["KHR_materials_unlit"].is_null());
+    is(light(&lamp), [5.0, 1.0, 0.5]);
+    // the same where a pattern says how bright: up to 4 on the right
+    let (uv, parts, glow) = (
+        node("look_place", &[]),
+        node("value_separate", &[]),
+        lobe("glow", red, 1.0),
+    );
+    let more = node("value_math", &[("operation", "multiply".into()), ("b", 4.0.into())]);
+    wire(&uv, "uv", &parts, "value");
+    wire(&parts, "x", &more, "a");
+    wire(&more, "value", &glow, "strength");
+    let (screen, _) = goes("Screen", &glow);
+    assert!(!screen["emissiveTexture"].is_null(), "{screen}");
+    assert!((light(&screen)[0] - 4.0).abs() < 0.05, "{screen}");
+
+    let (clear, glow) = (lobe("transparent", [1.0; 3], 0.0), lobe("glow", red, 1.0));
+    let (half, _) = goes("Half", &mix("mix", &clear, &glow));
+    assert_eq!(half["pbrMetallicRoughness"]["baseColorFactor"][3], 0.5);
+    is(light(&half), [0.5, 0.1, 0.05]);
+    let (shield, _) = goes("Shield", &mix("add", &clear, &glow));
+    assert!(shield["pbrMetallicRoughness"]["baseColorFactor"][3].as_f64().unwrap() < 0.03);
+    is(light(&shield), red);
+
+    let (matt, shiny) = (lobe("matt", [0.1, 0.2, 0.8], 0.0), lobe("glossy", [1.0; 3], 0.0));
+    let (mix, rim) = (mix("mix", &matt, &shiny), node("look_fresnel", &[]));
+    wire(&rim, "fresnel", &mix, "factor");
+    let (car, said) = goes("Car", &mix);
+    assert!(
+        car["extensions"]["KHR_materials_clearcoat"].is_null() && car["alphaMode"].is_null(),
+        "{car}"
+    );
+    assert!(
+        !said.contains("coat") && !said.contains("film") && !said.contains("under"),
+        "{said}"
+    );
+}
+
 fn names(all: &[&str]) -> Value {
     Value::List(all.iter().map(|n| Value::from(*n)).collect())
 }

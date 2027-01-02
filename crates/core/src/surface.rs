@@ -48,6 +48,9 @@ const NUMBERS: [&str; 18] = [
 /// What a white screen gives, as the OpenPBR standard counts light.
 const NITS: f64 = 1000.0;
 
+/// How much there is at least of what shines: a program that shows none of a thing shows none of its light. A picture can hold it.
+const LEAST_SEEN: f64 = 5.0 / 255.0;
+
 /// The nodes that have to be worked out first.
 pub(crate) fn wants(material: &Material) -> Vec<Want> {
     let all: BTreeSet<&str> = material.feeds().map(|(_, node, _)| node).collect();
@@ -182,6 +185,18 @@ impl Surface {
         says(shader.bend.is_some(), "that it bends what is seen through it");
         says(!shader.unseen.by.is_empty(), "what it is not seen by");
 
+        let tint = shader.open.as_ref().and_then(Formula::everywhere);
+        says(
+            tint.is_some_and(|t| t.iter().any(|x| *x != t[0])),
+            "the color of what is seen through it",
+        );
+        let brushed = |p: &Part| {
+            let of = |name| p.has.iter().find(|(n, _)| *n == name).map(|(_, f)| f);
+            let far = of("anisotropic").map(Formula::everywhere);
+            of("tangent").is_some_and(|t| !along_uv(t)) && far.is_some_and(|all| all.is_none_or(|all| all[0] != 0.0))
+        };
+        says(parts.iter().any(brushed), "the way it is brushed, as nodes give it");
+
         // how much each counts
         let shares: Vec<Formula> = parts.iter().map(|p| average(&p.much)).collect();
         let whole = shares
@@ -195,6 +210,20 @@ impl Surface {
                 let own = p.has.iter().find(|(n, _)| *n == name).map(|(_, f)| f.clone());
                 by(p, share) * own.unwrap_or_else(|| usual(name))
             };
+            let own = |p: &Part| {
+                let own = p.has.iter().find(|(n, _)| *n == name);
+                own.map_or_else(|| usual(name), |(_, f)| f.clone())
+            };
+            // what all say alike stays one number, however they are mixed
+            let alike = || {
+                let first = own(parts.first()?);
+                let all = first.everywhere()?;
+                let same = parts.iter().all(|p| own(p).everywhere().as_ref() == Some(&all));
+                (name != "base_color" && same).then_some(first)
+            };
+            if let Some(alike) = alike() {
+                return alike;
+            }
             match &parts[..] {
                 [] => usual(name),
                 [one] => each((one, &1.0.into())),
@@ -233,14 +262,32 @@ impl Surface {
             };
             has.insert("alpha", alpha);
         }
+        // light of its own is seen as much as the thing itself is, so that is worked out of it again. What only adds its light to what is
+        // behind it gets a little of a body, and shines so much more
+        let alone = matches!(&parts[..], [_]) && !through && shader.glow.is_none();
+        let glows = |p: &Part| {
+            let of = |name| p.has.iter().find(|(n, _)| *n == name).map(|(_, f)| f.everywhere());
+            let dark = |all: Option<Option<Vec<f32>>>| all.flatten().is_some_and(|all| all.iter().all(|x| *x == 0.0));
+            of("emission_color").is_some() && !dark(of("emission_color")) && !dark(of("emission_strength"))
+        };
+        let shines = shader.glow.is_some() || parts.iter().any(glows);
+        if through && shines {
+            let alpha = has["alpha"].max(LEAST_SEEN);
+            has.insert("alpha", alpha);
+        }
         let mut glow = shader.glow.clone();
         for p in parts {
             let of = |name| p.has.iter().find(|(n, _)| *n == name).map(|(_, f)| f.clone());
             if let Some(color) = of("emission_color") {
                 let strength = of("emission_strength").unwrap_or_else(|| 1.0.into());
-                let light = color.sized(3) * strength * &p.much;
+                let seen = of("alpha").filter(|_| !alone).unwrap_or_else(|| 1.0.into());
+                let light = color.sized(3) * strength * &p.much * seen;
                 glow = Some(glow.map_or_else(|| light.clone(), |glow| glow + &light));
             }
+        }
+        let whole = has["alpha"].everywhere().is_some_and(|all| all[0] >= 1.0);
+        if !alone && !whole {
+            glow = glow.map(|glow| glow / has["alpha"].max(LEAST_SEEN));
         }
         let dark = || Formula::fixed(&[0.0; 3], ValueKind::Color);
         has.insert("emission_color", glow.map_or_else(dark, |g| g.sized(3)));
@@ -260,6 +307,13 @@ impl Surface {
         let thin = parts.iter().any(|p| p.thin);
         Surface { has, thin, lost }
     }
+}
+
+/// Straight along a UV map, as a file has it without words.
+fn along_uv(way: &Formula) -> bool {
+    let all = Formula::all_attributes(std::slice::from_ref(way));
+    let mut names = all.iter().map(|(name, _)| &**name);
+    names.any(|name| name.starts_with("sh_tangent"))
 }
 
 /// What isn't said.
