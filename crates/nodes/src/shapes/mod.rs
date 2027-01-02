@@ -4,6 +4,7 @@
 mod arcs;
 mod beneath;
 mod between;
+pub(crate) mod bridge;
 pub(crate) mod cage;
 mod curves;
 pub(crate) mod cut;
@@ -103,6 +104,10 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("extrude_faces", extrude::extrude)
     },
     NodeCode {
+        version: 1,
+        ..quick("bridge_faces", bridge::bridge)
+    },
+    NodeCode {
         version: 4,
         ..quick("move_faces", move_faces::moved)
     },
@@ -113,7 +118,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     NodeCode {
         reads: &[Reads::Id],
         sort: Sort::Whole(to_mesh::needs),
-        version: 8,
+        version: 9,
         ..rows("field_to_mesh", to_mesh::to_mesh)
     },
     rows("shape_bounds", meshes::around),
@@ -199,7 +204,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     },
     NodeCode {
         sort: Sort::Whole(filter::needs),
-        version: 10,
+        version: 11,
         ..quick("field_filter", filter::filter)
     },
     quick("field_half_space", |call| {

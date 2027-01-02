@@ -30,14 +30,11 @@ public void keep(ShadowRay* r, Asked a, float3 light)
     r.wide = pack_wide(float2(a.wide, a.grows));
 }
 
-// The ray has to wait for the next go of the slow ones. The hit's columns are free until the path itself is asked again: they keep what it
-// found so far.
+// The ray has to wait for the next go of the slow ones.
 public void wait_slow(Engine* e, uint path, Met met, Stand stand)
 {
-    Path held = e.paths[path];
-    found(held, met);
-    e.paths[path] = held;
     ShadowRay* r = e.shadows + path;
+    r.met = met;
     r.at = stand.at;
     r.reached = stand.reached;
     put_slow(e, path);

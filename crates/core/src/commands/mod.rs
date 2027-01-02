@@ -3,6 +3,7 @@
 //! here and nowhere else.
 
 mod bevels;
+mod bridge;
 mod bring;
 mod cables;
 pub(crate) mod cameras;
@@ -717,6 +718,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         move_on_face::list(),
         pull::list(),
         extrude::list(),
+        bridge::list(),
         patterns::list(),
         move_faces::list(),
         remove_parts::list(),

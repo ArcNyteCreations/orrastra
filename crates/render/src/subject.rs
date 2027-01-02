@@ -147,6 +147,10 @@ impl Subject {
         let has = |f: &Arc<Form>| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces());
         self.forms.iter().any(has)
     }
+
+    pub(crate) fn has_glass(&self) -> bool {
+        self.materials.iter().any(|m| m.clear().is_some())
+    }
 }
 
 /// Where things, objects and lamps are while the shutter is open, each by its number in the subject: at moments that are evenly apart, two

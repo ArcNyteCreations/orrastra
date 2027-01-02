@@ -555,6 +555,10 @@ Ranks and the list of what a path is inside; shadows through glass; the bright p
 
 *Passes if* the glass of water matches a reference; the old app's absorption keeps its color; a camera inside water starts right without a ray.
 
+**Built: glass in glass.** A glass of water with ice, as three things that reach into each other, looks as in Cycles, where each surface between two of them had to be made by hand (`tests/glass`): squares of 4 by 4 pixels differ by 0.03 of white at most, and by 0.06 where light goes round in the glass for more than 60 bounces. That holds from outside and from in the water, and for an empty glass. 20 stacks of plates let through what the formulas say. *Priority* on a material chooses which one counts. A path that is in more than four clear things at once forgets the lowest, and nobody is told yet. A mesh with several materials comes in one part for each, and a part has open sides, so it has no inside. And with a camera without perspective, or a near clip, what the rays begin in is asked at the camera itself for meshes and balls (our own shapes are asked ray by ray).
+
+**Still to come here:** color by depth; shadows through glass; bright patterns; splitting of colors; clear film. What it costs on a real card is not measured.
+
 ### 14. Smoke, fire and fog
 
 *A person can* render smoke and fire that light the scene, many at once, and fog with one dial.
