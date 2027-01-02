@@ -1341,8 +1341,8 @@ impl Bodies {
             bodies: placed,
             partly,
             surfaces: meshes,
-            crossings: OnceLock::new(),
-            partings: OnceLock::new(),
+            // now, and not by the window when it first draws them
+            partings: shape.partings().into(),
             ..Bodies::new(from, surfaces)
         })
     }
