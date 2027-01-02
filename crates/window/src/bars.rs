@@ -252,8 +252,8 @@ const PIES: [(Pie, [&str; 8]); 6] = [
         [
             "tool_cut_path",
             "tool_cut_slot",
-            "line_inside_face",
-            "hardware_along_edges",
+            "tool_cut_panel",
+            "tool_cut_handle",
             "tool_cut_hole",
             "tool_cut_screw",
             "tool_cut_rivet",
@@ -261,6 +261,9 @@ const PIES: [(Pie, [&str; 8]); 6] = [
         ],
     ),
 ];
+
+/// What lies below the pie of details: these work on the faces or edges that are picked.
+const BELOW_DETAILS: [&str; 2] = ["line_inside_face", "hardware_along_edges"];
 
 /// What the menu of the view offers for what is picked and for the empty view, and that of the node editor.
 const ON_OBJECT: &[&[&str]] = &[
@@ -279,6 +282,8 @@ const ON_OBJECT: &[&[&str]] = &[
 ];
 /// And first of all with faces of copies picked.
 const ON_COPIES: &[&str] = &["leave_out_copies", "change_copies"];
+/// With what was made on a mirrored part.
+const ON_SIDES: &[&str] = &["one_side_only", "on_both_sides"];
 const ON_NOTHING: &[&[&str]] = &[&["add_menu", "select_all", "show_all"], &["frame_all", "view_pie"]];
 
 fn parts_of(ids: &[&[&str]]) -> Vec<Vec<&'static Command>> {
@@ -531,6 +536,10 @@ impl Inside {
         if copies.is_some() {
             on.insert(0, parts_of(&[ON_COPIES]).remove(0));
         }
+        let mirrors = orrastra_core::has_mirrors(&self.now) && !self.now.parts.is_empty();
+        if mirrors && command(ON_SIDES[0]).is_some_and(|c| (c.refuses)(&self.now).is_none()) {
+            on.insert(0, parts_of(&[ON_SIDES]).remove(0));
+        }
         if !self.now.picked.is_empty() {
             let objects = self.now.scene.objects();
             let picked = self.now.picked.iter().filter_map(|id| objects.get(id));
@@ -558,7 +567,12 @@ impl Inside {
                 ..Item::default()
             };
             let items: Vec<Item> = all.iter().map(item).collect();
-            if let Some(Some(c)) = ui.pie(Id::of(pie), &items, &[]).map(|i| all[i]) {
+            let below = if pie == Pie::Details { &BELOW_DETAILS[..] } else { &[] };
+            let below: Vec<_> = below.iter().map(|id| command(id)).collect();
+            let more: Vec<Item> = below.iter().map(item).collect();
+            if let Some(i) = ui.pie(Id::of(pie), &items, &more)
+                && let Some(Some(c)) = all.iter().chain(&below).nth(i)
+            {
                 self.go(ui, c.id);
             }
         }

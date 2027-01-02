@@ -33,6 +33,7 @@ curve_make 1 b037d26c558d14f5
 curve_normal 1 e2f7455cb4b1cb3d
 curve_point 1 59de632699507d0a
 curve_quad 1 125086da7976f92c
+curve_radius 1 6fee93067016fa90
 curve_resample 1 d851de51fd8c42cc
 curve_reverse 1 d9d73fa3c9cfec2f
 curve_sample 1 67eff3ec80832338
@@ -40,7 +41,7 @@ curve_shape 1 277ecfd7b7bee8ef
 curve_to_points 1 c185cd40d89dca3c
 curve_trim 1 8045c1a4e1774a69
 curve_tube 1 24d5aba5e6ebef49
-cut 8 271f8ba54b263dde
+cut 9 0d11c8bc5ac79e9b
 edge_paths 1 bcbd2a7d7c19f658
 edge_paths_curves 1 33f515d8591a5e9d
 edge_paths_on 1 e3fb6e289aad0bab
@@ -52,7 +53,7 @@ field_box 2 aa923a43ead6baff
 field_capsule 2 c05acb6737bb7c15
 field_cone 2 6b2701782abb9c69
 field_copy_to_points 2 59a0f0a2795c3e64
-field_curve 2 d0281f1d2d840309
+field_curve 3 9fe1f6b1fed236ae
 field_curve_deform 2 cfcc075657ba796f
 field_cylinder 2 b74543911d517725
 field_displace 2 2d10e6996f3eb11f
@@ -64,7 +65,7 @@ field_lattice 2 060dff12b5872b8b
 field_lattice_deform 2 57f4bf1afc9665fd
 field_look 1 e3dc8dca633c133d
 field_material 2 00627a448494c1ed
-field_mirror 2 f0d90dffe16f0d6c
+field_mirror 3 85092a8e52326208
 field_morph 2 255c2a91998fa5b9
 field_move 2 c4a0aa258431f557
 field_nurbs_surface 2 27db8852eef51e9e
@@ -78,7 +79,7 @@ field_shell 3 125305ffa36f1f16
 field_shrinkwrap 3 d2ca498cbcadc4c1
 field_simple_deform 2 0b944dd7a7a4b019
 field_sphere 2 07b723aa76bba0c1
-field_spline 2 f2f12a0b7f799507
+field_spline 3 7baa09b440fff2fc
 field_stretch 2 0eac8aec7e17983f
 field_texture_displace 2 e154f9b71fecff78
 field_to_mesh 9 3e0bbfb551caf2f7
@@ -95,7 +96,7 @@ geometry_move 2 34e20c82809fd61e
 grid 1 216e3081c90ca0c4
 group_create 1 2e2aeb4124f99789
 hanging_cable 2 7294ac3f27e69671
-hardware 3 ad355fa7aa3d98e7
+hardware 4 bf9ed5f0e096c3db
 hold_frames 1 d90e2c47d24ac6f3
 instance_info 1 a169e05cf2c2954b
 instance_make 1 296b2d74847ee76b
@@ -182,7 +183,7 @@ paint_folder 1 4cbbbe86963cb3f5
 paint_path 1 8e58db671b7c698c
 paint_strokes 1 5590671c6c1868f7
 particle_step 1 6e1f6f3ba262d89e
-pattern 1 845426c0a0b46211
+pattern 2 ebcd797dd797eb9b
 point_code 1 cddc52dc54ce5748
 point_math 1 55c0a9576335e2b5
 point_noise 1 bd82aa122d8f1fc2

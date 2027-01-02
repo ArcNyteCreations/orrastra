@@ -16,6 +16,18 @@ use crate::Inside;
 use crate::grab::part_of;
 use crate::view::pointer;
 
+/// What begins once the tool before it is over, and its command done.
+pub(crate) enum Next {
+    Tool(&'static str),
+    /// The cut that was just kept is made again, and it was drawn here.
+    Repeat {
+        cut: Option<Name>,
+        at: Option<V3>,
+    },
+    /// Instead of by the hand: along the edges, or over the whole face.
+    Ask(&'static str, Map),
+}
+
 /// What is to be repeated, and where it stands by now, which a job finds.
 pub(crate) struct Begins {
     of: Repeats,
@@ -24,21 +36,27 @@ pub(crate) struct Begins {
 }
 
 impl Inside {
-    /// Begins with the step that is picked. Until the hand moves there is nothing to see of it.
-    pub(crate) fn repeats(&mut self, ui: &mut Ui) {
-        let of = match repeats(&self.now) {
+    /// Begins with the step that is picked. Until the hand moves there is nothing to see of it. `near` says which of the sides of a
+    /// mirrored part the hand is on; else it is where a part of it is picked.
+    pub(crate) fn repeats(&mut self, ui: &mut Ui, near: Option<V3>) {
+        let near = near.or_else(|| {
+            let part = self.now.parts.first()?;
+            let parts = self.parts.get();
+            Some(part_of(&parts, part.object.as_ref()?)?.place.point(part.at))
+        });
+        let of = match repeats(&self.now, near) {
             Ok(of) => of,
             Err(why) => return self.desk.tell(&format!("{why:#}"), true),
         };
         let parts = self.parts.get();
-        let (at, on) = (of.at, of.on.clone());
+        let (at, on, seen) = (of.at, of.on.clone(), of.seen());
         let part = part_of(&parts, &of.object).map(|part| (part.shape.shape().cloned(), part.place));
         // it goes along with its face, and what is written is where it was when it was made
         let at = self.work_out(move |_| {
             let went = on.and_then(|on| {
                 let (shape, place) = part?;
                 let now = stand(&shape?, &on.handle.of[0], on.rest, on.at).ok()?;
-                Some(place.way(minus(now.at, on.at)))
+                Some(place.way(seen(minus(now.at, on.at))))
             });
             Ok(went.map_or(at, |by| std::array::from_fn(|i| at[i] + by[i])))
         });
@@ -71,6 +89,7 @@ impl Inside {
             Value::List(begins.nodes.iter().cloned().map(Value::Text).collect()),
         );
         given.set("object", Value::Text(of.object.clone()));
+        given.set("seen_at", at.into());
         let hold = Hold {
             given,
             middle: at,
@@ -98,6 +117,29 @@ impl Inside {
         }
     }
 
+    /// The command for which the hand gives a pattern up, when its key is pressed, with what the hand has said so far.
+    pub(crate) fn repeats_otherwise(&self, ui: &mut Ui, drag: &Drag) -> Option<Next> {
+        if drag.tool().command.id != "pattern" {
+            return None;
+        }
+        let keys = [("E", "pattern_along"), ("F", "pattern_over")];
+        let (_, id) = keys.into_iter().find(|(key, _)| ui.key(key))?;
+        let asked = drag.asked()?;
+        let mut args = Map::default();
+        for name in ["nodes", "object"] {
+            args.set(name, asked.get(name)?.clone());
+        }
+        let by = asked.get("by").and_then(Value::numbers::<3>).unwrap_or_default();
+        let by = by.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if by > 1e-6 && asked.text("layout").is_none_or(|l| **l == *"row") {
+            args.set("spacing", by.into());
+            if id == "pattern_over" {
+                args.set("row_spacing", by.into());
+            }
+        }
+        Some(Next::Ask(id, args))
+    }
+
     /// What the bar below says while it runs.
     pub(crate) fn repeat_says(&self, drag: &Drag, typing: bool) -> Option<String> {
         if drag.tool().command.id != "pattern" {
@@ -117,7 +159,7 @@ impl Inside {
             false => "Ctrl: snap, steps",
         };
         Some(format!(
-            "Click, Enter: keep   Escape: no copies   {more}   X Y: one axis   Digits: exact   {snap}"
+            "Click, Enter: keep   Escape: no copies   {more}   E: along the edges   F: over the face   X Y: one axis   Digits: exact   {snap}"
         ))
     }
 }

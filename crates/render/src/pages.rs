@@ -25,6 +25,7 @@ const TRIANGLES: u32 = 1;
 const LINES: u32 = 2;
 const DOTS: u32 = 3;
 const BALLS: u32 = 4;
+const STRANDS: u32 = 5;
 
 /// The number of a thing among all has that of its page above so many bits: see shaders/shapes.slang.
 pub(crate) const IN_PAGE: u32 = 22;
@@ -56,6 +57,7 @@ impl FormsThere {
                 Kind::Lines(_) => (LINES, plain),
                 Kind::Dots(_) => (DOTS, plain),
                 Kind::Balls(_) => (BALLS, plain),
+                Kind::Strands(_) => (STRANDS, plain),
             };
             FormOnCard {
                 low: form.low,
@@ -140,7 +142,7 @@ impl<'a> Standing<'a> {
             return Ok(());
         }
         let (mut around, mut rows) = box_of(&thing.place, middle, form.low, form.high);
-        if form.kind.is_wire() {
+        if form.kind.is_thickened() {
             let thick = self.wires.most(around);
             let wider = back.map(|row| thick * row.iter().map(|x| x * x).sum::<f32>().sqrt());
             let (low, high) = (0..3).fold((form.low, form.high), |(mut low, mut high), k| {
@@ -381,8 +383,8 @@ fn crowd_there(
     is_solid: &dyn Fn(u32) -> bool,
 ) -> Result<CrowdThere> {
     ensure!(
-        !crowd.forms.iter().any(|f| f.kind.is_wire()),
-        "how thick lines are depends on where the eye is, so there are none in a crowd"
+        !crowd.forms.iter().any(|f| f.kind.is_thickened()),
+        "how thick lines and strands are depends on where the eye is, so there are none in a crowd"
     );
     let ends = |k: usize| {
         let places = crowd.things.iter().map(|t| t.place[k][3]).filter(|x| x.is_finite());

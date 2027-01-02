@@ -222,7 +222,7 @@ impl Inside {
             snapping: self.look.handling.snapping,
             ..Hold::default()
         };
-        if !self.takes(ui, tool, hold, std::slice::from_ref(&grip.anchor), None) {
+        if !self.takes(ui, tool, hold, grip.anchor.object.iter().cloned().collect(), None) {
             return;
         }
         // they are cut before the hand moves

@@ -242,9 +242,11 @@ impl SubjectThere {
                 shapes: ShapesOnCard {
                     clear_nodes: clear_nodes_at,
                     clear_many,
+                    spare: 0,
                     pages: pages_at,
                     pages_many,
                     ways: ways_at,
+                    strands: subject.strands.on_card(),
                     ..Default::default()
                 },
                 materials: materials_at,
@@ -255,6 +257,7 @@ impl SubjectThere {
             has: Has {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject.has_pieces(),
+                hair: subject.has_strands(),
                 glass: clear.len() > 1,
                 moves: !subject.moves.is_empty(),
                 crowds: !subject.crowds.is_empty(),
@@ -270,7 +273,7 @@ impl SubjectThere {
                 .collect()
             },
             bytes: held.iter().map(Buffer::bytes).sum::<u64>() + forms.bytes() + pages_there.bytes(),
-            wires: subject.forms.iter().any(|f| f.kind.is_wire()).then_some(wires),
+            wires: subject.forms.iter().any(|f| f.kind.is_thickened()).then_some(wires),
             _held: held,
             _forms: forms,
             _pages: pages_there,
@@ -389,7 +392,11 @@ pub(crate) fn counted_from(place: &Rows, middle: [f64; 3]) -> [[f32; 4]; 3] {
 pub(crate) fn box_of_all(places: &[Rows], middle: [f64; 3], form: &Form, wires: &Wires) -> [V3; 2] {
     let boxes = places.iter().map(|place| {
         let (around, _) = box_of(place, middle, form.low, form.high);
-        let thick = if form.kind.is_wire() { wires.most(around) } else { 0.0 };
+        let thick = if form.kind.is_thickened() {
+            wires.most(around)
+        } else {
+            0.0
+        };
         [around[0].map(|x| x - thick), around[1].map(|x| x + thick)]
     });
     let both = |a: [V3; 2], b: [V3; 2]| {

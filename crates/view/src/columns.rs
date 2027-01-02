@@ -2,6 +2,7 @@
 //! Geometry for a material that reads what its points, corners and faces say, such as where a flat map runs.
 
 use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -44,7 +45,8 @@ pub(crate) fn columns(geometry: &Geometry, asks: &Asks) -> Vec<Column> {
     made.collect()
 }
 
-/// Whether its points say how wide they are, in meters, as Blender's do: each that stands alone is a ball then, not a dot.
+/// Whether its points say how wide they are, in meters, as Blender's do: each that stands alone is a ball then, not a dot, and a curve is as
+/// thick as they say.
 /// (`pscale` is not asked: it says how large a copy on a point gets, and is 1 where nobody thought of balls.)
 pub(crate) fn has_balls(geometry: &Geometry) -> bool {
     let radius = geometry.points.get(RADIUS);
@@ -204,7 +206,16 @@ pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], parts: &[Of], bench: 
         }
         None => vec![],
     };
+    let wide = match has_balls(geometry) {
+        true => geometry.points.get(RADIUS).expect("it has one").all::<f32>()?,
+        false => vec![],
+    };
+    // in millimeters, or 0 for what is only a dot or a line
+    let wide = |p: usize| wide.get(p).map_or(0.0, |r| r * MM as f32);
+    let is_ball = |p: usize| wide(p) > 0.0 && wide(p).is_finite();
     let (mut triangles, mut lines) = (vec![vec![]; parts.len()], vec![vec![]; parts.len()]);
+    // the corners of each curve that is as thick as it says
+    let mut strands: Vec<Vec<Range<usize>>> = vec![vec![]; parts.len()];
     let mut used = vec![false; held.place.len()];
     for i in 0..held.faces() {
         bench.job.check()?;
@@ -215,6 +226,17 @@ pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], parts: &[Of], bench: 
         }
         match held.closed[i] && all.len() > 2 {
             true => held.triangles(i, &mut |t| triangles[part].push(t)),
+            false if !held.closed[i] && all.len() > 1 && held.points(i).iter().any(|p| is_ball(*p)) => {
+                // one that isn't there parts it in two
+                let there = |c: &usize| is_there(&held.point[*c]);
+                let mut from = all.start;
+                for c in all.clone().filter(|c| !there(c)).chain([all.end]) {
+                    if c > from + 1 {
+                        strands[part].push(from..c);
+                    }
+                    from = c + 1;
+                }
+            }
             false => lines[part].extend(all.clone().skip(1).map(|c| [c - 1, c])),
         }
     }
@@ -237,7 +259,7 @@ pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], parts: &[Of], bench: 
             .collect()
     };
     let mut made = vec![];
-    if triangles.iter().any(|t| !t.is_empty()) || lines.iter().any(|t| !t.is_empty()) {
+    if !(triangles.iter().all(Vec::is_empty) && lines.iter().all(Vec::is_empty) && strands.iter().all(Vec::is_empty)) {
         let mut rows = rows(Domain::Corner)?;
         let made_here: Vec<(&str, usize)> = (columns.iter().zip(&firsts))
             .filter(|(c, _)| !own(c))
@@ -251,6 +273,20 @@ pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], parts: &[Of], bench: 
             };
             let all = rows[at].iter_mut().zip(&held.point);
             all.for_each(|(to, p)| *to = [by_point[*p]; 3]);
+        }
+        let balls: Vec<Point> = match strands.iter().all(Vec::is_empty) {
+            true => vec![],
+            false => (0..held.place.len())
+                .map(|p| Point::ball(at(p), if is_ball(p) { wide(p) } else { 0.0 }))
+                .collect(),
+        };
+        for (part, strands) in strands.iter().enumerate().filter(|(_, all)| !all.is_empty()) {
+            let through = |one: &Range<usize>| one.clone().map(|c| held.point[c] as u32).collect();
+            let through: Vec<Vec<u32>> = strands.iter().map(through).collect();
+            let corners = || strands.iter().flat_map(Range::clone);
+            let reads = &reads(part)[..parts[part].many()];
+            let laid: Vec<Vec<_>> = reads.iter().map(|r| corners().map(|c| rows[*r][c]).collect()).collect();
+            made.extend(Form::strands(&balls, &through, &laid)?.map(|form| (part, form)));
         }
         let mut faces = vec![];
         for (part, (triangles, lines)) in triangles.iter().zip(&lines).enumerate() {
@@ -320,13 +356,6 @@ pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], parts: &[Of], bench: 
         .map(|p| [p])
         .collect();
     if !dots.is_empty() && !geometry.may_have_copies() {
-        let wide = match has_balls(geometry) {
-            true => geometry.points.get(RADIUS).expect("it has one").all::<f32>()?,
-            false => vec![],
-        };
-        // in millimeters, or 0 for what is only a dot
-        let wide = |p: usize| wide.get(p).map_or(0.0, |r| r * MM as f32);
-        let is_ball = |p: usize| wide(p) > 0.0 && wide(p).is_finite();
         let (balls, dots): (Vec<_>, Vec<_>) = dots.into_iter().partition(|[p]| is_ball(*p));
         let point = |p: usize| match is_ball(p) {
             true => Point::ball(at(p), wide(p)),
