@@ -19,7 +19,7 @@ pub(crate) struct Has {
     pub pieces: bool,
     /// Some of them are clear and have an inside. Those programs have formulas and pieces too. Only bounces ask what a path is in.
     pub glass: bool,
-    /// Hair, fur or tubes. Those programs have formulas and pieces too, and with glass or probes they are those for what moves.
+    /// Hair, fur or tubes, or what does with light as hair does. Those programs have formulas and pieces too, and with glass or probes they are those for what moves.
     pub hair: bool,
     /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
     pub moves: bool,

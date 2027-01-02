@@ -194,6 +194,7 @@ bool meet_strand(Shapes* s, Thing t, Plain* m, uint i, Entered e, out On_strand 
     bool is_met = meet_stretch(one, -on.first, -on.first - e.enter, met);
     met.far += on.first;
     met.up = on.x * met.up.x + on.y * met.up.y + e.way * met.up.z;
+    met.along = on.x * met.along.x + on.y * met.along.y + e.way * met.along.z;
     return is_met;
 }
 
@@ -319,9 +320,10 @@ public void corners_of(Shapes* s, uint thing, uint triangle, out float3 p[3])
 }
 
 // The place where a ray met one of them: what Touched in forms.slang holds.
-// `part`: how much each corner counts.
-public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 own, out float3 up, out float off, out float3 part)
+// `part`: how much each corner counts. `strand`: which way the strand goes there, in the world, and how wide it is. 0: it is none.
+public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 own, out float3 up, out float off, out float3 part, out float4 strand)
 {
+    strand = 0.0;
     Thing t = thing_at(s, met.thing, a.time);
     Form* f = s.forms + t.form;
     Plain* m = (Plain*)f.data;
@@ -356,6 +358,9 @@ public void touch_plain(Shapes* s, Asked a, Met met, out float3 at, out float3 o
         up = is_met ? normalize(t.back[0] * on.up.x + t.back[1] * on.up.y + t.back[2] * on.up.z) : -a.way;
         off = min(4.0e-3, 0.05 * on.wide) / t.least + rough;
         part = { 1.0 - on.t, on.t, 0.0 };
+        float3 along = by(outward(t), on.along);
+        float long_ = length(along);
+        strand = { long_ > 0.0 ? along / long_ : float3(0, 0, 1), on.wide / t.least };
         return;
     }
     if (f.kind == BALLS)

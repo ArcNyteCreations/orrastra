@@ -7,7 +7,7 @@
 //!
 //! The layers, from the top: holes, sheen, coat, glow, then metal, glass and the shine of the rest side by side, and what is scattered below.
 //! Each layer takes from the light what the ones above give back. The formulas are those of Blender's Cycles, so that
-//! a scene looks the same, and of OpenPBR 1.1 where a material says so.
+//! a scene looks the same, and of OpenPBR 1.1 where a material says so. Hair is only on the card: shaders/hair.slang, held to Blender's pictures.
 
 use orrastra_field::V3;
 use orrastra_geometry::{Formula, Numbers};

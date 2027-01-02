@@ -152,6 +152,7 @@ pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
         materials::MORE[0],
         materials::MORE[1],
         materials::MORE[2],
+        materials::MORE[3],
         models::CODES,
         moves::CODES,
         paint::CODES,

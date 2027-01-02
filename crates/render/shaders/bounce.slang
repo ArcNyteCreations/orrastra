@@ -65,6 +65,7 @@ Spot spot_of(Shapes* s, Asked a, Met met, uint bounce, uint history, float pick)
     spot.pick = pick;
     spot.part = t.part;
     spot.met = met;
+    spot.strand = t.strand;
     spot.material = material_of(s, met);
     spot.outside = 1.0;
     return spot;
@@ -211,9 +212,10 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
         InterlockedAdd(e.counts.shadows, 1);
         shadow.pixel = p.pixel;
         shadow.sample_sum = sample | (bounce << 18) | (sum << 24) | (asks || dot(spot.up, lamp.to) < 0.0 ? ASKS : 0);
-        shadow.from = start_of(spot, lamp.to);
+        Spot from = behind_hair(surface, spot, lamp.to, s.strands);
+        shadow.from = start_of(from, lamp.to);
         shadow.way = pack_way(lamp.to);
-        shadow.far = lamp.far;
+        shadow.far = max(lamp.far - dot(from.at - spot.at, lamp.to), 0.0);
         shadow.light = light;
         shadow.lamp = lamp.lamp;
         shadow.wide = wide;
@@ -246,14 +248,15 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
         return asks_lamp;
     }
     p.sample_state = sample | ((bounce + 1) << 18) | (asks || dot(spot.up, way.to) < 0.0 ? ASKS : 0);
-    p.from = start_of(spot, way.to);
+    Spot from = behind_hair(surface, spot, way.to, s.strands);
+    p.from = start_of(from, way.to);
     p.way = pack_way(way.to);
     p.near = 0.0;
     p.wide = wide;
     p.chance = way.chance;
     p.left = pack_way16(spot.up);
     p.history = after(p.history, way.was);
-    way_there = little(spot, spot.at, 0.0, way.to, dot(spot.up, way.to) < 0.0);
+    way_there = little(from, from.at, 0.0, way.to, dot(from.up, way.to) < 0.0);
     return asks_lamp;
 }
 

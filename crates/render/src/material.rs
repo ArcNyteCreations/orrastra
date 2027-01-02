@@ -51,6 +51,30 @@ pub enum Lobe {
     Toon,
     /// The same around the way that a mirror would send it.
     ToonShine,
+    /// A hair after Chiang 2016: Blender's Principled Hair. Of the look only these count, under other names. The base color is how much light dies
+    /// away in it, for each of its radii, with no end to it. Roughness is that along the hair, and that of the coat the one around it; the coat
+    /// takes roughness from what comes off the skin. The turn of the brushing is the angle of its scales. The tangent is which way it goes,
+    /// where its strand doesn't say that.
+    HairChiang,
+    /// The same after Huang 2022, with one roughness. The specular tint is how much of each part there is: off it, through it, and back from
+    /// its far side. The sheen's roughness is how flat it is, and the normal which way its wide side faces.
+    HairHuang,
+    /// What comes off the skin of Blender's older Hair BSDF, and what goes through. Two roughnesses and the scales as above, and no other number.
+    HairReflection,
+    HairTransmission,
+}
+
+impl Lobe {
+    /// As `Fiber.kind` in shaders/hair.slang. 0: no hair.
+    fn hair(self) -> u32 {
+        match self {
+            Lobe::HairChiang => 1,
+            Lobe::HairHuang => 2,
+            Lobe::HairReflection => 3,
+            Lobe::HairTransmission => 4,
+            Lobe::All | Lobe::Refraction | Lobe::Toon | Lobe::ToonShine => 0,
+        }
+    }
 }
 
 /// Several materials in one place. At each hit one of them answers, as often as it brings light, so all together come out right.
@@ -381,6 +405,8 @@ pub(crate) mod flags {
     pub const TOON_SHINE: u32 = 128;
     pub const NO_REFLECTION: u32 = 256;
     pub const BUMPS_AS_THEY_ARE: u32 = 1024;
+    /// From here on three bits: which kind of hair it is.
+    pub const HAIR_AT: u32 = 11;
     /// Thin, and light goes through. Only for whoever mixes it.
     pub const CLEAR: u32 = 512;
 }
@@ -524,6 +550,10 @@ impl Material {
         let mut flags = flags::MIXED | (parts.len() as u32) << 16;
         let mut flag = |on: bool, which: u32| flags |= if on { which } else { 0 };
         flag(clear, flags::THIN);
+        // one that is flat has to be asked as a whole, whatever else is there
+        let hair = |p: &&Packed| p.flags & flags::OPEN_SHADOWS != 0 && p.flags >> flags::HAIR_AT & 7 != 0;
+        let hair = parts.iter().find(hair).map_or(0, |p| p.flags & 7 << flags::HAIR_AT);
+        flag(hair != 0, hair);
         flag(
             (mixture.open.is_some() || any(flags::OPEN_SHADOWS)) && self.open_shadows,
             flags::OPEN_SHADOWS,
@@ -608,10 +638,13 @@ impl Material {
         let mut flag = |on: bool, which: u32| flags |= if on { which } else { 0 };
         flag(thin, flags::THIN);
         flag(clear, flags::CLEAR);
-        flag((holes || clear) && self.open_shadows, flags::OPEN_SHADOWS);
+        // light goes past a flat hair where it is seen from its narrow side
+        let flat = self.lobe == Lobe::HairHuang && (value(Slot::SHEEN_ROUGHNESS) != 1.0 || sets(Slot::SHEEN_ROUGHNESS));
+        flag((holes || clear || flat) && self.open_shadows, flags::OPEN_SHADOWS);
         flag(self.lobe == Lobe::Toon, flags::TOON);
         flag(self.lobe == Lobe::ToonShine, flags::TOON_SHINE);
         flag(self.lobe == Lobe::Refraction, flags::NO_REFLECTION);
+        flags |= self.lobe.hair() << flags::HAIR_AT;
         let mut constants = Constants::new(values);
         let all = words(&self.given, &self.reliefs, &mut constants)?;
         let open: Vec<_> = self.given.iter().filter(|(s, _)| *s == Slot::ALPHA).cloned().collect();
@@ -656,6 +689,11 @@ impl Material {
 }
 
 impl Material {
+    pub(crate) fn is_hair(&self) -> bool {
+        let parts = self.mixture.iter().flat_map(|m| &m.parts);
+        self.lobe.hair() != 0 || parts.map(|p| &p.of).any(Material::is_hair)
+    }
+
     /// Of a clear one that has an inside, else `None`: its IOR, and the color light takes on where it goes in or out. It is what the
     /// material says itself, without what formulas change from place to place.
     pub(crate) fn clear(&self) -> Option<(f32, V3)> {

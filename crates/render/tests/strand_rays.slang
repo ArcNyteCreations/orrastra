@@ -26,7 +26,8 @@ void meet_strands(uint i : SV_DispatchThreadID)
     {
         float3 place, own, up, part;
         float off;
-        touch_plain(&told.subject.shapes, a, met, place, own, up, off, part);
+        float4 strand;
+        touch_plain(&told.subject.shapes, a, met, place, own, up, off, part, strand);
         h = { met.far, up, part.y, met.box };
     }
     told.hits[i] = h;

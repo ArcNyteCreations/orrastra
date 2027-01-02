@@ -107,6 +107,7 @@ public struct On_strand
     public float t;
     public float3 up;            // off its surface
     public float wide;           // its radius there
+    public float3 along;         // which way it goes on there. Any length
 };
 
 // Whether the ball at an end of a stretch shows there. Where the strand goes on that is inside of it, and never its surface.
@@ -123,7 +124,7 @@ bool shows(Stretch s, float t, float3 up)
 // `first`: nothing nearer than this is met. `began`: where the ray itself did.
 public bool meet_stretch(Stretch s, float first, float began, out On_strand met)
 {
-    met = { ENDLESS, 0.0, 0.0, 0.0 };
+    met = { ENDLESS, 0.0, 0.0, 0.0, 0.0 };
     float4 a = on(s, s.from).at, b = on(s, s.to).at;
     // the quick way out, for most: no place of it is farther than this from the line between its ends, nor wider than that by more
     float long_ = s.to - s.from;
@@ -136,7 +137,7 @@ public bool meet_stretch(Stretch s, float first, float began, out On_strand met)
     // seen from the side there is one place that is nearest. Along the ray there may be more, one behind the other
     float deep = b.z - a.z;
     uint parts = flat_ >= 0.5 * deep * deep && 16.0 * bent * bent < flat_ ? 1 : PARTS_ALONG;
-    On_strand out_ = { -ENDLESS, 0.0, 0.0, 0.0 };
+    On_strand out_ = { -ENDLESS, 0.0, 0.0, 0.0, 0.0 };
     bool in_shows = false, out_shows = false;
     for (uint i = 0; i < parts; i++)
     {
@@ -155,14 +156,14 @@ public bool meet_stretch(Stretch s, float first, float began, out On_strand met)
             float3 aside = from - way * dot(from, way);
             if (h.at.z < first || h.at.z >= met.far || dot(aside, aside) < 1.21 * h.at.w * h.at.w) continue;
             float2 across = -h.at.xy / h.at.w;
-            met = { h.at.z, t, float3(across, -sqrt(max(1.0 - dot(across, across), 0.0))), h.at.w };
+            met = { h.at.z, t, float3(across, -sqrt(max(1.0 - dot(across, across), 0.0))), h.at.w, h.one.xyz };
             continue;
         }
         float in_ = skin(s, low, high, t, 1.0), back = skin(s, low, high, t, -1.0);
         Here_on p = on(s, in_), q = on(s, back);
         float near = p.at.z - sqrt(max(room(p).x, 0.0)), far = q.at.z + sqrt(max(room(q).x, 0.0));
-        if (near < met.far) met = { near, in_, float3(-p.at.xy, near - p.at.z) / p.at.w, p.at.w };
-        if (far > out_.far) out_ = { far, back, float3(-q.at.xy, far - q.at.z) / q.at.w, q.at.w };
+        if (near < met.far) met = { near, in_, float3(-p.at.xy, near - p.at.z) / p.at.w, p.at.w, p.one.xyz };
+        if (far > out_.far) out_ = { far, back, float3(-q.at.xy, far - q.at.z) / q.at.w, q.at.w, q.one.xyz };
     }
     if (s.flat_on) return met.far < ENDLESS;
     if (met.far < ENDLESS && met.far >= first && shows(s, met.t, met.up)) return true;

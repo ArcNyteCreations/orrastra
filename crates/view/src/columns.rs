@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Geometry for a material that reads what its points, corners and faces say, such as where a flat map runs.
 
+mod hair;
+
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
@@ -36,11 +38,15 @@ pub(crate) fn columns(geometry: &Geometry, asks: &Asks) -> Vec<Column> {
     let has = |name: &str| kept(geometry, name).is_some_and(|c| c.kind != ColumnKind::Text);
     let mapped = kept(geometry, MAP).is_some_and(|c| matches!(c.kind, ColumnKind::Real(2 | 3)));
     let faces = geometry.faces.many() > 0;
-    let there = |name: &str| has(name) || mapped && [ALONG, SIDE].contains(&name) || faces && OF_FACES.contains(&name);
+    let there = |name: &str| {
+        has(name)
+            || mapped && [ALONG, SIDE].contains(&name)
+            || faces && (OF_FACES.contains(&name) || hair::ALL.contains(&name))
+    };
     let made = asks.iter().filter(|(name, _)| there(name)).map(|(name, size)| Column {
         name: name.clone(),
         size: *size,
-        is_way: **name == *ALONG,
+        is_way: **name == *ALONG || hair::WAYS.contains(&&**name),
     });
     made.collect()
 }
@@ -147,7 +153,9 @@ pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], parts: &[Of], bench: 
                 if *c.name == *ALONG { along } else { side }
             }
             // worked out below
-            PARTS | EDGES | ISLAND | POINTED if !own(c) => Formula::number(0.0).sized(c.size),
+            name if (OF_FACES.contains(&name) || hair::ALL.contains(&name)) && !own(c) => {
+                Formula::number(0.0).sized(c.size)
+            }
             _ => Formula::attribute(&c.name, ValueKind::of(c.size), [0.0; 3]),
         };
         read.extend((0..c.threes()).map(|k| {
@@ -266,6 +274,10 @@ pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], parts: &[Of], bench: 
             .map(|(c, at)| (&*c.name, *at))
             .collect();
         for &(name, at) in &made_here {
+            if hair::ALL.contains(&name) {
+                rows[at] = hair::worked_out(name, &held, |p| wide(p) / MM as f32);
+                continue;
+            }
             let by_point = match name {
                 ISLAND => islands(&held),
                 POINTED => pointed(&held),

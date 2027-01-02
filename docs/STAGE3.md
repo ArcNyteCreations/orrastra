@@ -571,7 +571,7 @@ Ranks and the list of what a path is inside; shadows through glass; the bright p
 
 *Passes if* a strand's width in the picture is right from a meter to under a pixel, without sparkle in motion; the three looks Blender offers are there.
 
-It comes in steps. **Built:** strands of any thickness in the three shapes, *Set Curve Radius*, and *Curve Shape* in the render settings: [DESIGN.md](DESIGN.md), *The picture engine*. **Next:** how hair lets light through, after Principled Hair (Chiang and Huang), with melanin, and what a material can read of a hair.
+It comes in steps. **Built:** strands of any thickness in the three shapes, *Set Curve Radius*, and *Curve Shape* in the render settings: [DESIGN.md](DESIGN.md), *The picture engine*. Then the hair material, after Principled Hair (Huang and Chiang, with melanin) and the older Hair BSDF, and *Hair Info*, what a material can read of a hair.
 
 ### 16. Motion blur and the lens
 

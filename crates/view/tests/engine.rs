@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
-use orrastra_render::{Form, Kind, Lamp, LampKind, Limits, Projection, Quality, Strands, Tracer, View};
+use orrastra_render::{
+    Form, Kind, Lamp, LampKind, Limits, Lobe, Look, Mixed, Projection, Quality, Strands, Subject, Tracer, View,
+};
 use orrastra_scene::{Material, Name, Object, Scene, Value, Wire};
 use orrastra_view::{Parts, Shutter, Subjects, Tells};
 
@@ -319,6 +321,23 @@ fn a_curve_with_a_radius_is_a_strand() {
     }
 }
 
+/// Two meters of it, 32 pixels wide and high.
+fn light_from_above(tracer: &mut Tracer, subject: Subject) -> Vec<[f32; 3]> {
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut view = View::plain([0.0, 0.0, 3.0], axes, 0.5);
+    view.kind = Projection::Flat { half: 1.0, before: 0.0 };
+    let quality = Quality {
+        samples: 16,
+        bounces: 2,
+        ..Default::default()
+    };
+    tracer.begin(&subject, false, &view, [32, 32], quality, None).unwrap();
+    while !tracer.is_finished() {
+        tracer.work().unwrap();
+    }
+    tracer.light().unwrap().pixels().to_vec()
+}
+
 /// What the points of a strand say, such as their color, goes from one to the next along it.
 #[test]
 fn a_strand_says_what_its_points_say() {
@@ -351,23 +370,10 @@ fn a_strand_says_what_its_points_say() {
     let (mut subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
     assert_eq!(wrong, Vec::<String>::new());
     (subject.sky, subject.lamps) = ([1.0; 3], vec![]);
-    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let mut view = View::plain([0.0, 0.0, 3.0], axes, 0.5);
-    view.kind = Projection::Flat { half: 1.0, before: 0.0 };
-    let quality = Quality {
-        samples: 16,
-        bounces: 2,
-        ..Default::default()
-    };
     let mut engine = engine();
-    let tracer = engine.get_or_insert_with(ready);
-    tracer.begin(&subject, false, &view, [32, 32], quality, None).unwrap();
-    while !tracer.is_finished() {
-        tracer.work().unwrap();
-    }
-    let light = tracer.light().unwrap();
+    let light = light_from_above(engine.get_or_insert_with(ready), subject);
     for x in [4, 12, 20, 28] {
-        let [r, g, b] = light.pixels()[16 * 32 + x];
+        let [r, g, b] = light[16 * 32 + x];
         // what is white of it is the sky in its skin
         let share = (b - g) / (r + b - 2.0 * g);
         // the curve through two points is slower at its ends, as Blender's is
@@ -375,6 +381,73 @@ fn a_strand_says_what_its_points_say() {
         let at = ((1.5 - t) * t + 0.5) * t;
         assert!((at - along).abs() < 0.02, "{share} at {along}");
     }
+}
+
+/// A material knows where along a strand a place is, how long the strand is and how thick. And what is typed into the hair node is what Blender
+/// makes of the same numbers.
+#[test]
+fn hair_says_what_it_is() {
+    let desk = Desk::open(|| {});
+    let nodes = [
+        (
+            "line",
+            "line",
+            r#"{"origin": [-1, 0, 0], "direction": [1, 0, 0], "length": 2, "points": 2}"#,
+        ),
+        ("wide", "curve_radius", r#"{"radius": 0.3}"#),
+        ("info", "look_strand", "{}"),
+        ("three", "value_combine", "{}"),
+        ("look", "look_lobe", r#"{"kind": "glow"}"#),
+        ("all", "look_output", "{}"),
+    ];
+    let wires = [
+        "line.geometry wide.geometry",
+        "wide.geometry all.geometry",
+        "info.intercept three.x",
+        "info.length three.y",
+        "info.thickness three.z",
+        "three.value look.colour",
+        "look.shader all.shader",
+    ];
+    let subject = |nodes: &[(&str, &str, &str)], wires: &[&str]| {
+        let scene = wired(nodes, wires);
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+        assert_eq!(wrong, Vec::<String>::new());
+        subject
+    };
+    let mut engine = engine();
+    let light = light_from_above(engine.get_or_insert_with(ready), subject(&nodes, &wires));
+    for x in [4, 12, 20, 28] {
+        let [t, long, thick] = light[16 * 32 + x].map(f64::from);
+        let (at, along) = (((1.5 - t) * t + 0.5) * t, (x as f64 + 0.5) / 32.0);
+        assert!((at - along).abs() < 0.02, "{t} at {along}");
+        assert!(
+            (long - 2.0).abs() < 0.01 && (thick - 0.6).abs() < 0.01,
+            "{long}, {thick}"
+        );
+    }
+
+    let hair = r#"{"model": "chiang", "coloring": "melanin", "melanin": 0.5, "melanin_redness": 0.3, "tint": [0.5, 0.25, 0.1],
+        "radial_roughness": 0.4}"#;
+    let nodes = [nodes[0], nodes[1], ("look", "look_hair", hair), nodes[5]];
+    let wires = ["line.geometry wide.geometry", wires[1], wires[6]];
+    let subject = subject(&nodes, &wires);
+    let Some(Mixed { of, .. }) = subject.materials.iter().find_map(|m| match m.lobe {
+        Lobe::All => m.mixture.as_ref()?.parts.first().cloned(),
+        _ => Some(Mixed {
+            much: 1.0.into(),
+            of: m.clone(),
+        }),
+    }) else {
+        panic!("no hair")
+    };
+    let Look::Principled(look) = of.look else { panic!() };
+    // what its pigment takes and what the tint does, by Cycles' own formulas
+    for (is, should) in look.base_color.iter().zip([0.331386, 0.618674, 1.362675]) {
+        assert!((is - should).abs() < 1e-4, "{:?}", look.base_color);
+    }
+    assert_eq!((of.lobe, look.coat_roughness), (Lobe::HairChiang, 0.4));
 }
 
 /// A simulation knows whole frames only. For motion blur its points go by the speed they have, so it doesn't matter when others come or go.

@@ -29,6 +29,7 @@ public struct Material
     public uint rank;            // among the clear ones: see inside.slang. 0: it has no inside that light gets into
 
     public uint parts() { return flags >> 16; }
+    public uint hair() { return (flags >> HAIR_AT) & 7; }   // which kind of hair it is: see hair.slang. 0: none
 };
 
 // What the nodes of a material may ask of the object that a thing belongs to.
@@ -72,6 +73,7 @@ public static const uint MIXED = 32;                 // not a look itself: its f
 public static const uint TOON = 64;                  // scattered light comes in steps, as in a drawing
 public static const uint TOON_SHINE = 128;           // the same around the way a mirror would send it
 public static const uint NO_REFLECTION = 256;        // clear, and all light goes through
+public static const uint HAIR_AT = 11;                // from here on three bits: which kind of hair it is
 public static const uint BUMPS_AS_THEY_ARE = 1024;   // no softer edge between light and shade on them
 
 // What a path knows of a clear material that it is inside of, or comes out into.

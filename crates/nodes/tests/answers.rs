@@ -198,7 +198,7 @@ fn nodes_answer_as_the_old_app() {
     // cut.rs, hardware.rs, objects.rs, extrude.rs, bridge.rs and move_faces.rs beside this look at cuts and faces; crates/view/tests/picture.rs, like_cycles.rs,
     // simulations.rs, copies.rs, linked.rs, sculpt.rs and strokes.rs look at these, crates/core/tests/lights.rs at lights, pull.rs
     // there at cages, sky.rs and models.rs beside this at model files, cables.rs at what hangs, screens.rs at windows, and engine.rs of the view
-    // at energy surfaces and how thick curves are
+    // at energy surfaces, hair and how thick curves are
     let others = [
         "cage",
         "cut",
@@ -211,6 +211,8 @@ fn nodes_answer_as_the_old_app() {
         "field_stretch",
         "particle_step",
         "curve_radius",
+        "look_hair",
+        "look_strand",
         "push_apart",
         "change_copy",
         "linked_scene",
@@ -479,6 +481,7 @@ fn same_shader(bench: &Bench, made: &Shader, want: &Map, case: &Map) -> Result<(
             Lobe::ToonShine => "toon_glossy",
             Lobe::All if part.thin && text(theirs, "mode") == Some("translucent") => "translucent",
             Lobe::All => "",
+            other => panic!("the old app had no {other:?}"),
         };
         if text(theirs, "mode") != Some(mode) {
             return Err(format!("a surface is {mode:?}, not {:?}", text(theirs, "mode")));

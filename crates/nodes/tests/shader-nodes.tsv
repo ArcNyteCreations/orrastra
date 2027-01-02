@@ -10,8 +10,8 @@ BrightContrast	Brightness/Contrast	value_colour_adjust
 BsdfAnisotropic	Glossy BSDF	look_lobe[kind=glossy]
 BsdfDiffuse	Diffuse BSDF	look_lobe[kind=matt]
 BsdfGlass	Glass BSDF	look_lobe[kind=glass]
-BsdfHair	Hair BSDF		not yet: hair, piece 15
-BsdfHairPrincipled	Principled Hair BSDF		not yet: hair, piece 15
+BsdfHair	Hair BSDF	look_hair[model=reflection,transmission]
+BsdfHairPrincipled	Principled Hair BSDF	look_hair[model=huang,chiang]
 BsdfMetallic	Metallic BSDF	look_lobe[kind=metal]	Under a film, a metal by its numbers takes on other colors than in Cycles: ours goes by its colors there
 BsdfPrincipled	Principled BSDF	look_surface
 BsdfRayPortal	Ray Portal BSDF		not yet: no piece has it so far. A ray would leave from another place
@@ -32,7 +32,7 @@ FloatCurve	Float Curve	value_curve
 Fresnel	Fresnel	look_fresnel
 Gamma	Gamma	value_colour_adjust
 Group	Group		A group of nodes, as everywhere in Orrastra
-HairInfo	Curves Info	curve_info	On curves. In the picture: piece 15
+HairInfo	Curves Info	look_strand + curve_info	The second on curves, before the picture
 Holdout	Holdout	look_lobe[kind=holdout]
 HueSaturation	Hue/Saturation/Value	value_colour_adjust
 Invert	Invert Color	value_colour_adjust
