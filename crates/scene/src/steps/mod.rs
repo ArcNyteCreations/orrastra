@@ -3,6 +3,7 @@
 //! never changes again: the scenes that were saved don't either.
 
 mod cables;
+mod curves;
 mod energy;
 mod keys;
 mod looks;
@@ -18,6 +19,7 @@ const STEPS: [fn(Map) -> Map; FORMAT as usize - 1] = [
     looks::from_2,
     energy::from_3,
     cables::from_4,
+    curves::from_5,
 ];
 
 /// Makes the newest form from an older one. One that is newer than ours stays as it is.

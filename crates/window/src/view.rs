@@ -129,7 +129,7 @@ impl Inside {
                 if !dragged && (self.measures(ui, *area, &touch, parts) || self.places(ui, *area, &touch, parts)) {
                     return;
                 }
-                if !dragged && self.gizmo(ui, *area, &touch, parts) {
+                if !dragged && (self.mirror_grip(ui, *area, &touch, parts) || self.gizmo(ui, *area, &touch, parts)) {
                     return;
                 }
                 let asks = touch.pressed && ui.pressed(Button::Right);
@@ -171,6 +171,7 @@ impl Inside {
                 self.snap_marks(ui, i, *area, c, eye.grid());
                 self.mirror_marks(ui, i, *area, c);
                 self.crossing_marks(ui, *area, c, parts);
+                self.mirror_plane_marks(ui, *area, c, parts);
                 self.loop_marks(ui, *area, c, parts);
                 self.marks(ui, i, *area, top_of(whole, *area), c, parts);
                 let row = if i == self.look.at { self.brushing.row } else { 0.0 };

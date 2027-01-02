@@ -298,6 +298,7 @@ struct Inside {
     /// How things were added last: where the origin was, by command, and under no name along which axes.
     added: BTreeMap<&'static str, Value>,
     mirror: mirror::Mirror,
+    plane: mirror::Plane,
     /// The search is on screen, not only asked for.
     searching: bool,
     /// It was opened over the node editor.
@@ -339,7 +340,7 @@ struct Inside {
     is_picked: std::collections::HashSet<orrastra_scene::Name>,
     nodes_picked: std::collections::HashSet<orrastra_scene::Name>,
     /// A tool that begins once the one before it is taken back.
-    next: Option<&'static str>,
+    next: Option<repeating::Next>,
     /// A step that the hand gets to repeat.
     repeating: Option<repeating::Begins>,
     /// The list of undo steps is on screen.
@@ -756,6 +757,7 @@ impl Window {
                 pastes: false,
                 pastes_place: false,
                 mirror: mirror::Mirror::default(),
+                plane: mirror::Plane::default(),
                 searching: false,
                 search_in_nodes: false,
                 search: String::new(),
@@ -1366,8 +1368,17 @@ impl Inside {
             && let Some(tool) = self.next.take()
         {
             match tool {
-                "pattern" => self.repeats(ui),
-                _ => self.begin_tool(ui, tool, None),
+                // not of another step, when the cut was refused
+                repeating::Next::Repeat { cut, at } if self.now.nodes.iter().any(|n| Some(n) == cut.as_ref()) => {
+                    self.repeats(ui, at);
+                }
+                repeating::Next::Repeat { .. } => {}
+                repeating::Next::Ask(id, args) => self.desk.ask(orrastra_core::Ask {
+                    id: id.into(),
+                    args: orrastra_core::Args(args),
+                    drag: None,
+                }),
+                repeating::Next::Tool(tool) => self.begin_tool(ui, tool, None),
             }
         }
         self.repeats_now(ui);
@@ -1516,7 +1527,8 @@ impl Inside {
             ("extrude" | "inset_faces" | "offset_faces" | "tilt_faces" | "bridge_faces", _) => {
                 self.extrudes(ui, command.id)
             }
-            ("pattern", _) => self.repeats(ui),
+            ("pattern", _) => self.repeats(ui, None),
+            ("move_mirror", _) => self.holds_mirror(ui, None),
             // Blender has I for both: with faces in the hand it is about them
             ("insert_key", _) if self.grabs().is_some() && self.now.parts.iter().any(pulling::is_face) => {
                 self.extrudes(ui, "inset_faces");
@@ -1530,6 +1542,11 @@ impl Inside {
             }
             // with points, edges and faces in the hand its key takes those
             ("move", _) if self.grabs().is_some() && !self.now.parts.is_empty() => self.pulls_picked(ui),
+            // with a tool of the cutter in the hand its key takes the cut or the screw that is picked
+            ("move", _) if self.look.tool.is_some_and(cutting::is_cutter) && self.now.on_faces().next().is_some() => {
+                self.moves_picked_on_face(ui);
+            }
+            ("move_on_face", _) => self.moves_picked_on_face(ui),
             (id, _) if orrastra_tools::tool(id).is_some() => self.begin_tool(ui, id, None),
             ("save_view", _) => self.save_view(),
             ("render_view", _) => self.render_view(),

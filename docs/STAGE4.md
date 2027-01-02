@@ -662,13 +662,13 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *Passes if* a changed copy keeps its change when the count grows; the middle of a mirror has no seam and no doubled edge; 1,000 copies cost the drag no more than one.
 
-**Built, first two parts.** Rows, grids and rings of any steps that cut or add, as one step, by V while cutting, by a drag or by a command, with copies left out, moved, turned, sized or deepened. How it works: DESIGN.md, *Patterns*. Left, in this order: the time of a drag on a real card; the mirrored part; along an edge and over a face. Bevels of edges picked by hand (piece 4) aren't repeated yet.
+**Built.** Rows, grids and rings of any steps that cut or add, along edges and over a face, as one step, by V while cutting, by a drag or by a command, with copies left out, moved, turned, sized or deepened. Mirrored parts that are worked on from either side, and cuts that are mirrored while they are made. How it works: DESIGN.md, *Patterns* and *Mirrored parts*. **Left:** the line of a pattern follows its face but not a new outline of it; a slice of the part repeated around an axis (C-146); bevels of edges picked by hand (piece 4) aren't repeated; drawing the path of a pattern by hand.
 
 ### 11. Lines, slots, holes, hardware
 
 *A person can* draw a panel line along edges or freely, cut slots, vents and real holes for real screws, and drop in bolts, rivets and small parts that ride on the face.
 
-**Built:** lines and slots as kinds of cut, clicked point by point with arcs, closed on the first point or with round or flat ends; square, V or round; straight in, or following the surface over edges and round walls, or round the whole part; pulled point by point; lines beside the edges of picked faces; crossings closed. Holes, screws, rivets, vents, panels and handles in metric and inch sizes, dropped, drawn as a box, or along edges; threads as real ridges when asked for. How it works: DESIGN.md, *The cutter*. **Left:** parts of one's own as hardware; greebles; a material of its own for a screw; shading only; a line where two shapes cross; round bevels on lines that follow the surface.
+**Built:** lines and slots as kinds of cut, clicked point by point with arcs, closed on the first point or with round or flat ends; square, V or round; straight in, or following the surface over edges and round walls, or round the whole part; pulled point by point; lines beside the edges of picked faces; crossings closed. Holes, screws, rivets, vents, panels and handles in metric and inch sizes, dropped, drawn as a box, or along edges, and moved along their face by hand; threads as real ridges when asked for. How it works: DESIGN.md, *The cutter*. **Left:** parts of one's own as hardware; greebles; a material of its own for a screw; shading only; a line where two shapes cross; thin lines without breaks when seen from afar in Solid; moving from one face to another; round bevels on lines that follow the surface.
 
 The old Slot, Panel Line and Plug as kinds of cut. Panel lines may stand as shading only, and be made real by a switch.
 

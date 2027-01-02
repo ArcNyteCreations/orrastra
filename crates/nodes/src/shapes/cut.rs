@@ -129,23 +129,27 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         },
         _ => reach,
     };
-    let whole = |more: f64| {
+    let twins = |solid: Option<Arc<Shape>>| solid.map(|solid| mirrored(call, solid));
+    let one = |more: f64| {
         let made = pulled(call, &solid, there, round, reach, more)?;
         match (is_face(call), &on, round) {
             (true, Some((anchor, now)), None) if now.flat => Some(on_face(call, &of, anchor, made, &solid, there)),
             _ => Some(made),
         }
     };
+    let whole = |more: f64| twins(one(more));
     // a piece ends where the cut around it does, less the gap
     let piece = || -> Result<_> {
         let less = outline(call, -gap * beside)?;
-        Ok(less.and_then(|less| pulled(call, &less, there, round, reach, -gap)))
+        Ok(twins(
+            less.and_then(|less| pulled(call, &less, there, round, reach, -gap)),
+        ))
     };
     use Operation::{Intersect, Subtract, Union};
     let sunk = match sinks(call) {
         Some(seam) => {
             let reach = along_surface(call, &of, &solid, there, round, seam.size)?;
-            let line = pulled(call, &solid, there, round, reach, 0.0);
+            let line = twins(pulled(call, &solid, there, round, reach, 0.0));
             line.map(|line| sunk(call, &of, line, seam))
         }
         None => None,
@@ -154,12 +158,12 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         "cut" if sinks(call).is_some() => both(sunk, None),
         "cut" => both(joined(whole(0.0), Subtract), None),
         "add" => {
-            let mut solid = whole(0.0);
+            let mut solid = one(0.0);
             if let (Some(a), Some(b)) = (solid.clone(), behind) {
                 let (b, how, seam) = (vec![b], Subtract, Seam::SHARP);
                 solid = Some(shape(call, ShapeKind::Joined { a, b, how, seam }));
             }
-            both(joined(solid, Union), None)
+            both(joined(twins(solid), Union), None)
         }
         "intersect" => both(joined(whole(0.0), Intersect), None),
         "slice" => both(joined(whole(gap), Subtract), joined(piece()?, Intersect)),
@@ -180,6 +184,25 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         }
         other => bail!("A cut has no mode {other}"),
     }
+}
+
+/// The solid of a cut with its images across the planes that are asked for, as one: where they meet no edge is left between them. A drawn
+/// face has none, as flat it is no solid.
+fn mirrored(call: &Call, mut solid: Arc<Shape>) -> Arc<Shape> {
+    if is_face(call) {
+        return solid;
+    }
+    let at: P3 = call.numbers("mirror_at");
+    for (k, axis) in ["x", "y", "z"].into_iter().enumerate() {
+        if call.word("mirror") != "none" && call.word("mirror").contains(axis) {
+            let out = std::array::from_fn(|i| f64::from(u8::from(i == k)));
+            // each has a number of its own, so the names of what both mirror are no others
+            let b = vec![super::reflection(call, solid.clone(), at, out, 1 << k)];
+            let (a, how, seam) = (solid, Operation::Union, Seam::SHARP);
+            solid = shape(call, ShapeKind::Joined { a, b, how, seam });
+        }
+    }
+    solid
 }
 
 /// See [`Footprint`]. A cut that leans, goes up to a face or round a wall looks at more.
@@ -1027,7 +1050,11 @@ fn core(call: &Call, there: Spot, face: Option<&Stand>, ends: f64, wide: f64) ->
 /// Where it stands: Z points out of the face.
 pub(super) fn place(call: &Call, face: Option<(&Anchor, &Stand)>) -> Spot {
     let was = Spot::new(call.numbers("center"), call.numbers("rotation"), 1.0);
-    let Some((anchor, now)) = face else { return was };
+    face.map_or(was, |(anchor, now)| carried(was, anchor, now))
+}
+
+/// Where something is now that stood so when its face was written down.
+pub(crate) fn carried(was: Spot, anchor: &Anchor, now: &Stand) -> Spot {
     let axes = anchor.axes.unwrap_or(now.axes);
     let (then, here) = (square(axes), square(now.axes));
     // what pointed along an axis then points along the same one now

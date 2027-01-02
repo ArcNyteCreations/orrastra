@@ -18,6 +18,48 @@ pub struct NodeKind {
     pub settings: Vec<Setting>,
 }
 
+/// Whether a hole, a screw, a vent, a panel or a handle with these settings reads one of them.
+pub fn hardware_reads(setting: &str, now: impl Fn(&str) -> Option<Value>) -> bool {
+    let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
+    let (hole, screw, rivet) = (is("what", "hole"), is("what", "screw"), is("what", "rivet"));
+    let (vent, panel, handle) = (is("what", "vent"), is("what", "panel"), is("what", "handle"));
+    let plate = vent || panel || handle;
+    let blind = is("until", "depth");
+    // a panel has screws or holes of its own in the corners
+    let (screws, holes) = (panel && is("held", "screws"), panel && is("held", "holes"));
+    let tapped = hole && is("fit", "tapped");
+    match setting {
+        "span" | "high" => plate,
+        "corner" => vent || panel,
+        "slots" | "slot" | "slant" => vent,
+        "held" => panel,
+        "bar" => handle,
+        "size" => !plate || screws || holes,
+        "diameter" => (!plate || screws || holes) && is("size", "own"),
+        "head" => screw || rivet || screws,
+        "sunk" => (screw || screws) && !is("head", "countersunk"),
+        "mouth" => hole || holes,
+        "fit" => hole || screw,
+        "until" => !plate || vent,
+        "depth" => blind && (!plate || vent),
+        "tip" => blind && (hole || screw),
+        "thread" => screw || tapped,
+        "pitch" | "left" => is("thread", "real") && (screw || tapped),
+        "length" => screw,
+        "nut" => screw && !blind,
+        "turn" | "by_chance" => !hole,
+        _ => true,
+    }
+}
+
+impl Setting {
+    /// What 0 says on screen, where it leaves the size to the step: its help says as what then.
+    pub fn at_zero(&self) -> &'static str {
+        let leaves = ["length", "pitch", "high", "slot", "bar"].contains(&&*self.id) && self.help.contains(" 0: ");
+        if leaves { "auto" } else { "" }
+    }
+}
+
 impl NodeKind {
     /// What an object gets that names a node of this type as its paint.
     pub fn paint(&self) -> Option<&Socket> {
@@ -195,26 +237,43 @@ impl Scene {
     /// Whether anything reads a setting of a node while the others are as they are. Where one that decides over others can change by
     /// itself, all that it may decide on are read.
     pub fn reads(&self, node: &Node, setting: &str) -> bool {
-        if !["light", "pattern", "sky"].contains(&&*node.kind) {
+        if !["light", "pattern", "hardware", "sky"].contains(&&*node.kind) {
             return true;
         }
         let driven = self.driven(node.all());
+        if *node.kind == *"hardware" {
+            let own = kind("hardware");
+            let now = |id: &str| {
+                let usual = || Some(own?.setting(id)?.default.clone());
+                node.setting(id).cloned().or_else(usual)
+            };
+            let decides = ["what", "size", "held", "head", "until", "fit", "thread"];
+            return driven.iter().any(|id| decides.contains(id)) || hardware_reads(setting, now);
+        }
         // whether it is one of these, or may be at another frame
         let is = |id: &str, usual: &str, which: &[&str]| {
             let now = node.setting(id).and_then(Value::text).unwrap_or(usual);
             driven.contains(&id) || which.contains(&now)
         };
         if *node.kind == *"pattern" {
-            let [ring, row] = ["ring", "row"].map(|layout| is("layout", "row", &[layout]));
+            let [ring, row, along, area] =
+                ["ring", "row", "along", "area"].map(|layout| is("layout", "row", &[layout]));
             let fit = |which: &[&str]| is("fit", "spacing", which);
             let rows = node.setting("rows").and_then(Value::number).unwrap_or(1.0);
             return match setting {
-                "angle" | "turns" | "center" => ring,
-                "count" => ring || fit(&["spacing", "length"]),
-                "fit" | "rows" | "turn" => row,
-                "spacing" => row && fit(&["spacing", "fill"]),
+                "angle" => ring,
+                "turns" => ring || along,
+                "center" => !row,
+                "count" => ring || (row || along) && fit(&["spacing", "length"]),
+                "centered" => !area,
+                "fit" => row || along,
+                "rows" => row,
+                "turn" => row || area,
+                "margin" | "clipped" => area,
+                "path" => along || area,
+                "spacing" => area || (row || along) && fit(&["spacing", "fill"]),
                 "length" => row && fit(&["length", "fill"]),
-                "row_spacing" | "stagger" => row && (rows > 1.0 || driven.contains(&"rows")),
+                "row_spacing" | "stagger" => area || row && (rows > 1.0 || driven.contains(&"rows")),
                 _ => true,
             };
         }
@@ -336,6 +395,13 @@ static KINDS: LazyLock<(Vec<NodeKind>, HashMap<Name, usize>)> = LazyLock::new(||
             kind.settings.push(along());
         }
     }
+    for kind in &mut all {
+        match &*kind.id {
+            "field_spline" => kind.settings.push(smooth()),
+            "field_curve" => kind.settings.push(corner_angle()),
+            _ => {}
+        }
+    }
     let places = all.iter().enumerate().map(|(i, k)| (k.id.clone(), i)).collect();
     (all, places)
 });
@@ -348,6 +414,37 @@ const PULLED: [&str; 5] = [
     "field_cylinder",
     "field_outline",
 ];
+
+fn smooth() -> Setting {
+    Setting {
+        id: "smooth".into(),
+        name: "Smooth".into(),
+        help: "Goes along the true curve, round from near too. Off, it goes straight from one sample to the next, and Resolution says how many \
+               there are"
+            .into(),
+        unit: "".into(),
+        kind: Kind::Switch,
+        default: true.into(),
+    }
+}
+
+fn corner_angle() -> Setting {
+    Setting {
+        id: "corner_angle".into(),
+        name: "Corner Angle".into(),
+        help: "Where the line turns by less than this, the tube goes round through its points. Sharper corners stay corners. At 0 all do".into(),
+        unit: "°".into(),
+        kind: Kind::Numbers(Range {
+            min: 0.0,
+            max: 120.0,
+            usual: Some([0.0, 90.0]),
+            step: 1.0,
+            decimals: 1,
+            whole: false,
+        }),
+        default: 35.0.into(),
+    }
+}
 
 fn along() -> Setting {
     Setting {

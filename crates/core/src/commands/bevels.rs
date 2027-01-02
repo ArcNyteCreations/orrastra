@@ -8,6 +8,7 @@ use orrastra_field::{Handle, HandleKind, Which};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Kind, Name, Range, Scene, Setting, Value, kind};
 
+use super::mirrored::{Under, is_mirror, one_side};
 use super::nodes::STEP;
 use super::steps::put_on;
 use super::{Args, Command, Run, Where, find_object, maybe, new, plain, switch, text};
@@ -59,6 +60,7 @@ pub(super) fn list() -> Vec<Command> {
                     "An edge of a copy is beveled on every copy, those to come too",
                 )
             },
+            one_side(),
             new(),
         ],
         ..plain(
@@ -125,12 +127,27 @@ fn covers(all: &Handle, one: &Handle) -> bool {
     all == one || *all == on_every_copy(one.clone())
 }
 
-fn on_every_copy(mut handle: Handle) -> Handle {
-    for (_, which) in handle.of.iter_mut().flat_map(|face| &mut face.copies) {
+fn on_every_copy(handle: Handle) -> Handle {
+    every_copy_by(handle, |_| true)
+}
+
+/// On every copy that these steps made.
+fn every_copy_by(mut handle: Handle, made: impl Fn(&str) -> bool) -> Handle {
+    let copies = handle.of.iter_mut().flat_map(|face| &mut face.copies);
+    for (_, which) in copies.filter(|(by, _)| made(by)) {
         *which = Which::Every;
     }
     handle.of.sort();
     handle
+}
+
+/// The same place on the edge, which is now one of every copy that these steps made.
+fn on_all(mut edge: Anchor, made: impl Fn(&str) -> bool) -> Anchor {
+    let on = edge.handle.of[edge.on].clone();
+    edge.handle = every_copy_by(edge.handle, made);
+    let same = |f: &orrastra_field::Face| (&f.by, f.solid, &f.side) == (&on.by, on.solid, &on.side);
+    edge.on = edge.handle.of.iter().position(same).unwrap_or(0);
+    edge
 }
 
 fn bevel(edit: &mut Edit, args: &Args) -> Result<()> {
@@ -167,10 +184,8 @@ fn bevel(edit: &mut Edit, args: &Args) -> Result<()> {
         };
         for mut one in more.into_iter().filter(|p| p.handle.kind == HandleKind::Edge) {
             if args.is("copies") {
-                let on = one.handle.of[one.on].clone();
-                one.handle = on_every_copy(one.handle);
-                let same = |f: &orrastra_field::Face| (&f.by, f.solid, &f.side) == (&on.by, on.solid, &on.side);
-                one.on = one.handle.of.iter().position(same).unwrap_or(0);
+                // whether a mirror counts is known only once it is known where the step goes
+                one = on_all(one, |step| !is_mirror(&edit.state.scene, step));
             }
             if !all.iter().any(|p| p.handle == one.handle) {
                 all.push(one);
@@ -195,14 +210,58 @@ fn bevel(edit: &mut Edit, args: &Args) -> Result<()> {
             done.insert(shape);
             continue;
         }
-        nodes.push(on_object(edit, args, &object, edges)?);
+        // one where both halves of a mirrored part meet is there only after the mirror, and the others go before it
+        let mut groups: Vec<(usize, Vec<Anchor>)> = vec![];
+        for edge in edges {
+            let passes = match args.is("one_side") {
+                true => 0,
+                false => mirrors_passed(edit, &object, &edge)?,
+            };
+            match groups.iter_mut().find(|(many, _)| *many == passes) {
+                Some((_, group)) => group.push(edge),
+                None => groups.push((passes, vec![edge])),
+            }
+        }
+        for (_, edges) in groups {
+            nodes.push(on_object(edit, args, &object, edges)?);
+        }
     }
     edit.state.nodes = nodes.into();
     Ok(())
 }
 
+fn mirrors_passed(edit: &Edit, object: &Name, edge: &Anchor) -> Result<usize> {
+    let shape = edit.object(object)?.node().cloned();
+    Ok(shape.map_or(0, |shape| Under::of(edit, &shape, std::slice::from_ref(edge)).many()))
+}
+
 /// Puts one step with these edges on an object, or uses the one that has no others. Every other step lets go of them.
-fn on_object(edit: &mut Edit, args: &Args, object: &Name, edges: Vec<Anchor>) -> Result<Name> {
+fn on_object(edit: &mut Edit, args: &Args, object: &Name, mut edges: Vec<Anchor>) -> Result<Name> {
+    let shape = edit.object(object)?.node().cloned();
+    let shape = shape.ok_or_else(|| anyhow!("{} has no shape", edit.label(object)))?;
+    // those that one side of a mirrored part has for itself stay so
+    let has = |step: &Name, edge: &Anchor| {
+        let old = edges_of(&edit.state.scene, step);
+        let mut old = old.iter().filter_map(|e| Anchor::read(e).ok());
+        old.any(|old| covers(&edge.handle, &old.handle))
+    };
+    let known = steps(&edit.state.scene, object);
+    let known = known.iter().any(|step| edges.iter().all(|edge| has(step, edge)));
+    let under = match known || args.is("one_side") {
+        true => Under::default(),
+        false => Under::of(edit, &shape, &edges),
+    };
+    let mut own: Vec<Anchor> = vec![];
+    for edge in edges {
+        let (mut edge, _) = under.source(&edge);
+        if args.is("copies") && !args.is("one_side") && !known {
+            edge = on_all(edge, |_| true);
+        }
+        if !own.iter().any(|e| e.handle == edge.handle) {
+            own.push(edge);
+        }
+    }
+    edges = own;
     let mut kept = None;
     for step in steps(&edit.state.scene, object) {
         let old = edges_of(&edit.state.scene, &step);
@@ -223,11 +282,10 @@ fn on_object(edit: &mut Edit, args: &Args, object: &Name, edges: Vec<Anchor>) ->
     let step = match kept {
         Some(step) => step,
         None => {
-            let shape = edit.object(object)?.node().cloned();
-            let shape = shape.ok_or_else(|| anyhow!("{} has no shape", edit.label(object)))?;
             let [x, y] = edit.place(&shape);
             let node = edit.add_node(BEVEL, [x + STEP, y])?;
             put_on(edit, object, &node, &node)?;
+            under.put(edit, &node, object)?;
             node
         }
     };

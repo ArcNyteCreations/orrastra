@@ -17,7 +17,7 @@ use orrastra_nodes::light::{Light, Shines, light_of, lights};
 use orrastra_nodes::sky::{Sky, skies, sky_of};
 use orrastra_nodes::{Data, Results, Time, Want};
 use orrastra_render::{
-    Doors, Form, Front, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Slide, Subject, Thing, View,
+    Doors, Form, Front, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Slide, Strands, Subject, Thing, View,
 };
 use orrastra_scene::{Matrix, Name, STILL, Scene, across, dot, unit};
 
@@ -353,6 +353,11 @@ impl Parts {
             things: all.things,
             objects,
             materials: std::mem::take(&mut materials.all),
+            strands: match scene.render_setting("curve_shape").text() {
+                Some("ribbons") => Strands::Ribbons,
+                Some("thick_linear") => Strands::Straight,
+                _ => Strands::Round,
+            },
             ..Subject::default()
         };
         self.lamps(scene, hidden, &mut materials, &mut subject);

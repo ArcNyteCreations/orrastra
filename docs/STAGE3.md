@@ -137,7 +137,7 @@ Every kind of shape, change and seam the scene has today (`field/src/shape.rs`).
 | `Material`, `Inside` | carried along | say which material a hit has, and what is inside | 5, 13 |
 | `Unknown` | nothing, kept in the file | the same | |
 
-Stage 4 brings more kinds, with their rows in [STAGE4.md](STAGE4.md) (*What stage 3's engine has to hold for it*). Piece 3 leaves room for them: a step may give out more than one face near a place, and may read tiles or a table made when the step changed.
+Stage 5 asks for room in pieces 3, 10 to 17 ([STAGE5.md](STAGE5.md), *What stages 3 and 4 must still leave room for*). Stage 4 brings more kinds, with their rows in [STAGE4.md](STAGE4.md) (*What stage 3's engine has to hold for it*). Piece 3 leaves room for them: a step may give out more than one face near a place, and may read tiles or a table made when the step changed.
 
 ### Huge scenes
 
@@ -191,7 +191,7 @@ The plan calls a material worked out once for a small patch a "material card". I
 
 - **Glass in glass:** each clear material has a rank and each path a short list of what it is inside, because with fields a drink reaches into its glass. A camera inside glass, water or smoke asks the field where it is.
 - **Smoke and fire:** blocks with the most their density can be; unbiased steps through them; where two overlap they add; fire is in the light list.
-- **Hair and curves** are our own segments with round ends, on every card.
+- **Hair and curves** are our own strands with round ends, on every card.
 - **Motion blur is our own:** every path has a time, boxes hold the whole movement over the shutter, and a shape is asked at the path's time. The makers' own extensions would leave other cards without.
 - **Depth of field** is the path's own lens. A swatch's size follows the ray's width, not the pixel's.
 
@@ -580,6 +580,8 @@ Ranks and the list of what a path is inside; shadows through glass; the bright p
 *A person can* render hair, fur and tubes, thinner than a pixel too, on every card.
 
 *Passes if* a strand's width in the picture is right from a meter to under a pixel, without sparkle in motion; the three looks Blender offers are there.
+
+It comes in steps. **Built:** strands of any thickness in the three shapes, *Set Curve Radius*, and *Curve Shape* in the render settings: [DESIGN.md](DESIGN.md), *The picture engine*. **Next:** how hair lets light through, after Principled Hair (Chiang and Huang), with melanin, and what a material can read of a hair.
 
 ### 16. Motion blur and the lens
 

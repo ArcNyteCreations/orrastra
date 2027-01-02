@@ -7,13 +7,13 @@ use orrastra_nodes::light::Measure;
 use orrastra_scene::{Kind, Name, Range, Setting, Units, Value};
 use orrastra_tools::{Control, Of, Strip, Turned};
 use orrastra_ui::accesskit::Role;
-use orrastra_ui::{Change, Face, Id, Item, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
+use orrastra_ui::{Change, Face, Id, Item, Numeric, Rect, TextField, Typed, Ui, Unit, What, rect, theme as t};
 
 use crate::Inside;
 use crate::cutting::is_cutter;
 use crate::form::{after, numeric};
 use crate::painting::VALUE;
-use crate::side::{choice_name, light_unit, shown_unit};
+use crate::side::{axis, choice_name, light_unit, shown_unit};
 
 const ROW: f32 = 28.0;
 const NOTE: f32 = 22.0;
@@ -53,7 +53,10 @@ pub(crate) fn turned(ui: &mut Ui, id: Id, mut r: Rect, s: &Setting, now: Option<
         }
         Kind::Number(range) => {
             let x = now.and_then(Value::number).unwrap_or_default();
-            let how = numeric(range, unit);
+            let how = Numeric {
+                zero: s.at_zero(),
+                ..numeric(range, unit)
+            };
             let change = ui.number(id, r, &s.name, x, &how)?;
             let default = s.default.number().unwrap_or_default();
             Some(turn(kept(after(x, default, change.clone()), range), &change))
@@ -67,8 +70,11 @@ pub(crate) fn turned(ui: &mut Ui, id: Id, mut r: Rect, s: &Setting, now: Option<
             let w = (r.w - 4.0 * (all.len().max(1) - 1) as f32) / all.len().max(1) as f32;
             let mut new = None;
             for i in 0..all.len() {
-                let axis = ["X", "Y", "Z", "W"][i.min(3)];
-                if let Some(change) = ui.number(id.and(i), r.left(w), axis, all[i], &how) {
+                let axis = match &*s.id {
+                    "span" => axis(s, i),
+                    _ => ["X", "Y", "Z", "W"][i.min(3)].into(),
+                };
+                if let Some(change) = ui.number(id.and(i), r.left(w), &axis, all[i], &how) {
                     let mut to = all.clone();
                     match &change.what {
                         What::Row(row) if row.len() == all.len() => to.clone_from(row),
