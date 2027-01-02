@@ -3,24 +3,28 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
+use orrastra_exchange::mtlx::Recipes;
 use orrastra_exchange::{Channel, Gives, Lies, Material as Theirs, Model, Outside, SeeThrough, Shown, is_model};
 use orrastra_scene::{FROM_FILE, Kind, Map, Material, Name, Setting, Value, matter, outside};
 
-use super::{Args, Command, Run, materials, new, objects, plain, text};
+use super::{Args, Command, Run, materials, new, objects, plain, text, their_recipes};
 use crate::edit::checked;
 use crate::{Desk, Edit, State, Urgency};
 
 pub(super) fn list() -> Vec<Command> {
     vec![
         Command {
-            words: "gltf glb fbx obj shader textures pictures load append",
-            inputs: vec![text("path", "File", "A model file that has materials"), objects()],
+            words: "gltf glb fbx obj mtlx materialx openpbr shader textures pictures load append",
+            inputs: vec![
+                text("path", "File", "A model file that has materials, or a MaterialX file"),
+                objects(),
+            ],
             ..plain(
                 "import_materials_of",
                 "Import Material from File...",
                 ("File", 3),
-                "Bring in the materials of a model file without its model. A single one goes on what is picked",
+                "Bring in the materials of a model file without its model, or those of a MaterialX file. A single one goes on what is picked",
                 Run::Outside(import),
             )
         },
@@ -52,9 +56,10 @@ fn import(desk: &Desk, state: &State, args: &Args) -> Result<()> {
         outside::is_full(&path.to_string_lossy()),
         "Give the whole path of the file"
     );
+    let is_recipe = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mtlx"));
     ensure!(
-        is_model(&path),
-        "{name} can't be read for its materials yet. Models can"
+        is_recipe || is_model(&path),
+        "{name} can't be read for its materials yet. Models and MaterialX files can"
     );
     let on = args.objects(state).unwrap_or_default();
     let (to, from, fps, title) = (desk.clone(), path.clone(), state.scene.fps(), name.clone());
@@ -63,6 +68,16 @@ fn import(desk: &Desk, state: &State, args: &Args) -> Result<()> {
         ("Importing", &*title),
         Urgency::Hand,
         move |job| {
+            if is_recipe {
+                let all = Recipes::open(&from)?;
+                let file = outside::file_name(&from.to_string_lossy()).to_owned();
+                if let Some(other) = all.names.first().filter(|_| all.materials.is_empty()) {
+                    bail!("{file} has no materials of its own. It takes them from {other}: import that one");
+                }
+                ensure!(!all.materials.is_empty(), "{file} has no materials");
+                let made = all.materials.iter().map(|m| their_recipes::described(&all, m, &from));
+                return Ok(made.collect::<Map>());
+            }
             let model = Model::open(&from, fps)?;
             job.check()?;
             ensure!(!model.materials.is_empty(), "{} has no materials", model.name());
@@ -95,7 +110,10 @@ fn add(edit: &mut Edit, args: &Args) -> Result<()> {
     let mut made = vec![];
     for (name, of) in all.iter() {
         if let Some(of) = of.map() {
-            made.push(material(edit, name, of, &file)?);
+            made.push(match of.get("nodes") {
+                Some(_) => their_recipes::made(edit, name, of, &file)?,
+                None => material(edit, name, of, &file)?,
+            });
         }
     }
     let label = |edit: &Edit, id: &Name| {
@@ -332,7 +350,7 @@ pub(super) fn described_as(of: &Theirs, with_model: bool) -> (Name, Value) {
 }
 
 /// Sets a number of a file, which may lie outside of what the setting takes: that must not keep the model out.
-fn near(edit: &mut Edit, node: &Name, id: &str, value: Value) -> Result<()> {
+pub(super) fn near(edit: &mut Edit, node: &Name, id: &str, value: Value) -> Result<()> {
     let kind = edit.state.scene.kind(&edit.node(node)?);
     let value = match kind.as_ref().and_then(|kind| kind.setting(id)) {
         Some(setting) => setting.nearest(value),

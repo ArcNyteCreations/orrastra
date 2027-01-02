@@ -200,3 +200,40 @@ fn smoke_is_as_the_formulas_say() {
     smoke_far_from_the_middle_looks_the_same(&mut tracer);
     assert_eq!(stage.card.mistakes(), 0);
 }
+
+/// White wax in white smoke, on a white floor: in a white room nobody sees any of it. Light that gets from the wax into the floor comes back,
+/// though the numbers of the smoke go on inside of both.
+#[test]
+fn wax_that_stands_in_smoke_loses_no_light() {
+    const WHITE: [f32; 3] = [1.0; 3];
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let wax = under::of(under::wax(WHITE, [1.0, 10.0, 30.0], 0.01));
+    let mut stands = under::alone(&cut(block([50.0, 50.0, 30.0]), vec![hole(20.0, 40.0)]), wax);
+    let (floor, own) = Form::all_of(&block([500.0, 500.0, 10.0])).remove(0);
+    stands.forms.push(floor);
+    stands.things.push(Thing {
+        form: 1,
+        place: within(&upright([0.0, 0.0, -0.4], 0.01), &own[0]),
+        material: 1,
+        ..stands.things[0]
+    });
+    stands.materials.push(Material::plain(WHITE));
+    stands.smokes = vec![Smoke {
+        color: WHITE,
+        ..cube([0.0; 3], 3.0, 2, 1.0, |_| 1.0)
+    }];
+    stands.sky = WHITE;
+    stands.lamps.clear();
+    let many = Quality {
+        bounces: 60,
+        ..quality(32)
+    };
+    let view = look([0.9, -2.2, 1.1], [0.0; 3], 0.25);
+    let mut tracer = stage.tracer(SMALL);
+    tracer.begin(&stands, false, &view, [48, 48], many, None).unwrap();
+    let is = under::mean(&light(&mut tracer));
+    println!("{is:?}");
+    // inside of the floor it lost 1 in 100
+    assert!(is.iter().all(|x| (x - 1.0).abs() < 0.008), "{is:?}");
+}

@@ -9,7 +9,7 @@ use anyhow::Result;
 use orrastra_core::{Job, State, Urgency};
 use orrastra_nodes::{Data, Measure, Results, Time, Want, Weight, at, never_a_shape, places, weight};
 use orrastra_scene::{
-    DISPLACEMENT, FROM_FILE, Kind, MODELS, Material, Name, Node, Object, SURFACE, Scene, Setting, Turn, Value,
+    DISPLACEMENT, FROM_FILE, Kind, MODELS, Material, NORMAL, Name, Node, Object, SURFACE, Scene, Setting, Turn, Value,
     material_settings, matter, object_settings,
 };
 use orrastra_ui::{Face, Id, Item, Rect, Ui, theme as t};
@@ -426,8 +426,10 @@ impl Inside {
             let usual = matches!(part, "Look" | "Surface" | "Base");
             let open = self.part(lines, of, part, all.iter().collect(), usual);
             if open && lines.all() && part == "Look" {
-                let fed = [SURFACE, DISPLACEMENT].map(|what| Line::Fed(id, material, what));
-                lines.all.extend(fed);
+                let fed = [SURFACE, NORMAL, DISPLACEMENT].into_iter();
+                // a whole surface says itself which way it faces
+                let fed = fed.filter(|what| *what != NORMAL || shader.is_none());
+                lines.all.extend(fed.map(|what| Line::Fed(id, material, what)));
                 let mut notes = vec![];
                 if !MODELS.contains(&model) {
                     notes.push(format!(
@@ -493,14 +495,21 @@ impl Inside {
         let id = Id::of(("fed", &**material, what));
         let mut row = r.shrink(6.0, 1.0);
         let title = row.left(row.w * 0.42);
-        let surface = what == SURFACE;
-        ui.label(
-            title,
-            if surface { "Surface" } else { "Displacement" },
-            Face::Plain,
-            t::BODY,
-            t::TEXT_SOFT,
-        );
+        let (name, help) = match what {
+            SURFACE => (
+                "Surface",
+                "The node that says all of how it looks. Without one, the settings below do",
+            ),
+            NORMAL => (
+                "Normal",
+                "The node that says which way its surface faces, for the light on it: a Normal Map or a Bump",
+            ),
+            _ => (
+                "Displacement",
+                "The node that says which way its surface is moved. It is drawn as a bump, by now",
+            ),
+        };
+        ui.label(title, name, Face::Plain, t::BODY, t::TEXT_SOFT);
         let scene = &self.now.scene;
         let node = of.fed(what).and_then(|(node, _)| scene.nodes().name(node)).cloned();
         let said = node.as_ref().map_or("No node".to_owned(), |n| scene.title(n));
@@ -508,11 +517,6 @@ impl Inside {
         if ui.button(id, row, &said, false) {
             ui.open(menu, row);
         }
-        let help = if surface {
-            "The node that says all of how it looks. Without one, the settings below do"
-        } else {
-            "The node that says which way its surface is moved. It is drawn as a bump, by now"
-        };
         ui.tip(id, row, ui.over(row), help);
         if !ui.is_open(menu) {
             return;
@@ -541,7 +545,7 @@ impl Inside {
             ),
             one("Take the Node Away", "It stays in the node editor", none, false),
         ];
-        if surface {
+        if what == SURFACE {
             let there = node.is_some().then_some("A node gives it already");
             let help = "A Principled BSDF with the numbers it has now";
             items.push(one("New Principled BSDF", help, there, true));
