@@ -12,11 +12,16 @@ pub fn main() {
     let paths = ["shaders/by_rays.slang", "shaders/by_own.slang", "shaders/slow.slang"];
     orrastra_slang::compile_all(
         &[
+            // Light in its parts, for a compositor: one for all such pictures, whatever else is in them. -O1 takes a fifth of the time, and the
+            // card's driver goes over them again either way.
             (
-                &["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "PROBES", "KINDS"],
+                &["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "PROBES", "KINDS", "-O1"],
                 &paths[..2],
             ),
-            (&["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "KINDS"], &paths[2..]),
+            (
+                &["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "KINDS", "-O1"],
+                &paths[2..],
+            ),
             (&["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "PROBES"], &paths[..2]),
             (&["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES"], &paths),
             (&["FORMULAS", "HAIR", "PIECES"], &paths),
