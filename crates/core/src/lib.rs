@@ -20,6 +20,7 @@ mod family;
 mod finals;
 mod folders;
 mod follow;
+mod gltf_out;
 mod graph;
 mod home;
 mod journal;
@@ -47,6 +48,7 @@ mod sessions;
 mod simulations;
 mod solid;
 mod steps;
+mod surface;
 mod tools;
 mod town;
 mod trial;
@@ -63,6 +65,7 @@ pub use canvas::{
 pub use check::{Checked, Fault, FaultKind, Limits, Report, check};
 pub use clocks::{Answers, Clocks, Speeds, WindowMeter};
 pub use commands::drops::{Falling, FinishedShapes, GivenUp};
+pub use commands::material_out::{SIZES as PICTURE_SIZES, leave as leaving, meant as material_meant};
 pub use commands::{AXES, HasSections, sections_of};
 pub use commands::{
     Adding, Args, BEVEL, Command, EXAMPLES, Image, LoopLines, MOST_CUTS, MirrorPlane, Repeats, Run, STEPS, Unseen,
@@ -84,6 +87,7 @@ pub use finals::{
     now_in_words, sound_of_video, step, unfinished,
 };
 pub use folders::Folders;
+pub use gltf_out::Leaving;
 pub use home::{Home, Recent};
 pub use kit::KitPiece;
 pub use lines::{line, lines, python as python_value};

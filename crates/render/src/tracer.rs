@@ -70,6 +70,12 @@ pub struct Quality {
     pub samples: u32,
     /// Surfaces a path comes to at most.
     pub bounces: u32,
+    /// Light that one path finds by chance at once after its first surface, at most: Blender's Clamp Indirect. 0: as much as there is. A lamp
+    /// that it asks may bring more, the more samples there are.
+    pub clamp_indirect: f32,
+    /// How much mirrors and glass are blurred for light on its way from something dull, so that lamps are found in them: Blender's Filter
+    /// Glossy. 0: not at all.
+    pub filter_glossy: f32,
     /// Another number gives other grain; the same one the same picture, bit for bit, on the same card and driver.
     pub seed: u32,
     /// It stops then with what it has.
@@ -81,10 +87,19 @@ impl Default for Quality {
         Quality {
             samples: 256,
             bounces: 12,
+            clamp_indirect: 0.0,
+            filter_glossy: 0.0,
             seed: 0,
             time: None,
         }
     }
+}
+
+/// How rough a mirror is for light from something dull. Blender goes by how likely the path's way was. Here it is the same for all that is
+/// dull, so a surface has one look, and a path needs no more room. At 1 the light under a ball of glass keeps most of its strength; the
+/// more, the calmer and the dimmer it gets.
+fn least_alpha(filter: f32) -> f32 {
+    (0.1 * filter).clamp(0.0, 0.5)
 }
 
 /// A plain view.
@@ -609,7 +624,7 @@ impl Tracer {
         if !views.is_empty() {
             (told.moments, told.many) = (send(bytemuck::cast_slice(&views))?, views.len() as u32);
         }
-        let apart = there.has.moves || !views.is_empty() || view.iris.is_some();
+        let apart = there.has.moves || there.has.smoke || !views.is_empty() || view.iris.is_some();
         let shutter = ShutterOnCard {
             opens: if opens.is_empty() {
                 0
@@ -656,6 +671,8 @@ impl Tracer {
             seed: quality.seed,
             picture: pixels.picture.number(),
             inside: there.around(view.at),
+            most_bounced: quality.clamp_indirect.max(0.0),
+            least_alpha: least_alpha(quality.filter_glossy),
             shutter,
             aims: there.aims.0,
             aims_many: if throws { there.aims.1 } else { 0 },
@@ -699,8 +716,8 @@ impl Tracer {
         if apart { self.gives() } else { Ok(()) }
     }
 
-    /// Has every pixel told beside its light what is there at the moment the picture is of, through the middle of the lens. Where nothing
-    /// moves and all is sharp the paths do that.
+    /// Has every pixel told beside its light what is there at the moment the picture is of, through the middle of the lens, and behind all smoke.
+    /// Where nothing moves and all is sharp and clear the paths do that.
     fn gives(&mut self) -> Result<()> {
         let size = self.pixels.as_ref().context("no picture was begun")?.size;
         let has = self.has();

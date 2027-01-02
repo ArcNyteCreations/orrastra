@@ -515,6 +515,50 @@ fn the_materials_of_a_model_can_be_changed() {
     });
 }
 
+/// What of it goes along and what stays behind is said before there is a file.
+#[test]
+fn a_material_goes_out_by_the_menu() {
+    let folder = Folder::new("sent");
+    let mut s = at_home(&folder);
+    s.window.desk().run("add_cube", []);
+    let of = [("stuff", "glass".into()), ("label", "Pane/2".into())];
+    s.until(|n| n.picked.len() == 1);
+    s.window.desk().run("new_material", of);
+    s.until(|n| n.scene.material_said("Pane/2").is_some());
+    let id = s.now().scene.material_said("Pane/2").unwrap().0.clone();
+    let set = |path: &str, value: Value| {
+        let all = [
+            ("material", Value::Text(id.clone())),
+            ("param", path.into()),
+            ("value", value),
+        ];
+        s.window.desk().run("set_material_param", all);
+    };
+    set("principled.coat_weight", 1.0.into());
+    set("principled.coat_ior", 2.0.into());
+    s.until(|_| true);
+    s.step(vec![]);
+    s.click_on("File");
+    s.click_on("Export Material to File...");
+    s.until(|_| true);
+    for _ in 0..100 {
+        s.step(vec![]);
+        if s.says("the IOR of its coat") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    look(&mut s, "sent");
+    assert!(s.says("Stays behind") && s.says("the IOR of its coat"));
+    s.click_on("Export...");
+    assert_eq!(s.window.wants_file(), Some(File::SendMaterial));
+    assert_eq!(s.window.material_file_name(), "Pane_2");
+    let to = folder.file("Pane.glb");
+    s.window.chosen(File::SendMaterial, Some(&to));
+    s.until(|_| to.exists());
+    assert!(std::fs::read(&to).unwrap().starts_with(b"glTF"));
+}
+
 #[test]
 fn the_view_names_the_nodes_that_are_not_here_yet() {
     let mut s = Stage::new();

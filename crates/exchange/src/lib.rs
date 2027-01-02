@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 
+pub use gltf::out::written;
 pub use place::{Place, V3};
 use place::{UPRIGHT, back, is_straight, larger, within};
 

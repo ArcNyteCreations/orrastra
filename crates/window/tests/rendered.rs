@@ -48,10 +48,15 @@ fn apart(a: &[[f64; 3]], b: &[[f64; 3]]) -> [f64; 2] {
 /// What a render of the same is.
 fn render(card: &Arc<Card>, tracer: &mut Tracer, shown: &Shown, size: [u32; 2], samples: u32) -> Vec<u8> {
     let rendering = shown.rendering.as_ref().unwrap();
+    assert_eq!(
+        (rendering.quality.clamp_indirect, rendering.quality.filter_glossy),
+        (0.05, 0.5),
+        "what the scene says"
+    );
     let quality = Quality {
         samples,
         seed: 7,
-        ..Default::default()
+        ..rendering.quality
     };
     tracer
         .begin(&rendering.subject, false, &shown.view(), size, quality, None)
@@ -71,6 +76,9 @@ fn render(card: &Arc<Card>, tracer: &mut Tracer, shown: &Shown, size: [u32; 2], 
 fn a_rendered_view_is_what_a_render_is() {
     let mut s = Stage::new();
     s.size = [900.0, 560.0];
+    // so low that light is missed where it isn't kept to
+    let soft = [("clamp_indirect", 0.05.into()), ("filter_glossy", 0.5.into())];
+    s.window.desk().run("set_render_settings", soft);
     s.window.desk().run("add_cube", []);
     s.window.desk().run("add_torus", []);
     s.window.desk().run("move", [("by", [1.1, 0.0, 0.0].into())]);
@@ -388,6 +396,34 @@ fn a_rendered_view_has_its_sky() {
             return;
         }
         assert!(began.elapsed() < PATIENCE, "the sky is {sky:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Smoke from the menu stands on the ground, and is worked out for a rendered view though no material asks a node.
+#[test]
+fn a_rendered_view_has_its_smoke() {
+    let mut s = Stage::new();
+    drop(s.step(vec![]));
+    s.click_on("Add");
+    s.click_on("Smoke");
+    s.until(|n| n.scene.objects().len() == 1);
+    let place = s.now().scene.objects().iter().next().unwrap().1.transform().location;
+    assert_eq!(place, [0.0, 0.0, 1.0]);
+    s.click_on("Rendered");
+    let began = Instant::now();
+    loop {
+        let picture = s.step(vec![]);
+        let smokes = picture
+            .shown()
+            .unwrap()
+            .rendering
+            .as_ref()
+            .map(|r| r.subject.smokes.len());
+        if smokes == Some(1) {
+            return;
+        }
+        assert!(began.elapsed() < PATIENCE, "{smokes:?}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
