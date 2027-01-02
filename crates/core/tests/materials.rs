@@ -1011,7 +1011,9 @@ fn a_file_of_materials_alone_is_read() {
     let file = folder.path().join("two.gltf");
     let text = r#"{"asset": {"version": "2.0"}, "materials": [
         {"name": "Brass", "pbrMetallicRoughness": {"roughnessFactor": 0.1}, "extensions": {"KHR_materials_anisotropy": {"anisotropyStrength": 0.25}}},
-        {"name": "Sign", "pbrMetallicRoughness": {"baseColorFactor": [0, 1, 0, 1]}, "extensions": {"KHR_materials_unlit": {}}}]}"#;
+        {"name": "Sign", "pbrMetallicRoughness": {"baseColorFactor": [0, 1, 0, 1]}, "extensions": {"KHR_materials_unlit": {}},
+            "emissiveFactor": [1, 0, 0], "emissiveTexture": {"index": 0}}],
+        "textures": [{"source": 0}], "images": [{"uri": "glow.png"}]}"#;
     std::fs::write(&file, text).unwrap();
     let many = bench.many();
     bench.run("import_materials_of", [("path", file.to_str().unwrap().into())]);
@@ -1037,6 +1039,10 @@ fn a_file_of_materials_alone_is_read() {
         &[0.0, 1.0, 0.0].into()
     );
     assert_eq!(number(&sign, "principled.emission_strength"), 1.0);
+    assert!(
+        sign.fed("surface").is_none(),
+        "the picture of its glow is for who doesn't know that it needs no light"
+    );
     assert_eq!(sign.setting("principled.base_color").unwrap(), &[0.0; 3].into());
 }
 

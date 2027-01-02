@@ -192,7 +192,7 @@ pub(super) fn described_as(of: &Theirs, with_model: bool) -> (Name, Value) {
         look.set("sheen_tint", color(of.sheen));
         look.set("sheen_roughness", of.sheen_roughness.into());
     }
-    if of.film > 0.0 {
+    if of.film > 0.0 || of.pictures.iter().any(|p| p.gives == Gives::Film) {
         look.set("thin_film_thickness", of.film.into());
         look.set("thin_film_ior", of.film_ior.into());
     }
@@ -291,7 +291,8 @@ pub(super) fn described_as(of: &Theirs, with_model: bool) -> (Name, Value) {
         &of.brushed_picture,
         &[("by", brushed), ("plus", of.brushed_turn)],
     );
-    if of.glow != [0.0; 3] {
+    // one that needs no light has only its own color; its glow is for who doesn't know that
+    if !of.unlit && of.glow != [0.0; 3] {
         shown("glow", &of.glow_picture, &[]);
     }
     for picture in &of.pictures {

@@ -361,3 +361,33 @@ fn name_pictures(json: &Value, names: &[Arc<str>], of: &mut Value) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two pictures of one material that are turned, sized and moved each in its own way: looked up by way of the other, a picture lies as
+    /// it does alone.
+    #[test]
+    fn a_picture_lies_beside_another() {
+        let way = |size: [f64; 2], turn: f64, away: [f64; 2]| {
+            let transform = serde_json::json!({"scale": size, "rotation": turn, "offset": away});
+            super::way(&serde_json::json!({"extensions": {TRANSFORM: transform}})).1
+        };
+        let (own, other) = (way([2.0, -2.0], 0.7, [0.25, 0.5]), way([3.0, 3.0], -0.4, [0.1, -0.2]));
+        let by = |way: &Flat, [x, y]: [f64; 2]| way.map(|r| r[0] * x + r[1] * y + r[2]);
+        let over = |[x, y]: [f64; 2]| [x, 1.0 - y];
+        let lies = beside(&own, &other).unwrap();
+        for at in [[0.0, 0.0], [0.3, 0.8], [-1.0, 0.5]] {
+            let [x, y] = over(by(&other, at));
+            let (x, y) = (x * lies.size[0], y * lies.size[1]);
+            let (sin, cos) = lies.turn.sin_cos();
+            let found = [x * cos - y * sin + lies.away[0], x * sin + y * cos + lies.away[1]];
+            let right = over(by(&own, at));
+            assert!(
+                (0..2).all(|k| (found[k] - right[k]).abs() < 1e-9),
+                "{at:?}: {found:?} {right:?}"
+            );
+        }
+    }
+}
