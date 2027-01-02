@@ -1532,3 +1532,47 @@ fn anchor_of(bench: &Bench, r: &Reached) -> Anchor {
         out: (r.out.len() == 1).then(|| r.out[0]),
     }
 }
+
+/// A hand's place on a round wall comes from the view, a hair off, and so does the way out of it. Once the drawn face lay beside the wall
+/// then, where nothing could pick or pull it.
+#[test]
+fn a_face_drawn_on_a_round_wall_is_pulled() {
+    let mut bench = Bench::new("field_cylinder", r#"{"radius": 0.25, "height": 1}"#, [1.0; 3]);
+    let all = handles(&bench.shape(), 5);
+    let is = |r: &&Reached| r.handle.kind == HandleKind::Face && r.handle.of[0].side == "wall";
+    let wall = all.iter().find(is).unwrap();
+    let place = bench.place();
+    let (out, up) = (place.way(wall.out[0]), place.way(wall.axes[2]));
+    let out = unit([0, 1, 2].map(|i| out[i] + 3e-5 * up[i])).unwrap();
+    let up = unit([0, 1, 2].map(|i| up[i] - 3e-5 * out[i])).unwrap();
+    let round: V3 = std::array::from_fn(|i| {
+        let (a, b) = ((i + 1) % 3, (i + 2) % 3);
+        up[a] * out[b] - up[b] * out[a]
+    });
+    let pressed = place.point(wall.at);
+    let cut = [
+        ("objects", Value::List([Value::Text(bench.object.clone())].into())),
+        (
+            "location",
+            [0, 1, 2].map(|i| pressed[i] + 0.09 * (round[i] + up[i])).into(),
+        ),
+        ("rotation", Rotation::of(&flipped(&[round, up, out])).into()),
+        ("on", Value::List([anchor_of(&bench, wall).write()].into())),
+        ("size", [0.2, 0.15].into()),
+        ("mode", "face".into()),
+    ];
+    go(&mut bench.edit, "draw_cut", cut);
+    let drawn = bench.edit.state.parts[0].clone();
+    let there = |bench: &Bench| match Twin::new(&bench.shape()).stands(&drawn.handle, drawn.on, drawn.rest) {
+        Standing::Here(held) => held,
+        _ => panic!("it is not there"),
+    };
+    let far = |p: V3| p[0].hypot(p[1]);
+    let held = there(&bench);
+    assert!((far(held.at) - 0.25).abs() < 1e-9);
+    bench.pull(&[&held], ("distance", 0.05.into())).unwrap();
+    let pulled = Twin::new(&bench.shape()).face_at([0, 1, 2].map(|i| held.at[i] + 0.05 * held.out[0][i]), 1e-6);
+    let pulled = pulled.unwrap();
+    assert_eq!(pulled.handle, drawn.handle);
+    assert!((far(pulled.at) - 0.3).abs() < 1e-6, "{:?}", pulled.at);
+}
