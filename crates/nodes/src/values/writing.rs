@@ -269,7 +269,7 @@ fn written(item: Item, how: &str) -> Result<String> {
 }
 
 /// The text with each `{}` filled in: in turn, by number (`{0}`) or by the name of a number (`{a}`). `{a:.2f}` also says how.
-pub(super) fn filled(form: &str, numbers: &[(&str, f64)], texts: &[&str]) -> Result<String> {
+pub(crate) fn filled(form: &str, numbers: &[(&str, f64)], texts: &[&str]) -> Result<String> {
     let mut items: Vec<Item> = numbers.iter().map(|(_, x)| Item::Number(*x)).collect();
     items.extend(texts.iter().map(|text| Item::Text(text)));
     let (mut made, mut turn, mut rest) = (String::new(), 0, form);

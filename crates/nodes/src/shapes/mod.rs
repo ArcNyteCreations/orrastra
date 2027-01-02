@@ -18,7 +18,7 @@ mod hardware;
 mod hull;
 mod interior;
 mod kit;
-mod meshes;
+pub(crate) mod meshes;
 pub(crate) mod move_faces;
 pub(crate) mod outline;
 mod parts;
@@ -26,7 +26,7 @@ pub(crate) mod pattern;
 mod plates;
 pub(crate) mod sculpt;
 mod sizes;
-mod text;
+pub(crate) mod text;
 pub(crate) mod to_mesh;
 
 use std::collections::HashSet;
@@ -91,7 +91,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
     NodeCode {
-        version: 7,
+        version: 8,
         ..quick("cut", cut::cut)
     },
     NodeCode {

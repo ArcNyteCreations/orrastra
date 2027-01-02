@@ -1305,3 +1305,61 @@ fn a_part_is_kept_and_put_on_faces_by_a_click() {
     let of = |id: &str| now.scene.wires_in(id).filter(|w| *w.into == *"joins").count();
     assert_eq!([of(&first), of(&second)], [1, 1]);
 }
+
+/// With K a circle is only drawn: its inside is a face, picked and ready to be pulled. Pressed later, what was deep already is flat.
+#[test]
+fn a_face_is_drawn_and_pulled() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    run(&mut s, "tool_cut_circle");
+    let [from, to] = [[0.0, -0.1, 1.0], [0.25, -0.1, 1.0]].map(|p| at(&mut s, p));
+    s.go(from);
+    s.until(|_| true);
+    s.press();
+    s.go(to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    s.key("K");
+    photo(&mut s, &mut camera, "face-while-drawn");
+    s.release();
+    s.until(|n| n.nodes.len() == 1 && n.parts.len() == 1);
+    photo(&mut s, &mut camera, "face-drawn");
+    let height = |s: &Stage, i: usize| cuts(s)[i].setting("height").and_then(Value::number);
+    assert_eq!(height(&s, 0), Some(0.0));
+
+    // the tool that pulls it is in the hand
+    let up = at(&mut s, [0.0, -0.1, 1.2]);
+    s.go(from);
+    s.key("G");
+    s.go(up);
+    s.until(|n| {
+        n.scene
+            .nodes()
+            .iter()
+            .any(|(_, n)| n.setting("height").and_then(Value::number) > Some(0.1))
+    });
+    photo(&mut s, &mut camera, "face-pulled");
+    s.write("-0.1");
+    s.key("Return");
+    s.until(|n| {
+        n.scene
+            .nodes()
+            .iter()
+            .any(|(_, n)| n.setting("height").and_then(Value::number) == Some(-0.1))
+    });
+    photo(&mut s, &mut camera, "face-pushed");
+    assert_eq!(s.now().scene.nodes().len(), 2, "it is the same step");
+
+    run(&mut s, "tool_cut_box");
+    let [from, to] = [[-0.45, -0.4, 1.0], [-0.3, 0.3, 1.0]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 3);
+    s.go([to[0], to[1] + 40.0]);
+    s.until(|_| true);
+    s.key("K");
+    s.until(|n| n.nodes.len() == 1 && n.parts.len() == 1 && n.scene.nodes().len() == 3);
+    let flat = |c: &std::sync::Arc<Node>| {
+        c.setting("mode").and_then(Value::text) == Some("face")
+            && c.setting("height").and_then(Value::number) == Some(0.0)
+    };
+    assert_eq!(cuts(&s).iter().filter(|c| flat(c)).count(), 1);
+}

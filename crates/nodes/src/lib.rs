@@ -25,6 +25,7 @@ mod paint;
 mod plan;
 mod points;
 mod runs;
+mod screens;
 mod shapes;
 mod simulations;
 pub mod sky;
@@ -154,6 +155,7 @@ pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
         models::CODES,
         moves::CODES,
         paint::CODES,
+        screens::CODES,
         shapes::CODES,
         zones::CODES,
         simulations::CODES,

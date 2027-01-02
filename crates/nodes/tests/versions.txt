@@ -40,7 +40,7 @@ curve_shape 1 277ecfd7b7bee8ef
 curve_to_points 1 c185cd40d89dca3c
 curve_trim 1 8045c1a4e1774a69
 curve_tube 1 24d5aba5e6ebef49
-cut 7 2157df70602345e1
+cut 8 271f8ba54b263dde
 edge_paths 1 bcbd2a7d7c19f658
 edge_paths_curves 1 33f515d8591a5e9d
 edge_paths_on 1 e3fb6e289aad0bab
@@ -294,3 +294,16 @@ value_white_noise 1 12dc6f9eaebf465e
 volume_info 1 7bd2623596b093c0
 volume_sample 1 343fc87b92494ef0
 volume_slope 1 276d5f86309687d0
+window 1 91bc8ee312c2ab2b
+window_bar 1 72bc9f5d53fb4894
+window_buttons 1 521d026086a92694
+window_columns 1 7f37c7fa19de1a57
+window_drawing 1 cd732ff9152d252a
+window_graph 1 b43d90db5ed279b7
+window_group 1 fe5a0bde02bc6b6e
+window_icon 1 308cd04e1de0515d
+window_lamps 1 402fe68469590688
+window_line 1 09c4fd5b9579a138
+window_list 1 3becdf7570682fd5
+window_log 1 1266c18b39e7ba81
+window_text 1 99e1e426c198945b
