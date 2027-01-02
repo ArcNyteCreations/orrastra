@@ -4,7 +4,7 @@
 mod arcs;
 mod beneath;
 mod between;
-mod bridge;
+pub(crate) mod bridge;
 pub(crate) mod cage;
 mod curves;
 mod cut;

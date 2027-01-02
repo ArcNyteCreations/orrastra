@@ -4,13 +4,15 @@
 
 use std::cell::OnceCell;
 use std::f64::consts::{PI, TAU};
+use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_field::outline::{
     LIFTED, LinePoint, along, area, bounds, circle, fitted, from_side, in_pieces, side, sides, straight_line, with_ways,
 };
 use orrastra_field::{
-    Face, Operation, Profile, Rim, Rims, ShapeKind, Stop, Sweep, add, cross, dot, first_axis, long, scale, sub, unit,
+    Face, Operation, Profile, Rim, Rims, Shape, ShapeKind, Stop, Sweep, add, cross, dot, first_axis, long, scale, sub,
+    unit,
 };
 
 use super::arcs::arcs;
@@ -37,52 +39,10 @@ pub(super) fn bridge(call: &Call) -> Result<Vec<Data>> {
         );
         return Ok(vec![Data::Field(of)]);
     };
-    let with: Vec<Face> = picked.iter().map(|p| p.handle.of[0].clone()).collect();
-    let find = |one: &Anchor| of.rims(&one.handle.of[0], one.rest, one.at, &with);
-    let (Some(a), Some(b)) = (find(from), find(to)) else {
-        bail!(
-            "A face that this bridge ends at is gone, or isn't flat any more. Hang it on another one with Attach Again"
-        );
-    };
-    ensure!(
-        !is_same(&a, &b),
-        "Both ends of this bridge are on the same face. Pick two that lie apart"
-    );
-    let ends = [End::of(&a), End::of(&b)];
-    let way = Way {
-        ends: [ends[0].at, ends[1].at],
-        goes: [a.at.axes[2], scale(b.at.axes[2], -1.0)],
-    };
-    let first = {
-        let x = first_axis(way.goes[0]);
-        [x, cross(way.goes[0], x)]
-    };
-    let mine = ends[0].seen(&a, first);
-    let other = ends[1].seen(&b, first);
-    let wider = (largest(&other) / largest(&mine)).sqrt().max(1.0);
     let [height, roundness] = ["height", "roundness"].map(|id| call.number(id));
-    let as_it_lies = |side: P3, axes: [P3; 2]| wider * reach(&mine, axes, side);
-    let path = way.path(first, &as_it_lies, height, roundness)?;
-    let fit = |path: &Path| {
-        let found = fits(&mine, &ends[1].seen(&b, first.map(|x| path.turned(x))));
-        let why = "These two faces have different outlines. So far a bridge only joins faces of the same form, whatever their size";
-        found.ok_or_else(|| anyhow!(why))
-    };
-    let (mut size, mut tilt) = fit(&path)?;
-    let mut path = path;
-    if tilt.abs() > 1e-6 {
-        // each side of it can come to the inside of a bend
-        let most = wider
-            * mine
-                .iter()
-                .flatten()
-                .map(|p| libm::hypot(p[0], p[1]))
-                .fold(0.0, f64::max);
-        path = way.path(first, &|_, _| most, height, roundness)?;
-        (size, tilt) = fit(&path)?;
-    }
+    let plan = Plan::of(&of, [from, to], height, roundness)?;
     let gauge = OnceCell::new();
-    let feet = [&a, &b].map(|rims| {
+    let feet = plan.rims.each_ref().map(|rims| {
         let one = One {
             call,
             of: &of,
@@ -95,8 +55,81 @@ pub(super) fn bridge(call: &Call) -> Result<Vec<Data>> {
         };
         rims.at.size * one.begins()
     });
-    let body = shape(call, ShapeKind::Sweep(path.sweep(mine, feet, size, tilt)));
+    let sweep = plan.path.sweep(plan.outline, feet, plan.size, plan.tilt);
+    let body = shape(call, ShapeKind::Sweep(sweep));
     Ok(vec![Data::Field(joined(call, of, vec![body], Operation::Union))])
+}
+
+/// Whether a bridge can join two faces at all, or the reason when not. That hangs on the faces alone, not on its height.
+pub fn can_bridge(of: &Arc<Shape>, faces: [&Anchor; 2]) -> Result<()> {
+    Plan::of(of, faces, 0.0, 1.0).map(drop)
+}
+
+/// What goes from one face to the other.
+struct Plan {
+    rims: [Arc<Rims>; 2],
+    /// Of the first face, from its middle.
+    outline: Vec<Vec<LinePoint>>,
+    path: Path,
+    /// Of the other end, in that of the first.
+    size: f64,
+    tilt: f64,
+}
+
+impl Plan {
+    fn of(of: &Arc<Shape>, picked: [&Anchor; 2], height: f64, roundness: f64) -> Result<Plan> {
+        let [from, to] = picked;
+        let with: Vec<Face> = picked.iter().map(|p| p.handle.of[0].clone()).collect();
+        let find = |one: &Anchor| of.rims(&one.handle.of[0], one.rest, one.at, &with);
+        let (Some(a), Some(b)) = (find(from), find(to)) else {
+            bail!(
+                "A face that this bridge ends at is gone, or isn't flat any more. Hang it on another one with Attach Again"
+            );
+        };
+        ensure!(
+            !is_same(&a, &b),
+            "Both ends of this bridge are on the same face. Pick two that lie apart"
+        );
+        let ends = [End::of(&a), End::of(&b)];
+        let way = Way {
+            ends: [ends[0].at, ends[1].at],
+            goes: [a.at.axes[2], scale(b.at.axes[2], -1.0)],
+        };
+        let first = {
+            let x = first_axis(way.goes[0]);
+            [x, cross(way.goes[0], x)]
+        };
+        let mine = ends[0].seen(&a, first);
+        let other = ends[1].seen(&b, first);
+        let wider = (largest(&other) / largest(&mine)).sqrt().max(1.0);
+        let as_it_lies = |side: P3, axes: [P3; 2]| wider * reach(&mine, axes, side);
+        let path = way.path(first, &as_it_lies, height, roundness)?;
+        let fit = |path: &Path| {
+            let found = fits(&mine, &ends[1].seen(&b, first.map(|x| path.turned(x))));
+            let why = "These two faces have different outlines. So far a bridge only joins faces of the same form, whatever their size";
+            found.ok_or_else(|| anyhow!(why))
+        };
+        let (mut size, mut tilt) = fit(&path)?;
+        let mut path = path;
+        if tilt.abs() > 1e-6 {
+            // each side of it can come to the inside of a bend
+            let most = wider
+                * mine
+                    .iter()
+                    .flatten()
+                    .map(|p| libm::hypot(p[0], p[1]))
+                    .fold(0.0, f64::max);
+            path = way.path(first, &|_, _| most, height, roundness)?;
+            (size, tilt) = fit(&path)?;
+        }
+        Ok(Plan {
+            rims: [a, b],
+            outline: mine,
+            path,
+            size,
+            tilt,
+        })
+    }
 }
 
 /// A face as an end: its lines, and the middle of what they hold.
