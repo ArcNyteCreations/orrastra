@@ -147,13 +147,13 @@ fn what_is_in_the_face_stays() {
     let less = made(&steps, &[TOP], r#"{"distance": 0.01}"#);
     meets(&less, at(0.1, -0.05), DOWN, &[0.94, 1.04]);
     meets(&less, at(0.0, 0.0), DOWN, &[0.95, 1.04]);
-    // in: the block goes down with it, and the floor of the pocket stays
+    // in: the block goes down with it, and a pocket that isn't as deep as that is gone
     let into = made(&steps, &[TOP], r#"{"distance": -0.05}"#);
     meets(&into, at(0.1, -0.05), DOWN, &[0.94, 1.04]);
     meets(&into, at(0.129, -0.05), DOWN, &[0.94, 1.04]);
     meets(&into, at(0.131, -0.05), DOWN, &[1.01, 1.04]);
-    meets(&into, at(-0.1, 0.0), DOWN, &[0.99, 1.04]);
-    meets(&into, at(-0.071, 0.0), DOWN, &[0.99, 1.04]);
+    meets(&into, at(-0.1, 0.0), DOWN, &[1.01, 1.04]);
+    meets(&into, at(-0.071, 0.0), DOWN, &[1.01, 1.04]);
     let into = made(&steps, &[TOP], r#"{"distance": -0.02}"#);
     meets(&into, at(-0.1, 0.0), DOWN, &[0.99, 1.04]);
     meets(&into, at(-0.069, 0.0), DOWN, &[0.98, 1.04]);
@@ -401,6 +401,53 @@ fn round_cuts_over_the_border_stay_round() {
         for (probe, z, goes, rim) in [(&mut out, 0.06, true, 0.0), (&mut pocket, 0.03, false, 0.01)] {
             if (far - rim).abs() > 2e-5 && (goes || far > 2e-5) {
                 assert_eq!(probe.value([x, y, z]) < 0.0, (far > rim) == goes, "{far} at {x} {y}");
+            }
+        }
+    }
+}
+
+/// Over a border with holes the pocket went out by a fraction of a millimeter, and from afar the view took that for a wall at the old
+/// height.
+#[test]
+fn nothing_seems_to_stand_where_holes_cross_the_border() {
+    let cube = ("plate", "field_box", r#"{"size": [1, 1, 1]}"#);
+    let grid = [-0.5, -0.25, 0.0, 0.25, 0.5];
+    let grid: Vec<[f64; 2]> = grid.iter().flat_map(|x| grid.map(|y| [*x, y])).collect();
+    for holes in [vec![[-0.25, 0.5], [0.25, 0.5]], vec![[-0.5, 0.0], [0.25, 0.5]], grid] {
+        let cut = |[x, y]: &[f64; 2]| {
+            format!(r#"{{"shape": "circle", "size": [0.09, 0.09], "depth": 0.05, "center": [{x}, {y}, 0.5]}}"#)
+        };
+        let all: Vec<_> = holes
+            .iter()
+            .map(cut)
+            .enumerate()
+            .map(|(i, c)| (format!("c{i}"), c))
+            .collect();
+        let steps = all.iter().map(|(id, settings)| (&**id, "cut", &**settings));
+        let steps: Vec<_> = [cube].into_iter().chain(steps).collect();
+        let shape = made(&steps, &[("plate", "+z", [0.1, 0.1, 0.5])], r#"{"distance": -0.2}"#);
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        // a cut that isn't as deep is gone, and there is no post where its floor was
+        for [x, y] in &holes {
+            let p = [x.clamp(-0.48, 0.48), y.clamp(-0.48, 0.48)];
+            assert!(
+                probe.value([p[0], p[1], 0.305]) > 0.0 && probe.value([p[0], p[1], 0.295]) < 0.0,
+                "{p:?}"
+            );
+        }
+        for i in 0..200 {
+            let u = (f64::from(i) + 0.5) / 200.0 - 0.5;
+            // beside the wall of a hole the two cuts meet
+            if [-0.5, -0.25, 0.0, 0.25, 0.5]
+                .iter()
+                .any(|x: &f64| ((u - x).abs() - 0.045).abs() < 0.03)
+            {
+                continue;
+            }
+            for [x, y] in [[u, 0.5], [u, -0.5], [0.5, u], [-0.5, u]] {
+                let gap = probe.value([x, y, 0.47]);
+                assert!(gap > 0.01, "{gap} at {x} {y} with {} holes", holes.len());
             }
         }
     }

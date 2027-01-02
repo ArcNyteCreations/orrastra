@@ -505,3 +505,52 @@ fn bevels_stay_when_what_they_are_on_goes_into_an_asset() {
         }
     }
 }
+
+/// Each version of an asset has names of its own for what is in it. Bevels on what was made by a version in between were gone, and those
+/// on an asset that went back to what it was with another one open in it.
+#[test]
+fn bevels_stay_over_several_versions_of_an_asset() {
+    let all = |edit: &Edit, kind: &str| -> Vec<Name> {
+        let nodes = edit.state.scene.nodes().iter();
+        let of = nodes.filter(|(_, n)| n.kind.starts_with(kind));
+        of.map(|(id, _)| id.clone()).collect()
+    };
+    let list = |one: &Name| Value::List([Value::from(&**one)].into());
+    let mut edit = Edit::new(State::default());
+    go(&mut edit, "add_cube", &[]).unwrap();
+    let object = edit.state.scene.objects().iter().next().unwrap().0.clone();
+    let cube = all(&edit, "field_box").remove(0);
+    let edge = format!(
+        r#"[{{"object": "{object}", "kind": "edge", "of": [{{"shape": "{cube}", "face": "+x"}}, {{"shape": "{cube}", "face": "+z"}}]}}]"#
+    );
+    let edge = Value::read(&edge).unwrap();
+    go(&mut edit, "bevel", &[("parts", edge), ("size", 0.1.into())]).unwrap();
+    for (inner, name) in [("field_box", "Part"), ("asset.part", "Whole")] {
+        let inner = all(&edit, inner).remove(0);
+        go(&mut edit, "group_nodes", &[("nodes", list(&inner))]).unwrap();
+        go(&mut edit, "create_asset", &[("name", name.into())]).unwrap();
+    }
+    go(&mut edit, "select", &[("objects", list(&object))]).unwrap();
+    go(&mut edit, "duplicate", &[]).unwrap();
+    assert_eq!(bevels(&edit), [1; 2]);
+    let uses = all(&edit, "asset.whole");
+    let open = |edit: &mut Edit, node: &Name| {
+        go(edit, "edit_asset", &[("node", (&**node).into())]).unwrap();
+        edit.state.nodes[0].clone()
+    };
+    // one for itself, twice, and then from the oldest version for all
+    for (one, only) in [(0, true), (0, true), (1, false)] {
+        let group = open(&mut edit, &uses[one]);
+        let given = [("group", (&*group).into()), ("only", only.into())];
+        go(&mut edit, "finish_asset_edit", &given).unwrap();
+        assert_eq!(bevels(&edit), [1; 2], "{one}, only it: {only}");
+    }
+    let group = open(&mut edit, &uses[0]);
+    let part = all(&edit, "asset.part").remove(0);
+    open(&mut edit, &part);
+    assert_eq!(bevels(&edit), [1; 2], "both open");
+    let given = [("group", (&*group).into()), ("back", true.into())];
+    go(&mut edit, "finish_asset_edit", &given).unwrap();
+    assert_eq!(bevels(&edit), [1; 2], "back, with one open in it");
+    assert_eq!(edit.state.scene.groups().count(), 0);
+}

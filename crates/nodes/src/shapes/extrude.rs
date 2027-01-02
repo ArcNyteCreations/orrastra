@@ -13,7 +13,9 @@ use orrastra_field::{
 };
 
 use super::arcs::round;
+use super::beneath::Beneath;
 use super::cut::{OFF, OVER, air, over};
+use super::move_faces::{Hinge, planes};
 use super::outline::corner_limit;
 use super::{P3, shape, straight};
 use crate::{Anchor, Call, Data};
@@ -33,6 +35,8 @@ const LOOKS: usize = 24;
 /// So much of a face's size a pocket goes out over its open sides, or a wall of no thickness would be left there. Little, as it takes that
 /// much of something thin beside it that no look met.
 const BESIDE: [f64; 2] = [2e-3, 2e-4];
+/// The same over sides where the whole part ends: from afar the view takes half a pixel for the surface, and a gap of that for a wall.
+const WELL_OVER: f64 = 2e-2;
 
 pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
     let of = call.shape("field")?;
@@ -51,17 +55,43 @@ pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
             all.push(rims);
         }
     }
+    if call.number("inset") == 0.0
+        && let Some(made) = beneath(call, &of, &picked, all.len(), far)
+    {
+        return Ok(vec![Data::Field(made)]);
+    }
+    Ok(vec![Data::Field(extruded(call, &of, &all, &with, far))])
+}
+
+/// Faces that go out or in as a whole go beneath what came after them. So the bevels around them are where they are then, or a round
+/// corner would end in a square one, and a pocket is gone where the face goes in farther than that is deep. None when there is nothing of
+/// that, or something would be lost.
+fn beneath(call: &Call, of: &Arc<Shape>, picked: &[Anchor], many: usize, far: f64) -> Option<Arc<Shape>> {
+    let all = planes(of, picked, far, [0.0; 2], Hinge::Middle);
+    let beneath = Beneath::of(of, &all, far < 0.0)?;
+    let sides = all.iter().flat_map(|face| &face.rims.all).flat_map(|rim| &rim.sides);
+    if all.len() < many || sides.into_iter().any(|side| side.leans.abs() > SQUARE) || beneath.loses(&all) {
+        return None;
+    }
+    let lower = beneath.lower(of, &all)?;
+    let rims: Vec<_> = lower.iter().map(|face| face.rims.clone()).collect();
+    let with: Vec<_> = lower.iter().flat_map(|face| face.faces.iter().cloned()).collect();
+    Some(beneath.again(extruded(call, beneath.base, &rims, &with, far), &all))
+}
+
+fn extruded(call: &Call, of: &Arc<Shape>, all: &[Arc<Rims>], with: &[Face], far: f64) -> Arc<Shape> {
     let faces: Vec<&Face> = with.iter().collect();
     let gauge = OnceCell::new();
     let bodies = all.iter().flat_map(|rims| {
         let one = One {
             call,
-            of: &of,
+            of,
             gauge: &gauge,
             rims,
             beside: if call.on("together") { &faces } else { &[] },
             inset: call.number("inset"),
             grows: None,
+            holds: 0.0,
         };
         if far > 0.0 { one.pulled(far) } else { one.pushed(-far) }
     });
@@ -71,10 +101,10 @@ pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
     } else {
         Operation::Subtract
     };
-    Ok(vec![Data::Field(match b.is_empty() {
-        true => of,
-        false => joined(call, of, b, how),
-    })])
+    match b.is_empty() {
+        true => of.clone(),
+        false => joined(call, of.clone(), b, how),
+    }
 }
 
 /// How far these faces of a shape let themselves be taken: the widest rim before its lines cross, when they go together, and how deep a
@@ -129,6 +159,8 @@ pub(super) struct One<'a> {
     pub inset: f64,
     /// How far each side goes out, when what is made is cut to its shape later.
     pub grows: Option<&'a dyn Fn(&RimSide) -> f64>,
+    /// What is pulled out begins at least so far down.
+    pub holds: f64,
 }
 
 impl One<'_> {
@@ -156,7 +188,7 @@ impl One<'_> {
         let main = self.main(true, far);
         // over what is rounded at the rim it starts as far down as that goes
         let size = wide(&self.rims.all[0]);
-        let told = self.rims.once([0, self.inset.to_bits(), 0, 0], || {
+        let told = self.rims.once([0, self.inset.to_bits(), self.holds.to_bits(), 0], || {
             let near = self.moved(&|_, _| self.inset.max(0.0) + 1e-5 * size);
             Some(vec![self.foot(&near)])
         });
@@ -217,7 +249,7 @@ impl One<'_> {
                 None if self.is_shared(side) => 0.0,
                 None => self.inset.max(0.0),
             };
-            let Room { grows, sides } = self.room(&edges, &open, from, far);
+            let Room { grows, sides, ends } = self.room(&edges, &open, from, far);
             // beside some nothing stands, all the way down. Beside the others it goes only as far as what stands there
             let free: Vec<_> = sides.iter().filter(|s| s.1 >= far).collect();
             let all_open: Vec<_> = sides.iter().filter(|s| s.1 > 0.0).collect();
@@ -228,7 +260,14 @@ impl One<'_> {
                 }
                 let some: HashSet<*const RimSide> = some.iter().map(|s| std::ptr::from_ref(s.0)).collect();
                 let goes = |side: &RimSide| some.contains(&std::ptr::from_ref(side));
-                let grown = self.moved(&|_, side| if goes(side) { -grows } else { keeps(side) });
+                let by = |side: &RimSide, over: f64| match goes(side) {
+                    true if ends.contains(&std::ptr::from_ref(side)) => -over,
+                    true => -grows,
+                    false => keeps(side),
+                };
+                let out = |over: f64| self.rims.moved(&|_, side| by(side, over));
+                let wide = out(grows.max(WELL_OVER * size));
+                let grown = if wide.1 < 1.0 { out(grows).0 } else { wide.0 };
                 all.extend(down(&grown, from, floor));
             }
         } else if larger {
@@ -446,7 +485,7 @@ impl One<'_> {
             return above.min(0.5 * thick);
         }
         // a rounding runs out so flat that its last bit isn't seen
-        (1.05 * sinks + (OFF * size).min(OFF * thick)).min((1.0 - OFF) * thick)
+        (1.05 * sinks + (OFF * size).min(OFF * thick).max(self.holds)).min((1.0 - OFF) * thick)
     }
 
     /// Where a hole in the face ends that goes on into the shape, or a block that stands on it, as a height over the face. None when it
@@ -512,8 +551,11 @@ impl One<'_> {
             return Room {
                 grows: OVER * size,
                 sides,
+                ends: HashSet::new(),
             };
         }
+        let ends = sides.iter().filter(|s| is_end(s));
+        let ends: HashSet<_> = ends.map(|s| std::ptr::from_ref(s.0)).collect();
         // the pieces of a round wall are many, and alike
         let every = sides.len().div_ceil(4 * LOOKS);
         let room = |share: f64| {
@@ -552,11 +594,15 @@ impl One<'_> {
             let looked: Vec<f64> = looked.collect();
             let sides = sides.iter().enumerate().map(|(i, s)| {
                 let next = i.div_ceil(every) % looked.len();
-                (s.0, looked[i / every].min(looked[next]))
+                match ends.contains(&std::ptr::from_ref(s.0)) {
+                    true => (s.0, far),
+                    false => (s.0, looked[i / every].min(looked[next])),
+                }
             });
             Room {
                 grows,
                 sides: sides.collect(),
+                ends: ends.clone(),
             }
         };
         let free = |room: &Room| room.sides.iter().map(|s| s.1).sum::<f64>();
@@ -565,7 +611,9 @@ impl One<'_> {
             return first;
         }
         let less = room(BESIDE[1]);
-        if free(&less) > free(&first) { less } else { first }
+        // what `room` keeps off is no gain. So near to the part the view would take the gap for a wall, so only where it is needed
+        let gain = 0.01 * first.grows * first.sides.len() as f64;
+        if free(&less) > free(&first) + gain { less } else { first }
     }
 }
 
@@ -575,6 +623,8 @@ struct Room<'a> {
     grows: f64,
     /// The sides, each with how deep nothing stands there.
     sides: Vec<(&'a RimSide, f64)>,
+    /// Those where the whole part ends, where nothing of it can be in the way.
+    ends: HashSet<*const RimSide>,
 }
 
 /// How far a shape goes along a way, at the most.

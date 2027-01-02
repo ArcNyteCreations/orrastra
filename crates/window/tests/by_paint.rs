@@ -93,7 +93,7 @@ fn seen(s: &mut Stage, pictures: &mut Camera, p: V3, wants: impl Fn([f64; 3]) ->
             return pictures.save(s, name);
         }
         // without a card the engine's programs alone take half a minute, the first time
-        if began.elapsed() > Duration::from_secs(120) {
+        if began.elapsed() > Duration::from_secs(240) {
             pictures.save(s, name);
             panic!("it stays at {now:?}");
         }
