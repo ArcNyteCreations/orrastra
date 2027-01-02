@@ -4,6 +4,7 @@
 
 mod cages;
 mod parted;
+mod raised;
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -24,6 +25,8 @@ use crate::Edit;
 use crate::cutters::{Lines, one_line, read_lines};
 
 pub use parted::{LoopLines, MOST_CUTS, loop_lines};
+pub use raised::folded_room;
+pub(super) use raised::{Asked, raise};
 
 /// A cut that is pushed shut keeps this much depth, in meters: so its floor is still there to be pulled again.
 const SHALLOW: f64 = 1e-5;

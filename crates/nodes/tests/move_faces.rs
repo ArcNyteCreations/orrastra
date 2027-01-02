@@ -820,3 +820,72 @@ fn a_tilted_rim_is_right_beside_a_pocket_with_a_bevel() {
         );
     }
 }
+
+/// A pocket whose walls lean goes on leaning where the face around it goes: out it gets wider or narrower by the same slant, and in it
+/// ends at the face. The face moves by as much as was said, by each of the tools that take it as a whole.
+#[test]
+fn a_leaning_pocket_goes_on_leaning() {
+    let mut wrong = vec![];
+    for seed in 0..80 {
+        let mut dice = Dice(7_919 * seed + 5);
+        let (taper, far) = (dice.roll(-25.0, 25.0), dice.roll(-0.05, 0.05));
+        let (w, h, depth) = (dice.roll(0.1, 0.16), dice.roll(0.1, 0.16), dice.roll(0.02, 0.07));
+        let (x, y) = (dice.roll(-0.05, 0.05), dice.roll(-0.03, 0.03));
+        let tilt = if seed % 3 == 0 { dice.roll(-8.0, 8.0) } else { 0.0 };
+        let shape = ["box", "circle"][dice.of(2) as usize];
+        let cut = format!(
+            r#"{{"shape": "{shape}", "center": [{x}, {y}, 0.05], "size": [{w}, {h}], "depth": {depth}, "taper": {taper}}}"#
+        );
+        let top = face("block", "+z", [0.19, 0.0, 0.05]);
+        let (kind, step) = match seed % 3 {
+            2 => ("extrude_faces", format!(r#"{{"distance": {far}, "faces": [{top}]}}"#)),
+            _ => (
+                "move_faces",
+                format!(r#"{{"distance": {far}, "tilt_y": {tilt}, "faces": [{top}]}}"#),
+            ),
+        };
+        let block = ("block", "field_box", r#"{"size": [0.4, 0.3, 0.1]}"#.to_owned());
+        let all = [block, ("pocket", "cut", cut), ("moved", kind, step.clone())];
+        // the same pocket, begun so far over the face that it goes through wherever that is now
+        let was = Gauge::new(&made(&all[..2]));
+        let is = Gauge::new(&made(&all));
+        let (mut was, mut is) = (was.probe(), is.probe());
+        for _ in 0..300 {
+            let p = [dice.roll(-0.21, 0.21), dice.roll(-0.16, 0.16), dice.roll(-0.06, 0.12)];
+            let top = 0.05 + far - tilt.to_radians().tan() * p[0];
+            let in_block = p[0].abs() < 0.2 && p[1].abs() < 0.15 && p[2] > -0.05 && p[2] < top;
+            // how the walls of the pocket go on is read off it at two heights
+            let mut wide = |z: f64| {
+                let met = was.crossings([x, y, z], [1.0, 0.0, 0.0], 0.15, 1e-9);
+                met.first().copied().unwrap_or(f64::NAN)
+            };
+            let (a, b) = (wide(0.049), wide(0.05 - 0.9 * depth));
+            let more = (a - b) / (0.9 * depth - 0.001) * (p[2] - 0.049);
+            let (u, v) = (p[0] - x, p[1] - y);
+            let past = match shape {
+                "circle" => u.hypot(v) - a - more,
+                _ => (u.abs() - a - more).max(v.abs() - 0.5 * h - (a - 0.5 * w) - more),
+            };
+            let in_pocket = past.max(0.05 - depth - p[2]) < 0.0;
+            let near = [
+                past,
+                0.05 - depth - p[2],
+                top - p[2],
+                0.2 - p[0].abs(),
+                0.15 - p[1].abs(),
+                0.05 + p[2],
+            ];
+            if near.iter().any(|x| x.abs() < 1e-4) {
+                continue;
+            }
+            let value = is.value(p);
+            if (value < 0.0) != (in_block && !in_pocket) {
+                wrong.push(format!(
+                    "{seed}: {kind} {shape} {taper:.1} {far:.3} {tilt:.1} at {p:?}: {value:.4}"
+                ));
+                break;
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}

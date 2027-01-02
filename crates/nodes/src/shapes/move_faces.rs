@@ -31,6 +31,8 @@ pub(super) struct Moved {
     pub goes: [f64; 2],
     /// How high over the face the new plane is, at its middle and for each meter along X and Y.
     pub plane: P3,
+    /// It can go in the shape as it is. Else only beneath what stands in it: a pocket in it leans.
+    pub carries: bool,
 }
 
 impl Moved {
@@ -61,6 +63,7 @@ impl Moved {
             plane,
             beside: beside(&rims),
             rims,
+            carries: true,
         })
     }
 }
@@ -92,7 +95,7 @@ pub(super) fn moved(call: &Call) -> Result<Vec<Data>> {
         "high" => Hinge::High,
         _ => Hinge::Middle,
     };
-    let all = planes(&of, &picked, call.number("distance"), tilt, hinge);
+    let mut all = planes(&of, &picked, call.number("distance"), tilt, hinge);
     if all.is_empty() {
         return Ok(vec![Data::Field(of)]);
     }
@@ -104,6 +107,7 @@ pub(super) fn moved(call: &Call) -> Result<Vec<Data>> {
         let made = made(call, beneath.base, &lower, beneath.seam);
         return Ok(vec![Data::Field(beneath.again(made, &all))]);
     }
+    all.retain(|face| face.carries);
     Ok(vec![Data::Field(made(call, &of, &all, 0.0))])
 }
 
@@ -138,7 +142,18 @@ pub fn can_move(of: &Arc<Shape>, face: &Anchor, with: &[Face]) -> Result<(), &'s
     let Some(rims) = of.rims(&face.handle.of[0], face.rest, face.at, with) else {
         return Err("The outline of this face can't be read, so it can't be moved");
     };
-    match carries(&rims) {
+    let goes_beneath = || {
+        let all = planes(
+            of,
+            std::slice::from_ref(face),
+            SQUARE * wide(&rims.all[0]),
+            [0.0; 2],
+            Hinge::Middle,
+        );
+        let beneath = Beneath::of(of, &all, true, false);
+        beneath.is_some_and(|beneath| beneath.lower(of, &all).is_some())
+    };
+    match carries(&rims) || goes_beneath() {
         true => Ok(()),
         false => Err(
             "A wall beside this face is slanted and round, or slanted in a corner that goes in, and can't be carried on yet",
@@ -162,7 +177,8 @@ pub(super) fn planes(of: &Arc<Shape>, picked: &[Anchor], distance: f64, tilt: [f
             known.faces.push(face.handle.of[0].clone());
             continue;
         }
-        if !carries(&rims) {
+        let carries = carries(&rims);
+        if !carries && !carries_around(&rims) {
             continue;
         }
         // about X the side of +Y goes up, about Y that of -X
@@ -189,6 +205,7 @@ pub(super) fn planes(of: &Arc<Shape>, picked: &[Anchor], distance: f64, tilt: [f
             beside: beside(&rims),
             rims,
             plane,
+            carries,
         });
     }
     all
@@ -221,20 +238,27 @@ fn is_square(side: &RimSide) -> bool {
 
 /// Whether the walls beside a face can go on: all are square to it, or flat and nothing of the face lies past them.
 fn carries(rims: &Rims) -> bool {
-    rims.all.iter().all(|rim| {
-        let n = rim.points.len();
-        let size = wide(rim);
-        (0..n).all(|i| {
-            let side = &rim.sides[i];
-            if side.leans.abs() < 1e-9 || is_flush(side) {
-                return true;
-            }
-            let (a, b) = (rim.points[i], rim.points[(i + 1) % n]);
-            let to = [b[0] - a[0], b[1] - a[1]];
-            let long = libm::hypot(to[0], to[1]);
-            let past = |p: &[f64; 2]| (p[0] - a[0]) * to[1] - (p[1] - a[1]) * to[0] > 1e-6 * size * long;
-            !rim.is_hole && rim.circle.is_none() && !side.beside.side.contains("wall") && !rim.points.iter().any(past)
-        })
+    rims.all.iter().all(goes_on)
+}
+
+/// The same for those around it, not for what stands in it.
+fn carries_around(rims: &Rims) -> bool {
+    rims.all.iter().filter(|rim| !rim.is_hole).all(goes_on)
+}
+
+fn goes_on(rim: &Rim) -> bool {
+    let n = rim.points.len();
+    let size = wide(rim);
+    (0..n).all(|i| {
+        let side = &rim.sides[i];
+        if side.leans.abs() < 1e-9 || is_flush(side) {
+            return true;
+        }
+        let (a, b) = (rim.points[i], rim.points[(i + 1) % n]);
+        let to = [b[0] - a[0], b[1] - a[1]];
+        let long = libm::hypot(to[0], to[1]);
+        let past = |p: &[f64; 2]| (p[0] - a[0]) * to[1] - (p[1] - a[1]) * to[0] > 1e-6 * size * long;
+        !rim.is_hole && rim.circle.is_none() && !side.beside.side.contains("wall") && !rim.points.iter().any(past)
     })
 }
 

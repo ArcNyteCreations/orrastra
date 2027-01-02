@@ -803,7 +803,7 @@ fn for_both_sides(edit: &mut Edit, args: &Args) -> Result<()> {
 }
 
 /// The parts that a step says it hangs on or is about.
-fn parts_of(node: &Node) -> Vec<Anchor> {
+pub(super) fn parts_of(node: &Node) -> Vec<Anchor> {
     let all = ["on", "faces", "edges", "up_to"]
         .iter()
         .filter_map(|id| node.setting(id)?.list());

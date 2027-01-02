@@ -202,6 +202,7 @@ wrong way costs a reader more than no name at all.
 | parting, `field::cage::Parting` | The edge between two faces of a cage that lie in one plane | A seam: that is of recipes |
 | belt, `field::Belt` | The faces of four corners that a loop cut goes through, one after the other | The ring of commands round the pointer |
 | parted, `field::Parted` | The points and faces of a cage while its faces are cut apart, and which piece came from which face | |
+| raise, `Parted::raise` | To take faces of a cage out or in with new points, as extrude and inset do. Below 0 in | A pull: that moves the points that are there |
 | rim, `field::Rim`, `Rims` | A closed line that a flat face ends at, around it or around a hole in it; all of one face. On screen also what an inset leaves standing | |
 | twin, `field::Twin` | A shape with all its seams at 0, beside the shape itself, to find handles on | |
 | bevel, `field::Bevel` | What takes the place of one picked edge: a solid that is cut off or filled in. `BevelStop` is a place on the edge with the size there, `BevelEnd` how it ends, `Corner` how three walls meet there | The seam of a step, which rounds where two shapes meet |
