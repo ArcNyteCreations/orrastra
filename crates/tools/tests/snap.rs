@@ -186,10 +186,12 @@ impl Use {
     }
 }
 
-/// All that take whole objects. What takes faces goes along the face, not to a place, and what repeats steps moves no corner.
+/// All that take whole objects. What takes faces goes along the face, not to a place, what repeats steps moves no corner, and what
+/// moves a part of a sculpt asks for a mask.
 fn tools() -> Vec<Arc<Tool>> {
     let of_part = |id: &str| ["parts", "nodes"].contains(&id);
     let whole = commands().iter().filter(|c| !c.inputs.iter().any(|i| of_part(&i.id)));
+    let whole = whole.filter(|c| !c.id.starts_with("sculpt_"));
     whole.filter_map(|c| tool(c.id)).collect()
 }
 
