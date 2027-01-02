@@ -13,6 +13,7 @@ use orrastra_jobs::{Job, Urgency};
 use orrastra_levels::Levels;
 use orrastra_nodes::light::{Light, light_of};
 use orrastra_nodes::sky::sky_of;
+use orrastra_nodes::smoke::{size_of, smoke_of};
 use orrastra_nodes::{Data, Outcome, Results, Time, Want, at, never_a_shape, places};
 use orrastra_scene::{Frames, Matrix, Name, Object, Scene, V3, Value};
 
@@ -1061,9 +1062,18 @@ impl Stand {
                 let stands = own.stands(&frame);
                 (light, frame) = (Some(stands.0), stands.1);
             }
+            let smoke = size_of(scene, &object, time);
+            if let Some(size) = smoke {
+                let half = |r: usize, c: usize| if r == c { size[r] / 2.0 } else { 0.0 };
+                frame = frame.of(&Matrix {
+                    turn: std::array::from_fn(|r| std::array::from_fn(|c| half(r, c))),
+                    at: [0.0; 3],
+                });
+            }
             let number = |s: Option<&Value>| s.and_then(Value::number).unwrap_or_default();
             let (display, size) = match object.node() {
                 _ if light.is_some() => ("LIGHT", 1.0),
+                _ if smoke.is_some() => ("SMOKE", 1.0),
                 Some(_) if sky_of(scene, &object).is_some() => ("SKY", 1.0),
                 Some(_) => ("CAMERA", CAMERA_SIZE),
                 None => {
@@ -1084,14 +1094,15 @@ impl Stand {
     }
 }
 
-/// The node that makes an object's shape. A camera and a light have none: lines stand for them, as for an empty.
+/// The node that makes an object's shape. A camera, a light and smoke have none: lines stand for them, as for an empty.
 fn shape_node<'a>(scene: &Scene, object: &'a Object) -> Option<&'a Name> {
     object.node().filter(|node| !never_a_shape(scene, node))
 }
 
-/// Whether its light can be another one at another frame, though its object stands still.
+/// Whether its light, or the size of its smoke, can be another one at another frame, though its object stands still.
 pub(crate) fn is_lit_by_keys(scene: &Scene, object: &Object) -> bool {
-    let node = light_of(scene, object).and_then(|node| scene.nodes().get(node));
+    let node = light_of(scene, object).or_else(|| smoke_of(scene, object));
+    let node = node.and_then(|node| scene.nodes().get(node));
     node.is_some_and(|node| !scene.driven(node.all()).is_empty())
 }
 

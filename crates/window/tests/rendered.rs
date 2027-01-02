@@ -400,6 +400,34 @@ fn a_rendered_view_has_its_sky() {
     }
 }
 
+/// Smoke from the menu stands on the ground, and is worked out for a rendered view though no material asks a node.
+#[test]
+fn a_rendered_view_has_its_smoke() {
+    let mut s = Stage::new();
+    drop(s.step(vec![]));
+    s.click_on("Add");
+    s.click_on("Smoke");
+    s.until(|n| n.scene.objects().len() == 1);
+    let place = s.now().scene.objects().iter().next().unwrap().1.transform().location;
+    assert_eq!(place, [0.0, 0.0, 1.0]);
+    s.click_on("Rendered");
+    let began = Instant::now();
+    loop {
+        let picture = s.step(vec![]);
+        let smokes = picture
+            .shown()
+            .unwrap()
+            .rendering
+            .as_ref()
+            .map(|r| r.subject.smokes.len());
+        if smokes == Some(1) {
+            return;
+        }
+        assert!(began.elapsed() < PATIENCE, "{smokes:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// A smooth surface gets its tiles beside the window, and then the engine draws it in Solid too. Whoever changes it waits for nothing.
 #[test]
 fn a_smooth_surface_comes_to_the_engine() {

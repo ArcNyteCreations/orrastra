@@ -5,6 +5,7 @@
 module lamp_tree;
 import cost;
 import paths;
+import smoke;
 
 public struct Branch
 {
@@ -27,14 +28,16 @@ float sine(float cos_) { return sqrt(max(1.0 - cos_ * cos_, 0.0)); }
 // The cosine of one angle less another, and 1 once nothing is left; and its sine.
 float2 less(float2 a, float2 b) { return a.x > b.x ? float2(1.0, 0.0) : float2(a.x * b.x + a.y * b.y, a.y * b.x - a.x * b.y); }
 
+// `up`: NOWHERE for a place that faces no way, as in smoke: then all ways to it are alike.
 float matters(Branch* b, float3 at, float3 up)
 {
+    bool nowhere = THERE_IS_SMOKE && all(up == NOWHERE);
     float3 way = unpack_way16(b.way);
     float2 faces = { b.faces, sine(b.faces) };
     if ((b.next & SUNS) != 0)
     {
         float c = dot(way, up);
-        return b.strong * max(less(float2(c, sine(c)), faces).x, BEHIND);
+        return nowhere ? b.strong : b.strong * max(less(float2(c, sine(c)), faces).x, BEHIND);
     }
     // How far it is: between its nearest and its farthest place. By the middle alone a few near lamps in a wide box are asked far too seldom,
     // which made the grain under 1,500 lamps more than four times as strong.
@@ -48,6 +51,7 @@ float matters(Branch* b, float3 at, float3 up)
     float c = -dot(to, way);
     float2 off = less(less(float2(c, sine(c)), faces), box);
     if (off.x <= b.shines) return 0.0;
+    if (nowhere) return strong * off.x;
     c = dot(to, up);
     return strong * off.x * max(less(float2(c, sine(c)), box).x, BEHIND);
 }

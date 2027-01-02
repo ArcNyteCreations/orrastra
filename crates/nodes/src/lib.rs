@@ -29,6 +29,7 @@ mod screens;
 mod shapes;
 mod simulations;
 pub mod sky;
+pub mod smoke;
 mod stepper;
 mod upstream;
 mod values;
@@ -86,6 +87,7 @@ pub enum Data {
     CameraPath(Arc<camera::Path>),
     Light(Box<(light::Light, light::front::InFront)>),
     Sky(Arc<sky::Sky>),
+    Smoke(Arc<smoke::Smoke>),
     /// How to turn and move something: the rows of a matrix, each number a formula.
     Matrix(Box<Matrix>),
     Geometry(Arc<Geometry>),
@@ -149,6 +151,7 @@ pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
         camera::CODES,
         light::CODES,
         sky::CODES,
+        smoke::CODES,
         materials::CODES,
         materials::MORE[0],
         materials::MORE[1],
