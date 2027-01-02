@@ -440,6 +440,11 @@ impl Near {
     }
 }
 
+/// The box around a solid.
+pub(super) fn box_around(find: &Finder, route: &Route) -> Option<[P3; 2]> {
+    lies(find, route.clone()).map(|l| [l.low, l.high])
+}
+
 /// Where a solid lies. None when it is nowhere.
 fn lies(find: &Finder, route: Route) -> Option<Lies> {
     let leaf = find.of.leaf(&route);
