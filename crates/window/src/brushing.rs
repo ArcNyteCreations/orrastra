@@ -27,6 +27,7 @@ use crate::overlays::on_screen;
 use crate::painting::{paint_settings, set_paint};
 use crate::sculpting::Fresh;
 use crate::side::shown_unit;
+use crate::sooner::Shaped;
 use crate::view::seen_at;
 
 /// A job lays dabs for so long, then the view shows them and the next one goes on.
@@ -55,6 +56,8 @@ pub(crate) struct Brushing {
     /// A press that isn't a stroke yet: nobody knows what it is on, or the last stroke isn't done.
     press: Option<Press>,
     stroke: Option<Arc<Drawn>>,
+    /// The last one, until the results have all of it.
+    shown: Option<Arc<Drawn>>,
     /// When the last stroke was done.
     last: Option<Instant>,
     /// The objects of the last strokes and where these ended: a straight one goes on from there.
@@ -200,6 +203,7 @@ struct Told {
     ended: bool,
     /// Nothing of it stays.
     dropped: bool,
+    shaped: Option<Shaped>,
 }
 
 impl Hand {
@@ -285,17 +289,30 @@ impl Drawn {
         Ok(())
     }
 
-    /// Gives the scene the stroke so far.
-    pub fn ask(&self, desk: &Desk, id: &'static str, args: impl IntoIterator<Item = (&'static str, Value)>) {
+    /// Gives the scene the stroke so far, and the view what it made of the shape: by this step, and the same that the step will make.
+    pub fn ask(
+        &self,
+        desk: &Desk,
+        id: &'static str,
+        args: impl IntoIterator<Item = (&'static str, Value)>,
+        made: Option<(&Name, Arc<Shape>)>,
+    ) {
         let object = ("object", Value::Text(self.object.clone()));
         let args = args.into_iter().chain([object]);
-        let told = lock(&self.told);
+        let mut told = lock(&self.told);
         if !told.dropped {
             self.asked.store(true, Ordering::Release);
             desk.ask(Ask {
                 id: id.into(),
                 args: Args(args.map(|(k, v)| (Name::from(k), v)).collect::<Map>()),
                 drag: Some(self.drag),
+            });
+            let dragged = desk.dragged().filter(|d| d.number == self.drag);
+            told.shaped = made.zip(dragged).map(|((node, shape), dragged)| Shaped {
+                object: self.object.clone(),
+                node: node.clone(),
+                shape,
+                asked: dragged.asked,
             });
         }
     }
@@ -702,7 +719,8 @@ impl Inside {
         }
         ui.drag += 1;
         let drawn = self.drawn(object, &part, lays, press, ui.input.time, (1 << 62) + ui.drag);
-        self.brushing.stroke = Some(Arc::new(drawn));
+        let drawn = Arc::new(drawn);
+        (self.brushing.stroke, self.brushing.shown) = (Some(drawn.clone()), Some(drawn));
         self.stroke_job();
     }
 
@@ -744,6 +762,7 @@ impl Inside {
                 until,
                 ended: press.ended,
                 dropped: false,
+                shaped: None,
             }),
             lays: Mutex::new(lays),
             busy: AtomicBool::new(false),
@@ -864,6 +883,23 @@ impl Inside {
             ui.again(left.as_secs_f64());
         }
         !left.is_zero()
+    }
+
+    /// What the last stroke made, while the scene or the results lack it. So many commands are in the scene.
+    pub(crate) fn shaped(&mut self, done: u64) -> Option<Shaped> {
+        let shown = self.brushing.shown.as_ref()?;
+        let shaped = {
+            let told = lock(&shown.told);
+            told.shaped.clone().filter(|_| !told.dropped)
+        };
+        let is_next = |shaped: &Shaped| shaped.is_next(&self.now.scene, done);
+        let shaped = shaped.filter(is_next);
+        let parts = self.parts.get();
+        if self.brushing.stroke.is_none() && (shaped.is_none() || parts.is_settled() && parts.ahead.is_none()) {
+            self.desk.used(self.brushing.shown.take());
+            return None;
+        }
+        shaped.filter(|_| self.canvases.previewed().is_none() && !self.look.plays)
     }
 
     fn stroke_job(&self) {

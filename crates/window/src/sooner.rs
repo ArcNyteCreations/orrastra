@@ -8,8 +8,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Answers, Desk, Dragged, State, Urgency};
+use orrastra_field::Shape;
 use orrastra_geometry::Bench;
-use orrastra_nodes::{Ahead, Engine, Results, Time, places};
+use orrastra_nodes::{Ahead, Data, Engine, Results, Time, places};
 use orrastra_scene::{Map, Name, Node, Object, Scene};
 use orrastra_ui::{Button, Ui};
 use orrastra_view::{Parts, Surfaces};
@@ -86,6 +87,18 @@ pub(crate) struct Short {
     ready: Arc<OnceLock<Ready>>,
     /// The hand rests, or it let go.
     pub rests: bool,
+}
+
+/// The shape that a stroke of a brush made so far. The view gets it from the stroke itself: a card that slept is slow enough, so the first
+/// picture doesn't wait for the scene and the results too.
+#[derive(Clone)]
+pub(crate) struct Shaped {
+    pub object: Name,
+    /// The step that will make this very shape.
+    pub node: Name,
+    pub shape: Arc<Shape>,
+    /// The command that gives the stroke to the scene.
+    pub asked: u64,
 }
 
 impl Sooner {
@@ -239,6 +252,36 @@ impl Inside {
             rests: !self.desk.behind() && (!holds || rested >= REST),
             dragged,
         })
+    }
+}
+
+impl Shaped {
+    /// Whether it says what the scene will, or does, have with this many commands in it, and nothing else hangs on the object's shape.
+    pub fn is_next(&self, scene: &Scene, done: u64) -> bool {
+        let Some(node) = scene.objects().get(&self.object).and_then(|o| o.node()) else {
+            return false;
+        };
+        let fits = done < self.asked || done == self.asked && *node == self.node;
+        fits && scene.wires_out(node).next().is_none() && scene.followers_of(&HashSet::from([node.clone()])).is_empty()
+    }
+
+    /// What the view shows with it. None once the results have it.
+    pub fn parts(
+        &self,
+        old: &Parts,
+        version: u64,
+        results: &Results,
+        surfaces: &Surfaces,
+        bench: &Bench,
+    ) -> Option<Parts> {
+        if Parts::is_worked_out(results, version, &self.node) {
+            return None;
+        }
+        if old.ahead == Some(self.asked) {
+            return Some(old.clone());
+        }
+        let makes = [Data::Field(self.shape.clone())];
+        old.ahead(|p| p.object == self.object, &makes, self.asked, surfaces, bench)
     }
 }
 
@@ -433,7 +476,13 @@ impl Short {
         };
         let made = stand.and_then(|stand| {
             held.shown.iter().try_fold(stand, |parts, (node, ahead)| {
-                parts.ahead(node, &ahead.shown(&change, bench)?, number, surfaces, bench)
+                parts.ahead(
+                    |p| p.node == *node,
+                    &ahead.shown(&change, bench)?,
+                    number,
+                    surfaces,
+                    bench,
+                )
             })
         });
         held.ended.fetch_or(made.is_none(), Ordering::AcqRel);

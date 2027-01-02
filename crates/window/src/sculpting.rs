@@ -186,7 +186,8 @@ impl Sculpt {
             ("onto", self.targets.clone()),
             ("new", Value::Text(self.node.clone())),
         ];
-        drawn.ask(desk, "sculpt_stroke", args);
+        let made = || (&self.node, clay.shape(&now.below, self.opacity, &self.node));
+        drawn.ask(desk, "sculpt_stroke", args, (!clay.is_empty()).then(made));
         Ok(())
     }
 }

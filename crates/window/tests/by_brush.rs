@@ -627,3 +627,45 @@ fn nothing_goes_out_of_sight_for_want_of_a_mesh() {
     }
     println!("back {:?} after the card was lost", began.elapsed());
 }
+
+/// The first picture of a stroke doesn't wait for the scene and the results: the stroke gives its shape to the view itself. Once they have it
+/// too, it is the same one, and what was there before never comes back in between.
+#[test]
+fn a_stroke_is_seen_before_the_scene_has_it() {
+    let mut s = cube();
+    let place = at(&mut s, TOP[1]);
+    let shown = |s: &mut Stage| {
+        let parts = s.step(vec![]).shown().unwrap().parts.clone();
+        (
+            parts.all[0].shape.shape().unwrap().clone(),
+            parts.ahead.is_some(),
+            parts.is_settled(),
+        )
+    };
+    s.go(place);
+    let (bare, ..) = shown(&mut s);
+    s.press();
+    let began = Instant::now();
+    let is_bare = |shape: &std::sync::Arc<orrastra_field::Shape>| std::sync::Arc::ptr_eq(shape, &bare);
+    let (first, is_ahead, _) = loop {
+        assert!(
+            began.elapsed() < Duration::from_secs(20),
+            "nothing is seen of the stroke"
+        );
+        let now = shown(&mut s);
+        if !is_bare(&now.0) {
+            break now;
+        }
+    };
+    assert!(is_ahead, "it came by the scene and the results");
+    s.release();
+    let last = loop {
+        let (shape, is_ahead, is_settled) = shown(&mut s);
+        assert!(!is_bare(&shape), "the cube as it was came back");
+        if !is_ahead && is_settled && sculpts(&s).len() == 1 {
+            break shape;
+        }
+        assert!(began.elapsed() < Duration::from_secs(40), "the scene never has it");
+    };
+    assert!(std::sync::Arc::ptr_eq(&first, &last), "the results have another shape");
+}

@@ -1363,10 +1363,12 @@ impl Inside {
             self.shown_version(),
         );
         self.sooner.is_done([shown, number], done);
-        let short = self.short_way(ui, time);
+        let (short, shaped) = (self.short_way(ui, time), self.shaped(done));
         let drags = short.as_ref().is_some_and(|short| !short.rests);
         if let Some(short) = short.as_ref().filter(|short| !short.rests) {
             version = (short.dragged.asked, u64::MAX, version.2);
+        } else if let Some(shaped) = shaped.as_ref().filter(|shaped| shaped.asked > done) {
+            version = (shaped.asked, u64::MAX, version.2);
         }
         // while it plays, shapes that only move are made ready in there too
         let urgency = if self.look.plays {
@@ -1381,15 +1383,19 @@ impl Inside {
                 let plainly = |parts: Parts| parts.plainly(&scene, &views, &surfaces, &bench);
                 // what was there stays to be seen until this one can be
                 let seen = |parts: Parts| if old.before.is_some() { parts.after(old) } else { parts };
+                let stroke = shaped.and_then(|shaped| shaped.parts(old, shown, &results, &surfaces, &bench));
                 let ahead = |short: &sooner::Short| short.parts(old, shown, &results, &surfaces, &bench);
-                if let Some((short, parts)) = short.as_ref().and_then(|short| Some((short, ahead(short)?))) {
+                let ahead = || short.as_ref().and_then(|short| Some((Some(short), ahead(short)?)));
+                if let Some((short, parts)) = stroke.map(|parts| (None, parts)).or_else(ahead) {
                     let was = parts.is_by_rays();
                     let parts = plainly(parts)?;
                     let by_engine = parts.plain.has_all(&views);
                     if (by_engine || !parts.by_steps) && (parts.is_by_rays() || !was) {
                         return Ok(seen(parts));
                     }
-                    short.ends();
+                    if let Some(short) = short {
+                        short.ends();
+                    }
                 }
                 let parts = Parts::of(&scene, shown, time, &results, &surfaces, old, &bench)?;
                 let was = parts.is_by_rays();
