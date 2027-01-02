@@ -445,7 +445,9 @@ jobs:
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
-  # Style, warnings, and Vulkan's own checker, which has no ready-made Windows build. Linux also has to keep compiling.
+  # Style, warnings, that Linux keeps compiling, and Vulkan's own checker, which has no ready-made Windows build. A pull request that
+  # is ready for review has the tests run on Windows, so here it gets only what Windows can't do: this job. The tests of the
+  # job "linux-tests" below run on drafts, where nothing else tests, and on main after each merge.
   linux:
     needs: [changes, shaders]
     if: needs.changes.outputs.code == 'true'
@@ -457,63 +459,26 @@ jobs:
       matrix:
         include:
           - part: window
-          # apart from the others: the software driver takes long for them, and twice as long on a slow machine
-          - part: shapes
-            crates: -p orrastra-view --lib --test '[!el]*'
+          # What Windows does not run: cards that are lost, paths like a server's, links, a full disk, memory counted. A new test that
+          # only Linux runs goes into this filter.
+          - part: linux only
+            crates: --workspace --lib --test journal --test memory --test files --test engine
+            later: '-- painter::losing linked::tests::a_server a_server_is_not_looked a_server_is_looked_at a_link_is_what_it_leads_to files_that_differ_in_capitals a_node_that_reads_a_file a_full_disk what_is_shown_is_what_the_program_holds'
+            pack: window tests
+          # Vulkan's checker on a part of the view, of brushes and paint, and of the picture engine
           - part: materials
             crates: -p orrastra-view --test like_cycles -- nodes pictures
             pack: shapes
-          - part: surfaces  # and all else the picture engine gets of the view
-            crates: -p orrastra-view --test like_cycles --test 'e*' -- --skip nodes --skip pictures
-            pack: shapes
-          - part: window tests
-            crates: -p orrastra-window --lib --test '[!bcdlr]*'
-          - part: hand
-            crates: -p orrastra-window --test '[bcd]*'
-            pack: window tests
-          - part: render window  # and looking around, which takes a minute of its own
-            crates: -p orrastra-window --test '[lr]*'
-            pack: window tests
-          - part: programs  # the app started, used by an AI, and killed
-            crates: -p orrastra -p orrastra-mcp
-          - part: files  # renders into files
-            crates: -p orrastra-output
-          - part: render  # a new test of pictures lands here by itself
-            crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps::'
-          - part: render glass
-            crates: -p orrastra-render --test pictures
-            later: '-- glass:: --skip patterns'
-            pack: render
-          - part: render patterns  # the bright ones that glass throws
-            crates: -p orrastra-render --test pictures
-            later: '-- patterns'
-            pack: render
+          - part: brushes
+            crates: -p orrastra-sculpt -p orrastra-paint
           - part: render lamps
             crates: -p orrastra-render --test pictures
             later: '-- lamps::'
             pack: render
-          - part: render blur  # many pictures of single moments and through single pinholes, added up
-            crates: -p orrastra-render --test pictures
-            later: '-- moving:: lens::'
-            pack: render
-          - part: render works  # however the work is cut up
-            crates: -p orrastra-render --test pictures
-            later: '-- the_thread no_material_stops the_same_picture_whatever'
-            pack: render
-          - part: render parts  # everything but the pictures
-            crates: -p orrastra-render --lib --bins --test '[!p]*' --test 'pictures_*'
-            pack: render
-          - part: core
-            crates: -p orrastra-core -p orrastra-field
-          - part: brushes
-            crates: -p orrastra-sculpt -p orrastra-paint
-          - part: others
-            crates: --workspace --exclude orrastra-core --exclude orrastra-sculpt --exclude orrastra-paint --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-view --exclude orrastra-window --exclude orrastra --exclude orrastra-mcp
-    env:
+    env: &linux-env
       ORRASTRA_NEED_CHECKER: 1  # fail when Vulkan's checker is missing, not only when it finds something
       GALLIVM_PERF: ${{ (startsWith(matrix.part, 'render') && matrix.part != 'render parts' || matrix.part == 'materials' || matrix.part == 'surfaces') && 'nopt' || '' }}  # as above, for the picture engine's programs
-    steps:
+    steps: &linux-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         id: cache
@@ -592,3 +557,62 @@ jobs:
             ~/.cargo/registry
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # Every other test on Linux. A pull request that is ready for review skips them: Windows runs the same ones. What only main then
+  # finds: a fault that Vulkan's checker sees in them, or one that shows only on Linux. A red main stops merges until it is cured.
+  linux-tests:
+    needs: [changes, shaders]
+    if: needs.changes.outputs.code == 'true' && !(github.event_name == 'pull_request' && !github.event.pull_request.draft)
+    name: linux-tests (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # apart from the others: the software driver takes long for them, and twice as long on a slow machine
+          - part: shapes
+            crates: -p orrastra-view --lib --test '[!el]*'
+          - part: surfaces  # and all else the picture engine gets of the view
+            crates: -p orrastra-view --test like_cycles --test 'e*' -- --skip nodes --skip pictures
+            pack: shapes
+          - part: window tests
+            crates: -p orrastra-window --lib --test '[!bcdlr]*'
+          - part: hand
+            crates: -p orrastra-window --test '[bcd]*'
+            pack: window tests
+          - part: render window  # and looking around, which takes a minute of its own
+            crates: -p orrastra-window --test '[lr]*'
+            pack: window tests
+          - part: programs  # the app started, used by an AI, and killed
+            crates: -p orrastra -p orrastra-mcp
+          - part: files  # renders into files
+            crates: -p orrastra-output
+          - part: render  # a new test of pictures lands here by itself
+            crates: -p orrastra-render --test pictures
+            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps::'
+          - part: render glass
+            crates: -p orrastra-render --test pictures
+            later: '-- glass:: --skip patterns'
+            pack: render
+          - part: render patterns  # the bright ones that glass throws
+            crates: -p orrastra-render --test pictures
+            later: '-- patterns'
+            pack: render
+          - part: render blur  # many pictures of single moments and through single pinholes, added up
+            crates: -p orrastra-render --test pictures
+            later: '-- moving:: lens::'
+            pack: render
+          - part: render works  # however the work is cut up
+            crates: -p orrastra-render --test pictures
+            later: '-- the_thread no_material_stops the_same_picture_whatever'
+            pack: render
+          - part: render parts  # everything but the pictures
+            crates: -p orrastra-render --lib --bins --test '[!p]*' --test 'pictures_*'
+            pack: render
+          - part: core
+            crates: -p orrastra-core -p orrastra-field
+          - part: others
+            crates: --workspace --exclude orrastra-core --exclude orrastra-sculpt --exclude orrastra-paint --exclude orrastra-output --exclude orrastra-render --exclude orrastra-field --exclude orrastra-view --exclude orrastra-window --exclude orrastra --exclude orrastra-mcp
+    env: *linux-env
+    steps: *linux-steps
