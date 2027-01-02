@@ -62,7 +62,10 @@ static const uint COUNTS = WAS_DIFFUSE - 1;
 // The same after a bounce of this kind, one of the four above or several. Counted as Cycles does: light that goes through counts there alone.
 public uint after(uint history, uint was)
 {
-    return (history & COUNTS) + ((was & WAS_THROUGH) != 0 ? THROUGH_ONE : (was & WAS_DIFFUSE) != 0 ? DIFFUSE_ONE : GLOSSY_ONE) | was;
+    uint one = (was & WAS_THROUGH) != 0 ? THROUGH_ONE : (was & WAS_DIFFUSE) != 0 ? DIFFUSE_ONE : GLOSSY_ONE;
+    // in thick smoke a path may take hundreds of turns, and a count stays at its last number
+    if ((history & 63 * one) == 63 * one) one = 0;
+    return (history & COUNTS) + one | was;
 }
 
 // What a ray met. `far` is as far as it was asked when it met nothing.
