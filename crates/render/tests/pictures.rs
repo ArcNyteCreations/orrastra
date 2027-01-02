@@ -1503,7 +1503,7 @@ fn the_thread_shows_what_moves() {
 /// Glass and the patterns it throws have programs that a driver makes for long. Meanwhile the views go on.
 #[test]
 fn the_thread_draws_while_programs_are_made() {
-    let _turn = turn();
+    let _alone = alone();
     let (tell, heard) = std::sync::mpsc::channel();
     let renderer = Renderer::start(SMALL, move |h| drop(tell.send(h))).unwrap();
     let card = card();
