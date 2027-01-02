@@ -528,6 +528,14 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ),
         ("object_from_nodes", args([("nodes", "Cube".into())])),
         ("add_energy_surface", args([("objects", "Cube".into())])),
+        ("curve_new", args([("radius", 0.05.into())])),
+        (
+            "curve_edit",
+            args([("op", "extrude".into()), ("co", [0.4, 0.2, 0.1].into())]),
+        ),
+        ("curve_split", args([("point", 1.into())])),
+        ("curve_join", args([])),
+        ("delete", args([])),
         (
             "hang_cable",
             args([("objects", "Cube, Sphere".into()), ("kind", "chain".into())]),
@@ -2700,6 +2708,8 @@ fn no_command_takes_long_in_a_huge_scene() {
     for (id, args) in some_of_each() {
         let most = match id {
             _ if every(id) => 300.0,
+            // they look through all objects for those that went by the one that is gone
+            "delete" | "curve_join" => 12.0,
             _ if command(id).unwrap().long => 200.0,
             _ => QUICK,
         };
@@ -3043,7 +3053,7 @@ fn every_tool_can_be_found_on_screen() {
             // Unload does once it knows the boxes, and a drop once it knows where things land, and Separate its pieces; and how every type of node is added, which are found as nodes. Scripts of
             // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool, strokes with the Sculpt and the Paint
             // tool, whose brushes search finds by their names. What set_solid sets is in the box of Solid Options. Import Model ends with
-            // add_model, Import Material from File with add_file_materials, Import Materials of Models with add_materials, Separate Model into Its Objects with add_model_objects.
+            // add_model, curves are changed point by point, Import Material from File with add_file_materials, Import Materials of Models with add_materials, Separate Model into Its Objects with add_model_objects.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
@@ -3065,7 +3075,9 @@ fn every_tool_can_be_found_on_screen() {
                     "sculpt_brush",
                     "sculpt_stroke",
                     "paint_brush",
-                    "paint_stroke"
+                    "paint_stroke",
+                    "curve_edit",
+                    "curve_split"
                 ]
                 .contains(&c.id),
             "{} has no place on screen",

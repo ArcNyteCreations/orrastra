@@ -29,6 +29,7 @@ mod plates;
 pub(crate) mod sculpt;
 pub(crate) mod sections;
 mod sizes;
+pub(crate) mod spline;
 pub(crate) mod text;
 pub(crate) mod to_mesh;
 mod wire;
