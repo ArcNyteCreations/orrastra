@@ -197,3 +197,67 @@ fn a_model_parts_into_its_objects_and_nothing_moves() {
     until(&desk, |s| s.scene.nodes().get(&node).is_some());
     assert_eq!(stand(&desk.now(), &model, 9.0), stand(&before, &model, 9.0));
 }
+
+/// Something that tumbles fast, so that it points straight up on its way, something that goes through no size into its mirror image, and
+/// many that stand still.
+#[test]
+fn between_frames_it_moves_as_before_and_only_what_moves_counts() {
+    let folder = tempfile::tempdir().unwrap();
+    let (many, seconds) = (300, 150.0);
+    let mut all: Vec<f32> = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0, 0.5];
+    let steps = 16;
+    let desk = Desk::open_in(None::<Folders>, Start::default(), || {});
+    let fps = desk.now().scene.fps() as f32;
+    all.extend((0..=steps).map(|i| 2.0 * i as f32 / fps));
+    all.extend([0.0, seconds]);
+    for i in 0..=steps {
+        // about an axis that slowly goes round
+        let (turn, round) = (0.45 * i as f32, 0.2 * i as f32);
+        let axis = [round.cos() * 0.8, 0.6, round.sin() * 0.8].map(|x| x * turn.sin());
+        all.extend([axis[0], axis[1], axis[2], turn.cos()]);
+    }
+    all.extend([1.0, 2.0, 3.0, 1.0, 2.0, -3.0]);
+    let list = |at: usize, count: usize, kind: &str| json!({"bufferView": 0, "byteOffset": 4 * at, "componentType": 5126, "count": count, "type": kind});
+    let lists = [
+        list(0, 3, "VEC3"),
+        list(9, steps + 1, "SCALAR"),
+        list(26, 2, "SCALAR"),
+        list(28, steps + 1, "VEC4"),
+        list(96, 2, "VEC3"),
+    ];
+    let bytes: Vec<u8> = all.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let mut nodes = vec![json!({"name": "Rock", "mesh": 0}), json!({"name": "Mirror", "mesh": 0})];
+    nodes.extend((0..many).map(|i| json!({"name": "Hull", "mesh": 0, "translation": [i, 0, 0]})));
+    let file = json!({
+        "asset": {"version": "2.0"}, "scenes": [{"nodes": (0..nodes.len()).collect::<Vec<_>>()}], "nodes": nodes,
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}], "accessors": lists,
+        "bufferViews": [{"buffer": 0, "byteLength": bytes.len()}], "buffers": [{
+            "byteLength": bytes.len(), "uri": format!("data:application/octet-stream;base64,{}", orrastra_scene::base64(&bytes))}],
+        "animations": [{"samplers": [{"input": 1, "output": 3}, {"input": 2, "output": 4}], "channels": [
+            {"sampler": 0, "target": {"node": 0, "path": "rotation"}}, {"sampler": 1, "target": {"node": 1, "path": "scale"}}]}],
+    });
+    let path = folder.path().join("ship.gltf");
+    std::fs::write(&path, file.to_string()).unwrap();
+    desk.run(
+        "add_model",
+        [
+            ("path", (&*path.to_string_lossy()).into()),
+            ("materials", Value::read("{}").unwrap()),
+        ],
+    );
+    until(&desk, |s| !s.picked.is_empty());
+    let before = desk.now();
+    let model = Model::open(&path, before.scene.fps()).unwrap();
+    assert!((model.frames[1] - model.frames[0]) * f64::from(many) > 1e6);
+    desk.run("separate_model", []);
+    until(&desk, |s| s.scene.objects().iter().count() > many as usize);
+    let after = desk.now();
+    let frames = (0..24).map(|i| model.frames[0] + 0.5 * f64::from(i));
+    for frame in frames.chain([1799.5, 1800.5, 3599.5]) {
+        let [a, b] = [&before, &after].map(|state| stand(state, &model, frame));
+        for ((name, a), (_, b)) in a.iter().zip(&b) {
+            let far = (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0, f64::max);
+            assert!(far < 0.01, "{name} at {frame}: {a:?} and {b:?}");
+        }
+    }
+}

@@ -8,7 +8,8 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_exchange::{Model, Place};
 use orrastra_jobs::Job;
 use orrastra_scene::{
-    Kind, Map, Matrix, Name, Node, Object, PLACE, STILL, Setting, Transform, Value, lengths, object_setting, outside,
+    Kind, Map, Matrix, Name, Node, Object, PARTS, PLACE, Rotation, STILL, Setting, Transform, Turn, Value, lengths,
+    object_setting, outside, turned, volume,
 };
 
 use super::models::NODE;
@@ -17,12 +18,15 @@ use super::{Args, Command, PICKED, Run, Where, new, objects, plain};
 use crate::edit::checked;
 use crate::{Ask, Desk, Edit, State, Urgency};
 
-/// More would fill the memory and the scene's file. The model plays them well as one object.
+/// More would take minutes, or fill the memory and the scene's file. The model plays them well as one object.
+const MOST_LOOKS: f64 = 1e8;
 const MOST_PLACES: usize = 1_000_000;
 const MOST_KEYS: usize = 500_000;
 /// How far keys may lie beside the file, in meters, degrees and parts of the size.
 const NEAR: [f64; 3] = [1e-5, 2e-4, 1e-5];
-const MOVES: [&str; 3] = ["location", "rotation", "scale"];
+/// How many degrees a turn may lie beside the shortest way, halfway between two frames.
+const BESIDE: f64 = 0.1;
+const MOVES: [&str; 4] = ["location", "rotation", "rotation_quaternion", "scale"];
 
 pub(super) fn list() -> Vec<Command> {
     vec![
@@ -216,44 +220,59 @@ fn tree(of: &Wanted, fps: f64, job: &Job, done: impl Fn(f32) -> f32) -> Result<V
     let too_much = || {
         anyhow!("{file} moves too much for keys: too many objects over too many frames. It plays well as one object")
     };
-    ensure!((to - from) * (all.len() as f64) < MOST_PLACES as f64, too_much());
+    let many = to - from;
+    ensure!(
+        many * (model.things.len() as f64) < MOST_LOOKS && many < MOST_PLACES as f64,
+        too_much()
+    );
     let mut frames = vec![from];
     frames.extend((1..).map(|i| from.floor() + f64::from(i)).take_while(|f| *f < to));
     if to > from {
         frames.push(to);
     }
     let usual = Object::new("", None).transform();
-    let mut known: Vec<Vec<Option<[f64; 9]>>> = vec![Vec::with_capacity(frames.len()); all.len()];
+    let mut ways: Vec<Way> = all.iter().map(|_| Way::default()).collect();
     let mut now = vec![usual; all.len()];
-    let mut slants = BTreeSet::new();
+    let mut slants = vec![None; all.len()];
+    let mut places_kept = 0;
     for (k, frame) in frames.iter().enumerate() {
         job.is_at(done(0.9 * k as f32 / frames.len() as f32))?;
         let places = model.places(first + (frame - from) * of.speed.max(0.0))?;
         for (at, i) in all.iter().enumerate() {
+            let thing = &model.things[*i];
+            if k > 0 && !thing.moves && !thing.bends {
+                continue;
+            }
             let own = placed(&places[*i], of.scale);
             let local = match parent(*i) {
                 Some(p) => placed(&places[all[p]], of.scale).back().map(|back| back.of(&own)),
                 None => Some(of.inner.of(&own)),
             };
             // it can't be told while its parent has no size
-            known[at].push(local.map(|local| {
-                let next = stands(&now[at], &local);
-                if k > 0 && !same_turn(&next.slant, &now[at].slant) {
-                    slants.insert(at);
+            let stand = local.map(|local| match stands(&now[at], &local) {
+                Some(next) => {
+                    now[at] = next;
+                    let slant = *slants[at].get_or_insert(next.slant);
+                    (
+                        Stand::of(next.location, &next.rotation, next.scale),
+                        same_turn(&next.slant, &slant),
+                    )
                 }
-                now[at] = next;
-                // files write most turns with few digits
-                let degrees = next.rotation.degrees().1.map(|x| (x * 1e5).round() / 1e5);
-                let [l, r, s] = [next.location, degrees, next.scale];
-                [l[0], l[1], l[2], r[0], r[1], r[2], s[0], s[1], s[2]]
-            }));
+                // without a size nobody sees how it is turned
+                None => {
+                    let [size, was] = [lengths(&local.turn), now[at].scale];
+                    let scale = std::array::from_fn(|a| size[a].copysign(was[a]));
+                    (Stand::of(local.at, &now[at].rotation, scale), true)
+                }
+            });
+            ensure!(
+                stand.is_none_or(|(_, straight)| straight),
+                "{} is slanted in {file}, and ever more or less so, which keys can't say. The model plays well as one object",
+                thing.name
+            );
+            places_kept += ways[at].goes_on(k, stand.map(|(stand, _)| stand));
+            ensure!(places_kept <= MOST_PLACES, too_much());
         }
-    }
-    if let Some(at) = slants.first() {
-        bail!(
-            "{} is slanted in {file}, and ever more or less so, which keys can't say. The model plays well as one object",
-            model.things[all[*at]].name
-        );
     }
 
     let mut used: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); model.things.len()];
@@ -282,15 +301,13 @@ fn tree(of: &Wanted, fps: f64, job: &Job, done: impl Fn(f32) -> f32) -> Result<V
         if let Some(parent) = parent(*i) {
             one.set("parent", (parent as f64).into());
         }
-        let filled = filled(&known[at]);
+        let way = &ways[at];
+        let start = way.first.unwrap_or(Stand::of([0.0; 3], &usual.rotation, [1.0; 3]));
         let (mut place, mut channels) = (Map::default(), Map::default());
-        for (group, name) in MOVES.iter().enumerate() {
-            let three: [f64; 3] = std::array::from_fn(|k| filled[0][3 * group + k]);
-            place.set(name, three.into());
-            for (k, axis) in ["x", "y", "z"].iter().enumerate() {
-                let all: Vec<f64> = filled.iter().map(|all| all[3 * group + k]).collect();
-                let largest = all.iter().fold(0.0, |most: f64, x| most.max(x.abs()));
-                let near = NEAR[group] * if group == 2 { largest.max(1e-9) } else { 1.0 };
+        let mut put = |name: &str, start: &[f64], near: f64, value: &dyn Fn(usize, usize) -> f64| -> Result<()> {
+            place.set(name, Value::List(start.iter().map(|x| (*x).into()).collect()));
+            for (part, axis) in (0..start.len()).zip(PARTS) {
+                let all: Vec<f64> = (0..way.all.len()).map(|k| value(k, part)).collect();
                 let needed = thinned(&frames, &all, near);
                 if needed.is_empty() {
                     continue;
@@ -300,9 +317,27 @@ fn tree(of: &Wanted, fps: f64, job: &Job, done: impl Fn(f32) -> f32) -> Result<V
                 let key = |k: &usize| Value::List([frames[*k].into(), all[*k].into(), "linear".into()].into());
                 channels.set(&format!("{name}.{axis}"), Value::List(needed.iter().map(key).collect()));
             }
+            Ok(())
+        };
+        put("location", &start.location, NEAR[0], &|k, a| way.all[k].location[a])?;
+        let turns = way.quaternions();
+        match turns.first() {
+            Some(first) => put("rotation_quaternion", first, NEAR[1].to_radians() / 2.0, &|k, a| {
+                turns[k][a]
+            })?,
+            None => put("rotation", &start.degrees, NEAR[1], &|k, a| way.all[k].degrees[a])?,
+        }
+        let sizes = way.all.iter().chain([&start]).flat_map(|stand| stand.scale);
+        let largest = sizes.fold(1e-9, |most: f64, x| most.max(x.abs()));
+        put("scale", &start.scale, NEAR[2] * largest, &|k, a| way.all[k].scale[a])?;
+        if !turns.is_empty() {
+            place.set("rotation_mode", "QUATERNION".into());
         }
         let mut slanted = Object::new("", None);
-        slanted.set_transform(&now[at]);
+        slanted.set_transform(&Transform {
+            slant: slants[at].unwrap_or(STILL),
+            ..usual
+        });
         if let Some(slant) = slanted.take("slant") {
             place.set("slant", slant);
         }
@@ -326,34 +361,118 @@ fn placed(place: &Place, scale: f64) -> Matrix {
     }
 }
 
-/// Standing there, turned as near to how it was as it goes.
-fn stands(was: &Transform, place: &Matrix) -> Transform {
-    was.at(place).unwrap_or(Transform {
-        // without a size nobody sees how it is turned
-        location: place.at,
-        scale: lengths(&place.turn),
-        slant: STILL,
-        ..*was
+/// Where an object is at a frame.
+#[derive(Clone, Copy)]
+struct Stand {
+    location: [f64; 3],
+    degrees: [f64; 3],
+    scale: [f64; 3],
+}
+
+impl Stand {
+    fn of(location: [f64; 3], rotation: &Rotation, scale: [f64; 3]) -> Stand {
+        // files write most turns with few digits
+        let degrees = rotation.degrees().1.map(|x| (x * 1e5).round() / 1e5);
+        Stand {
+            location,
+            degrees,
+            scale,
+        }
+    }
+
+    fn turn(&self) -> Turn {
+        turned(self.degrees)
+    }
+
+    /// Much nearer than keys have to be.
+    fn same(&self, other: &Stand) -> bool {
+        let far = |a: &[f64; 3], b: &[f64; 3]| (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f64::max);
+        let size = self.scale.iter().fold(0.0, |most: f64, x| most.max(x.abs()));
+        far(&self.location, &other.location) <= 0.1 * NEAR[0]
+            && far(&self.degrees, &other.degrees) <= 0.1 * NEAR[1]
+            && far(&self.scale, &other.scale) <= 0.1 * NEAR[2] * size
+    }
+}
+
+/// Where an object is at each frame.
+#[derive(Default)]
+struct Way {
+    first: Option<Stand>,
+    /// Empty while it only stood still.
+    all: Vec<Stand>,
+}
+
+impl Way {
+    /// Where it is at the next frame. None when that can't be told: then it is as the one before, and the first ones are as the first
+    /// that can. Gives how many more are kept.
+    fn goes_on(&mut self, frame: usize, stand: Option<Stand>) -> usize {
+        let Some(first) = self.first else {
+            self.first = stand;
+            return 0;
+        };
+        let before = self.all.len();
+        if before == 0 {
+            if stand.is_none_or(|stand| first.same(&stand)) {
+                return 0;
+            }
+            self.all = vec![first; frame];
+        }
+        self.all.extend(stand.or(self.all.last().copied()));
+        self.all.len() - before
+    }
+
+    /// Its turns as quaternions, when angles that go straight from frame to frame would leave the shortest way. They do that in fast
+    /// turns, and jump where they can't say a turn well. Empty when angles do.
+    fn quaternions(&self) -> Vec<[f64; 4]> {
+        let mut all: Vec<[f64; 4]> = Vec::with_capacity(self.all.len());
+        let mut beside = false;
+        for (k, stand) in self.all.iter().enumerate() {
+            let near = all.last().copied().unwrap_or([1.0, 0.0, 0.0, 0.0]);
+            let Rotation::Quaternion(next) = Rotation::Quaternion(near).with(&stand.turn()) else {
+                return vec![];
+            };
+            if k > 0 && !beside {
+                let was = self.all[k - 1].degrees;
+                let straight = turned(std::array::from_fn(|i| (was[i] + stand.degrees[i]) / 2.0));
+                let shortest = Rotation::Quaternion(std::array::from_fn(|i| near[i] + next[i])).turn();
+                beside = between(&straight, &shortest) > BESIDE;
+            }
+            all.push(next);
+        }
+        if beside { all } else { vec![] }
+    }
+}
+
+/// How many degrees are between two turns.
+fn between(a: &Turn, b: &Turn) -> f64 {
+    let same: f64 = a.as_flattened().iter().zip(b.as_flattened()).map(|(a, b)| a * b).sum();
+    ((same - 1.0) / 2.0).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+/// Standing there, turned as near to how it was as it goes. None when it has no size.
+fn stands(was: &Transform, place: &Matrix) -> Option<Transform> {
+    let signs = was.scale.map(|x| if x < 0.0 { -1.0 } else { 1.0 });
+    if (volume(&place.turn) < 0.0) == (signs.iter().product::<f64>() < 0.0) {
+        return was.at(place);
+    }
+    // it became its mirror image, along the axis that leaves the least to turn
+    let before = was.rotation.turn();
+    let flips = [[-1.0, 1.0, 1.0], [1.0, -1.0, 1.0], [1.0, 1.0, -1.0], [-1.0; 3]];
+    let all = flips.iter().filter_map(|flip| {
+        let scale = std::array::from_fn(|i| signs[i] * flip[i]);
+        Transform { scale, ..*was }.at(place)
+    });
+    all.min_by(|a, b| {
+        let [a, b] = [a, b].map(|one| between(&one.rotation.turn(), &before));
+        a.total_cmp(&b)
     })
 }
 
-fn same_turn(a: &orrastra_scene::Turn, b: &orrastra_scene::Turn) -> bool {
+fn same_turn(a: &Turn, b: &Turn) -> bool {
     a.as_flattened()
         .iter()
         .zip(b.as_flattened())
         .all(|(a, b)| (a - b).abs() < 1e-4)
-}
-
-/// Those that can't be told are as the one before, and the first ones as the first that can.
-fn filled(all: &[Option<[f64; 9]>]) -> Vec<[f64; 9]> {
-    let still = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-    let mut last = all.iter().flatten().next().copied().unwrap_or(still);
-    all.iter()
-        .map(|one| {
-            last = one.unwrap_or(last);
-            last
-        })
-        .collect()
 }
 
 /// Which of these values are needed as keys, so that straight lines between them come near to all others. None when it never changes.
