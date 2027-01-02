@@ -635,7 +635,20 @@ impl Inside {
                 .push(Line::Note("The steps before these are in the Node Editor".into()));
         }
         if let Some((id, o)) = object {
-            self.material_part(ui, &mut lines, (id, o), &scene, shader.as_ref(), &slots, side.w - 36.0);
+            let size = scene.dimensions(o).or_else(|| {
+                let [low, high] = told.facts.get(o.node()?)?.bounds?;
+                Some(o.size_of((low.map(f64::from), high.map(f64::from))))
+            });
+            let longest = size.map_or(0.0, |s| s.into_iter().fold(0.0, f64::max));
+            self.material_part(
+                ui,
+                &mut lines,
+                (id, o, longest),
+                &scene,
+                shader.as_ref(),
+                &slots,
+                side.w - 36.0,
+            );
             self.rules(&mut lines, id, o, &rules);
             for (part, all) in parts(false) {
                 self.object_part(&mut lines, id, o, part, all);
