@@ -12,23 +12,31 @@ pub fn main() {
     let paths = ["shaders/by_rays.slang", "shaders/by_own.slang", "shaders/slow.slang"];
     orrastra_slang::compile_all(
         &[
-            (&["FORMULAS", "GLASS", "MOVES", "PIECES", "PROBES"], &paths[..2]),
-            (&["FORMULAS", "GLASS", "MOVES", "PIECES"], &paths),
-            // Groups of lamps each in a layer: one for all such pictures, whatever else is in them. -O1 takes 23 seconds where the usual
-            // -O2 takes 117, and the card's driver goes over them again either way.
-            (
-                &["FORMULAS", "GLASS", "LAYERS", "MOVES", "PIECES", "PROBES", "-O1"],
-                &paths[..2],
-            ),
-            (&["FORMULAS", "GLASS", "LAYERS", "MOVES", "PIECES", "-O1"], &paths),
+            (&["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "PROBES"], &paths[..2]),
+            (&["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES"], &paths),
+            (&["FORMULAS", "HAIR", "PIECES"], &paths),
             (&["FORMULAS", "GLASS"], &paths[..2]),
             (&["FORMULAS", "PIECES", "PROBES"], &paths[..2]),
             (&["FORMULAS", "PROBES"], &paths[..2]),
             (&["FORMULAS", "PIECES"], &paths),
             (&["FORMULAS"], &paths),
+            // Groups of lamps each in a layer: one for all such pictures, whatever else is in them. -O1 takes 23 seconds where the usual
+            // -O2 takes 117, and the card's driver goes over them again either way.
+            (
+                &[
+                    "FORMULAS", "GLASS", "HAIR", "LAYERS", "MOVES", "PIECES", "PROBES", "-O1",
+                ],
+                &paths[..2],
+            ),
+            (
+                &["FORMULAS", "GLASS", "HAIR", "LAYERS", "MOVES", "PIECES", "-O1"],
+                &paths,
+            ),
             (&["PIECES"], &paths),
             (&[], &paths),
             (&["FORMULAS", "GLASS"], &["shaders/surfaces.slang"]),
+            (&["HAIR"], &["tests/strand_rays.slang"]),
+            (&["HAIR", "PIECES"], &["shaders/solid.slang"]),
             (
                 &["PIECES"],
                 &["shaders/solid.slang", "shaders/sort.slang", "tests/meet.slang"],

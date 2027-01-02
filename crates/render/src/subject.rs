@@ -39,6 +39,8 @@ pub enum Kind {
     Dots(Plain),
     /// Points with a size: see [`crate::Point::ball`].
     Balls(Plain),
+    /// Hair and tubes, from [`Form::strands`].
+    Strands(Plain),
 }
 
 impl Form {
@@ -51,6 +53,7 @@ impl Form {
                     (Kind::Triangles(a), Kind::Triangles(b)) => a.same(b),
                     (Kind::Lines(a), Kind::Lines(b)) => a.same(b),
                     (Kind::Dots(a), Kind::Dots(b)) | (Kind::Balls(a), Kind::Balls(b)) => a.same(b),
+                    (Kind::Strands(a), Kind::Strands(b)) => a.same(b),
                     _ => false,
                 }
     }
@@ -142,6 +145,30 @@ pub struct Subject {
     pub sky: V3,
     /// What of it moves while the shutter is open.
     pub moves: Moves,
+    pub strands: Strands,
+}
+
+/// How strands are drawn: the three curve shapes of Blender.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Strands {
+    /// Round, and a smooth curve through their points.
+    #[default]
+    Round,
+    /// Round, and straight from point to point.
+    Straight,
+    /// Flat, always turned to who looks, and shaded as if they were round. Quicker.
+    Ribbons,
+}
+
+impl Strands {
+    /// As shaders/strands.slang has it.
+    pub(crate) fn on_card(self) -> u32 {
+        match self {
+            Strands::Round => 0,
+            Strands::Straight => 1,
+            Strands::Ribbons => 2,
+        }
+    }
 }
 
 impl Subject {
@@ -149,6 +176,10 @@ impl Subject {
     pub(crate) fn has_pieces(&self) -> bool {
         let has = |f: &Arc<Form>| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces());
         self.forms.iter().any(has)
+    }
+
+    pub(crate) fn has_strands(&self) -> bool {
+        self.forms.iter().any(|f| matches!(f.kind, Kind::Strands(_)))
     }
 
     pub(crate) fn has_glass(&self) -> bool {
@@ -194,6 +225,7 @@ impl Subject {
             && self.objects == other.objects
             && self.materials == other.materials
             && self.moves == other.moves
+            && self.strands == other.strands
     }
 
     /// Whether all is the same but for its lamps, at any moment.

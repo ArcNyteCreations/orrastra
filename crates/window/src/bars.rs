@@ -282,6 +282,8 @@ const ON_OBJECT: &[&[&str]] = &[
 ];
 /// And first of all with faces of copies picked.
 const ON_COPIES: &[&str] = &["leave_out_copies", "change_copies"];
+/// With what was made on a mirrored part.
+const ON_SIDES: &[&str] = &["one_side_only", "on_both_sides"];
 const ON_NOTHING: &[&[&str]] = &[&["add_menu", "select_all", "show_all"], &["frame_all", "view_pie"]];
 
 fn parts_of(ids: &[&[&str]]) -> Vec<Vec<&'static Command>> {
@@ -533,6 +535,10 @@ impl Inside {
         let copies = command(ON_COPIES[0]).filter(|c| (c.refuses)(&self.now).is_none());
         if copies.is_some() {
             on.insert(0, parts_of(&[ON_COPIES]).remove(0));
+        }
+        let mirrors = orrastra_core::has_mirrors(&self.now) && !self.now.parts.is_empty();
+        if mirrors && command(ON_SIDES[0]).is_some_and(|c| (c.refuses)(&self.now).is_none()) {
+            on.insert(0, parts_of(&[ON_SIDES]).remove(0));
         }
         if !self.now.picked.is_empty() {
             let objects = self.now.scene.objects();

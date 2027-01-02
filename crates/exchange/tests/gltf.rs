@@ -164,14 +164,14 @@ fn strips_fans_lines_and_dots_become_what_they_are() {
     made.json["meshes"] = json!([{"primitives": (0..=6).map(part).collect::<Vec<_>>()}]);
     let model = Model::open(&made.glb("a.glb", folder.path()), 24.0).unwrap();
     let all = pieces(&model, 0.0);
-    let all: Vec<_> = all.iter().map(|p| (p.form, &p.corners[..], &p.curves[..])).collect();
+    let all: Vec<_> = all.iter().map(|p| (p.form, &p.corners[..], &p.many[..])).collect();
     // its surface comes first, then what lies loose
     assert_eq!(
         all,
         [
-            (Form::Triangles, &[0, 1, 2][..], &[][..]),
-            (Form::Triangles, &[0, 1, 2, 1, 3, 2], &[]),
-            (Form::Triangles, &[1, 2, 0, 2, 3, 0], &[]),
+            (Form::Faces, &[0, 1, 2][..], &[][..]),
+            (Form::Faces, &[0, 1, 2, 1, 3, 2], &[]),
+            (Form::Faces, &[1, 2, 0, 2, 3, 0], &[]),
             (Form::Dots, &[], &[]),
             (Form::Curves, &[0, 1, 2, 3], &[2, 2]),
             (Form::Curves, &[0, 1, 2, 3, 0], &[5]),
@@ -210,7 +210,7 @@ fn small_numbers_and_a_moved_picture_are_read() {
     assert_eq!(piece.points[1], [3.0, 0.0, 0.0]);
     // from below to above here, from above to below there
     assert_eq!(piece.uv, [[0.5, 0.75], [2.5, 0.75], [0.5, -0.25]]);
-    let material = &model.materials[piece.material.unwrap()];
+    let material = &model.materials[piece.materials[0].1.unwrap()];
     assert_eq!((&*material.name, material.color), ("Paint.001", [0.5, 0.25, 0.0]));
 }
 

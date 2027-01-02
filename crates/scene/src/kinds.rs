@@ -256,16 +256,24 @@ impl Scene {
             driven.contains(&id) || which.contains(&now)
         };
         if *node.kind == *"pattern" {
-            let [ring, row] = ["ring", "row"].map(|layout| is("layout", "row", &[layout]));
+            let [ring, row, along, area] =
+                ["ring", "row", "along", "area"].map(|layout| is("layout", "row", &[layout]));
             let fit = |which: &[&str]| is("fit", "spacing", which);
             let rows = node.setting("rows").and_then(Value::number).unwrap_or(1.0);
             return match setting {
-                "angle" | "turns" | "center" => ring,
-                "count" => ring || fit(&["spacing", "length"]),
-                "fit" | "rows" | "turn" => row,
-                "spacing" => row && fit(&["spacing", "fill"]),
+                "angle" => ring,
+                "turns" => ring || along,
+                "center" => !row,
+                "count" => ring || (row || along) && fit(&["spacing", "length"]),
+                "centered" => !area,
+                "fit" => row || along,
+                "rows" => row,
+                "turn" => row || area,
+                "margin" | "clipped" => area,
+                "path" => along || area,
+                "spacing" => area || (row || along) && fit(&["spacing", "fill"]),
                 "length" => row && fit(&["length", "fill"]),
-                "row_spacing" | "stagger" => row && (rows > 1.0 || driven.contains(&"rows")),
+                "row_spacing" | "stagger" => area || row && (rows > 1.0 || driven.contains(&"rows")),
                 _ => true,
             };
         }
@@ -387,6 +395,13 @@ static KINDS: LazyLock<(Vec<NodeKind>, HashMap<Name, usize>)> = LazyLock::new(||
             kind.settings.push(along());
         }
     }
+    for kind in &mut all {
+        match &*kind.id {
+            "field_spline" => kind.settings.push(smooth()),
+            "field_curve" => kind.settings.push(corner_angle()),
+            _ => {}
+        }
+    }
     let places = all.iter().enumerate().map(|(i, k)| (k.id.clone(), i)).collect();
     (all, places)
 });
@@ -399,6 +414,37 @@ const PULLED: [&str; 5] = [
     "field_cylinder",
     "field_outline",
 ];
+
+fn smooth() -> Setting {
+    Setting {
+        id: "smooth".into(),
+        name: "Smooth".into(),
+        help: "Goes along the true curve, round from near too. Off, it goes straight from one sample to the next, and Resolution says how many \
+               there are"
+            .into(),
+        unit: "".into(),
+        kind: Kind::Switch,
+        default: true.into(),
+    }
+}
+
+fn corner_angle() -> Setting {
+    Setting {
+        id: "corner_angle".into(),
+        name: "Corner Angle".into(),
+        help: "Where the line turns by less than this, the tube goes round through its points. Sharper corners stay corners. At 0 all do".into(),
+        unit: "°".into(),
+        kind: Kind::Numbers(Range {
+            min: 0.0,
+            max: 120.0,
+            usual: Some([0.0, 90.0]),
+            step: 1.0,
+            decimals: 1,
+            whole: false,
+        }),
+        default: 35.0.into(),
+    }
+}
 
 fn along() -> Setting {
     Setting {

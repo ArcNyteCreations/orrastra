@@ -546,6 +546,45 @@ impl fmt::Debug for Shape {
 }
 
 impl Shape {
+    /// The plane that the last step of this shape mirrors it across: a point on it, and which way it faces. Of a mirror that keeps one
+    /// half that is to this half. None when the last step is no mirror.
+    pub fn mirror(&self) -> Option<[[f64; 3]; 2]> {
+        let fold = |s: &Shape| match s.kind {
+            ShapeKind::Changed {
+                change: Change::Mirror(axis),
+                ..
+            } => Some(axis),
+            _ => None,
+        };
+        let image = |s: &Shape| match &s.kind {
+            ShapeKind::Changed {
+                of,
+                change: Change::Copies(_),
+            } => match &of.kind {
+                ShapeKind::Changed {
+                    change: Change::Matrix(to),
+                    ..
+                } if of.by == self.by => Some(*to),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(axis) = fold(self) {
+            return Some([[0.0; 3], Spot::HERE.axes[axis]]);
+        }
+        match &self.kind {
+            ShapeKind::Placed(spot, of) if of.by == self.by => Some([spot.at, spot.axes[fold(of)?]]),
+            // where a mirror image is twice as far away as the plane, and what its axes lost shows which way that faces
+            ShapeKind::Joined { b, .. } => {
+                let to = image(b.first()?)?;
+                let lost: [[f64; 3]; 3] = std::array::from_fn(|k| sub(Spot::HERE.axes[k], to[k]));
+                let most = lost.into_iter().max_by(|a, b| long(*a).total_cmp(&long(*b)))?;
+                (long(most) > 1e-9).then(|| [scale(to[3], 0.5), unit(most)])
+            }
+            _ => None,
+        }
+    }
+
     /// The planes it is mirrored across: a point on each, and which way it faces, of length 1. None of what is bent after that, for there
     /// the plane is bent too. Of a shape of very many steps and copies only some.
     pub fn mirrors(self: &Arc<Shape>) -> Vec<[[f64; 3]; 2]> {

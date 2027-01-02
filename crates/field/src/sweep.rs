@@ -59,7 +59,7 @@ impl Profile {
     }
 
     /// From its middle to the farthest point.
-    fn reach(&self) -> f64 {
+    pub fn reach(&self) -> f64 {
         match self {
             Profile::Round(r) => *r,
             Profile::Box([x, y], round) => (x * x + y * y).sqrt() + round,
