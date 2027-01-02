@@ -836,6 +836,11 @@ A *final* is one render into files, of a still or an animation. The window's sid
 - **FFmpeg packs the videos, as a program of its own** in the folder `ffmpeg` beside ours: a fault in it can't take a render down. `ci/ffmpeg.sh` builds it with nothing inside but what we ask for. For tests, `ORRASTRA_FFMPEG` says where it is; on Linux the system's own does when there is none.
 - **Words are burned into what is to be looked at** (`output::words`): PNG, TIFF, JPEG and the video, never into the light of an EXR. A file says that it has them, so a video of it doesn't burn them a second time. A region that goes into a picture that is there gets none.
 
+- **The render window has files of its own** (`core::KeptPicture`, in the folder `renders/pictures`), not those a person gets: they hold the light whatever the format, may be half done, and stay when the person deletes or moves theirs. The process that renders writes them (`output::shown`): while a window looks, also of pictures that still come, else only every 10 seconds and the last one. It does so on a thread of its own, and never another before the last one is written.
+  The window says once a second that it looks; when nobody does, nothing is read back from the card for it. Each has what the scene was set to (`how_made`), so two can be told apart by what was set differently.
+- **Eight slots are shared by all windows of a person** (`core::Slots`, `slots.json`). Who finds a new picture gives it a slot, in turn: the first that is empty, or that of the oldest render which isn't locked. So a render started by a script has one too; `orrastra-render`, which is nobody's window, has none.
+- **Showing one costs the window's thread nothing.** A job reads and unpacks it, the thread that draws brings it to the card in parts (`window::slot_pen`), and `window::compare` lays one or two into the panel. The colors are made by the same program as the 3D view's and by the same numbers as a saved file's, so all three look alike. Where the picture is larger than the screen, each pixel shows the mean of all it covers.
+
 ## Judging pictures
 
 `render::judge`, and the program `orrastra-judge` around it (without words it says what it can do). [DECISIONS.md](DECISIONS.md) says how "the same" as a picture of the old app is judged.

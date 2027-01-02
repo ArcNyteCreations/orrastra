@@ -24,6 +24,48 @@ pub enum Editor {
     Python,
     Addons,
     Ai,
+    /// The pictures of renders: the render window.
+    Render,
+}
+
+/// What the render window shows of a picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Channel {
+    #[default]
+    Colors,
+    Red,
+    Green,
+    Blue,
+    Depth,
+}
+
+/// How it shows two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compare {
+    Wipe,
+    Side,
+    Difference,
+}
+
+/// What is asked of the render window that the mouse was in last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderAsk {
+    Fit,
+    /// A pixel for each of the screen's.
+    Exact,
+    /// The same again shows all colors.
+    Channel(Channel),
+    /// The same again shows one alone.
+    Compare(Compare),
+    Flip,
+    /// How it was made.
+    Made,
+    /// A slot, by its place.
+    Show(usize),
+    /// The next slot with a picture, or the one before.
+    Along(bool),
+    Newest,
+    Save,
 }
 
 /// The colors of the window.
@@ -213,6 +255,8 @@ pub struct Look {
     pub brush: f32,
     /// Pressed keys are shown in the view.
     pub keys: bool,
+    /// What the render window is to do; the window does it and clears it.
+    pub render: Vec<RenderAsk>,
     /// Set when a view is to do this; the window does it and clears it.
     pub task: Option<Task>,
     pub search: bool,
@@ -730,6 +774,7 @@ impl Default for Look {
     fn default() -> Look {
         Look {
             arrange: vec![],
+            render: vec![],
             tools: true,
             still: false,
             views: vec![View::default()],

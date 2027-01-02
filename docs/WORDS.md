@@ -118,6 +118,9 @@ wrong way costs a reader more than no name at all.
 | zone, `nodes::Zone` | The nodes between a start and an end, which run once for each piece or many times | |
 | final, `core::Final` | One render into files, of a still or an animation, with a copy of the scene as it was. It has a folder, and never changes. On screen it is a "render" | The picture in a view, which is never done; `Progress`, how far a final is |
 | video, `output::Video` | One file made of a final's pictures, or of pictures that are there. `output::Frame` is one of those pictures, read | The number on the time bar; `nodes::runs::Frame` |
+| slot, `core::Slot` | One of the 8 places of the render window, with the picture of one final. On screen the same, as in Blender | The slot of an object, which holds a material |
+| kept picture, `core::KeptPicture` | The light of a final's picture as the render window shows it, in a file of its own, with what it was made with. It comes while the final renders | The file a person gets; `render::Saved`, the sums |
+| looked, `window::slots::Looked` | What one render window shows, and how: its slots, the zoom, the line between two | `core::Look`, all that the window shows of a scene |
 | burned in, `output::Burn` | Words that are part of the picture's pixels, such as the frame's number | Words over the view, which are in no file; what a file says of itself |
 | sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | grain, `denoise::Denoiser` | What chance leaves in a picture of few samples, and what takes it out. On screen that is "Denoise" | Noise, a pattern in a material; `Grain` in `render/shaders` |

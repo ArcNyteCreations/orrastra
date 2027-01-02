@@ -3026,8 +3026,9 @@ fn every_tool_can_be_found_on_screen() {
             );
         }
         for key in c.keys {
-            // over the nodes a key can mean the same thing for nodes, and that goes first
-            let both = |a: Where, b: Where| a == b || a == Where::Anywhere && b != Where::Nodes;
+            // over the nodes and in the render window a key can mean something for those, and that goes first
+            let own = [Where::Nodes, Where::Render];
+            let both = |a: Where, b: Where| a == b || a == Where::Anywhere && !own.contains(&b);
             let clash = keys
                 .iter()
                 .find(|(k, at, _)| k == key && (both(*at, c.at) || both(c.at, *at)));
