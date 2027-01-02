@@ -354,7 +354,8 @@ impl Open {
         if let Some(file) = all.inside.wants_file()
             && !std::mem::replace(&mut all.asks_file, true)
         {
-            outside::ask_file(file, &all.inside.desk().now(), &self.window, all.to.clone());
+            let material = all.inside.material_file_name();
+            outside::ask_file(file, material, &all.inside.desk().now(), &self.window, all.to.clone());
         }
         if let Some(on) = all.inside.wants_opening() {
             let desk = all.inside.desk().clone();

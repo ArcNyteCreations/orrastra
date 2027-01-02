@@ -2,6 +2,7 @@
 //! glTF 2.0, as one file (.glb) or as text with its numbers beside it (.gltf): in meters, Y up, triangles only.
 
 mod looks;
+pub(crate) mod out;
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Seek, SeekFrom};

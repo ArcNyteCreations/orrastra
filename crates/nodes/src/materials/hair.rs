@@ -26,10 +26,34 @@ pub(super) const CODES: &[NodeCode] = &[
 
 /// How much light dies away in hair that together has this color, by how rough one is around it: Chiang 2016, the fit at its end.
 fn by_color(color: &Formula, rough: &Formula) -> Formula {
-    let fit = [0.245, 5.574, -10.73, 2.532, -0.215, 5.969];
-    let fit = fit.into_iter().fold(Formula::number(0.0), |sum, x| sum * rough + x);
-    let one = color.max(1e-5).math(Math::Logarithm) / fit;
+    let one = color.max(1e-5).math(Math::Logarithm) / fit(rough);
     &one * &one
+}
+
+fn fit(rough: &Formula) -> Formula {
+    let fit = [0.245, 5.574, -10.73, 2.532, -0.215, 5.969];
+    fit.into_iter().fold(Formula::number(0.0), |sum, x| sum * rough + x)
+}
+
+impl Part {
+    /// For whoever knows only surfaces: hair as one that has the color of many together. Its numbers mean something else than their names say.
+    pub fn hair_as_surface(&self) -> Option<Part> {
+        let of = |name| self.has.iter().find(|(n, _)| *n == name).map(|(_, f)| f);
+        let color = match self.lobe {
+            Lobe::HairReflection | Lobe::HairTransmission => 1.0.into(),
+            Lobe::HairChiang | Lobe::HairHuang => {
+                let dies = of("base_color")?.max(0.0).math(Math::Root);
+                (dies * fit(of("coat_roughness")?) * -1.0).math(Math::Exponent)
+            }
+            _ => return None,
+        };
+        Some(Part {
+            much: self.much.clone(),
+            lobe: Lobe::All,
+            thin: false,
+            has: vec![("base_color", color.sized(3)), ("roughness", of("roughness")?.clone())],
+        })
+    }
 }
 
 fn hair(call: &Call) -> Result<Vec<Data>> {
