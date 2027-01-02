@@ -115,7 +115,7 @@ Six files each asked for something a person puts down in the scene to say what s
 
 - **The order in which a body gets its shape,** the same everywhere: keys and marks give the wanted pose; the whole-body solver keeps pins, limits and balance; life is added, where hands and feet are free; the live skin bulges by muscle and by stored fixes; in a final, flesh is solved and takes the live skin's place. Each layer can be switched off alone.
 - **One solver of small steps** (damped least squares over the joints) poses people and creatures, plants feet, closes hands, fits recorded motion, and, with a face's shapes instead of joints, pulls faces and closes lips. It is built first and alone (`pose`). No learned model.
-- **How it is drawn while it bends:** the field is worked out once, at rest, and never again. The skin's triangles carry its facing and color, and near cuts, wounds and thick layers small cells of space are bent instead, so those stay exact. It held in the bend test on the owner's card (6 to 8 ms at 4K). This is a mesh that lasts, so the owner is asked.
+- **How it is drawn while it bends: from its field alone, by walking** (`walk`, found January 1, 2027). The field is worked out once, at rest, and never again. A thin layer of small cells around the skin is bent each picture. Only the outer side of that layer goes to the ray hardware, as a fence nobody sees: it says where to begin looking. From there a ray goes from cell to cell through the sides they share, on one unbroken line through the body at rest, so what is seen, its roundness, its pores and its cuts, comes from the field. One look at the far end of a cell proves it empty; shadow rays start in the cell where the eye's ray ended; rays of the eye, the sun and the sky get a pass each. On the owner's card at 4K, three rays a pixel, one plain material: 5.2 to 5.4 ms with one arm filling the view, 2.8 to 2.9 with 12 arms; **with pores as real shape 8.5 to 8.8 and 4.5 to 4.6** (skin triangles 0.9, the cells of our first test 24 to 42). Only made-up shapes were tried, so **test 19 comes before building.** This is a default, which the owner can change. Skin triangles that carry the field's facing and color are the fallback if the test fails; they would be a mesh that lasts, so the owner is asked first.
 - **Flesh is never simulated while posing.** What is live is labeled as live. It settles when the hand rests, and a final solves it with the clothes, in one solve, so a strap presses into flesh.
 - **An animated body wins against everything, but gives a little where there is no room.** Skin pushes with a strong, finite force. Where an arm pinches cloth, the overlap is small, calm and listed by frame.
 
@@ -126,12 +126,11 @@ Six files each asked for something a person puts down in the scene to say what s
 - **Before a run the app looks for where it can't fit,** over every pose of the shot, and **names the spot**, not only the girth: our test showed that trousers with four times the room stretch just as much, in two spots at the seat seam and the waistband.
 - **Hard things on soft ones are exact solids:** plates from an offset of the body, buckles, rivets, rings. The way a strap goes through a buckle is stored and never searched for.
 - **Hair, fur, feathers, scales and quills have one groom:** roots on lasting places of the skin, a few guides, clumps that can be picked up, and a stack of layers in which a cut of the hair is a step like any other.
-- **How moving cloth, leather and the vanes of feathers are held is the owner's choice, still open.** So everything above goes through one narrow door (`Fabric`): a place on the pattern and a moment in, a place in the world, a facing and a thickness out. Nothing outside `soft` and the drawing of it may know what is behind that door.
-
-| The owner says | Then |
-| --- | --- |
-| Thin triangle sheets are fine | Behind the door is a mesh with thickness. Pieces 18, 21, 22 and 25 go as planned |
-| Look for a field way first | One more test, before 18 builds its fabric part: a field for folding cloth, with limits set before it is run. Meanwhile flesh, cords and metal in 18, patterns, describing, armor, hardware, hair and all else go on. Only 21, the cloth part of 22 and the vanes in 25 wait |
+- **Moving cloth, leather and the vanes of feathers are drawn by `walk` too:** one layer of cells holds the whole thickness, both its outsides are the fence, and at rest the cloth is a formula (a flat piece, a round rim, threads), so no field is stored. Measured as above: folded 2.6 to 2.8 ms, crumpled 5.1 to 5.4, with woven threads as real shape up to 6.2 (a sheet of triangles without thickness 1.0). Also a default that the owner can change.
+- **Said plainly:** how cloth *moves* is still worked out on a net of points, as flesh is, and the cells hang on that net. Nobody sees or edits it.
+- **Points must sit closer together than a crease is round:** half a millimeter at sharp ones. The solver's points are much farther apart, so finer ones are put between them on the card, smoothly, and the finest only where it creases.
+- **Everything goes through one narrow door** (`Fabric`): a place on the pattern and a moment in; a place in the world, a facing and a thickness out. Nothing outside `soft` and the drawing of it may know what is behind that door. So if test 19 fails for cloth, a thin sheet of triangles can take its place, after asking the owner, and no other piece changes.
+- **A shape added onto a field** (threads, pores) is scaled down until it never promises a ray more free way than there is. Else dark dots appear.
 
 ### The world
 
@@ -204,6 +203,7 @@ Throwaway programs, written down with the PC and the numbers in the shared files
 | 2 | **Pressure alone:** a tank with a slanted wall and a floating box, 1, 8 and 64 million cells | finals of water and fire at any size: 31, 32, 37 | each round leaves the same share of the error at every size, within a fifth; 64 million cells under 0.5 s | now |
 | 3 | **That contact in our own Slang, in single precision:** strap and bar only | whether our card programs can carry test 1 | the same answers as in test 1 | after 1 |
 | 4 | **The arm in our own solver:** 24 steps of 2 rounds, as the old app, against 2 steps until done | if a whole body's flesh takes seconds or minutes a frame: 19 | the same shape within 1 mm, at least 3 times quicker. Before it, one frame of the old app's flesh with the card at full clock | after 3 |
+| 19 | **A real body and a real garment by `walk`:** a whole person from a character program with face, fingers and toes, in ten poses from lips shut to a deep squat; then a shirt of several panels that the old solver moved on it, and over it a second layer; fabric 1, 0.3 and 0.1 mm thick; 4K, three rays a pixel, then with a real material and with blur. Stays on the owner's PC, nothing of it comes here | how bodies and fabric are drawn: 9, 10, the fabric in 18, and with it 21, 22, 25, 46 | the clothed person filling the view under 8 ms for the rays with pores in the material, and under 12 with pores as real shape, bending and trees under 2 ms; 300 million rays counted on the card, and the cause known of any that goes through (one in 42 million did in the cloud); how much passes of their own for eye, sun and sky rays still gain with the material in is written down; lip corners and finger roots looked at up close; the card's memory for it under 1 GB, and known for each garment. If only thin or layered cloth fails, bodies go on. If it fails, skin triangles, after asking the owner | now |
 | 5 | **A forest in our pages:** 1 km² with 2 million plants of 10 kinds, one a spruce with needles, real materials, the engine's own shadow rays, 4K with a quarter of the pixels while moving. Every plant alone; what a page holds by distance; patches placed many times | 42, and stage 3's piece 12 | the second way at 30 pictures a second or more with one bounce, under 12 GB. Under 15, the camera's leaves are drawn and rays serve light only | when crowds are in the engine |
 | 6 | **Water that follows:** a falling wall of water hits a post, a ball drops in, a thin pour; rough cells 4 cm, final 1 cm; free, held by speed, held by speed and level, a shell | the final of 32 | the smoothed surface within 1 rough cell for 95 % of it; the front within 1 frame; liters within 1 %; nine tenths of the free run's spray; nothing syrupy. The free run has to fail the first | after 2 |
 | 7 | **Sand:** a column as high as its radius falls; rests 20 s; boxes 10 times and a tenth as dense on it; 4 times finer; the old snow shots | 33 | runs out to 1.24 of its radius within 15 %; creeps under 1 mm; no jump; the finer one within 1 rough cell. If the first three fail, the old app's small steps stay | now |
@@ -236,7 +236,7 @@ Throwaway programs, written down with the PC and the numbers in the shared files
 | k | How a plate and a bell ring, worked out by `faer` | 49 | pitch within 1 % of the formula, and the time known |
 | l | Echo of an empty box room | 51 | echo time within 10 % in every band, the same bytes twice |
 
-**What follows from a test is written in here** before the piece begins. Tests 1 to 3, a and b have to be answered before building starts, because they shape the joints of the base; 4 before 19, and each other one before the piece it names.
+**What follows from a test is written in here** before the piece begins. The numbers of tests are names, not ranks: 19 came last and stands where it belongs. Tests 1 to 3, 19, a and b have to be answered before building starts, because they shape the joints of the base; test 4 before piece 19, and each other one before the piece it names.
 
 **By eye and by ear,** in blind pairs, with the piece and not before: our hits against recordings; steps and cloth from recordings against rules alone; a poured glass; steered against looped fire; far forest against the full one; gullies by formula; snow by table; a haircut by sections against one by brush.
 
@@ -321,7 +321,7 @@ One pull request each, or a few where a piece says *in parts*. **One writer for 
 | 7 | Curves, layers, strips | `window/panels/curves.rs`, `scene/actions.rs` | 6 |  |
 | 8 | Sound on the timeline | new `sound`; `window/panels/timeline.rs` for its rows |  |  |
 | 9 | Bodies in | new `body`; `exchange` for its part |  | S4 25 |
-| 10 | Bodies that bend | `render/bodies`, `view` | 9 | S3 11, 16; the owner's answer |
+| 10 | Bodies that bend | `render/bodies`, `view` | 9; 0: 19 | S3 11, 16 |
 | 11 | Posing by pulling | new `pose`; `tools/pose` | 9 for real bodies | S4 1 |
 | 12 | Motion in | `body/motion`, `exchange` | 9, 11 | S4 25 |
 | 13 | Walking and standing | `body/walk` | 11, 2, 12 |  |
@@ -329,7 +329,7 @@ One pull request each, or a few where a piece says *in parts*. **One writer for 
 | 15 | Faces and speech | `body/face`, `window/panels/lines.rs` | 9, 11, 8 |  |
 | 16 | Alive from the start | `body/life` | 9, 11 |  |
 | 17 | Creatures and machines | `body/build`, `tools/rig` | 11 | S4 9 |
-| 18 | The soft solver | new `soft`, in parts | 1, 2 |  |
+| 18 | The soft solver | new `soft`, in parts | 1, 2; its fabric 10, and 0: 19 |  |
 | 19 | Flesh | `soft/flesh`, `body/flesh` | 10, 18 |  |
 | 20 | Garments and patterns | new `garment`; `window/panels/pattern.rs` |  | S4 12, 24, 35 |
 | 21 | Dressing | `garment/dress` | 20, 18, 9 |  |
@@ -425,7 +425,7 @@ For the pieces that are being written now. Nothing has to be built for it, only 
 | --- | --- |
 | S3 3, recipes | A kind that is no list of steps (land: tiles of heights under a tree of highest and lowest); asking a recipe from a program that isn't the picture's (sound rays, contact), without shading |
 | S3 10, huge scenes | Pages whose things move; a page that holds limbs, plants or baked patches by distance; a moving body placed thousands of times with its own colors; ids as two numbers, whose and which |
-| S3 11, meshes | A mesh whose points come anew each frame, refitted and not rebuilt, with a field's facing and color on it; small cells of bent space around cuts, with a rim drawn both ways; cells turned inside out are kept; a ray's end that fits the size of the cells |
+| S3 11, meshes | A layer of cells whose corners come anew each frame, with a fence around it that is refitted and not rebuilt; a program of our own after the fence is hit, which goes from cell to cell and looks at a field at rest; cells turned inside out are kept; shadow rays that start in the cell where the eye's ray ended; rays of the eye, the sun and the sky in passes of their own; a ray never begins at minus zero, which the owner's card refuses. **Nothing has to be turned around; on January 1, 2027 the engine lacks:** refitting (`gpu/src/rays.rs` builds its trees without `ALLOW_UPDATE`); a fence whose hits come as candidates our program looks into, since triangles are forced opaque today and the first would hide what lies behind a layer that is only grazed; boxes of our own for the fence, for slow rays and for cards without ray hardware, reaching over the whole time the shutter is open; one more number in a hit, the cell a shadow ray starts in. Rays to the sky are bounces, in one program with their shading, so the gain of a pass of their own has to be measured. For the fallback: a mesh whose points come anew each frame, with a field's facing and color on it |
 | S3 12, forests | Waits for test 5 before its form is fixed. A limit on pieces for each plant, whatever its kind |
 | S3 14, smoke | Sparse tiles straight from a run, with speed (for blur), warmth, soot and water; many at once; clouds and fog through the same way. The first part (pull request 259) has tiles and warmth; **speed is what is missing:** there the smoke stands still while the shutter is open |
 | S3 15, hair | Hairs whose points move each frame, hang on places of a moving skin and come from a few guides on the card; flat vanes with barbs |
@@ -509,7 +509,7 @@ Our own mixer, one function for playing and for the file; `cpal` for the speaker
 
 *A person can* drop in a body from a character program and have skin, face, skeleton and looks, and a newer export later without losing work.
 
-Every shape of the face kept, what couldn't be placed is listed; our skeleton and limits laid over theirs; the field at rest, with lips, lids and fingers opened before it is made; the cage and its checks; age asked, and the clothing layer under 18. Nothing of a body goes into the repo: tests use one made by code.
+Every shape of the face kept, what couldn't be placed is listed; our skeleton and limits laid over theirs; the field at rest, with lips, lids and fingers opened by six of its cells before it is made; the thin layer of cells with its neighbors, finer in creases, and its checks; age asked, and the clothing layer under 18. Nothing of a body goes into the repo: tests use one made by code.
 
 *Passes if* the same points as the old app's import, within 0.01 mm, on the owner's PC; a second export keeps keys, paint and fixes; no child without the layer, by any way, a test tries all.
 
@@ -517,9 +517,9 @@ Every shape of the face kept, what couldn't be placed is listed; our skeleton an
 
 *A person can* see and render a body in any pose, with its pores, cuts and layers.
 
-What the bend test found, in the engine: triangles with the field's facing and color, bent cells near cuts, one rim drawn both ways; refitted each picture; blur. Any shape can be bound this way, not only people. If the owner wants no triangles, cells all over, and the speed is said first.
+`walk` in the engine, as a new way for rays to meet a shape (*Bodies*): the layer bent and its fence refitted each picture, a pass each for the eye's, the sun's and the sky's rays, every material, blur; coarser cells far away. Any shape and any fabric can be bound this way, not only people. Still to be solved here: a cut made in the bent pose, carried back through the cells; a wound that gapes, where cells are doubled; joining smoothly with a shape outside the body.
 
-*Passes if* no ray goes through in a million poses by chance, lips pressed to wide open; skin sharp to its pores; painting and cutting on a posed body stays with the skin; 12 bodies bend in under 2 ms a picture on the 4090.
+*Passes if* test 19 holds in the app; no ray goes through in a million poses by chance, lips pressed to wide open; skin sharp to its pores; painting and cutting on a posed body stays with the skin; 12 bodies bend in under 2 ms a picture on the 4090.
 
 ### 11. Posing by pulling
 
@@ -581,7 +581,7 @@ Parts with a kind; a skeleton by hand or found; weights painted and by themselve
 
 *A person can* drop, drag, wring, tear and cut what bends, with hard things on it, and nothing passes through.
 
-First the solver with contact, the swept check, friction and its end rule; then hard pieces in it, threads, solids of tetrahedra; then fabric behind its door (*What is worn and grown*), with a stretch limit that rises steeply, bending by material, creases that stay. Groups of points for speed come second.
+First the solver with contact, the swept check, friction and its end rule; then hard pieces in it, threads, solids of tetrahedra; then fabric behind its door (*What is worn and grown*), drawn by 10, with the finer points between its own, with a stretch limit that rises steeply, bending by material, creases that stay. Groups of points for speed come second.
 
 *Passes if* test 1's scenes hold in it; H4, H5 and H8; the same shape from half as fine a mesh within a tenth; a pulled strap at rest stays where it is for 60 s; a step that can't be finished says so and is never taken.
 
@@ -881,8 +881,8 @@ Work doesn't wait for these but where it says so. The default is built until the
 
 | Question | Default |
 | --- | --- |
-| May moving cloth, leather and the vanes of feathers be thin triangle sheets? Asked January 1, 2027 | Planned so that either answer fits (*What is worn and grown*). Needed before the fabric part of 18 |
-| May bodies be drawn by their skin's triangles while they bend, with the field's color and facing, and exact cells near cuts? | Yes: cells all over took 22 to 40 ms a picture at 4K, this 6 to 8. Needed before 10 |
+| Moving cloth, leather and the vanes of feathers | Drawn from their field by `walk`, with no triangles in the picture, if test 19 holds. Else thin triangle sheets, and that is asked first. Chosen for the owner, not by the owner |
+| Bodies while they bend | The same: `walk`, and skin triangles only as the fallback, asked first. Chosen for the owner, not by the owner |
 | Cloth and footsteps from real recordings, or worked out from nothing? | Recordings, steered by the motion |
 | The film: one row of shots that closes its gaps, or free rows? | One row |
 | A mountain is reshaped after its rivers were made: does the rest of the valley stay? | It stays; a button lets all settle anew |
@@ -897,6 +897,7 @@ Found out by trying a build, and not asked: how far a plain pull on a body reach
 
 | If | Then |
 | --- | --- |
+| `walk` is too slow, leaks or eats too much memory on a real body or a real garment (test 19) | Skin triangles for bodies, thin sheets for cloth, whichever failed, after asking the owner. Behind the door nothing else changes |
 | Whole-body flesh takes more than a few seconds a frame (test 4). **The biggest risk** | Coarser flesh with the live skin's detail on top; flesh only where something presses or is seen; finals over night. Posing is not touched by it |
 | Contact without a barrier doesn't hold in single precision (tests 1, 3) | Doubles for the swept check alone; then ZOZO's contact, which is known to hold so |
 | Pressure rounds grow with size (test 2) | No final above 8 million cells until it is solved; 32 and 37 wait, smoke and small fires don't |
@@ -912,6 +913,7 @@ Found out by trying a build, and not asked: how far a plain pull on a body reach
 
 ## Not known, and said so
 
+- `walk` was measured on a made-up arm and a made-up cloth of 1 mm in one plain material. In the cloud 1 ray in 42 million went through, and why isn't known.
 - No speed of our own exists for the contact, flesh, fabric, water, sand or forests of this plan.
 - How close a fine liquid or cloth stays to its rough run has not been published by anyone we found.
 - Two papers wait to be read before 18 and 19: a multigrid solver for contact (arXiv 2612.25334) and padded fabrics (arXiv 2612.25751).

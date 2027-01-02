@@ -15,6 +15,7 @@ use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 use crate::calm::{self, Calm, Grainy};
 use crate::camera::View;
 use crate::pace::Pace;
+use crate::pages::Crowds;
 use crate::paths::{
     Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, ShutterOnCard, SubjectOnCard, Told, USED,
     ViewOnCard,
@@ -415,6 +416,7 @@ pub struct Tracer {
     recipes: Recipes,
     plain: Plains,
     pictures: Pictures,
+    crowds: Crowds,
     subject: Option<SubjectThere>,
     /// For plain views, made when one is asked for first.
     solid: Option<Solid>,
@@ -437,6 +439,8 @@ pub struct Tracer {
     load: Load,
     saving: Option<Saving>,
     saved: Option<Saved>,
+    /// The picture on its way to main memory, and with which work.
+    peeked: Option<(Buffer, u64)>,
     /// No path begins any more, and none is under way, as far as the newest counts go.
     stopped: bool,
     still: bool,
@@ -481,6 +485,7 @@ impl Tracer {
             recipes: Recipes::new(first.sorting.clone()),
             plain: Plains::default(),
             pictures: Pictures::default(),
+            crowds: Crowds::default(),
             first,
             to_screen,
             rest,
@@ -504,6 +509,7 @@ impl Tracer {
             load: Load::default(),
             saving: None,
             saved: None,
+            peeked: None,
             stopped: false,
             moves: false,
             once: false,
@@ -554,10 +560,12 @@ impl Tracer {
         );
         ensure!((1..1 << 18).contains(&quality.samples), "1 to 262,143 samples a pixel");
         ensure!((1..=63).contains(&quality.bounces), "1 to 63 bounces");
+        ensure!(subject.crowds.is_empty(), "crowds are for plain views");
         self.engine = None;
         self.exposed.clear();
         self.saving = None;
         self.saved = None;
+        self.peeked = None;
         (self.stopped, self.still, self.once) = (false, false, false);
         self.picture += 1;
         let (known, wires) = self.placed(subject, same, view, size)?;
@@ -850,6 +858,7 @@ impl Tracer {
             &mut self.recipes,
             &mut self.plain,
             &mut self.pictures,
+            &mut self.crowds,
             subject,
             view.middle(),
             self.limits.page,
@@ -874,11 +883,11 @@ impl Tracer {
             same && view.counts_from(p.there.middle) && p.there.holds(&aim.wires)
         };
         pane.marked.take_if(|p| !fits(p));
-        let all = pane.there.as_ref().map(|p| (&p.of.things, &p.of.moves));
+        let all = pane.there.as_ref().map(|p| (&p.of.things, &p.of.crowds, &p.of.moves));
         pane.all_marked = looks
             .marked
             .as_ref()
-            .is_some_and(|m| all == Some((&m.things, &m.moves)));
+            .is_some_and(|m| all == Some((&m.things, &m.crowds, &m.moves)));
         if pane.all_marked {
             pane.marked = None;
             return Ok(());
@@ -1105,6 +1114,7 @@ impl Tracer {
             self.recipes.bytes()
                 + self.plain.bytes()
                 + self.pictures.bytes()
+                + self.crowds.bytes()
                 + self.subject.as_ref().map_or(0, |s| s.bytes),
         ]
     }
@@ -1151,6 +1161,31 @@ impl Tracer {
     /// The light of the picture, as it was last shown: [`Format::Light`].
     pub fn picture(&self) -> Option<&Image> {
         Some(&self.pixels.as_ref()?.picture)
+    }
+
+    /// Has the picture come to main memory as far as it is, while paths go on. [`Tracer::peeked`] has it once it is there.
+    pub fn peek(&mut self) -> Result<()> {
+        if self.peeked.is_some() {
+            return Ok(());
+        }
+        self.show()?;
+        let pixels = self.pixels.as_ref().context("no picture was begun")?;
+        let to = Buffer::new(&self.card, pixels.picture.bytes(), Memory::Read)?;
+        let mut work = begun_beside(&mut self.turns, &mut self.load)?;
+        work.take(&pixels.picture, [0, 0], pixels.size, &to);
+        let number = work.number();
+        work.send()?;
+        self.peeked = Some((to, number));
+        Ok(())
+    }
+
+    /// The light of each pixel in 16 bits a number, row by row, from the last [`Tracer::peek`]. Waits for nothing.
+    pub fn peeked(&mut self) -> Result<Option<Vec<[u16; 4]>>> {
+        match &self.peeked {
+            Some((_, number)) if self.card.wait(*number, Duration::ZERO)? => {}
+            _ => return Ok(None),
+        }
+        Ok(self.peeked.take().map(|(there, _)| there.read()))
     }
 
     /// The same as it looks on a screen, into an image of the same size and of the format [`ToScreen::format`] says.

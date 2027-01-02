@@ -13,7 +13,7 @@ use anyhow::Result;
 use orrastra_core::{Args, Ask, Brushes, Camera, Desk, Job, Kit, PAINT, SCULPT, Urgency, chance};
 use orrastra_field::{Gauge, Probe, Shape};
 use orrastra_scene::{Kind, Map, Matrix, Name, Setting, V3, Value, dot, minus, unit};
-use orrastra_sculpt::{pulls, sculpt_settings};
+use orrastra_sculpt::{masks, pulls, sculpt_settings};
 use orrastra_strokes::{
     Brush, Eye, Laying, Sample, Stroke, Surface, Symmetry, Touch as Place, brush_settings, has_size,
 };
@@ -451,7 +451,12 @@ impl Inside {
         let smooths = ui.input.shift && !ui.input.ctrl;
         // paint has nothing to turn round
         let paints = self.look.brushes().kit() == Kit::Paint;
-        let (other, invert) = (smooths || paints && turned, turned && !paints);
+        // and smoothing would change the shape, which nobody wants who masks
+        let masks = self.has_mask_brush();
+        let (other, invert) = (
+            smooths && !masks || paints && turned,
+            turned && !paints || masks && smooths,
+        );
         let lines = ui.input.shift && ui.input.ctrl;
         let asked = Asked {
             parts: parts.clone(),
@@ -834,6 +839,12 @@ impl Inside {
         self.desk.jobs().must("Sculpting", work, after);
     }
 
+    /// Whether a stroke is being drawn that changes the shape of an object.
+    pub(crate) fn sculpts_now(&self) -> bool {
+        let stroke = self.brushing.stroke.as_ref();
+        stroke.is_some_and(|stroke| !masks(&stroke.begins.brush))
+    }
+
     /// Nothing of the stroke that is being drawn stays.
     fn drop_stroke(&mut self) {
         self.brushing.press = None;
@@ -847,6 +858,7 @@ impl Inside {
         if !self.brushes() || self.brushing.turns.is_some() {
             return;
         }
+        self.mask_keys(ui);
         for (key, by) in [("[", 1.0 / 1.1), ("]", 1.1)] {
             if ui.key(key) {
                 let (setting, size) = self.look.brushes().size();
@@ -966,7 +978,8 @@ impl Inside {
     /// The ring on the shape, and where the mirrors have it.
     fn draw_ring(&self, ui: &mut Ui, view: Rect, mouse: [f32; 2], other: bool) {
         let brush = self.look.brushes().brush(other);
-        let color = match (other, ui.input.ctrl && !ui.input.shift) {
+        let turned = ui.input.ctrl != ui.input.shift && (ui.input.ctrl || self.has_mask_brush());
+        let color = match (other, turned) {
             (true, _) => t::VALUE,
             (_, true) => t::CYAN,
             _ => t::AMBER,
@@ -1029,6 +1042,18 @@ impl Inside {
                 ui.again(0.0);
             }
             x += w + 4.0;
+        }
+        // paint lies in layers, and the button for their panel at the bottom has no name
+        if self.look.brushes().kit() == Kit::Paint {
+            let w = ui.width("Layers", Face::Plain, t::BODY) + 20.0;
+            x += 16.0;
+            if x + w > view.right() - 12.0 {
+                (x, y) = (view.x + 12.0, y + 32.0);
+            }
+            let shown = self.is_on("toggle_layers").unwrap_or(false);
+            if ui.state_button(Id::of("brush row layers"), rect(x, y, w, 28.0), "Layers", shown) {
+                self.go(ui, "toggle_layers");
+            }
         }
         self.brushing.row = y + 34.0 - view.y - top;
     }
@@ -1121,6 +1146,9 @@ impl Inside {
             [name, "Let go: done   Escape: back".into()]
         } else {
             let does = match self.look.brushes().kit() {
+                Kit::Sculpt if self.has_mask_brush() => {
+                    "Drag: mask   Ctrl, Shift: free   Ctrl+I: turn round   Alt+M: clear"
+                }
                 Kit::Sculpt => "Drag: sculpt   Ctrl: the other way   Shift: smooth",
                 Kit::Paint => "Drag: paint   Ctrl, Shift: erase",
             };

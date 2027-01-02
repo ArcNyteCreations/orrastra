@@ -4,5 +4,8 @@ pub fn main() {
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo::rustc-link-arg-tests=/STACK:67108864");
     }
-    orrastra_slang::compile(&["shaders/view.slang"], &["../gpu/shaders", "../field/shaders"]);
+    orrastra_slang::compile(
+        &["shaders/view.slang"],
+        &["../gpu/shaders", "../field/shaders", "../render/shaders"],
+    );
 }

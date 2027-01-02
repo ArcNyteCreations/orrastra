@@ -466,7 +466,7 @@ public void settle(Waiting* waiting, uint job, uint cell)
         if (as_ == TURN) continue;
         Step* s = r.steps + (word & NUMBER);
         bool begins = as_ != AS_WRITTEN || how_of(s) == BEGINS;
-        simple = kind_of(s) < JOIN && kind_of(s) != SWEEP && kind_of(s) != SHEETS && kind_of(s) != BEVEL && kind_of(s) != LEANED && begins == (i == 0);
+        simple = kind_of(s) < JOIN && kind_of(s) != SWEEP && kind_of(s) != SHEETS && kind_of(s) != BEVEL && kind_of(s) != LEANED && kind_of(s) != LOFT && begins == (i == 0);
     }
     *into = { first, simple ? many | SIMPLE : many, 0.0 };
 }
