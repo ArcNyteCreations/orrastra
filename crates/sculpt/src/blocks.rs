@@ -54,6 +54,8 @@ pub(crate) struct Block {
     pub moved: Vec<[f32; 3]>,
     /// What such a brush added besides, or how far the nearest ball or cube of *Boolean* is.
     pub added: Vec<f32>,
+    /// How far the surface is that Project goes onto.
+    pub onto: Option<Arc<[f32]>>,
     /// How much the mask lets a brush do. Empty where all of it.
     pub free: Vec<f32>,
 }

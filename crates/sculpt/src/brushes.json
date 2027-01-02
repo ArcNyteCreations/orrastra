@@ -36,5 +36,6 @@
 {"name": "Edge", "does": "edge", "strength": 0.5, "detail": 14.0},
 {"name": "Relax", "does": "relax", "strength": 0.5},
 {"name": "Fillet", "does": "fillet", "strength": 0.5},
+{"name": "Project", "does": "project", "strength": 1.0, "hardness": 0.5, "detail": 14.0, "distance": 0.5, "sides": "both"},
 {"name": "Randomize", "does": "randomize", "strength": 0.5, "height": 0.1, "detail": 16.0}
 ]

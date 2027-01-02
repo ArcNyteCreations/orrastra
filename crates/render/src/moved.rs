@@ -100,8 +100,8 @@ impl Moved {
             });
             *known.get(&chance?)?
         };
-        // how a crowd moved nobody asks yet: only plain views have them
-        let mut still = now.crowds == then.crowds;
+        // how these moved nobody asks yet: only plain views have them
+        let mut still = now.crowds == then.crowds && now.larges == then.larges;
         let mut all = vec![];
         for group in here.chunk_by(|a, b| a.id == b.id) {
             let id = group[0].id;
@@ -189,6 +189,7 @@ impl Subject {
                 .collect(),
             things: self.things.clone(),
             crowds: self.crowds.clone(),
+            larges: self.larges.clone(),
             objects: self.objects.clone(),
             ..Subject::default()
         }

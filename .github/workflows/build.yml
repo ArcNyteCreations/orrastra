@@ -314,7 +314,7 @@ jobs:
             crates: -p orrastra-view --test '[ps]*'
             pack: shapes
           - part: render engine  # what the picture engine gets of the view: with the part above it neared 15 minutes
-            crates: -p orrastra-view --test 'e*'
+            crates: -p orrastra-view --test 'e*' --test 'la*'
             pack: shapes
           - part: window  # the window as a whole. With "looking around" it neared 15 minutes
             crates: -p orrastra-window --test 'w*'
@@ -336,8 +336,10 @@ jobs:
           - part: render sooner  # what is seen sooner than it is worked out
             crates: -p orrastra-window --test 'so*'
             pack: panels
-          - part: programs  # started, used from outside and by an AI, and killed
-            crates: -p orrastra -p orrastra-mcp
+          - part: programs  # started, used from outside, and killed. With those of an AI it neared 15 minutes
+            crates: -p orrastra
+          - part: ai  # used by an AI
+            crates: -p orrastra-mcp
           # Every card a test opens makes the engine's programs anew, about 20 seconds on a slow machine (ci/software-vulkan.ps1 keeps it
           # from being two minutes). A new test of pictures lands in this one by itself.
           - part: render
@@ -388,7 +390,11 @@ jobs:
           # Renders from start to file. Each is a process with a card of its own. A new test lands in the first one by itself.
           - part: files
             crates: -p orrastra-output
-            later: '-- --skip killed_again --skip pause_stop --skip an_animation --skip what_moves'
+            later: '-- --skip killed_again --skip pause_stop --skip an_animation --skip what_moves --skip its_grain_goes_and --skip cuts_and_takes --skip broken_pictures'
+          - part: files long  # with the part above it neared 15 minutes
+            crates: -p orrastra-output --test finals
+            later: '-- its_grain_goes_and cuts_and_takes broken_pictures'
+            pack: files
           - part: files stopped
             crates: -p orrastra-output --test finals
             later: '-- killed_again pause_stop an_animation what_moves'
@@ -479,7 +485,7 @@ jobs:
             crates: -p orrastra-view --test like_cycles -- nodes pictures
             pack: shapes
           - part: surfaces  # and all else the picture engine gets of the view
-            crates: -p orrastra-view --test like_cycles --test 'e*' -- --skip nodes --skip pictures
+            crates: -p orrastra-view --test like_cycles --test 'e*' --test 'la*' -- --skip nodes --skip pictures
             pack: shapes
           - part: window tests
             crates: -p orrastra-window --lib --test '[!bcdlr]*'
