@@ -23,6 +23,39 @@ pub(crate) fn stands(place: &Place, p: V3) -> V3 {
     place.map(|row| row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3])
 }
 
+/// The way back. None when something is made flat.
+pub(crate) fn back(place: &Place) -> Option<Place> {
+    let [a, b, c] = place.map(|[x, y, z, _]| [x, y, z]);
+    let all = volume(place);
+    let columns = [cross(b, c), cross(c, a), cross(a, b)];
+    let turn: [V3; 3] = std::array::from_fn(|r| columns.map(|column| column[r] / all));
+    let at = turned(&turn, place.map(|row| 0.0 - row[3]));
+    let back: Place = std::array::from_fn(|r| [turn[r][0], turn[r][1], turn[r][2], at[r]]);
+    back.as_flattened().iter().all(|x| x.is_finite()).then_some(back)
+}
+
+/// How much larger what stands there is, as a power of e.
+pub(crate) fn larger(place: &Place) -> f64 {
+    volume(place).abs().max(1e-300).ln() / 3.0
+}
+
+/// Whether it turns nothing.
+pub(crate) fn is_straight(place: &Place) -> bool {
+    let long = (0..3)
+        .map(|r| (0..3).map(|c| place[r][c].powi(2)).sum::<f64>())
+        .sum::<f64>()
+        .sqrt();
+    (0..3).all(|r| {
+        (0..3).all(|c| {
+            if r == c {
+                place[r][c] > 0.0
+            } else {
+                place[r][c].abs() < 1e-5 * long
+            }
+        })
+    })
+}
+
 /// For ways a surface faces: what a stretched one needs so that they stay upright on it, whatever their length.
 pub(crate) fn for_normals(place: &Place) -> [V3; 3] {
     let [a, b, c] = place.map(|[x, y, z, _]| [x, y, z]);

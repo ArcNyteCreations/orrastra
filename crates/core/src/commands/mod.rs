@@ -35,6 +35,7 @@ mod loading;
 mod matching;
 mod materials;
 mod mirrored;
+mod model_parts;
 mod models;
 mod move_faces;
 mod move_on_face;
@@ -681,6 +682,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
         models::list(),
+        model_parts::list(),
         bevels::list(),
         bring::list(),
         matching::list(),
