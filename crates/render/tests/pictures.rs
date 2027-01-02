@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use orrastra_color::{Check, Colors, Grade, Output, looks, views};
 use orrastra_field::{Bevels, Gauge, NetMaker, Operation, Pulled, Seam, Shape, ShapeKind, Twin};
-use orrastra_geometry::{Dots, Formula, LightPicture, Picture, RowMath, ValueKind, Wrap};
+use orrastra_geometry::{Dots, Formula, LightPicture, Picture, Rays, RowMath, ValueKind, Wrap};
 use orrastra_gpu::{Buffer, Card, Format, Image, Memory, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
@@ -399,6 +399,65 @@ fn the_same_picture_whatever_the_works_are_like() {
         seed.begin(&scene.0, false, &scene.1, size, other, None).unwrap();
         assert!(sums(&mut seed) != first, "another seed gives other grain");
     }
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// Rays by which a material asks for its own object alone say the same with another object right among its parts, and without it.
+#[test]
+fn a_material_asks_its_own_object_wherever_its_parts_are() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let places: Vec<_> = (0..48_u32)
+        .map(|i| {
+            let at = [i % 7, i * 5 % 11, i * 3 % 5].map(|k| f64::from(k) * 0.3);
+            (i, upright([at[0] - 1.0, at[1] - 1.6, at[2]], 0.02))
+        })
+        .collect();
+    let (mut both, view) = (
+        trials::subject(
+            &vec![block([10.0, 6.0, 8.0]); 48],
+            &places,
+            sun([0.0, 0.0, 1.0], [0.0; 3], 1.0),
+        ),
+        look([4.0, -7.0, 5.0], [0.0, 0.0, 0.5], 0.4),
+    );
+    // it glows as much as is open around it
+    let out = Formula::attribute("sh_ng", ValueKind::Vector, [0.0; 3]);
+    let (rays, inside, own) = (8, false, true);
+    let asks = RowMath::Rays(Rays::Open { rays, inside, own });
+    let mut asking = Material::plain([0.0; 3]);
+    asking.mixture = Some(Mixture {
+        glow: Some(Formula::rows(asks, &[&out, &1.0.into()], ValueKind::Number)),
+        ..Default::default()
+    });
+    both.materials = vec![asking];
+    both.objects = vec![Object::default(); 2];
+    both.lamps.clear();
+    for thing in &mut both.things {
+        (thing.material, thing.object) = (0, thing.id % 2);
+    }
+    let mut alone = both.clone();
+    alone.things.retain(|t| t.object == 1);
+    let mut seen = [Limits { page: 7, ..SMALL }, SMALL].into_iter().flat_map(|limits| {
+        [&both, &alone].map(|subject| {
+            let scene = (subject.clone(), view);
+            let mut tracer = stage.began(limits, &scene, [64, 48], 1);
+            let light = light(&mut tracer);
+            light.into_iter().zip(tracer.given().unwrap()).collect::<Vec<_>>()
+        })
+    });
+    let [pages_both, pages_alone, all_both, all_alone] = std::array::from_fn(|_| seen.next().unwrap());
+    for (both, alone) in [(pages_both, &pages_alone), (all_both, &all_alone)] {
+        let of_it = || {
+            both.iter()
+                .zip(alone)
+                .filter(|((_, a), (_, b))| a.thing % 2 == 1 && a.thing == b.thing)
+        };
+        assert!(of_it().all(|((a, _), (b, _))| a == b), "it asked the other object");
+        let partly = of_it().filter(|((a, _), _)| a[1] > 0.0 && a[1] < 1.0).count();
+        assert!(partly > 100, "its own parts cover it: {partly}");
+    }
+    assert!(pages_alone.iter().zip(&all_alone).all(|((a, _), (b, _))| a == b));
     assert_eq!(stage.card.mistakes(), 0);
 }
 
