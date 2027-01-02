@@ -10,13 +10,9 @@ use super::*;
 use crate::placed::{Pictures, SubjectThere, sent};
 use crate::plain::{Plains, Wires};
 use crate::programs::side_by_side;
+use crate::recipes::tests::dice::Dice;
 use crate::recipes::{Recipes, Sorting, programs};
 use crate::{Material, Strands, Subject, Thing};
-
-#[path = "../../../field/tests/dice/mod.rs"]
-#[allow(dead_code)]
-mod dice;
-use dice::Dice;
 
 type P3 = [f64; 3];
 
