@@ -5,6 +5,7 @@
 
 mod fbx;
 mod gltf;
+pub mod mtlx;
 mod place;
 mod track;
 

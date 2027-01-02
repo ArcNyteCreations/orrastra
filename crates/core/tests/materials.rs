@@ -140,10 +140,154 @@ fn a_material_goes_out_and_comes_back() {
         }
         let kept = |m: &Material| m.all().map("from_file").and_then(|of| of.get("kept").cloned());
         assert_eq!(kept(&first), kept(&second));
+        // in the words of OpenPBR, and from these back into Blender's
+        let (through, last) = (
+            folder.path().join(format!("{i}.mtlx")),
+            folder.path().join(format!("{i} again.glb")),
+        );
+        let said = bench.exported(&format!("One {i}"), &through, "auto");
+        if said.contains("which way it is brushed") {
+            continue; // the one thing that gets lost there
+        }
+        let open = bench.imported(&through);
+        bench.exported(open.label().unwrap(), &last, "auto");
+        alike(&first, &bench.imported(&last));
     }
 }
 
 /// A flat square with nodes on it: what differs from place to place is in the pictures of the file, and bumps rise along the UV map.
+/// The numbers of a look, by their names, where they aren't as usual.
+fn numbers(of: &Material) -> Vec<(String, Vec<f64>)> {
+    let all = orrastra_scene::material_settings(of.model()).flat_map(|(_, all)| all);
+    let all = all.filter(|s| s.id.starts_with(of.model())).map(|s| {
+        let value = of.setting(&s.id).unwrap_or(&s.default);
+        let one = || match value {
+            Value::Bool(on) => vec![f64::from(*on)],
+            value => vec![value.number().unwrap()],
+        };
+        (
+            s.id.to_string(),
+            value.numbers::<3>().map_or_else(one, |all| all.to_vec()),
+        )
+    });
+    all.collect()
+}
+
+fn alike(a: &Material, b: &Material) {
+    for ((name, a), (_, b)) in numbers(a).iter().zip(numbers(b)) {
+        let same = a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-4 * a.abs().max(1.0));
+        assert!(same, "{name}: {a:?} became {b:?}");
+    }
+}
+
+/// An OpenPBR surface goes out and comes back as it was, with what nobody here shows. Standard Surface becomes one. What only other
+/// programs know is shown by what can be guessed, said, and kept with the scene word for word.
+#[test]
+fn a_material_goes_through_materialx() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str, kind: &str, inputs: &str| {
+        let inputs: String = (inputs.split(';').map(|i| i.split(' ').collect::<Vec<_>>()))
+            .map(|i| {
+                format!(
+                    r#"<input name="{}" type="{}" value="{}" {}/>"#,
+                    i[0],
+                    i[1],
+                    i[2],
+                    i.get(3).unwrap_or(&"")
+                )
+            })
+            .collect();
+        let text = format!(
+            r#"<?xml version="1.0"?><materialx version="1.39" colorspace="lin_rec709"><{kind} name="s" type="surfaceshader">{inputs}</{kind}>
+            <surfacematerial name="{name}" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s"/></surfacematerial></materialx>"#
+        );
+        let at = folder.path().join(format!("{name}.mtlx"));
+        std::fs::write(&at, &text).unwrap();
+        (bench.imported(&at), text)
+    };
+    let (open, _) = file(
+        "Open",
+        "open_pbr_surface",
+        "base_color color3 0.1,0.2,0.3;base_metalness float 0.5;specular_roughness float 0.45;specular_roughness_anisotropy float 0.25;\
+         transmission_weight float 0.3;transmission_color color3 1,0.5,0.5;transmission_depth float 20 unit=\"centimeter\";coat_weight float 0.7;\
+         coat_ior float 1.8;fuzz_weight float 0.2;thin_film_weight float 1;thin_film_thickness float 400 unit=\"nanometer\";\
+         emission_luminance float 500;geometry_opacity float 0.9;geometry_thin_walled boolean true"
+            .replace("         ", "")
+            .as_str(),
+    );
+    assert_eq!(open.setting("openpbr.thin_film_thickness").unwrap().number(), Some(0.4));
+    let to = folder.path().join("back.mtlx");
+    let said = bench.exported("Open", &to, "auto");
+    assert!(!said.contains("Not in it") && !said.contains("pictures"), "{said}");
+    let back = bench.imported(&to);
+    alike(&open, &back);
+    let text = std::fs::read_to_string(&to).unwrap();
+    assert!(text.contains(r#"name="transmission_depth" type="float" value="20" unit="centimeter""#));
+
+    let (standard, _) = file(
+        "Standard",
+        "standard_surface",
+        "base float 1;base_color color3 0.5,0.4,0.3;coat float 0.5;coat_color color3 1,0,0;emission float 2;thin_film_thickness float 300;opacity color3 0.5,0.5,0.5",
+    );
+    for (name, x) in [
+        ("specular_roughness", 0.2),
+        ("coat_weight", 0.5),
+        ("emission_luminance", 2000.0),
+        ("thin_film_thickness", 0.3),
+        ("geometry_opacity", 0.5),
+    ] {
+        assert_eq!(
+            standard.setting(&format!("openpbr.{name}")).unwrap().number(),
+            Some(x),
+            "{name}"
+        );
+    }
+
+    let (strange, text) = file(
+        "Strange",
+        "glitter_surface",
+        "base_color color3 0.5,0.25,0.125;flakes float 9",
+    );
+    assert_eq!(
+        strange.setting("principled.base_color"),
+        Some(&[0.5, 0.25, 0.125].into())
+    );
+    let kept = strange.all().map("from_file").unwrap();
+    assert!(
+        kept.get("lost").unwrap().list().unwrap()[0]
+            .text()
+            .unwrap()
+            .contains("glitter_surface")
+    );
+    assert_eq!(kept.map("kept").unwrap().text("mtlx").map(|t| &**t), Some(&*text));
+}
+
+/// What is told in Blender's words looks the same when OpenPBR's words tell it.
+#[test]
+fn nodes_go_out_to_materialx() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/materialx/values.mtlx");
+    bench.run("import_materials_of", [("path", file.into())]);
+    bench.until(|s| s.scene.material_said("tiledimage").is_some());
+    let to = folder.path().join("tiles.mtlx");
+    let said = bench.exported("tiledimage", &to, "512");
+    assert!(said.contains("512 by 512"), "{said}");
+    let back = bench.imported(&to);
+    let (node, out) = back.fed("openpbr.emission_color").unwrap();
+    let now = bench.0.now();
+    let image = now.scene.nodes().get(node).unwrap();
+    let shown = folder.path().join("tiles_textures/emission_color.png");
+    assert_eq!(out, "colour");
+    assert_eq!(
+        std::path::Path::new(image.setting("image").unwrap().text().unwrap()),
+        shown
+    );
+    assert_eq!(image.setting("holds").unwrap(), &"colour".into());
+    assert!(shown.is_file());
+}
+
 #[test]
 fn nodes_go_out_as_pictures() {
     let bench = Bench::new();

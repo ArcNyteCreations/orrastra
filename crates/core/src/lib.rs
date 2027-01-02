@@ -26,10 +26,12 @@ mod home;
 mod journal;
 mod keyed;
 mod kit;
+mod leaving;
 mod lines;
 mod look;
 mod memory;
 mod near;
+mod open_pbr_out;
 mod outliner;
 mod paper;
 mod performance;
@@ -45,6 +47,7 @@ mod rulers;
 mod scripts;
 mod search;
 mod sessions;
+mod sheets;
 mod simulations;
 mod solid;
 mod steps;
@@ -87,9 +90,9 @@ pub use finals::{
     now_in_words, sound_of_video, step, unfinished,
 };
 pub use folders::Folders;
-pub use gltf_out::Leaving;
 pub use home::{Home, Recent};
 pub use kit::KitPiece;
+pub use leaving::{Leaving, MaterialFile};
 pub use lines::{line, lines, python as python_value};
 pub use look::{
     Aim, Alone, Arrange, Channel, Colors, Compare, Editor, Go, Kinds, Look, Navigation, Only, Opens, Outline, Pie,
