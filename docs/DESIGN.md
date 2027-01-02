@@ -227,6 +227,13 @@ An object has one material: what it is made of, how that looks, and what lies on
 - **Its ends go by other objects** through `Reads::Places`: where the origins of the objects stand that some settings name, seen from the one in `from`. Only places count, so another look or shape of the holder makes nothing anew. One that is gone leaves the end where the step says.
 - **Form 5 of the scene file** turns old cables, which gave faces, over: a *Material Output* they went through becomes the one for shapes, and what takes only faces gets a mesh of them.
 
+## Glowing windows
+
+- **A Window is light without a body** (`nodes/screens`): flat sheets for its panel, glow, frame, bars and letters, each with a color and a brightness at every point. So they are faces, unlike our shapes, and an *Energy Surface* with *Use Point Colors* makes them shine. *Glowing Window* in the Add menu makes all of it as one object (`core/commands/windows.rs`, the ready ones in `windows.json`).
+- **Parts go by the window they stand in.** A bar or a text is laid out anew at its window's width and in its look, and comes in when the window is written. So a part hands on what it is, with its settings as they are now, as a note on its geometry (`window_item`). When another node changed the points, the note no longer fits them, and the part stands in the window as the shape that it is. So does everything else that is wired in.
+- **Graphs show what was** through `Reads::Past`: what the keys of some settings gave from frame 0 to now. What comes by a wire or an expression counts as it is now.
+- **Letters** come from the same fonts as those of *Text* (`nodes/shapes/text`), with 8 steps to a bend, which is enough for what is a few centimeters high.
+
 ## Keys, time and constraints
 
 - **Keys are kept in an action** (`scene::Action`), a record beside objects and nodes with an id of its own, never in the thing that moves. An action has channels, one for each setting or number of it, by a path that counts from the thing the action is used on: `location.x`, `constraints.c1.influence`. So one action can serve several, and its layers,

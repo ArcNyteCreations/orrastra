@@ -164,7 +164,7 @@ command	create_pyro	5	Water, fire, smoke, sand
 command	create_subnet	2	Node editor
 command	create_tap	5	Water, fire, smoke, sand
 command	create_weather	5	Weather
-command	create_window	5	Glowing screens in the scene
+command	create_window	4	Glowing screens in the scene
 command	create_wired_node	2	Node editor
 command	create_zone	2	Node editor
 command	creature_joints	5	Creatures, feathers, armor, stone hide, straps and buckles
@@ -1258,16 +1258,16 @@ node	volume_sample	2	Math, value and text nodes
 node	volume_slope	2	Math, value and text nodes
 node	weather	5	Weather
 node	weather_solver	5	Water, fire, smoke, sand
-node	window	5	Glowing screens in the scene
-node	window_bar	5	Glowing screens in the scene
-node	window_buttons	5	Glowing screens in the scene
-node	window_columns	5	Glowing screens in the scene
-node	window_drawing	5	Glowing screens in the scene
-node	window_graph	5	Glowing screens in the scene
-node	window_group	5	Glowing screens in the scene
-node	window_icon	5	Glowing screens in the scene
-node	window_lamps	5	Glowing screens in the scene
-node	window_line	5	Glowing screens in the scene
-node	window_list	5	Glowing screens in the scene
-node	window_log	5	Glowing screens in the scene
-node	window_text	5	Glowing screens in the scene
+node	window	4	Glowing screens in the scene
+node	window_bar	4	Glowing screens in the scene
+node	window_buttons	4	Glowing screens in the scene
+node	window_columns	4	Glowing screens in the scene
+node	window_drawing	4	Glowing screens in the scene
+node	window_graph	4	Glowing screens in the scene
+node	window_group	4	Glowing screens in the scene
+node	window_icon	4	Glowing screens in the scene
+node	window_lamps	4	Glowing screens in the scene
+node	window_line	4	Glowing screens in the scene
+node	window_list	4	Glowing screens in the scene
+node	window_log	4	Glowing screens in the scene
+node	window_text	4	Glowing screens in the scene

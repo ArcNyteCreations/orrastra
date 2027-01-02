@@ -2,8 +2,8 @@
 //! Fonts: the outlines and widths of letters, and which pairs of them stand closer. In units of the font's tallest box, so letters
 //! of size 1 have lines 1 m high.
 
-use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use anyhow::{Context, Result, ensure};
 use harfrust::font::glyph::outline::{DrawMemory, DrawOptions, PathSink};
@@ -51,17 +51,25 @@ const FAMILIES: [(&str, &[usize]); 6] = [
 ];
 
 /// A font. Several files stand in for each other's missing letters.
-pub(super) struct Face {
+#[derive(Clone)]
+pub(crate) struct Face {
     files: Vec<Font>,
     /// One unit of the first file in lines.
     unit: f64,
     /// How far the letters go up from the base line, and down.
     pub up: f64,
     pub down: f64,
+    /// How wide each of the letters is that stand for an icon, [`ICONS`] and those behind it. 0 when it has none.
+    pub icons: f64,
+    /// What [`Face::pairs`] found so far.
+    pairs: Arc<Mutex<HashMap<[char; 2], f64>>>,
 }
 
+/// The first of the letters that are left free for everyone's own signs.
+pub(crate) const ICONS: u32 = 0xe000;
+
 /// Whether this is a font that comes with Orrastra.
-pub(super) fn is_own(name: &str) -> bool {
+pub(crate) fn is_own(name: &str) -> bool {
     FAMILIES.iter().any(|(own, _)| *own == name)
 }
 
@@ -97,7 +105,19 @@ impl Face {
             up: line.ascender.to_f64() * unit,
             down: -line.descender.to_f64() * unit,
             files,
+            icons: 0.0,
+            pairs: Arc::default(),
         })
+    }
+
+    /// With letters as large as those of another font that it stands beside in a row, and the same icons.
+    pub fn beside(mut self, other: &Face) -> Face {
+        let [own, others] = [&self, other].map(|face| f64::from(face.files[0].units_per_em()));
+        let by = other.unit * others / own / self.unit;
+        (self.unit, self.up, self.down) = (self.unit * by, self.up * by, self.down * by);
+        self.icons = other.icons;
+        self.pairs = Arc::default();
+        self
     }
 
     /// The file that has a letter, and its number there. The box for a missing one when none has it.
@@ -115,6 +135,7 @@ impl Face {
 
     pub fn width(&self, letter: char) -> f64 {
         let (letter, times) = match letter {
+            _ if self.icons > 0.0 && (ICONS..ICONS + 256).contains(&u32::from(letter)) => return self.icons,
             '\n' | '\r' => return 0.0,
             '\t' => (' ', 4.0),
             letter => (letter, 1.0),
@@ -143,10 +164,16 @@ impl Face {
 
     /// How much closer or further apart each two letters go, as the font asks.
     pub fn pairs(&self, pairs: impl Iterator<Item = [char; 2]>) -> HashMap<[char; 2], f64> {
-        let shapers: Vec<ShaperFont> = self.files.iter().map(ShaperFont::new).collect();
-        let mut known = HashMap::new();
-        for pair in pairs {
-            known.entry(pair).or_insert_with(|| {
+        let pairs: HashSet<[char; 2]> = pairs.collect();
+        let mut all = self.pairs.lock().unwrap_or_else(PoisonError::into_inner);
+        let new: Vec<_> = pairs.iter().filter(|pair| !all.contains_key(*pair)).collect();
+        // which takes a moment, and most texts have none
+        let shapers: Vec<ShaperFont> = match new[..] {
+            [] => vec![],
+            _ => self.files.iter().map(ShaperFont::new).collect(),
+        };
+        for pair in new {
+            all.entry(*pair).or_insert_with(|| {
                 let [(file, _), (other, _)] = pair.map(|letter| self.find(letter));
                 if file != other || pair.iter().any(|letter| letter.is_whitespace()) {
                     return 0.0;
@@ -172,7 +199,7 @@ impl Face {
                 apart as f64 * self.unit(file)
             });
         }
-        known
+        pairs.into_iter().map(|pair| (pair, all[&pair])).collect()
     }
 }
 
