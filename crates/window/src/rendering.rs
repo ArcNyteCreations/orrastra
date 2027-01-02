@@ -701,6 +701,7 @@ impl Inside {
             _ => None,
         });
         let masks: Vec<Name> = masks.collect();
+        let alone = masks.clone();
         // How materials look is asked of nodes only where a view shows it.
         let (engine, number, time) = (self.desk.engine().clone(), self.now.version, self.wanted.time);
         let covered = |id: &Name| scene.nodes().get(id).is_some_and(|node| has_pictures(&scene, node));
@@ -737,7 +738,15 @@ impl Inside {
             .keep_up(&self.desk, "Rendered view", version, move |before, job| {
                 let (_, old) = before;
                 let results = engine.results(WHO);
-                if fed && !results.done {
+                // A view that just began to show a mask alone: the results are done, but for what was wanted before.
+                let lacks = |mask: &Name| {
+                    let want = Want {
+                        node: mask.clone(),
+                        facts: false,
+                    };
+                    results.scene.nodes().get(mask).is_some() && !results.all.contains_key(&want)
+                };
+                if fed && (!results.done || alone.iter().any(lacks)) {
                     return Ok(before.clone()); // they come, and until then the last ones are better than none
                 }
                 // while a hand drags, they are often a step behind: with the newest scene its paint would miss what was just wired
@@ -783,7 +792,10 @@ impl Inside {
             _ if long < SOON => vec![],
             Some([made, of]) => vec![
                 format!("{what} gets ready: {made} of {of}, {seconds} s"),
-                "The graphics card is set up for it. Next time it is quicker".into(),
+                match what {
+                    "Paint" => "Your strokes are kept and show when it is ready".into(),
+                    _ => "The graphics card is set up for it. Next time it is quicker".into(),
+                },
             ],
             None => vec![format!("The rendered picture is on its way, {seconds} s")],
         }

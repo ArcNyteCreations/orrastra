@@ -721,6 +721,7 @@ fn stands(
                     object: 0,
                 },
                 STILL,
+                false,
             )?;
         }
     }

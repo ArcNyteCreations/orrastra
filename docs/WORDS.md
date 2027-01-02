@@ -63,6 +63,9 @@ wrong way costs a reader more than no name at all.
 | band | A cut only along its outline, so wide | |
 | pattern, copy | A step that does others again in a row, a grid or a ring: the node `pattern`; one place where it does so. Copy 0 is the step itself | A copy of an object |
 | piece | What a cut took out, as an object of its own | A kit piece |
+| loft, section, `field::Loft` | A solid through outlines one over the other; one of these, with its place, size and turn | A section of a document or a file |
+| flow, section, `field::FlowSection` | A shape that is moved, sized and turned smoothly from height to height: the node `flow` and the command `add_section`; what it has at one height | `loft::flow`, the curve through the sections |
+| ring, `field::ring` | The line all the way round a shape at one height | A pattern in a ring |
 | cutter | What was cut with, without its place: outline, size, depth, edges | |
 | hardware, `hardware` | Holes, screws, rivets, vents, panels and handles by standard sizes: one step on a face | The graphics card and other parts of a computer |
 | kit piece, `kit_piece`, `core::KitPiece` | A part a person kept, to put it on faces: the step on a face; the file of it | `core::Kit` |

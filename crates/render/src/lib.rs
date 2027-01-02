@@ -45,7 +45,9 @@ pub use detail::{Branch, Detail};
 pub use lights::{Doors, Front, Lamp, LampKind, Slide};
 pub use masked::{Masked, MaskedOnCard, MaskedThere};
 pub use matcap::{MATCAPS, MatCap};
-pub use material::{Column, KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot};
+pub use material::{
+    Column, GlassShadow, KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot,
+};
 pub use moved::{Finder, Moved, Sight};
 pub use plain::{Plain, Point};
 pub use reference::{Reference, reference};

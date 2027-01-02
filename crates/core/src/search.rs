@@ -26,8 +26,6 @@ pub enum FoundKind {
     },
     /// A type of node the person made, by its id.
     Asset(Name),
-    /// A tool people know from elsewhere that is not here yet, and what to know about that.
-    Later(&'static str),
     /// A brush, by what it is for and its name.
     Brush(Kit, Name),
     Preference(&'static Preference),
@@ -36,14 +34,6 @@ pub enum FoundKind {
     /// A setting of what is picked, by its name.
     Setting(Name),
 }
-
-/// What people look for that is not here yet: its name, other words for it, and what it comes with. A tool that is built goes out
-/// of here.
-const LATER: [(&str, &str, &str); 1] = [(
-    "Add a Section",
-    "loft ring swell flow",
-    "It comes with shapes that blend from one outline to another",
-)];
 
 /// The kind of zone, as `create_zone` calls it, that a type of node is the start or the end of; true for the start.
 pub fn zone_of(kind: &str) -> Option<(&'static str, bool)> {
@@ -146,13 +136,6 @@ pub fn search(query: &str, chosen: &Preferences) -> Vec<(usize, Found)> {
     let mut all: Vec<(usize, Found)> = shown
         .filter_map(|c| Some((search.rate(c.name, &format!("{} {}", c.words, c.help))?, of_command(c))))
         .collect();
-    all.extend(LATER.iter().filter_map(|(name, words, why)| {
-        let found = Found {
-            what: FoundKind::Later(why),
-            name: (*name).into(),
-        };
-        Some((search.rate(name, words)? + 150, found))
-    }));
     for (kit, before, words) in [
         (Kit::Sculpt, "Sculpt With", "sculpt brush"),
         (Kit::Paint, "Paint With", "paint brush color"),
@@ -203,12 +186,5 @@ mod tests {
         for typed in ["cyl", "cone", "sphere", "clyidner"] {
             assert!(!is_near(typed, "cylinder"), "{typed}");
         }
-    }
-
-    #[test]
-    fn what_is_built_is_not_said_to_come_later() {
-        let built = |name: &str| crate::commands().iter().any(|c| c.name.trim_end_matches("...") == name);
-        let all: Vec<_> = super::LATER.iter().map(|l| l.0).filter(|name| built(name)).collect();
-        assert!(all.is_empty(), "take {all:?} out of LATER");
     }
 }

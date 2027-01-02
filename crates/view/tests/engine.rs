@@ -859,6 +859,22 @@ fn lights_of_a_scene_light_as_their_numbers_say() {
         seen(&with(&[("sun", r#"{"kind": "sun"}"#, r#"{"viewport": false}"#)])),
         [0.0; 3]
     );
+    // what is chosen for bright patterns gets there
+    for chosen in [false, true] {
+        let mut scene = with(&[("lamp", &format!(r#"{{"caustics": {chosen}}}"#), "{}")]);
+        let all: Vec<_> = scene
+            .objects()
+            .iter()
+            .map(|(id, o)| (id.clone(), Object::clone(o)))
+            .collect();
+        for (id, mut object) in all {
+            object.set("caustics", chosen.into());
+            scene.set_object(&id, object);
+        }
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
+        assert_eq!([subject.lamps[0].throws, subject.objects[0].throws], [chosen; 2]);
+    }
     assert_eq!(tracer.card().mistakes(), 0);
 }
 

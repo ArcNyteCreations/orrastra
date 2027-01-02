@@ -131,7 +131,8 @@ impl<'a> Standing<'a> {
     }
 
     /// `moves`: where its places lie in the list of all ways while the shutter is open, and those places.
-    pub fn add(&mut self, thing: &Thing, (moves, moments): (u32, &[Rows])) -> Result<()> {
+    /// `throws`: it makes bright patterns of light.
+    pub fn add(&mut self, thing: &Thing, (moves, moments): (u32, &[Rows]), throws: bool) -> Result<()> {
         let form = self.forms.get(thing.form as usize).context("a thing without a form")?;
         let Some((back, mut least)) = turned_back(&thing.place) else {
             return Ok(()); // it is flat or not there at all: nothing to see
@@ -149,7 +150,7 @@ impl<'a> Standing<'a> {
             id: thing.id,
             object: thing.object,
             moves,
-            spare: 0,
+            throws: throws.into(),
         });
         if moves != 0 {
             // the hardware knows one place for each: what moves is a box that our own code looks into
@@ -176,6 +177,14 @@ impl<'a> Standing<'a> {
         self.rows.push(rows);
         self.trees.push(form.tree.as_deref());
         Ok(())
+    }
+
+    /// The boxes of all that makes bright patterns.
+    pub fn thrown(&self) -> Vec<[V3; 2]> {
+        let all = self.things.iter().zip(&self.boxes);
+        all.filter(|(thing, _)| thing.throws != 0)
+            .map(|(_, around)| *around)
+            .collect()
     }
 }
 
@@ -415,7 +424,8 @@ fn crowd_there(
         _ => 0.0,
     });
     let mut standing = Standing::new(&forms.all, middle, &|_| 0.0);
-    crowd.things.iter().try_for_each(|thing| standing.add(thing, STILL))?;
+    let mut things = crowd.things.iter();
+    things.try_for_each(|thing| standing.add(thing, STILL, false))?;
     let pages = PagesThere::new(card, turns, standing, most, is_solid, &|_| false)?;
     Ok(CrowdThere {
         middle,

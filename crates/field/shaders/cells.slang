@@ -231,9 +231,10 @@ Kept keep(Recipe* r, uint first, uint many, float3 p, float d, uint* notes)
             else if (is_past(s, how, p, d, how == UNION ? now.high : max(now.high, -now.low))) continue;
             else
             {
-                Value one = plain(solid<true>(r, s, p), steep(s));
+                Value one = of_solid(r, s, p);
+                float wide = d * steep_near(r, s, p, d);
                 if (as_ == OPPOSITE) one = opposite(one);
-                other = { one.v - d * one.grows, one.v + d * one.grows, one, n };
+                other = { one.v - wide, one.v + wide, one, n };
             }
             if (how == BEGINS)
             {
@@ -466,7 +467,7 @@ public void settle(Waiting* waiting, uint job, uint cell)
         if (as_ == TURN) continue;
         Step* s = r.steps + (word & NUMBER);
         bool begins = as_ != AS_WRITTEN || how_of(s) == BEGINS;
-        simple = kind_of(s) < JOIN && kind_of(s) != SWEEP && kind_of(s) != SHEETS && kind_of(s) != BEVEL && kind_of(s) != LEANED && begins == (i == 0);
+        simple = kind_of(s) < JOIN && kind_of(s) != SWEEP && kind_of(s) != SHEETS && kind_of(s) != BEVEL && kind_of(s) != LEANED && kind_of(s) != LOFT && begins == (i == 0);
     }
     *into = { first, simple ? many | SIMPLE : many, 0.0 };
 }

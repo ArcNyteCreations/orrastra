@@ -9,12 +9,14 @@ mod apart;
 mod bevel;
 mod cage;
 mod deform;
+mod flow;
 mod gauge;
 mod grid;
 mod handles;
 mod hang;
 mod inset;
 mod leaf;
+mod loft;
 mod mesh;
 mod mouths;
 pub mod nurbs;
@@ -35,12 +37,14 @@ pub use apart::{changed, moved_onto};
 pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
 pub use cage::{Belt, Cage, CageFace, CagePoint, Parted, off_line};
 pub use deform::{Deform, Heights};
+pub use flow::{FlowSection, ring};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
 pub use handles::{
     Bearing, Bevels, Course, Eye, FaceOutline, Handle, HandleKind, Kinds, Made, Net, NetEdge, NetFace, NetMaker,
     NetPiece, NetPoint, Reached, Rim, RimSide, Rims, Sight, Standing, Twin, Unbeveled, face_axes,
 };
 pub use hang::{Ground, Stand, Stands, goes_round, rises, stand};
+pub use loft::{Loft, Section, SectionForm};
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{
     Bar, Bend, Change, Contour, Ends, Inside, Lean, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind,

@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use crate::Tree;
+use crate::flow::{Flow, FlowSection};
 use crate::sweep::{beside, outward};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
 
@@ -38,6 +39,14 @@ pub enum Deform {
     },
     /// `axis` follows a line of points and goes straight on past its ends.
     Curve { axis: usize, points: Vec<P3> },
+    /// Across the axis, moved, sized and turned as these say, and smoothly so between them. Beyond the first and the last as there.
+    /// What is sized and turned stays where it is at `middle`. `square`: whether it begins and ends without a slope.
+    Flow {
+        axis: usize,
+        middle: [f64; 2],
+        sections: Vec<FlowSection>,
+        square: [bool; 2],
+    },
     /// The surface pushed out and in by noise.
     Noise {
         height: f64,
@@ -66,6 +75,7 @@ pub struct Heights {
 pub(crate) struct Deformed {
     pub of: Deform,
     pub legs: Vec<Leg>,
+    pub flow: Option<Flow>,
     tree: Tree,
     /// Of a curve: how sharply it turns at most. Of a cage: how much two moves can differ for each meter. Of what pushes the
     /// surface: how steep it is.
@@ -110,6 +120,7 @@ impl Deformed {
         let mut made = Deformed {
             of: of.clone(),
             legs: vec![],
+            flow: None,
             tree: Tree::default(),
             much: 0.0,
             steep: 0.0,
@@ -117,6 +128,12 @@ impl Deformed {
         };
         match of {
             Deform::Curve { points, .. } => made.follow(points),
+            Deform::Flow {
+                middle,
+                sections,
+                square,
+                ..
+            } => made.flow = Some(Flow::new(*middle, sections, *square)),
             Deform::Cage {
                 low,
                 high,
@@ -349,11 +366,25 @@ impl Deformed {
                 [1.0 / (1.0 - old); 2]
             }
             Deform::Curve { axis, .. } => self.back_along(*axis, p, d, each),
+            Deform::Flow { axis, .. } => {
+                let ([u, v], flow) = (others(*axis), self.flow());
+                let here = flow.at(p[*axis]);
+                let mut q = p;
+                [q[u], q[v]] = here.back([p[u], p[v]]);
+                let stretch = flow.stretch(&here, here.off([p[u], p[v]]), d);
+                each(q, d * stretch[1]);
+                stretch
+            }
             Deform::Noise { .. } | Deform::Picture { .. } => {
                 each(p, d);
                 [1.0; 2]
             }
         }
+    }
+
+    /// Of a flow, which has it.
+    fn flow(&self) -> &Flow {
+        self.flow.as_ref().expect("a flow is made with it")
     }
 
     /// How far a place is from a leg, and where on the straight shape it comes from.
@@ -522,6 +553,10 @@ impl Deformed {
                 let off = add(scale(leg.axes[1], q[u]), scale(leg.axes[2], q[v]));
                 p = add(leg.at, add(on, off));
             }
+            Deform::Flow { axis, .. } => {
+                let [u, v] = others(*axis);
+                [p[u], p[v]] = self.flow().at(q[*axis]).there([q[u], q[v]]);
+            }
             Deform::Noise { .. } | Deform::Picture { .. } => {}
         }
         p
@@ -532,6 +567,15 @@ impl Deformed {
         if let Deform::Noise { height, .. } | Deform::Picture { height, .. } = &self.of {
             let all = [low.map(|x| x - height.abs()), high.map(|x| x + height.abs())];
             return [all; 2];
+        }
+        if let Deform::Flow { axis, .. } = &self.of {
+            // not by samples: a section that reaches only a little way would stand between them
+            let [u, v] = others(*axis);
+            let across = [low, high].map(|p| [p[u], p[v]]);
+            let found = self.flow().bounds(across[0], across[1], [low[*axis], high[*axis]]);
+            let (mut from, mut to) = (low, high);
+            ([from[u], from[v]], [to[u], to[v]]) = (found[0], found[1]);
+            return [[from, to]; 2];
         }
         const MANY: usize = 16;
         let (mut from, mut to) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
@@ -625,6 +669,10 @@ impl Deformed {
             Deform::Stretch { along, across, .. } => along.max(*across),
             Deform::Wave { height, length, .. } => sheared(height * 2.0 * std::f64::consts::PI / length),
             Deform::Cage { .. } => 1.0 + self.steep,
+            Deform::Flow { axis, .. } => {
+                let [u, v] = others(*axis);
+                self.flow().at(q[*axis]).grows([q[u], q[v]])
+            }
             _ => 1.0,
         }
     }

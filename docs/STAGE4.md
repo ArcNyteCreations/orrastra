@@ -152,7 +152,7 @@ The owner agreed on December 31, 2026 to these six. They were judged from pictur
 - **No tool is there only to keep a mesh tidy** (the owner, Jan 1 2027). Our solids have no holes to close, no doubled points and no polygons to arrange, so these are out: fill and grid fill, merge points and auto merge, dissolving to clean up, subdivide, poke and triangulate, support loops, and quads and UV seams by hand. Three others have a good aim and get a way of their own, which leaves what is round or smooth as it is:
   - *Bridge* is a true curve from one face to another, a step of its own that changes neither of the two. First between ends with the same outline, circles included, by exact bends in one plane. Ends that differ, or a twist on the way, wait for a solid that goes over from one outline to another.
   - *The knife* belongs to the cutter: an outline drawn on a face, true circles included, splits the face and leaves it flat, and what is inside can be pulled.
-  - *Loop cut* stays as it is until *Add a Section* takes its place: a ring that is moved and sized, and the shape flows smoothly through it. It needs the same solid as unlike bridges.
+  - *Loop cut* stays as it is until *Add a Section* takes its place: a ring that is moved and sized, and the shape flows smoothly through it. *Add a Section* is there (DESIGN.md, *Shapes*), on any part; Loop cut goes once the owner has tried both.
 - **Soft shapes** are the same cage with a switch, smoothed, with a crease on each edge, drawn as stage 3's curved sheets. Fields and smooth cages join and cut like any two solids.
 
 ### Placing
@@ -192,6 +192,7 @@ The owner agreed on December 31, 2026 to these six. They were judged from pictur
 - **One library** for parts, cutters, brushes, materials, lights and whole pieces of scenes. A thing in it is a small scene of ours in a folder, so everything that can be saved can be shared. Putting it in the scene copies it or links it, by choice, and a linked one can have changes on top.
 - **One import that looks at the file.** Dropping a file asks nothing that it can find out; size, axes and what was left out are said afterwards, and can be changed after the import. Everything that comes in keeps where from, so a newer version can take its place with materials and paint kept.
 - **What is brought in stays what it is.** A mesh is a mesh and can be cut; it becomes a field when somebody asks.
+- **Export and UVs come after the launch** (the owner, January 1, 2027): pieces 26 and 27 and test 7. The next two points say how, for then.
 - **An export is made from the recipe,** with sharp edges in it, by a size of error in millimeters and not by a resolution. It is written whole and then swapped in.
 - **UVs are made at export,** without being asked for. Nobody has to mark a seam or pack by hand, and imported UVs are never touched.
 
@@ -241,7 +242,7 @@ Piece 0. Throwaway programs in the shared files, never here, on made-up shapes. 
 | 4 | Sculpting on the card: a 5 mm brush on a 2 m part made of a recipe, 200 dabs a second, until 1 million tiles are there; **smoothing, flattening and clay over a sharp edge, a cut and a bevel;** one grab that moves the surface 100 mm; then undo, and a cut below dragged | the picture within 25 ms of the pen; an undo within one picture; sharp edges beside the stroke untouched, and no line where it went over one (facing within 1 degree of a 20 mm round at cells of 0.5 mm); 1 KB a tile, the grab's too; the numbers for the disk as counted | whole distances in every tile that is touched; a bigger smallest cell, said on screen | 18 |
 | 5 | A thick layer: mud from 0.1 to 20 mm, painted slowly, on a flat face and over an edge; where it changes from thickness to shape | the owner can't point at the change in blind pairs, still and moving | thickness is shape from the start, for layers that can get thick | 22 |
 | 6 | 10,000 strokes on one object, 300 over the same spot: painting on, turning the view | a new dab within 25 ms; no swatch waits over 50 ms | gather in tiles sooner | 17, 20 |
-| 7 | Export: sharp edges, UVs and quads by the free programs named in *Looked at*, against the old app's own, on 20 made-up parts | sharp edges kept on all; fewer pieces and less stretch than the old app's | the old app's way is written anew | 26, 27 |
+| 7 | **After launch.** Export: sharp edges, UVs and quads by the free programs named in *Looked at*, against the old app's own, on 20 made-up parts | sharp edges kept on all; fewer pieces and less stretch than the old app's | the old app's way is written anew | 26, 27 |
 
 **What they said so far** (December 31, 2026; programs and numbers in the shared files under `orrastra/modeling/` and `orrastra/point-pulling/`):
 
@@ -325,8 +326,8 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 | 23 | Materials by hand | `window/panels/material.rs` after stage 3; `material/given` (the strength table) | 1 | 5, 6, 17, 25 |
 | 24 | Library and links | `core/library`, `scene/links`; `window/panels/library.rs` | | 5 for materials in it |
 | 25 | Import | new `exchange` | 24 for paths and versions | 11, 25 |
-| 26 | Export | `exchange/out` | 0: 7; 25 | 25 |
-| 27 | UVs, quads, retopology | new `flat` | 0: 7; 7 | 11 |
+| 26 | Export, **after launch** | `exchange/out` | 0: 7; 25 | 25 |
+| 27 | UVs, quads, retopology, **after launch** | new `flat` | 0: 7; 7 | 11 |
 | 28 | Cameras by hand | `tools/camera`; `window/panels/camera.rs` after stage 3 | 2 | 16, 27 |
 | 29 | Lamps by hand | `tools/lamp`; `window/panels/light.rs` after stage 3 | 2 | 9 |
 | 30 | Rigs and looks | `core/looks` | 24, 29 | 18 |
@@ -338,7 +339,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 
 Numbers are names, not the order. An empty last column means: nothing of stage 3 beyond what the pieces before it already needed. **Who writes a panel** is the piece that brings the settings, in a file of its own under `window/panels`.
 
-Lists that many pieces add to (commands, node types, `LATER` in `core/src/search.rs`, `names.txt`, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted.
+Lists that many pieces add to (commands, node types, `names.txt`, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted.
 
 **Until the library (24) is there,** 3, 11 and 17 keep a person's cutters, kit pieces and brushes as files in their own folder, in the library's form, and 24 takes them over. 26 exports without UVs until 27 is merged, and says so.
 
@@ -346,11 +347,11 @@ Lists that many pieces add to (commands, node types, `LATER` in `core/src/search
 
 - **A, the cube and the panel.** 0 first: 1a, 2 on a processor and 3 are done, 1b comes with piece 1. Then **1 alone:** handles, names, the frame of a tool, the strip and the ring are what the others build on, and it gets the core design review before that. Then 2, 4, 6 and 9 side by side; then 3 and 5; then 7, 8, 10, 11 and 16. **When 1 to 11 and 16 are merged there is a build for the owner** with the page of short tries and the panel's race. The offer stands beside the work; nothing waits for it.
 - **B, surfaces.** 17 as soon as 1 is in; then 18 and 20 side by side; 23 when stage 3's materials are there; then 19, 21 and 22. The painted window is tried when 22 is in.
-- **C, around it.** 24, 28, 29 and 32 as soon as what they need of stage 3 is merged; then 12, 13, 14, 15, 25 and 30; then 26, 27, 31, 34 and 35. They share no code with A and B beyond `tools/snap`.
+- **C, around it.** 24, 28, 29 and 32 as soon as what they need of stage 3 is merged; then 12, 13, 14, 15, 25 and 30; then 31, 34 and 35. 26 and 27 wait until after the launch, and no piece needs them. They share no code with A and B beyond `tools/snap`.
 
 33 comes last and holds nothing of its own back.
 
-**Reviews.** Every piece: a fresh Opus session. A second review by Fable for all that touch the card, threads or saved files: 1, 3 to 7, 10, 13, 17 to 22, 24 to 26, 31 and 34, and the parts of others that change a scene's file.
+**Reviews.** Every piece: a fresh Opus session. A second review by Fable for all that touch the card, threads or saved files: 1, 3 to 7, 10, 13, 17 to 22, 24, 25, 31 and 34, later 26, and the parts of others that change a scene's file.
 
 **Tests.** All checks on GitHub stay under 15 minutes together. What a tool does is tested through `tools` with made-up hands: moves in, scene out, no window. Every new drag is in `every_tool_gives_back_what_was_there`. Chance parts (steps, pulls, cuts, reorders, undos) run through thousands of cases for three rules: undo gives back the same file, nothing is attached by a guess, no ray goes through. The rows of M-004 (which edits survive which change) are one test each. Feel and speed are measured on a real card by hand, with leave.
 
@@ -366,7 +367,6 @@ Lists that many pieces add to (commands, node types, `LATER` in `core/src/search
 | A box in the view takes what is behind too | A switch, front only or through | 9 |
 | A seam acts wherever two surfaces are near | Where they meet, and held back where a wall is too thin. Acting by nearness stays as a choice for soft joins, and is what `Smooth` always does. A step of a scene saved before keeps it, so the scene looks as it did, and its strip offers the new way | 4 |
 | `crates/cutting`, a program of its own | Gone; its cases are `orrastra --trial --cuts` | 3 |
-| The list `LATER` of the search says "not here yet" | One line fewer for each tool | each |
 | Every node of a chain is a job of its own; old results are cleared all at once; the view goes through all objects twice a move | A thread goes on with the node it made ready; cleared in small portions or at rest; unchanged objects keep their parts | before 1b |
 | A scene holds the assets it uses | They can also be files of the library, linked or copied | 24 |
 
@@ -636,9 +636,9 @@ The first two rows of the ladder and all tools on faces of solids: push, inset, 
 
 Flat cages. The first thing merged into it is one corner with the key for giving, the fold and the red crossing, because the owner's first tries need them.
 
-*Passes if* choices 1, 2 (that corner alone) and 6 do what they say, one test each; cuts, bevels, strokes, measures and pins on a box hang where they hung after it became an outline, a cage, and a box again; cuts and bevels after a cage measure what was typed; on chance cages with crossings, inside is what a slow count of windings says, in the picture, the cut, the weight and the export, and the crossing is red; every tool leaves a closed solid closed; on the 4090, the whole way with scene and nodes, a corner dragged in a cage with sharp edges stays within 25 ms in 99 of 100 pictures at 192 triangles, and at 768 within 25 in the middle and 33 in 99 of 100, turning the view too; a cage of 12,288 can still be pulled.
+*Passes if* choices 1, 2 (that corner alone) and 6 do what they say, one test each; cuts, bevels, strokes, measures and pins on a box hang where they hung after it became an outline, a cage, and a box again; cuts and bevels after a cage measure what was typed; on chance cages with crossings, inside is what a slow count of windings says, in the picture, the cut and the weight (and the export, once 26 is there), and the crossing is red; every tool leaves a closed solid closed; on the 4090, the whole way with scene and nodes, a corner dragged in a cage with sharp edges stays within 25 ms in 99 of 100 pictures at 192 triangles, and at 768 within 25 in the middle and 33 in 99 of 100, turning the view too; a cage of 12,288 can still be pulled.
 
-**First part built:** a corner or an edge of a box or of a drawn outline goes alone with *G*, its faces fold and *F* turns the fold, a crossing is red, and *Back to a Box*. Points, edges and faces of a free shape are pulled alike. How it works: DESIGN.md, *Pulling*. **Then:** loop cut, by hand and in scripts. **In place of a knife:** the cutter draws any outline on a flat face or a round wall, and what is inside is a face that can be pulled (DESIGN.md, *The cutter*). **Left:** the curved bridge, and Add a Section (see *No tool is there only to keep a mesh tidy*); extrude and inset on a cage; only what is near the hand worked out anew; the speeds on the 4090; the old names for scripts.
+**First part built:** a corner or an edge of a box or of a drawn outline goes alone with *G*, its faces fold and *F* turns the fold, a crossing is red, and *Back to a Box*. Points, edges and faces of a free shape are pulled alike. How it works: DESIGN.md, *Pulling*. **Then:** loop cut and Add a Section, by hand and in scripts. **In place of a knife:** the cutter draws any outline on a flat face or a round wall, and what is inside is a face that can be pulled (DESIGN.md, *The cutter*). **Left:** extrude and inset on a cage; only what is near the hand worked out anew; the speeds on the 4090; the old names for scripts.
 
 ### 8. Origins, copies, order among objects
 
@@ -774,17 +774,21 @@ The old app's four places for a material become the one of stage 3's piece 5; he
 
 *A person can* drop any usual file on the window and get it in the right size, the right way up, with its names, tree, materials and UVs, and bring in a newer version later.
 
-**There now:** glTF as one object (DESIGN.md, *Model files*).
+**There now:** glTF, FBX and OBJ, as one object or parted into all that are in the file (DESIGN.md, *Model files*).
 
 *Passes if* a set of free files from other programs opens with a list of what was left out that is complete; a broken or huge file ends in words and can be stopped; a newer version keeps paint, materials and places.
 
 ### 26. Export
+
+**After launch.**
 
 *A person can* export what is picked, visible or marked, for Blender, film and games, and do the same again with one key.
 
 *Passes if* a file read back by Blender's own importer has the same sizes, axes, names and sharp edges; the surface is within the error asked for; a full disk leaves the older file whole.
 
 ### 27. UVs, quads, retopology
+
+**After launch.**
 
 *A person can* get clean quads and UVs in an export without asking. Nothing of it is done by hand.
 

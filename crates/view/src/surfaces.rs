@@ -440,6 +440,10 @@ fn thinnest(shape: &Shape, seen: &mut HashSet<*const Shape>) -> f64 {
         ShapeKind::Pulled(pulled) if pulled.wall > 0.0 => pulled.wall,
         ShapeKind::Pulled(pulled) => 2.0 * pulled.half[0].min(pulled.half[1]).min(pulled.tall),
         ShapeKind::Torus { size, .. } => 2.0 * size[1],
+        ShapeKind::Loft(loft) => {
+            let all = loft.sections.iter().flat_map(|s| s.half);
+            2.0 * all.fold(f64::INFINITY, f64::min)
+        }
         ShapeKind::Changed {
             change: Change::Shell(thick),
             ..

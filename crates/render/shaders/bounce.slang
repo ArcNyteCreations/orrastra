@@ -46,7 +46,7 @@ public bool find<W : IWalk>(Engine* e, inout Path p)
     return done;
 }
 
-Spot spot_of(Shapes* s, Asked a, Met met, uint bounce, uint history, float pick)
+public Spot spot_of(Shapes* s, Asked a, Met met, uint bounce, uint history, float pick)
 {
     Touched t = touched(s, a, met);
     Spot spot;
@@ -73,11 +73,29 @@ Spot spot_of(Shapes* s, Asked a, Met met, uint bounce, uint history, float pick)
 // For a ray without numbers of its own: from where it began and how far it came, so the same ray always gets the same.
 float pick_of(Asked a, Met met) { return float(mix(asuint(a.from.x) ^ mix(asuint(a.from.y) ^ asuint(a.from.z), asuint(met.far)))) * 2.3283064e-10; }
 
+// How far a ray comes until it is as far from the surface it starts on as it has to be.
+public float clear_after(Spot spot, float3 way) { return spot.off / max(abs(dot(spot.up, way)), 0.1); }
+
+// What the clear thing that a ray starts in takes on that little way, which no ray goes.
+float3 left_before(Subject* s, uint2 in_, Spot spot, float3 way) { return exp(-s.materials.clear[top(in_)].lost * clear_after(spot, way)); }
+
+// What a shadow ray keeps on its way through glass: see ShadowRay.
+public struct Glassy { public uint2 inside; public float times; };
+
 // A shadow ray met something that lets light through: what is left of it goes on from there. False: nothing is.
-public bool goes_through(Subject* s, inout Asked a, Met met, uint bounce, uint history, inout float3 light)
+public bool goes_through(Subject* s, inout Asked a, Met met, uint bounce, uint history, inout float3 light, inout Glassy glassy)
 {
     Spot spot = spot_of(&s.shapes, a, met, bounce, history, pick_of(a, met));
-    light *= lets_through(&s.shapes, s.materials, spot);
+    bool any_straight = THERE_IS_GLASS && s.materials.straight != 0;
+    bool straight = any_straight && (s.materials.all[spot.material].flags & STRAIGHT_SHADOWS) != 0;
+    if (any_straight)
+    {
+        light *= left_of(s, glassy.inside, met.far);
+        if (straight) light *= straight_through(s, glassy.inside, spot) * glassy.times;
+        if (straight) glassy.times = 1.0;
+        light *= left_before(s, glassy.inside, spot, a.way);
+    }
+    if (!straight) light *= lets_through(&s.shapes, s.materials, spot);
     a.from = start_of(spot, a.way);
     a.far -= met.far;
     a.asks = true;
@@ -85,20 +103,20 @@ public bool goes_through(Subject* s, inout Asked a, Met met, uint bounce, uint h
     return any(light > 0.0);
 }
 
-static const uint PASSES_MOST = 1000; // surfaces that a path goes straight through
+// What is left of a shadow ray's light on the last stretch, to the lamp.
+public float3 arrives_by(Subject* s, Glassy glassy, float far) { return THERE_IS_GLASS && s.materials.straight != 0 ? left_of(s, glassy.inside, far) : 1.0; }
 
-// How far a ray comes until it is as far from the surface it starts on as it has to be.
-float clear_after(Spot spot, float3 way) { return spot.off / max(abs(dot(spot.up, way)), 0.1); }
+public static const uint PASSES_MOST = 1000; // surfaces that a path goes straight through
 
 // The little way from a surface to where the next ray starts: from `near` to `far` along the path's way, counted from `from`.
-struct Little { float3 from; float near, far; uint left; bool through; bool there; };
-Little little(Spot spot, float3 from, float near, float3 way, bool through)
+public struct Little { public float3 from; public float near, far; public uint left; public bool through, there; };
+public Little little(Spot spot, float3 from, float near, float3 way, bool through)
 {
     return { from, near, near + clear_after(spot, way), spot.met.thing, through, true };
 }
 
 // The path starts at the end of `way`, if nothing is met before that.
-void sent(Subject* s, inout Path p, Little way)
+public void sent(Subject* s, inout Path p, Little way)
 {
     Asked a = asked(p);
     a.from = way.from;
@@ -114,10 +132,11 @@ void sent(Subject* s, inout Path p, Little way)
 }
 
 // The same ray, from behind the surface on. What it left and with which chance stays true for the lamps it may run into.
-Little goes_straight(inout Path p, Spot spot)
+public Little goes_straight(Subject* s, inout Path p, Spot spot)
 {
     Little way = little(spot, p.from, p.far, spot.eye, true);
     p.near = way.far;
+    if (THERE_IS_GLASS) p.through *= left_before(s, p.inside, spot, spot.eye);
     p.history++;
     p.sample_state = sample_of(p.sample_state) | (bounce_of(p.sample_state) << 18) | ASKS;
     return way;
@@ -135,6 +154,48 @@ void give_out(Engine* e, Given* given, Spot spot, Looks looks_, Chance chance)
     given.moved = 0;
     given.thing = id_of(&e.subject.shapes, spot.met.thing);
     given.material = spot.material;
+}
+
+// What becomes of a path in the clear thing that the ray `a` was in. True: light is scattered there, and it goes on from that place.
+public bool on_the_way(Subject* s, inout Path p, Asked a, Chance chance, uint turn)
+{
+    Stretch o = stretch_of(s, p.inside, a, p.through, chance.two(turn + ON_THE_WAY, WHICH_LAYER), chance.two(turn + ON_THE_WAY, WHICH_WAY));
+    p.through *= o.share;
+    if (!o.is_scattered) return false;
+    p.wide = pack_wide(float2(a.wide + a.grows * o.far, a.grows));
+    p.from = a.from + a.way * o.far;
+    p.way = pack_way(o.to);
+    p.near = 0.0;
+    p.chance = ONLY_WAY;
+    p.left = pack_way16(o.to);
+    p.history = after(p.history + 1, WAS_THROUGH);
+    p.sample_state = sample_of(p.sample_state) | (bounce_of(p.sample_state) << 18) | ASKS;
+    found(p, nothing(ENDLESS));
+    return true;
+}
+
+// Sends a path off a surface, or through it, as `way` says.
+public void goes_off(Subject* s, inout Path p, Spot spot, Sides sides, Way way, Asked a)
+{
+    p.through *= way.share;
+    if (THERE_IS_GLASS && sides.is_clear && (way.straight || dot(spot.up, way.to) < 0.0))
+    {
+        p.inside = sides.beyond;
+        if (!way.straight)
+        {
+            p.through *= sides.tint * sides.color;
+            p.time_wave |= sides.wave << 16;
+        }
+    }
+    if (way.straight) return;
+    if (THERE_IS_GLASS) p.through *= left_before(s, p.inside, spot, way.to);
+    p.from = start_of(spot, way.to);
+    p.way = pack_way(way.to);
+    p.near = 0.0;
+    p.wide = pack_wide(float2(spot.wide, a.grows));
+    p.chance = way.chance;
+    p.left = pack_way16(spot.up);
+    p.history = after(p.history, way.was);
 }
 
 // What a path does with what it met. After it `p` is the path to the next surface, unless it `ends`, and `way_there` is what `sent` needs. True: `shadow` has to be followed.
@@ -158,8 +219,18 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     uint turn = turn_at(bounce, passed);
     // The eye itself may be inside of something. That is a go of its own: what asks is long, and would be in the program twice
     bool places_eye = THERE_IS_GLASS && first && (p.sample_state & INSIDE) != 0 && (p.sum_links & EYE_PLACED) == 0;
-    bool nothing_there = p.thing == NONE;
-    float3 lamps = L.met(lights, { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.near, p.far, nothing_there, a.time });
+    if (THERE_IS_GLASS && !places_eye && on_the_way(&e.subject, p, a, chance, turn))
+    {
+        if (gives_out) { *given = {}; given.thing = NONE; given.material = NONE; }
+        float most = max(p.through.x, max(p.through.y, p.through.z));
+        ends = passed + 1 >= PASSES_MOST || chance.two(turn + ON_THE_WAY, WHICH_LAMP).x >= most;
+        p.through /= min(most, 1.0);
+        return false;
+    }
+    bool nothing_there = p.thing == NONE, shaded = THERE_IS_GLASS && (p.sum_links & SHADED) != 0;
+    bool gathered = THERE_IS_GLASS && (p.sum_links & THREW) != 0;
+    float3 lamps = L.met(lights, { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.near, p.far, nothing_there, a.time, gathered });
+    if (shaded) lamps = 0.0;
     if (nothing_there)
     {
         if (gives_out) { *given = {}; given.thing = NONE; given.material = NONE; }
@@ -179,6 +250,7 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
         ends = false;
         return false;
     }
+    if (THERE_IS_GLASS) split(&e.subject, sides, spot, p.time_wave, chance.two(turn + ON_THE_WAY, ON_LAMP).x);
     Surface surface = surface_at<THERE_ARE_PROBES>(s, e.subject.materials, spot);
     if (gives_out) give_out(e, given, spot, given_of(surface, spot), chance);
     if (THERE_IS_GLASS)
@@ -186,18 +258,33 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
         p.inside = sides.same ? sides.beyond : sides.before;
         if (sides.same)
         {
-            way_there = goes_straight(p, spot);
+            way_there = goes_straight(&e.subject, p, spot);
             ends = passed + 1 >= PASSES_MOST;
             return false;
         }
+        gathered = (p.sum_links & GATHERED) != 0 && kept(s, p.thing).throws != 0;
     }
+    bool not_caustic = THERE_IS_GLASS && sides.is_clear && sides.shadow != CAUSTIC;
     uint wide = pack_wide(float2(spot.wide, a.grows)), sum = bounce == 0 ? DIRECT : BOUNCED;
 
     Asks lamp = L.ask(lights, spot.at, spot.up, which.x, chance.two(turn, ON_LAMP), a.time);
     Light given_on = gives(surface, spot, lamp.to, lamp.shares);
     // after the last bounce no path goes on that could run into a lamp
-    float3 light = p.through * given_on.light * lamp.light * (bounce + 1 >= e.bounces_most ? 1.0 : lamp.weight(given_on.chance));
-    if (THERE_IS_GLASS && dot(spot.up, lamp.to) < 0.0) light *= sides.tint;
+    float3 light = p.through * given_on.light * lamp.light;
+    float weight = bounce + 1 >= e.bounces_most ? 1.0 : lamp.weight(given_on.chance);
+    light *= weight;
+    if (THERE_IS_GLASS)
+    {
+        bool behind = dot(spot.up, lamp.to) < 0.0;
+        shadow.inside = behind ? sides.beyond : sides.before;
+        shadow.times = 1.0 / max(weight, 1.0e-6);
+        // where none goes straight through glass, the ray itself doesn't know of it
+        if (e.subject.materials.straight == 0) light *= left_of(&e.subject, shadow.inside, lamp.far);
+        light *= left_before(&e.subject, shadow.inside, spot, lamp.to);
+        if (behind) light *= sides.tint * sides.color;
+        if (not_caustic && (shaded || behind && (p.sum_links & ASKED) != 0)) light = 0.0;
+        if (gathered && lamp.thrown) light = 0.0;
+    }
     float3 glow = p.through * glows(surface, spot);
     if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow);
     bool asks_lamp = any(light > 0.0);
@@ -225,14 +312,10 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
 
     float2 layer = chance.two(turn, WHICH_LAYER);
     Way way = goes_on(surface, spot, chance.two(turn, WHICH_WAY), layer.x);
-    p.through *= way.share;
-    if (THERE_IS_GLASS && sides.is_clear && (way.straight || dot(spot.up, way.to) < 0.0))
-    {
-        p.inside = sides.beyond;
-        if (!way.straight) p.through *= sides.tint;
-    }
+    goes_off(&e.subject, p, spot, sides, way, a);
     float most = max(p.through.x, max(p.through.y, p.through.z));
     ends = (way.straight ? passed + 1 >= PASSES_MOST : bounce + 1 >= e.bounces_most) || !(most > 0.0);
+    if (THERE_IS_GLASS && !way.straight && bounce + 1 >= e.bounces_most && most > 0.0 && top(p.inside) != 0) InterlockedAdd(e.counts.cut, 1);
     if (!ends && bounce >= 2)
     {
         // a path that carries little ends early, and those that go on make up for it
@@ -242,17 +325,17 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     }
     if (way.straight)
     {
-        way_there = goes_straight(p, spot);
+        way_there = goes_straight(&e.subject, p, spot);
         return asks_lamp;
     }
+    if (THERE_IS_GLASS)
+    {
+        if (not_caustic && (p.sum_links & ASKED) != 0 && dot(spot.up, way.to) < 0.0) p.sum_links |= SHADED;
+        if (way.chance < ONLY_WAY) p.sum_links = not_caustic ? p.sum_links | ASKED : (p.sum_links & ~SHADED) | ASKED;
+        p.sum_links = gathered ? p.sum_links | THREW : p.sum_links & ~THREW;
+        if (first && e.aims_many != 0 && way.chance < ONLY_WAY) p.sum_links |= GATHERED;
+    }
     p.sample_state = sample | ((bounce + 1) << 18) | (asks || dot(spot.up, way.to) < 0.0 ? ASKS : 0);
-    p.from = start_of(spot, way.to);
-    p.way = pack_way(way.to);
-    p.near = 0.0;
-    p.wide = wide;
-    p.chance = way.chance;
-    p.left = pack_way16(spot.up);
-    p.history = after(p.history, way.was);
     way_there = little(spot, spot.at, 0.0, way.to, dot(spot.up, way.to) < 0.0);
     return asks_lamp;
 }
@@ -285,6 +368,7 @@ public void one_bounce<W : IWalk, L : ILamps>(Told told, uint i)
         if (THERE_IS_GLASS && !ends) sent(&e.subject, p, way);
     }
     InterlockedAdd(e.counts.spent, spent());
+    if (THERE_IS_GLASS && crowded != 0) InterlockedAdd(e.counts.crowded, crowded);
     if (ends && !asks_lamp) { end(e, path, p.pixel); return; }
     if (asks_lamp)
     {

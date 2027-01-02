@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use orrastra_field::nurbs::Surface;
 use orrastra_field::{
-    Bend, Bevel, BevelEnd, BevelStop, Cage, Change, Contour, Corner, Deform, Ends, Gauge, Heights, Lean, Operation,
-    Pattern, Profile, Pulled, Relief, Seam, SeamKind, Shape, ShapeKind, Spot, Stop, Sweep, Tile, Tiles, Wall, Within,
-    add, cross, dot, scale, sub, unit,
+    Bend, Bevel, BevelEnd, BevelStop, Cage, Change, Contour, Corner, Deform, Ends, FlowSection, Gauge, Heights, Lean,
+    Loft, Operation, Pattern, Profile, Pulled, Relief, Seam, SeamKind, Section, SectionForm, Shape, ShapeKind, Spot,
+    Stop, Sweep, Tile, Tiles, Wall, Within, add, cross, dot, scale, sub, unit,
 };
 
 type P3 = [f64; 3];
@@ -74,6 +74,77 @@ impl Dice {
                 ends,
             },
             ..block([a, b, tall])
+        }
+    }
+
+    /// Through two to five outlines of any form.
+    /// Something flowing through two to four sections.
+    /// From one section to the next. A person also pushes them close together.
+    fn gap(&mut self, low: f64, high: f64) -> f64 {
+        match self.of(5) {
+            0 => self.roll(0.003, 0.03),
+            _ => self.roll(low, high),
+        }
+    }
+
+    pub fn flow(&mut self) -> Deform {
+        let many = 2 + self.of(3);
+        let even = self.of(2) == 0;
+        let mut at = self.roll(-1.0, -0.5);
+        let mut one = |_| {
+            at += self.gap(0.3, 0.9);
+            let size = self.roll(0.5, 1.8);
+            FlowSection {
+                at,
+                moved: [0; 2].map(|_| self.roll(-0.4, 0.4)),
+                size: [size, if even { size } else { self.roll(0.5, 1.8) }],
+                turn: self.roll(-0.8, 0.8),
+            }
+        };
+        let sections = (0..many).map(&mut one).collect();
+        Deform::Flow {
+            axis: self.of(3) as usize,
+            middle: [0; 2].map(|_| self.roll(-0.3, 0.3)),
+            sections,
+            square: [0; 2].map(|_| self.of(2) == 0),
+        }
+    }
+
+    pub fn loft(&mut self) -> Loft {
+        let many = 2 + self.of(4);
+        let (turns, squeezed) = (self.of(2) == 0, self.of(2) == 0);
+        let mut z = self.roll(-1.0, -0.5);
+        let sections = (0..many).map(|_| {
+            z += self.gap(0.15, 0.7);
+            let [x, y, _] = self.place(0.25);
+            let (wide, high) = (self.roll(0.1, 0.7), self.roll(0.1, 0.7));
+            let line = vec![
+                [3.0, 1.0, 0.0],
+                [4.0, 1.5, 0.35],
+                [3.5, 2.0, 0.0],
+                [3.2, 3.0, -0.3],
+                [2.5, 2.0, 0.0],
+            ];
+            let star = (0..12).map(|i| {
+                let (sin, cos) = (std::f64::consts::TAU * f64::from(i) / 12.0).sin_cos();
+                let far = if i % 2 == 0 { 1.0 } else { 0.5 };
+                [far * cos, far * sin, 0.0]
+            });
+            Section {
+                form: match self.of(5) {
+                    0 | 1 => SectionForm::Circle,
+                    2 => SectionForm::Box,
+                    3 => SectionForm::Drawn(line),
+                    _ => SectionForm::Drawn(star.collect()),
+                },
+                at: [x, y, z],
+                half: [wide, if squeezed { high } else { wide }],
+                turn: if turns { self.roll(-1.5, 1.5) } else { 0.0 },
+            }
+        });
+        Loft {
+            sections: sections.collect(),
+            square: [self.of(2) == 0, self.of(2) == 0],
         }
     }
 
