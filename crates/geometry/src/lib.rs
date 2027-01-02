@@ -41,7 +41,7 @@ pub use bits::Bits;
 pub use coat::{Coat, Words};
 pub use column::{BLOCK, Column, ColumnKind, Cuts, Element};
 pub use evaluator::{Evaluator, Line, Numbers, Source, What};
-pub use formula::{Compare, Formula, Math, MathTwo, Shared, ValueKind, angles_of, from_angles, rows_of};
+pub use formula::{Compare, Formula, Math, MathTwo, Sees, Shared, ValueKind, angles_of, from_angles, rows_of};
 pub use geometry::{Build, Domain, Faces, Geometry, Take};
 pub use grain::SpotPart;
 pub use held::{Edges, Held};

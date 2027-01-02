@@ -37,6 +37,8 @@ enum Boxed {
     Asks(Question),
     /// Which outside files may come along, before this command.
     Along(&'static str),
+    /// What of a material goes into a file.
+    Send,
 }
 
 /// A question before something that can't be undone, or that can be done in two ways.
@@ -165,6 +167,8 @@ impl Inside {
             self.open_box(ui, Boxed::Dropped(path.into()));
         } else if is_model(path) {
             self.import_model(path);
+        } else if ending.eq_ignore_ascii_case("mtlx") {
+            self.import_material(path);
         } else if SKIES.iter().any(|sky| ending.eq_ignore_ascii_case(sky)) {
             self.sky_picture(path);
         } else if ending.eq_ignore_ascii_case("ies") {
@@ -173,7 +177,7 @@ impl Inside {
             let name = outside::file_name(&path.to_string_lossy()).to_owned();
             let kinds = MODELS.map(|ending| format!(".{ending}")).join(" and ");
             let text = format!(
-                "{name} can't be opened this way. Scenes, models ({kinds}), sky pictures (.hdr and .exr) and light files (.ies) can"
+                "{name} can't be opened this way. Scenes, models ({kinds}), materials (.mtlx), sky pictures (.hdr and .exr) and light files (.ies) can"
             );
             self.desk.tell(&text, true);
         }
@@ -292,6 +296,10 @@ impl Inside {
             "cut_like_file" => self.file = Some(File::Drawing),
             "import_scene" => self.file = Some(File::Model),
             "import_materials_of" => self.file = Some(File::Material),
+            "export_material" => {
+                self.begin_sending();
+                self.open_box(ui, Boxed::Send);
+            }
             "add_sky_picture" => self.file = Some(File::Sky),
             "make_town" => self.file = Some(File::Town),
             "find_files" => self.file = Some(File::Folder),
@@ -403,6 +411,11 @@ impl Inside {
             Boxed::Dropped(path) => self.dropped_box(ui, whole, id, &path),
             Boxed::Asks(question) => self.question_box(ui, whole, id, &question),
             Boxed::Along(go) => self.along_box(ui, whole, id, go),
+            Boxed::Send => {
+                if self.sending_box(ui, whole, id) {
+                    self.shut_files(ui);
+                }
+            }
         }
     }
 
@@ -1291,7 +1304,7 @@ fn lines(many: usize) -> f32 {
     many.clamp(1, MOST) as f32
 }
 
-fn head(ui: &mut Ui, area: Rect, title: &str) -> Rect {
+pub(crate) fn head(ui: &mut Ui, area: Rect, title: &str) -> Rect {
     ui.framed(area, t::PANEL, t::EDGE, t::PANEL_RADIUS);
     let mut inner = area.inside(14.0);
     ui.label(inner.top(28.0), title, Face::Strong, t::TITLE, t::TEXT);

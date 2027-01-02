@@ -48,7 +48,7 @@ pub use files::{How, keep_theirs, next_name, older, open, save, write_whole};
 pub use groups::GROUP;
 pub use ids::{Ids, is_id, new_id};
 pub use kinds::{DrawnAs, Kind, NodeKind, Range, Setting, Socket, hardware_reads, kind, kinds, read_setting};
-pub use materials::{DISPLACEMENT, FROM_FILE, MODELS, Material, SURFACE, material_setting, material_settings};
+pub use materials::{DISPLACEMENT, FROM_FILE, MODELS, Material, NORMAL, SURFACE, material_setting, material_settings};
 pub use matrix::{
     Matrix, Order, Rotation, STILL, Turn, V3, across, after, back, dot, flipped, lengths, minus, nearest, neat, onto,
     plus, sized, standing, stretch_of, stretched, turned, unit, volume, way,

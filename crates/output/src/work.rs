@@ -1071,6 +1071,8 @@ impl Work<'_> {
         let quality = Quality {
             samples: number("spp") as u32,
             bounces: (number("max_bounces") as u32).clamp(1, 63),
+            clamp_indirect: number("clamp_indirect") as f32,
+            filter_glossy: number("filter_glossy") as f32,
             seed: if own {
                 seed.wrapping_add((frame as u32).wrapping_mul(0x9e37_79b9))
             } else {

@@ -54,6 +54,480 @@ impl Bench {
     }
 }
 
+impl Bench {
+    /// The material in a file of its own, and what was said of that.
+    fn exported(&self, name: &str, to: &std::path::Path, size: &str) -> String {
+        let all = [
+            ("path", to.to_str().unwrap().into()),
+            ("material", name.into()),
+            ("size", size.into()),
+        ];
+        self.run("export_material", all);
+        let start = Instant::now();
+        loop {
+            let said = self.0.notice().map(|n| n.text.clone()).unwrap_or_default();
+            if said.contains(&format!("Exported {name} ")) && to.exists() {
+                return said.to_string();
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "{said}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The materials of a file, as the scene has them then.
+    fn imported(&self, file: &std::path::Path) -> Material {
+        let old = self.0.now();
+        self.run("import_materials_of", [("path", file.to_str().unwrap().into())]);
+        self.until(|now| now.scene.materials().iter().count() > old.scene.materials().iter().count());
+        let now = self.0.now();
+        let new = now
+            .scene
+            .materials()
+            .iter()
+            .find(|(id, _)| old.scene.materials().get(id).is_none());
+        Material::clone(new.unwrap().1)
+    }
+}
+
+/// What came in goes out as it was: each number of glTF, and what nobody here knows.
+#[test]
+fn a_material_goes_out_and_comes_back() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let all = [
+        r#""pbrMetallicRoughness": {"baseColorFactor": [0.2, 0.4, 0.6, 1], "metallicFactor": 0, "roughnessFactor": 0.3}, "extensions": {
+            "KHR_materials_clearcoat": {"clearcoatFactor": 0.5, "clearcoatRoughnessFactor": 0.25},
+            "KHR_materials_sheen": {"sheenColorFactor": [0.5, 0.25, 0.1], "sheenRoughnessFactor": 0.4},
+            "KHR_materials_iridescence": {"iridescenceFactor": 1, "iridescenceIor": 1.7, "iridescenceThicknessMaximum": 350},
+            "KHR_materials_specular": {"specularFactor": 0.75, "specularColorFactor": [1, 0.5, 0.25]},
+            "MAKER_sparkle": {"much": 2}}"#,
+        r#""pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 0.1}, "emissiveFactor": [1, 0.5, 0], "extensions": {
+            "KHR_materials_transmission": {"transmissionFactor": 0.9}, "KHR_materials_volume": {"thicknessFactor": 2},
+            "KHR_materials_ior": {"ior": 1.8}, "KHR_materials_emissive_strength": {"emissiveStrength": 4}}"#,
+        r#""pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.6, 0.3, 1], "roughnessFactor": 0.35}, "extensions": {
+            "KHR_materials_anisotropy": {"anisotropyStrength": 0.3, "anisotropyRotation": 0.5}}"#,
+        r#""alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0.1, 0.5, 0.1, 0.5], "metallicFactor": 0}, "extensions": {
+            "KHR_materials_diffuse_transmission": {"diffuseTransmissionFactor": 0.4}}"#,
+        r#""pbrMetallicRoughness": {"baseColorFactor": [1, 0.5, 0, 1]}, "extensions": {"KHR_materials_unlit": {}}"#,
+    ];
+    for (i, one) in all.iter().enumerate() {
+        let (from, to) = (
+            folder.path().join(format!("{i}.gltf")),
+            folder.path().join(format!("{i}.glb")),
+        );
+        let text = format!(r#"{{"asset": {{"version": "2.0"}}, "materials": [{{"name": "One {i}", {one}}}]}}"#);
+        std::fs::write(&from, text).unwrap();
+        let first = bench.imported(&from);
+        let said = bench.exported(&format!("One {i}"), &to, "auto");
+        assert!(!said.contains("Not in it") && !said.contains("pictures"), "{said}");
+        let second = bench.imported(&to);
+        for (_, settings) in orrastra_scene::material_settings("principled") {
+            for setting in settings.iter().filter(|s| s.id.starts_with("principled.")) {
+                let of = |m: &Material| {
+                    let value = m.setting(&setting.id).unwrap_or(&setting.default).clone();
+                    value
+                        .numbers::<3>()
+                        .map(|all| all.to_vec())
+                        .or(value.number().map(|x| vec![x]))
+                        .ok_or(value)
+                };
+                let same = match (of(&first), of(&second)) {
+                    (Ok(a), Ok(b)) => a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-4 * a.abs().max(1.0)),
+                    (a, b) => a == b,
+                };
+                assert!(same, "{i} {}: {:?} {:?}", setting.id, of(&first), of(&second));
+            }
+        }
+        let kept = |m: &Material| m.all().map("from_file").and_then(|of| of.get("kept").cloned());
+        assert_eq!(kept(&first), kept(&second));
+        // in the words of OpenPBR, and from these back into Blender's
+        let (through, last) = (
+            folder.path().join(format!("{i}.mtlx")),
+            folder.path().join(format!("{i} again.glb")),
+        );
+        let said = bench.exported(&format!("One {i}"), &through, "auto");
+        if said.contains("which way it is brushed") {
+            continue; // the one thing that gets lost there
+        }
+        let open = bench.imported(&through);
+        bench.exported(open.label().unwrap(), &last, "auto");
+        alike(&first, &bench.imported(&last));
+    }
+}
+
+/// A flat square with nodes on it: what differs from place to place is in the pictures of the file, and bumps rise along the UV map.
+/// The numbers of a look, by their names, where they aren't as usual.
+fn numbers(of: &Material) -> Vec<(String, Vec<f64>)> {
+    let all = orrastra_scene::material_settings(of.model()).flat_map(|(_, all)| all);
+    let all = all.filter(|s| s.id.starts_with(of.model())).map(|s| {
+        let value = of.setting(&s.id).unwrap_or(&s.default);
+        let one = || match value {
+            Value::Bool(on) => vec![f64::from(*on)],
+            value => vec![value.number().unwrap()],
+        };
+        (
+            s.id.to_string(),
+            value.numbers::<3>().map_or_else(one, |all| all.to_vec()),
+        )
+    });
+    all.collect()
+}
+
+fn alike(a: &Material, b: &Material) {
+    for ((name, a), (_, b)) in numbers(a).iter().zip(numbers(b)) {
+        let same = a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-4 * a.abs().max(1.0));
+        assert!(same, "{name}: {a:?} became {b:?}");
+    }
+}
+
+/// An OpenPBR surface goes out and comes back as it was, with what nobody here shows. Standard Surface becomes one. What only other
+/// programs know is shown by what can be guessed, said, and kept with the scene word for word.
+#[test]
+fn a_material_goes_through_materialx() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str, kind: &str, inputs: &str| {
+        let inputs: String = (inputs.split(';').map(|i| i.split(' ').collect::<Vec<_>>()))
+            .map(|i| {
+                format!(
+                    r#"<input name="{}" type="{}" value="{}" {}/>"#,
+                    i[0],
+                    i[1],
+                    i[2],
+                    i.get(3).unwrap_or(&"")
+                )
+            })
+            .collect();
+        let text = format!(
+            r#"<?xml version="1.0"?><materialx version="1.39" colorspace="lin_rec709"><{kind} name="s" type="surfaceshader">{inputs}</{kind}>
+            <surfacematerial name="{name}" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s"/></surfacematerial></materialx>"#
+        );
+        let at = folder.path().join(format!("{name}.mtlx"));
+        std::fs::write(&at, &text).unwrap();
+        (bench.imported(&at), text)
+    };
+    let (open, _) = file(
+        "Open",
+        "open_pbr_surface",
+        "base_color color3 0.1,0.2,0.3;base_metalness float 0.5;specular_roughness float 0.45;specular_roughness_anisotropy float 0.25;\
+         transmission_weight float 0.3;transmission_color color3 1,0.5,0.5;transmission_depth float 20 unit=\"centimeter\";coat_weight float 0.7;\
+         coat_ior float 1.8;fuzz_weight float 0.2;thin_film_weight float 1;thin_film_thickness float 400 unit=\"nanometer\";\
+         emission_luminance float 500;geometry_opacity float 0.9;geometry_thin_walled boolean true"
+            .replace("         ", "")
+            .as_str(),
+    );
+    assert_eq!(open.setting("openpbr.thin_film_thickness").unwrap().number(), Some(0.4));
+    let to = folder.path().join("back.mtlx");
+    let said = bench.exported("Open", &to, "auto");
+    assert!(!said.contains("Not in it") && !said.contains("pictures"), "{said}");
+    let back = bench.imported(&to);
+    alike(&open, &back);
+    let text = std::fs::read_to_string(&to).unwrap();
+    assert!(text.contains(r#"name="transmission_depth" type="float" value="20" unit="centimeter""#));
+
+    let (standard, _) = file(
+        "Standard",
+        "standard_surface",
+        "base float 1;base_color color3 0.5,0.4,0.3;coat float 0.5;coat_color color3 1,0,0;emission float 2;thin_film_thickness float 300;opacity color3 0.5,0.5,0.5",
+    );
+    for (name, x) in [
+        ("specular_roughness", 0.2),
+        ("coat_weight", 0.5),
+        ("emission_luminance", 2000.0),
+        ("thin_film_thickness", 0.3),
+        ("geometry_opacity", 0.5),
+    ] {
+        assert_eq!(
+            standard.setting(&format!("openpbr.{name}")).unwrap().number(),
+            Some(x),
+            "{name}"
+        );
+    }
+
+    let (strange, text) = file(
+        "Strange",
+        "glitter_surface",
+        "base_color color3 0.5,0.25,0.125;flakes float 9",
+    );
+    assert_eq!(
+        strange.setting("principled.base_color"),
+        Some(&[0.5, 0.25, 0.125].into())
+    );
+    let kept = strange.all().map("from_file").unwrap();
+    assert!(
+        kept.get("lost").unwrap().list().unwrap()[0]
+            .text()
+            .unwrap()
+            .contains("glitter_surface")
+    );
+    assert_eq!(kept.map("kept").unwrap().text("mtlx").map(|t| &**t), Some(&*text));
+}
+
+/// Nodes that nobody here knows, each wired to the one before in every way that is tried: an hour if each way asked anew.
+#[test]
+fn unknown_nodes_behind_each_other_end() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let mut nodes = String::from(r#"<riddle name="n0" type="color3"/>"#);
+    for i in 1..=12 {
+        let wires = ["in", "in1", "fg", "bg", "value", "default"]
+            .map(|way| format!(r#"<input name="{way}" type="color3" nodename="n{}"/>"#, i - 1));
+        nodes += &format!(r#"<riddle name="n{i}" type="color3">{}</riddle>"#, wires.concat());
+    }
+    let text = format!(
+        r#"<?xml version="1.0"?><materialx version="1.39">{nodes}<open_pbr_surface name="s" type="surfaceshader">
+        <input name="base_color" type="color3" nodename="n12"/><input name="base_metalness" type="float" value="0.5"/></open_pbr_surface>
+        <surfacematerial name="Riddle" type="material"><input name="surfaceshader" type="surfaceshader" nodename="s"/></surfacematerial></materialx>"#
+    );
+    let at = folder.path().join("riddle.mtlx");
+    std::fs::write(&at, text).unwrap();
+    let riddle = bench.imported(&at);
+    assert_eq!(riddle.setting("openpbr.base_metalness").unwrap().number(), Some(0.5));
+    assert!(riddle.not_shown().any(|lost| lost.contains("riddle")));
+}
+
+/// What is told in Blender's words looks the same when OpenPBR's words tell it.
+#[test]
+fn nodes_go_out_to_materialx() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/materialx/values.mtlx");
+    bench.run("import_materials_of", [("path", file.into())]);
+    bench.until(|s| s.scene.material_said("tiledimage").is_some());
+    let to = folder.path().join("tiles.mtlx");
+    let said = bench.exported("tiledimage", &to, "512");
+    assert!(said.contains("512 by 512"), "{said}");
+    let back = bench.imported(&to);
+    let (node, out) = back.fed("openpbr.emission_color").unwrap();
+    let now = bench.0.now();
+    let image = now.scene.nodes().get(node).unwrap();
+    let shown = folder.path().join("tiles_textures/emission_color.png");
+    assert_eq!(out, "colour");
+    assert_eq!(
+        std::path::Path::new(image.setting("image").unwrap().text().unwrap()),
+        shown
+    );
+    assert_eq!(image.setting("holds").unwrap(), &"colour".into());
+    assert!(shown.is_file());
+}
+
+#[test]
+fn nodes_go_out_as_pictures() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    bench.run(
+        "new_material",
+        [
+            ("label", "Tiles".into()),
+            ("stuff", "plastic".into()),
+            ("objects", names(&["a"])),
+        ],
+    );
+    let now = bench.0.now();
+    let id = now.scene.material_said("Tiles").unwrap().0.clone();
+    bench.run("use_material_nodes", [("material", Value::Text(id))]);
+    let surface = bench.0.now().nodes.last().unwrap().clone();
+    let node = |kind: &str, settings: &[(&str, Value)]| {
+        bench.run("add_node", [("type", kind.into())]);
+        let id = bench.0.now().nodes.last().unwrap().clone();
+        for (name, value) in settings {
+            let all = [
+                ("node", Value::Text(id.clone())),
+                ("param", (*name).into()),
+                ("value", value.clone()),
+            ];
+            bench.run("set_node_param", all);
+        }
+        id
+    };
+    let wire = |from: &Name, out: &str, to: &Name, into: &str| {
+        let text = |x: &Name| Value::Text(x.clone());
+        bench.run(
+            "connect",
+            [
+                ("source", text(from)),
+                ("output", out.into()),
+                ("target", text(to)),
+                ("input", into.into()),
+            ],
+        );
+    };
+    // the height goes up to the right, one meter on two
+    let uv = node("look_place", &[]);
+    let parts = node("value_separate", &[]);
+    wire(&uv, "uv", &parts, "value");
+    let bump = node("look_bump", &[("distance", 0.5.into())]);
+    wire(&parts, "x", &bump, "height");
+    wire(&bump, "normal", &surface, "normal");
+    wire(&parts, "x", &surface, "roughness");
+    wire(&uv, "uv", &surface, "colour");
+    let to = folder.path().join("tiles.glb");
+    let said = bench.exported("Tiles", &to, "512");
+    assert!(said.contains("512 by 512") && !said.contains("Not in it"), "{said}");
+
+    let bytes = std::fs::read(&to).unwrap();
+    let text = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + text]).unwrap();
+    let data = &bytes[28 + text..];
+    let picture = |of: &serde_json::Value| {
+        let image = &json["images"][json["textures"][of["index"].as_u64().unwrap() as usize]["source"]
+            .as_u64()
+            .unwrap() as usize];
+        let view = &json["bufferViews"][image["bufferView"].as_u64().unwrap() as usize];
+        let [at, long] = ["byteOffset", "byteLength"].map(|n| view[n].as_u64().unwrap() as usize);
+        let mut reader = png::Decoder::new(std::io::Cursor::new(&data[at..at + long]))
+            .read_info()
+            .unwrap();
+        let mut dots = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut dots).unwrap();
+        let wide = dots.len() / (512 * 512);
+        assert_eq!((info.width, info.height), (512, 512));
+        // a quarter from the left and an eighth from the top
+        move |k: usize| dots[(64 * 512 + 128) * wide + k]
+    };
+    let material = &json["materials"][0];
+    let color = picture(&material["pbrMetallicRoughness"]["baseColorTexture"]);
+    let screen = |x: f64| ((1.055 * x.powf(1.0 / 2.4) - 0.055) * 255.0).round() as i32;
+    let near = |a: u8, b: i32| (i32::from(a) - b).abs() <= 1;
+    assert!(near(color(0), screen(0.2510)) && near(color(1), screen(0.8740)) && color(2) == 0);
+    let rough = picture(&material["pbrMetallicRoughness"]["metallicRoughnessTexture"]);
+    assert!(near(rough(1), 64), "{}", rough(1));
+    let normal = picture(&material["normalTexture"]);
+    let slant = 1.25f64.sqrt();
+    let expected = [-0.5 / slant, 0.0, 1.0 / slant].map(|x| ((x * 0.5 + 0.5) * 255.0).round() as i32);
+    assert!(
+        (0..3).all(|k| near(normal(k), expected[k])),
+        "{:?} {expected:?}",
+        [0, 1, 2].map(normal)
+    );
+}
+
+/// A mix is told as one surface. Light of its own stays as bright as it is, also above white and on what one sees through, and what no
+/// part of the mix has is neither in the file nor on the list.
+#[test]
+fn mixes_go_out_as_they_look() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let text = |x: &Name| Value::Text(x.clone());
+    let node = |kind: &str, settings: &[(&str, Value)]| {
+        bench.run("add_node", [("type", kind.into())]);
+        let id = bench.0.now().nodes.last().unwrap().clone();
+        for (name, value) in settings {
+            let all = [("node", text(&id)), ("param", (*name).into()), ("value", value.clone())];
+            bench.run("set_node_param", all);
+        }
+        id
+    };
+    let wire = |from: &Name, out: &str, to: &Name, into: &str| {
+        let all = [
+            ("source", text(from)),
+            ("output", out.into()),
+            ("target", text(to)),
+            ("input", into.into()),
+        ];
+        bench.run("connect", all);
+    };
+    let lobe = |kind: &str, color: [f64; 3], strength: f64| {
+        let mut all = vec![("kind", Value::from(kind)), ("colour", color.into())];
+        if kind == "glow" {
+            all.push(("strength", strength.into()));
+        }
+        node("look_lobe", &all)
+    };
+    let goes = |name: &str, surface: &Name| {
+        let all = [
+            ("label", name.into()),
+            ("stuff", "plastic".into()),
+            ("objects", names(&["a"])),
+        ];
+        bench.run("new_material", all);
+        let id = bench.0.now().scene.material_said(name).unwrap().0.clone();
+        let all = [
+            ("material", text(&id)),
+            ("param", "surface".into()),
+            ("node", text(surface)),
+        ];
+        bench.run("feed_material", all);
+        let to = folder.path().join(format!("{name}.glb"));
+        let said = bench.exported(name, &to, "512");
+        let bytes = std::fs::read(&to).unwrap();
+        let long = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + long]).unwrap();
+        (json["materials"][0].clone(), said)
+    };
+    let mix = |mode: &str, a: &Name, b: &Name| {
+        let mix = node("look_mix", &[("mode", mode.into())]);
+        wire(a, "shader", &mix, "a");
+        wire(b, "shader", &mix, "b");
+        mix
+    };
+    // what comes of its light: its color, its strength and how much of it is seen
+    let light = |of: &serde_json::Value| -> [f64; 3] {
+        let plain = &of["pbrMetallicRoughness"]["baseColorFactor"];
+        let seen = if of["alphaMode"] == "BLEND" {
+            plain[3].as_f64().unwrap()
+        } else {
+            1.0
+        };
+        let more = &of["extensions"];
+        let strong = more["KHR_materials_emissive_strength"]["emissiveStrength"]
+            .as_f64()
+            .unwrap_or(1.0);
+        let color = if more["KHR_materials_unlit"].is_null() {
+            &of["emissiveFactor"]
+        } else {
+            plain
+        };
+        [0, 1, 2].map(|k| color[k].as_f64().unwrap_or(0.0) * strong * seen)
+    };
+    let is = |got: [f64; 3], all: [f64; 3]| {
+        let same = got.iter().zip(all).all(|(a, b)| (a - b).abs() < 1e-3 * b.max(1.0));
+        assert!(same, "{got:?} {all:?}");
+    };
+
+    let red = [1.0, 0.2, 0.1];
+    let (sign, _) = goes("Sign", &lobe("glow", red, 1.0));
+    assert!(!sign["extensions"]["KHR_materials_unlit"].is_null());
+    is(light(&sign), red);
+    let (lamp, _) = goes("Lamp", &lobe("glow", red, 5.0));
+    assert!(lamp["extensions"]["KHR_materials_unlit"].is_null());
+    is(light(&lamp), [5.0, 1.0, 0.5]);
+    // the same where a pattern says how bright: up to 4 on the right
+    let (uv, parts, glow) = (
+        node("look_place", &[]),
+        node("value_separate", &[]),
+        lobe("glow", red, 1.0),
+    );
+    let more = node("value_math", &[("operation", "multiply".into()), ("b", 4.0.into())]);
+    wire(&uv, "uv", &parts, "value");
+    wire(&parts, "x", &more, "a");
+    wire(&more, "value", &glow, "strength");
+    let (screen, _) = goes("Screen", &glow);
+    assert!(!screen["emissiveTexture"].is_null(), "{screen}");
+    assert!((light(&screen)[0] - 4.0).abs() < 0.05, "{screen}");
+
+    let (clear, glow) = (lobe("transparent", [1.0; 3], 0.0), lobe("glow", red, 1.0));
+    let (half, _) = goes("Half", &mix("mix", &clear, &glow));
+    assert_eq!(half["pbrMetallicRoughness"]["baseColorFactor"][3], 0.5);
+    is(light(&half), [0.5, 0.1, 0.05]);
+    let (shield, _) = goes("Shield", &mix("add", &clear, &glow));
+    assert!(shield["pbrMetallicRoughness"]["baseColorFactor"][3].as_f64().unwrap() < 0.03);
+    is(light(&shield), red);
+
+    let (matt, shiny) = (lobe("matt", [0.1, 0.2, 0.8], 0.0), lobe("glossy", [1.0; 3], 0.0));
+    let (mix, rim) = (mix("mix", &matt, &shiny), node("look_fresnel", &[]));
+    wire(&rim, "fresnel", &mix, "factor");
+    let (car, said) = goes("Car", &mix);
+    assert!(
+        car["extensions"]["KHR_materials_clearcoat"].is_null() && car["alphaMode"].is_null(),
+        "{car}"
+    );
+    assert!(
+        !said.contains("coat") && !said.contains("film") && !said.contains("under"),
+        "{said}"
+    );
+}
+
 fn names(all: &[&str]) -> Value {
     Value::List(all.iter().map(|n| Value::from(*n)).collect())
 }

@@ -33,6 +33,7 @@ mod lights;
 mod lines;
 mod loading;
 mod matching;
+pub(crate) mod material_out;
 mod materials;
 mod mirrored;
 mod model_parts;
@@ -69,6 +70,7 @@ mod smoke;
 mod step_list;
 mod steps;
 mod their_materials;
+mod their_recipes;
 mod tied;
 mod tools;
 mod towards;
@@ -685,6 +687,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         files::list(),
         models::list(),
         their_materials::list(),
+        material_out::list(),
         model_parts::list(),
         bevels::list(),
         bring::list(),

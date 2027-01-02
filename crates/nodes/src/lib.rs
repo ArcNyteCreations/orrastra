@@ -54,7 +54,7 @@ pub use key::Key;
 pub use language::Expression;
 pub use light::never_a_shape;
 pub use loose::{Loose, Pieces, Room, how_many_pieces, loose};
-pub use materials::{FILLING, Lines, Lobe, Part, RAYS, Shader, TOGETHER, Unseen, on_principled};
+pub use materials::{FILLING, Lines, Lobe, Part, RAYS, Shader, TOGETHER, UPWARD, Unseen, on_principled};
 pub use measure::{Measure, Portion, Weight, balance, weight};
 pub use orrastra_scene::Time;
 pub use paint::{CHANNELS, Layers, Texture, hang, hangs_on};
@@ -70,7 +70,7 @@ pub use shapes::sculpt::with_tiles;
 pub use shapes::sections::{AddedSection, all_sections, read_sections, write_sections};
 pub use stepper::simulate;
 pub use upstream::{Given, Upstream};
-pub use values::{Curve, CurvePoint, Handle, Ramp, RampStop, tangents};
+pub use values::{Curve, CurvePoint, Handle, Ramp, RampStop, in_light, tangents};
 pub use world::{BAKED, END, Run, Step, Wish};
 pub use zones::Zone;
 

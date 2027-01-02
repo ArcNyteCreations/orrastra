@@ -8,7 +8,7 @@ use orrastra_geometry::{Bench, Formula, ValueKind};
 use orrastra_nodes::{self as nodes, Data, Layers, Results, Shader, Want, Wrong};
 use orrastra_render::{Column, GlassShadow, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Slot};
 use orrastra_scene::{
-    DISPLACEMENT, MODELS, Material as Kept, Name, Object, SURFACE, Scene, Value, material_setting, matter,
+    DISPLACEMENT, MODELS, Material as Kept, NORMAL, Name, Object, SURFACE, Scene, Value, material_setting, matter,
 };
 
 use crate::coats::Coats;
@@ -429,7 +429,8 @@ fn by_nodes(
     let mut numbers = vec![];
     for (to, node, out) in kept.feeds() {
         // the other model keeps its own, and they count when it does
-        let Some(name) = to.strip_prefix(kept.model()).and_then(|rest| rest.strip_prefix('.')) else {
+        let own = to.strip_prefix(kept.model()).and_then(|rest| rest.strip_prefix('.'));
+        let Some(name) = own.or_else(|| Some(NORMAL).filter(|n| **to == **n)) else {
             continue;
         };
         match given(results, node, out)? {
@@ -443,7 +444,10 @@ fn by_nodes(
             much: f,
             lobe: nodes::Lobe::All,
             thin: false,
-            has: vec![],
+            // bumps go on top of the way it faces already
+            has: (numbers.iter().filter(|(name, _)| name == NORMAL))
+                .map(|(_, f)| ("normal", f.clone()))
+                .collect(),
         };
         let bent = Shader {
             parts: vec![of(1.0.into())],
@@ -455,6 +459,7 @@ fn by_nodes(
             .into_iter()
             .flat_map(|p| p.has)
             .find(|(name, _)| *name == "normal");
+        numbers.retain(|(name, _)| name != NORMAL);
         numbers.extend(normal.map(|(name, f)| (name.to_owned(), f)));
     }
     let all: Vec<_> = numbers.iter().map(|(name, f)| (&**name, f)).collect();
