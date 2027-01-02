@@ -195,7 +195,11 @@ impl SubjectThere {
         // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
         // one before it sees that no ray is left to ask for it.
         let skies = pictures.skies(card, turns, &subject.light_pictures)?;
-        let mut lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies);
+        let mut smokes_held = vec![];
+        let (air, fires) = pictures
+            .smokes
+            .ready(card, turns, &subject.smokes, middle, &mut smokes_held)?;
+        let mut lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies, fires);
         if !lamps.fronts.is_empty() {
             lamps.hang(send(turns, bytemuck::cast_slice(&lamps.fronts))?);
         }
@@ -221,11 +225,6 @@ impl SubjectThere {
             skies_many: lamps.skies,
         };
         let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
-
-        let mut smokes_held = vec![];
-        let air = pictures
-            .smokes
-            .ready(card, turns, &subject.smokes, middle, &mut smokes_held)?;
 
         // as `is_solid` in shaders/records.slang
         let open = flags::OPEN_SHADOWS | flags::HIDDEN_BACK_SHADOWS | flags::STRAIGHT_SHADOWS;

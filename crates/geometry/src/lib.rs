@@ -54,7 +54,7 @@ pub use reader::Reader;
 pub use record::MOST_LEVELS;
 pub use row_math::{BitMath, Rays, RowMath, Stretch, VoronoiPart};
 pub use rows::{Ids, Rows, mixed_id};
-pub use smoke::{Brick, CELLS, CORNERS, IN_BRICK, NOTHING, Smoke};
+pub use smoke::{Brick, CELLS, CORNERS, Fire, IN_BRICK, NOTHING, Smoke};
 pub use textures::{Feature, Fractal, Metric};
 
 /// Where data is worked out: the job that does it, and the store its blocks go to.

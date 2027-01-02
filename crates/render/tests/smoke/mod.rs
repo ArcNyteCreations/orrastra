@@ -3,7 +3,7 @@
 
 use std::f64::consts::PI;
 
-use orrastra_geometry::{Brick, CELLS, CORNERS};
+use orrastra_geometry::{Brick, CELLS, CORNERS, IN_BRICK};
 use orrastra_render::Smoke;
 
 use super::*;
@@ -17,7 +17,7 @@ fn cube(at: [f64; 3], size: f64, bricks: usize, thick: f32, how: impl Fn([f64; 3
     let all = (0..bricks.pow(3)).map(|i| {
         let first = split(i, bricks);
         let corner = |c: [usize; 3]| how(std::array::from_fn(|k| (first[k] * CELLS + c[k]) as f64 * cell / size));
-        Brick::of(&std::array::from_fn(|i| corner(split(i, CORNERS)) as f32))
+        Brick::of(&std::array::from_fn(|i| corner(split(i, CORNERS)) as f32), None)
     });
     Smoke {
         place: std::array::from_fn(|r| {
@@ -29,6 +29,7 @@ fn cube(at: [f64; 3], size: f64, bricks: usize, thick: f32, how: impl Fn([f64; 3
         thick,
         color: [0.0; 3],
         leans: 0.0,
+        bright: 0.0,
     }
 }
 
@@ -188,6 +189,94 @@ fn smoke_far_from_the_middle_looks_the_same(tracer: &mut Tracer) {
     }
 }
 
+/// A cube of a meter that glows alike everywhere.
+fn glowing(at: [f64; 3], light: [f32; 3], thick: f32) -> Smoke {
+    let brick = || Brick::of(&[1.0; IN_BRICK], Some(&[light; IN_BRICK]));
+    Smoke {
+        bricks: Arc::new(orrastra_geometry::Smoke::new([2; 3], (0..8).map(|_| brick()))),
+        bright: 2.0,
+        ..cube(at, 1.0, 2, thick, |_| 1.0)
+    }
+}
+
+/// What the camera sees of a fire is as bright as the way through it is long, and on a wall it gives the light of as many small lamps as fill
+/// its place. One that nobody can look through gives that of a sheet where its side is. Rough metal finds it in both ways: it asks, and runs into it.
+fn a_fire_lights_as_lamps_of_its_shape_do(tracer: &mut Tracer) {
+    let light = [1.0, 0.5, 0.25];
+    let mut subject = Subject {
+        smokes: vec![glowing([0.0; 3], light, 0.0)],
+        ..Default::default()
+    };
+    let seen = mean(tracer, &subject, &down(), 16);
+    (0..3).for_each(|k| assert!((seen[k] / f64::from(2.0 * light[k]) - 1.0).abs() < 0.005, "{seen:?}"));
+
+    const SIDE: usize = 12;
+    let ((sin, cos), watts) = (0.3f64.sin_cos(), (4.0 * PI * 2.0 / (SIDE * SIDE * SIDE) as f64) as f32);
+    let small = |i: usize| {
+        let of = |n: usize| ((i / n % SIDE) as f64 + 0.5) / SIDE as f64 - 0.5;
+        let (x, y) = (of(1), of(SIDE));
+        let at = [cos * x - sin * y, sin * x + cos * y, of(SIDE * SIDE)];
+        Lamp::new(light.map(|l| l * watts), LampKind::Point { at, radius: 0.02 })
+    };
+    let sheet = Lamp::new(
+        light.map(|l| (f64::from(l) * 2.0 * PI) as f32),
+        LampKind::Area {
+            at: [0.0, 0.0, -0.5],
+            axes: [[cos, sin, 0.0], [-sin, cos, 0.0]],
+            size: [1.0; 2],
+            round: false,
+            spread: 180.0,
+        },
+    );
+    let (floor, own) = Form::all_of(&block([500.0, 500.0, 5.0])).remove(0);
+    subject.forms = vec![floor];
+    subject.things = vec![Thing {
+        form: 0,
+        place: within(&upright([0.0, 0.0, -1.9], 0.1), &own[0]),
+        material: 0,
+        id: 7,
+        object: 0,
+    }];
+    let metal = Material::new(Look::Principled(Principled {
+        metallic: 1.0,
+        roughness: 0.3,
+        ..Default::default()
+    }));
+    // the floor is at -1.4. What is under the fire sees nothing of its other sides
+    let eye = look([2.5, 0.0, -1.0], [0.4, 0.1, -1.4], 0.25);
+    let shine = look([1.3, 0.0, -0.85], [0.55, 0.0, -1.4], 0.1);
+    let under = look([0.9, 0.0, -0.8], [0.1, 0.0, -1.4], 0.15);
+    for (name, view, material, lamps, thick) in [
+        (
+            "plaster",
+            &eye,
+            Material::plain([1.0; 3]),
+            (0..SIDE.pow(3)).map(small).collect(),
+            0.0,
+        ),
+        ("metal", &shine, metal, (0..SIDE.pow(3)).map(small).collect(), 0.0),
+        ("no way through", &under, Material::plain([1.0; 3]), vec![sheet], 200.0),
+    ] {
+        subject.materials = vec![material];
+        let by_lamps = Subject {
+            smokes: vec![],
+            lamps,
+            ..subject.clone()
+        };
+        // one that is thick glows as a surface as bright as the light of one is for each that it takes
+        let one = glowing(
+            [0.0; 3],
+            if thick > 0.0 { light.map(|l| l * thick) } else { light },
+            thick,
+        );
+        subject.smokes = vec![one];
+        let (fire, is) = (mean(tracer, &subject, view, 256), mean(tracer, &by_lamps, view, 256));
+        for k in 0..3 {
+            assert!((fire[k] / is[k] - 1.0).abs() < 0.02, "{name}: {fire:?}, and not {is:?}");
+        }
+    }
+}
+
 /// One test, since making the programs takes far longer than the pictures.
 #[test]
 fn smoke_is_as_the_formulas_say() {
@@ -198,5 +287,6 @@ fn smoke_is_as_the_formulas_say() {
     white_smoke_neither_loses_nor_makes_light(&mut tracer);
     smoke_is_lit_as_the_formula_says(&mut tracer);
     smoke_far_from_the_middle_looks_the_same(&mut tracer);
+    a_fire_lights_as_lamps_of_its_shape_do(&mut tracer);
     assert_eq!(stage.card.mistakes(), 0);
 }
