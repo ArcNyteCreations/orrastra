@@ -511,6 +511,7 @@ fn every_key_does_one_thing() {
         "cut_hole",
         "cut_screw",
         "cut_rivet",
+        "cut_kit",
         "cut_vent",
         "cut_panel",
         "cut_handle",
@@ -552,4 +553,20 @@ fn a_screw_is_one_click_and_the_wheel_changes_its_size() {
         tool("cut_screw").unwrap().kept_as(),
         tool("cut_hole").unwrap().kept_as()
     );
+}
+
+#[test]
+fn a_kit_piece_grows_by_the_wheel_and_the_next_one_is_as_large() {
+    let mut piece = begin("cut_kit", &"n".into(), &"o".into(), 1, &Map::default());
+    assert!(piece.drag.is_last());
+    piece.does(Input::Wheel(2.0));
+    piece.key("F");
+    let Some(End::Kept(kept)) = piece.does(Input::Next).end else {
+        panic!("one click is all")
+    };
+    let asked = &piece.asked.as_ref().unwrap().args.0;
+    assert_eq!(asked.get("scale").and_then(Value::number), Some(1.21));
+    assert_eq!(asked.get("mirror"), Some(&true.into()));
+    assert_eq!(kept.get("scale").and_then(Value::number), Some(1.21));
+    assert_eq!(kept.get("mirror"), None, "that would come as a surprise");
 }
