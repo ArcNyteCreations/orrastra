@@ -219,6 +219,8 @@ pub struct Pane {
     pub(crate) there: Option<Arc<Placed>>,
     /// See [`Looks::marked`].
     pub(crate) marked: Option<Placed>,
+    /// All there is is marked, so what one sees of that is what one sees.
+    pub(crate) all_marked: bool,
     /// See [`Looks::tints`].
     tints: Option<(Arc<[u32]>, Buffer)>,
     ball: Option<(&'static MatCap, Buffer)>,
@@ -256,6 +258,7 @@ impl Pane {
             behind: None,
             there: None,
             marked: None,
+            all_marked: false,
             tints: None,
             ball: None,
             faces: None,
@@ -868,11 +871,11 @@ impl Solid {
             share: 1.0 / pane.many.max(1) as f32,
             hover_share: 1.0 / pane.hovered.max(1) as f32,
             seen: pane.seen.address(),
-            behind: pane
-                .behind
-                .as_ref()
-                .filter(|_| pane.marked.is_some())
-                .map_or(0, Buffer::address),
+            behind: match &pane.behind {
+                _ if pane.all_marked => pane.seen.address(),
+                Some(behind) if pane.marked.is_some() => behind.address(),
+                _ => 0,
+            },
             tints: pane.tints.as_ref().map_or(0, |t| t.1.address()),
             tints_many: looks.tints.len().saturating_sub(looks.tones) as u32,
             hover: looks.hover.unwrap_or(u32::MAX),

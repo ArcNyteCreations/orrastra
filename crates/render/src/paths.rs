@@ -16,7 +16,7 @@ pub(crate) use shared;
 
 /// Bytes of a path, of a waiting shadow ray, and of what is held for each pixel.
 pub(crate) const PATH: u64 = 112;
-pub(crate) const SHADOW_RAY: u64 = 72;
+pub(crate) const SHADOW_RAY: u64 = 88;
 pub(crate) const SUM: u64 = 48;
 pub(crate) const GIVEN: u64 = 32;
 
@@ -28,7 +28,8 @@ shared!(FormOnCard {
     low: V3,
     kind: u32,
     high: V3,
-    spare: u32,
+    /// 1: nothing is inside of it.
+    hollow: u32,
     /// The record of its kind.
     data: u64,
 });
@@ -78,7 +79,8 @@ shared!(
         first: u32,
         /// See [`crate::Material::group`].
         group: u32,
-        spare: u32,
+        /// Of a clear one, among them: [`ClearOnCard`].
+        rank: u32,
     }
 );
 
@@ -116,8 +118,9 @@ shared!(ShapesOnCard {
     eye: V3,
     wire_wide: f32,
     wire_grows: f32,
-    spare: u32,
+    clear_many: u32,
     ways: u64,
+    clear_nodes: u64,
 });
 
 shared!(MaterialsOnCard {
@@ -126,7 +129,20 @@ shared!(MaterialsOnCard {
     tables: u64,
     /// [`ObjectOnCard`].
     objects: u64,
+    /// [`ClearOnCard`], by rank. The first is air.
+    clear: u64,
 });
+
+shared!(
+    /// What is known of a clear material where another one meets it.
+    ClearOnCard {
+        material: u32,
+        ior: f32,
+        tint: V3,
+        /// 1: some of what is made of it can't be asked whether a place is inside.
+        by_list: u32,
+    }
+);
 
 shared!(LightsOnCard {
     sun: V3,
@@ -141,6 +157,8 @@ shared!(LightsOnCard {
     tree: u64,
     sun_number: u32,
     seen: u32,
+    around: V3,
+    skies_many: u32,
 });
 
 shared!(LampOnCard {
@@ -158,6 +176,17 @@ shared!(LampOnCard {
     flags: u32,
     shares: V3,
     moves: u32,
+    /// [`LightPictureOnCard`], of a sky.
+    picture: u64,
+});
+
+shared!(LightPictureOnCard {
+    dots: u64,
+    chances: u64,
+    size: [u32; 2],
+    cells: [u32; 2],
+    fine: u32,
+    spare: u32,
 });
 
 shared!(PlainOnCard {
@@ -230,6 +259,7 @@ shared!(Engine {
     bounces_most: u32,
     seed: u32,
     picture: u32,
+    inside: [u32; 2],
     shutter: ShutterOnCard,
 });
 

@@ -2014,9 +2014,10 @@ public float3 facing(Recipe* r, float3 p, float3 way)
         if ((c.many & SIMPLE) != 0) v = beside_it<1, 1>(r, c.first, c.many & ~SIMPLE, at, i == 0, picks, sides);
         else v = beside_it<ASIDE, FOLDS>(r, c.first, c.many, at, i == 0, picks, sides);
         if (THERE_ARE_PIECES && is_smooth && any(near_up != 0.0)) return near_up;
+        if (THERE_ARE_PIECES && i == 0) { goes_by_one = true; to_sides += 2.0 * abs(v); } // a ray ends a little before what it meets
         all_ += beside * v;
     }
-    if (THERE_ARE_PIECES) to_sides = 0.0;
+    if (THERE_ARE_PIECES) { to_sides = 0.0; goes_by_one = false; }
     return upward(all_, way);
 }
 
@@ -2039,6 +2040,18 @@ public Place place_at(Recipe* r, float3 p)
         cell = r.cells[64 * cell.first + (in_.z * 4 + in_.y) * 4 + in_.x];
     }
     return { cell.first, cell.many, cell.clear, corner, size };
+}
+
+// How far a place is from the surface, below 0 inside. Only the side it is on is sure.
+public float off_it(Recipe* r, float3 p)
+{
+    if (any(p < r.low) || any(p > r.low + r.size * float3(r.count))) return FAR;
+    Place c = place_at(r, p);
+    if (c.many == 0) return c.clear;
+    near_step = NUMBER;
+    if (THERE_ARE_PIECES) { along = 0.0; to_jump = FAR; at_least = false; }
+    uint owner;
+    return value(r, c.first, c.many, p, owner).v;
 }
 
 static const float LEAP = 0.05;

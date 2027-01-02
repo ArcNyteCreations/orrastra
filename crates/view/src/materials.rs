@@ -93,6 +93,12 @@ impl<'a> Materials<'a> {
         }
     }
 
+    /// What a node that no material reads gives, or why not. None in a plain view.
+    pub fn given(&self, node: &str, out: &str) -> Result<Option<Data>, String> {
+        let given = self.results.map(|results| given(results, node, out)).transpose()?;
+        Ok(given.flatten().cloned())
+    }
+
     /// Gets the paint of an object ready, which all that is asked after this has on it. Fails only when the work is to stop.
     pub fn wears(&mut self, object: Option<&Object>, on: &Source, bench: &Bench) -> anyhow::Result<()> {
         self.worn = None;
@@ -408,6 +414,7 @@ fn by_nodes(
                     hidden_back: base.hidden_back,
                     hidden_back_shadows: base.hidden_back_shadows,
                     bumps_as_they_are: base.bumps_as_they_are,
+                    priority: base.priority,
                     group,
                     ..shaded(&shader.drawn(gain))
                 };
@@ -617,6 +624,7 @@ fn look(material: &Kept) -> Material {
         hidden_back: is("backface_culling"),
         hidden_back_shadows: is("backface_culling_shadow"),
         bumps_as_they_are: !value(material, "bump_correction").unwrap_or(true),
+        priority: value(material, "priority").unwrap_or(0.0_f32) as i32,
         ..Material::new(look)
     }
 }
@@ -730,13 +738,14 @@ fn a_look_is_the_same_on_both_sides() {
             let other: Value = match (&s.kind, &s.default) {
                 (Kind::Switch, now) => (*now != Value::Bool(true)).into(),
                 (Kind::Color(_), _) => [0.1, 0.2, 0.3].into(),
+                _ if &*s.id == "priority" => 7.into(),
                 (Kind::Number(range), now) => {
                     let other: f64 = if now.number() == Some(0.25) { 0.5 } else { 0.25 };
                     other.max(range.min).into()
                 }
                 _ => continue,
             };
-            let drawn = ["principled.", "openpbr.", "backface", "transparent"];
+            let drawn = ["principled.", "openpbr.", "backface", "transparent", "priority"];
             if !drawn.iter().any(|d| s.id.starts_with(d)) || other == s.default {
                 continue;
             }

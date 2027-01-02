@@ -154,7 +154,7 @@ public float4 sent(Here h, uint which, uint many, bool yes, bool other, float x[
         n = { x[1], x[2], x[3] };
         a.far = ENDLESS;
         a.any = true;
-        rays = min(l.suns_many, SUNS_MOST);
+        rays = min(l.suns_many - l.skies_many, SUNS_MOST);
         break;
     default:
         if (seen_by == nullptr || h.bounce > 0 || (h.history & PASSES) != 0 || !(x[0] > 0.0)) return 0.0;

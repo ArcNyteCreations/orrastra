@@ -94,6 +94,7 @@ Builds go quicker so (4 cores, measured Dec 31):
 Tests need a Vulkan driver. Without a graphics card, Mesa's software driver does it. On Linux:
 `apt-get install libfontconfig-dev mesa-vulkan-drivers vulkan-validationlayers` (the last is Vulkan's own checker; debug builds and tests use
 it when it is there, and a mistake it finds fails the test). On GitHub's Windows machines `ci/software-vulkan.ps1` sets it up.
+The picture tests go quicker with `GALLIVM_PERF=nopt`; on Linux say `ulimit -s 65536` first, or the driver may run out of stack.
 To try the window without a screen: `ci/see-window.sh`.
 
 **All checks on GitHub together take 15 minutes at most, waiting for a machine included.** They run side by side, so when one nears 9 minutes, split it into two jobs in

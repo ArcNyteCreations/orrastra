@@ -16,7 +16,8 @@ use crate::addons::function;
 use crate::ai::Watch;
 use crate::commands::{Args, Command, HIDE_OTHERS, Run, drops, pick_now, renders, unknown};
 use crate::desk::{Asked, OnDisk, Put, answer, number, open_any};
-use crate::{Desk, Edit, State, Who, command};
+use crate::finals::Act;
+use crate::{Desk, Edit, Stage, State, Who, command};
 
 /// Tools and questions one script may use. All of them are kept until it ends, in case they have to be done again on a
 /// newer scene.
@@ -35,6 +36,8 @@ pub(crate) struct Work {
     opened: bool,
     /// The files it wrote, which no undo takes back.
     wrote: Vec<PathBuf>,
+    /// The renders it started.
+    renders: Vec<Name>,
     /// It runs because something happened. Then it may not make that happen again.
     event: bool,
     who: Who,
@@ -66,6 +69,7 @@ impl Work {
             before: VecDeque::new(),
             opened: false,
             wrote: vec![],
+            renders: vec![],
             event,
             who,
             head: None,
@@ -120,6 +124,15 @@ impl Work {
                 self.say_head();
                 self.desk.python().print(&self.desk, text, kind);
             }
+        }
+    }
+
+    /// Stops what it started to render and isn't done: a person who stops a script means all that it does.
+    pub fn stop_renders(&self) {
+        let all = self.desk.finals();
+        let going = |id: &Name| all.iter().any(|f| f.of.id == *id && f.now.stage != Stage::Done);
+        for id in self.renders.iter().filter(|id| going(id)) {
+            self.desk.do_with_final(id, Act::Stop);
         }
     }
 
@@ -300,7 +313,8 @@ impl Work {
             for wish in wishes.iter_mut().filter(|w| w.still) {
                 wish.frame = wish.frame.or(self.edit.frame);
             }
-            self.desk.render_now(state, &wishes)?;
+            let started = self.desk.render_now(state, &wishes)?;
+            self.renders.extend(started);
             return Ok(Value::Null);
         }
         match command.id {

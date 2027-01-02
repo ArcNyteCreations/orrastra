@@ -14,7 +14,7 @@ use crate::placed::{box_of, box_of_all, counted_from, longest, rows_of, sent, tu
 use crate::plain::{PlainThere, Wires};
 use crate::recipes::RecipeThere;
 use crate::subject::{Crowd, CrowdPlaced, Form, Kind, Rows, Thing};
-use crate::tree::Tree;
+use crate::tree::{NONE, Node, Tree};
 
 /// The tree of a page with fewer things waits on the card for what comes next, and goes with it.
 const FEW: usize = 1 << 12;
@@ -25,6 +25,9 @@ const TRIANGLES: u32 = 1;
 const LINES: u32 = 2;
 const DOTS: u32 = 3;
 const BALLS: u32 = 4;
+
+/// The number of a thing among all has that of its page above so many bits: see shaders/shapes.slang.
+pub(crate) const IN_PAGE: u32 = 22;
 
 /// Forms on the card.
 pub(crate) struct FormsThere {
@@ -58,7 +61,7 @@ impl FormsThere {
                 low: form.low,
                 kind,
                 high: form.high,
-                spare: 0,
+                hollow: u32::from(!form.kind.is_closed()),
                 data,
             }
         };
@@ -160,19 +163,23 @@ impl<'a> Standing<'a> {
 pub(crate) struct PagesThere {
     /// Counted from where their things are.
     pub all: Vec<Page>,
+    /// The boxes of what is clear, those of one page after the other, with things by their numbers among all: `clear_nodes` in shapes.slang.
+    pub clear: Vec<Node>,
     held: [Buffer; 2],
     trees: Vec<PlacedTree>,
     _box: Option<BoxTree>,
 }
 
 impl PagesThere {
-    /// Of no more than `most` things each. `is_solid`: whether nothing gets through what is made of this material.
+    /// Of no more than `most` things each. `is_solid`: whether nothing gets through what is made of this material, and `is_clear`:
+    /// whether a path can be inside of it.
     pub fn new(
         card: &Arc<Card>,
         turns: &mut Turns,
         standing: Standing,
         most: usize,
         is_solid: &dyn Fn(u32) -> bool,
+        is_clear: &dyn Fn(u32) -> bool,
     ) -> Result<PagesThere> {
         let tree = Tree::new(&standing.boxes, most);
         let order = || tree.order.iter().map(|i| *i as usize);
@@ -181,6 +188,23 @@ impl PagesThere {
             sent(card, turns, bytemuck::cast_slice(&things))?,
             sent(card, turns, bytemuck::cast_slice(&tree.nodes))?,
         ];
+        let mut clear = vec![];
+        if things.iter().any(|thing| is_clear(thing.material)) {
+            for (page, run) in (0..).zip(&tree.pages) {
+                let those = &things[run.things.clone()];
+                let of = Tree::pruned(&tree.nodes[run.nodes.clone()], |i| is_clear(those[i as usize].material));
+                let first = clear.len() as u32;
+                clear.extend(of.into_iter().map(|node| Node {
+                    past: node.past + first,
+                    thing: if node.thing == NONE {
+                        NONE
+                    } else {
+                        node.thing | page << IN_PAGE
+                    },
+                    ..node
+                }));
+            }
+        }
         let mut all: Vec<Page> = tree
             .pages
             .iter()
@@ -189,7 +213,7 @@ impl PagesThere {
                 high: run.around[1],
                 nodes_many: run.nodes.len() as u32,
                 things: held[0].address() + (run.things.start * size_of::<ThingOnCard>()) as u64,
-                nodes: held[1].address() + (run.nodes.start * size_of::<crate::tree::Node>()) as u64,
+                nodes: held[1].address() + (run.nodes.start * size_of::<Node>()) as u64,
                 least: 1.0,
                 ..Page::default()
             })
@@ -229,6 +253,7 @@ impl PagesThere {
         }
         Ok(PagesThere {
             all,
+            clear,
             held,
             trees,
             _box: one_box,
@@ -372,6 +397,6 @@ fn crowd_there(
         .things
         .iter()
         .try_for_each(|thing| standing.add(thing, (0, &[])))?;
-    let pages = PagesThere::new(card, turns, standing, most, is_solid)?;
+    let pages = PagesThere::new(card, turns, standing, most, is_solid, &|_| false)?;
     Ok(CrowdThere { middle, pages, forms })
 }

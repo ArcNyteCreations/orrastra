@@ -11,6 +11,7 @@
 use std::sync::Arc;
 
 use orrastra_field::{Gauge, Shape, Spot, V3, Written};
+use orrastra_geometry::LightPicture;
 
 use crate::lights::Lamp;
 use crate::material::Material;
@@ -162,6 +163,8 @@ pub struct Subject {
     pub objects: Vec<Object>,
     pub materials: Vec<Material>,
     pub lamps: Vec<Lamp>,
+    /// What its [`crate::LampKind::Sky`]s show.
+    pub skies: Vec<Arc<LightPicture>>,
     /// Light that comes from everywhere alike.
     pub sky: V3,
     /// What of it moves while the shutter is open.
@@ -173,6 +176,10 @@ impl Subject {
     pub(crate) fn has_pieces(&self) -> bool {
         let has = |f: &Arc<Form>| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces());
         self.forms.iter().any(has)
+    }
+
+    pub(crate) fn has_glass(&self) -> bool {
+        self.materials.iter().any(|m| m.clear().is_some())
     }
 }
 
@@ -204,6 +211,9 @@ impl Subject {
         self.forms.len() == other.forms.len()
             && self.forms.iter().zip(&other.forms).all(forms)
             && (!lit || (&self.lamps, self.sky) == (&other.lamps, other.sky))
+            && (!lit
+                || self.skies.len() == other.skies.len()
+                    && self.skies.iter().zip(&other.skies).all(|(a, b)| Arc::ptr_eq(a, b)))
             && self.things == other.things
             && self.crowds == other.crowds
             && self.objects == other.objects

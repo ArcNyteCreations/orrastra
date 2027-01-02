@@ -5,8 +5,9 @@ use std::f64::consts::PI;
 
 use anyhow::{Result, anyhow, ensure};
 use orrastra_nodes::light::LIGHT;
+use orrastra_nodes::sky::{SKY, skies, sky_of};
 use orrastra_scene::{
-    Kind, Object, Range, Rotation, STILL, Setting, V3, Value, across, flipped, minus, neat, turned, unit,
+    Kind, Name, Object, Range, Rotation, STILL, Setting, V3, Value, across, flipped, minus, neat, turned, unit,
 };
 
 use super::cameras::{joined, subject};
@@ -15,6 +16,7 @@ use super::{Args, Command, Run, maybe, new, number, one_of, plain, text, three};
 use crate::Edit;
 
 const KINDS: [&str; 4] = ["area", "point", "sun", "spot"];
+const SKIES: [&str; 3] = ["sky", "picture", "color"];
 
 pub(super) fn list() -> Vec<Command> {
     let more = |id: &str, name: &str, help: &str| {
@@ -31,7 +33,20 @@ pub(super) fn list() -> Vec<Command> {
         })
     };
     let helped = |help: &str, s: Setting| maybe(Setting { help: help.into(), ..s });
-    [
+    let sky =
+        |id: &'static str, name: &'static str, kind: &str, words: &'static str, about: &'static str, run| Command {
+            words,
+            inputs: vec![
+                Setting {
+                    default: kind.into(),
+                    ..one_of("kind", "Type", "", &SKIES)
+                },
+                text("path", "Picture", "The file of an HDRI, for a sky of that type"),
+                new(),
+            ],
+            ..plain(id, name, ("Add", 2), about, run)
+        };
+    let mut all: Vec<Command> = [
         ("add_light", "Area Light", "area", "lamp create softbox window panel studio key fill rim"),
         ("add_point_light", "Point Light", "point", "lamp create bulb omni"),
         ("add_sun_light", "Sun Light", "sun", "lamp create sunlight daylight directional"),
@@ -72,7 +87,74 @@ pub(super) fn list() -> Vec<Command> {
             Run::Change(add),
         )
     })
-    .into()
+    .into();
+    all.push(sky(
+        "add_sky",
+        "Sky",
+        "sky",
+        "world sun daylight environment background atmosphere nishita outdoor dome",
+        "Light everything by a clear sky with its sun. A scene has one sky: another Add changes that one",
+        Run::Change(add_sky),
+    ));
+    all.push(sky(
+        "add_sky_picture",
+        "Sky Picture...",
+        "picture",
+        "world hdri hdr exr environment dome background panorama",
+        "Light everything by an HDRI, a picture of all the light around a real place",
+        Run::Change(add_sky),
+    ));
+    all
+}
+
+/// The sky of a scene, as one of a type. A new one is as bright as the exposure of the scene wants it.
+fn add_sky(edit: &mut Edit, args: &Args) -> Result<()> {
+    let (kind, path) = (args.text("kind").to_owned(), args.text("path").trim().to_owned());
+    ensure!(kind != "picture" || !path.is_empty(), "Which picture?");
+    let object = edit.id()?;
+    let there = {
+        let scene = &edit.state.scene;
+        // the one in the back that is seen, or else any
+        let mut all: Vec<_> = skies(scene).cloned().collect();
+        all.sort();
+        let node = |id: &Name| sky_of(scene, scene.objects().get(id)?).cloned();
+        all.into_iter().find_map(|id| Some((node(&id)?, id)))
+    };
+    let is_new = there.is_none();
+    let (node, object) = match there {
+        Some((node, object)) => (node, object),
+        None => {
+            let below = edit.state.scene.nodes().len() as f64 * 62.0;
+            let node = edit.add_node(SKY, [0.0, below])?;
+            let mut record = Object::new(&edit.state.scene.free_label("Sky"), Some(&node));
+            super::collections::into_active(edit, &mut record);
+            edit.put_object(&object, record);
+            (node, object)
+        }
+    };
+    let was = edit
+        .state
+        .scene
+        .nodes()
+        .get(&node)
+        .and_then(|n| n.setting("kind"))
+        .cloned();
+    edit.set(&node, "kind", kind.as_str().into())?;
+    if !path.is_empty() {
+        edit.set(&node, "image", path.as_str().into())?;
+    }
+    // for a white wall in the sun to be white. Pictures say themselves how bright they are, and are made for no exposure at all
+    if is_new || was.is_some_and(|was| was.text() != Some(&kind)) {
+        let stops = f64::from(edit.state.scene.grade().exposure);
+        let usual = match &*kind {
+            "sky" => 0.02,
+            "color" => 0.25,
+            _ => 1.0,
+        };
+        edit.set(&node, "strength", round(usual * (-stops).exp2()).into())?;
+    }
+    edit.pick(vec![object]);
+    Ok(())
 }
 
 /// A number as a person would choose it.

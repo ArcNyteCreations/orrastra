@@ -10,7 +10,7 @@ mod functions;
 mod lists;
 mod maths;
 mod near;
-mod pictures;
+pub(crate) mod pictures;
 mod ramps;
 mod rotations;
 mod scene;
