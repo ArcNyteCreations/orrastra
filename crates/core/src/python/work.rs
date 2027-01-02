@@ -127,7 +127,6 @@ impl Work {
         }
     }
 
-    /// Has a Python do something, and does what that asks for. An error is why it failed, in words.
     /// Stops what it started to render and isn't done: a person who stops a script means all that it does.
     pub fn stop_renders(&self) {
         let all = self.desk.finals();
@@ -137,6 +136,7 @@ impl Work {
         }
     }
 
+    /// Has a Python do something, and does what that asks for. An error is why it failed, in words.
     pub fn run(&mut self, turn: &Turn, what: Map) -> Result<Option<Map>> {
         turn.talk(what, &mut |said| {
             if let Some(text) = said.text("print") {
