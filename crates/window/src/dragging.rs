@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use orrastra_core::{Axes, Camera, Kept, Pointer, PreferenceChange, Targets, command, cutter_of, nearby};
+use orrastra_core::{Axes, Camera, Kept, Pointer, PreferenceChange, SHAPE, Targets, command, cutter_of, nearby};
 use orrastra_nodes::Time;
 use orrastra_scene::{Map, Name, Scene, Units, Value, flipped};
 use orrastra_tools::{ALONE, Around, Drag, End, Follows, Guide, Held, Hold, Input, Let, Lock, Tool, tool};
@@ -14,6 +14,7 @@ use orrastra_ui::{Button, Color, Cursor, Entry, Face, Id, Quad, Rect, Ui, Unit, 
 use orrastra_view::Parts;
 
 use crate::Inside;
+use crate::cutting::draws_face;
 use crate::left::Left;
 use crate::looping::loop_says;
 use crate::overlays::{X, Y, Z, line_on_screen, on_screen};
@@ -558,6 +559,14 @@ impl Inside {
                 }
             }
         }
+        // one that was being pulled is flat then, and done
+        if !run.drag.draws()
+            && run.drag.follows() != Some(Follows::Across)
+            && self.cuts_at_once(&run)
+            && draws_face(&run)
+        {
+            return self.end(ui, run, Input::Keep);
+        }
         if let Some(mut lent) = run.lent.take() {
             // a hand that lets go of all at once wants what it sees
             let over = run.pressed && !ui.held(Button::Left);
@@ -818,6 +827,9 @@ impl Inside {
         self.told(&mut run, how, &camera);
         if keeps && run.drag.tool().command.id == "draw_cut" {
             self.left = Left::Asked;
+            if draws_face(&run) {
+                self.look.tool = Some(SHAPE); // the new face is picked, and this pulls it
+            }
         }
         self.forget_snaps();
         ui.again(0.0);
@@ -1146,7 +1158,7 @@ fn type_into(ui: &mut Ui, run: &mut Running, units: &Units) {
 fn color_of(way: &str) -> Color {
     match way {
         "add" => t::GOOD,
-        "intersect" | "mark" => t::CYAN,
+        "intersect" | "mark" | "face" => t::CYAN,
         "slice" | "extract" | "make" => t::WARNING,
         _ => t::ERROR,
     }

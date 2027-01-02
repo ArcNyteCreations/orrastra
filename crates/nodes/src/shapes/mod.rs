@@ -4,6 +4,7 @@
 mod arcs;
 mod beneath;
 mod between;
+pub(crate) mod bridge;
 pub(crate) mod cage;
 mod curves;
 mod cut;
@@ -16,7 +17,7 @@ pub(crate) mod hanging;
 mod hardware;
 mod hull;
 mod interior;
-mod meshes;
+pub(crate) mod meshes;
 pub(crate) mod move_faces;
 pub(crate) mod outline;
 mod parts;
@@ -25,7 +26,7 @@ pub(crate) mod pattern;
 mod plates;
 pub(crate) mod sculpt;
 mod sizes;
-mod text;
+pub(crate) mod text;
 pub(crate) mod to_mesh;
 
 use std::collections::HashSet;
@@ -90,7 +91,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
     NodeCode {
-        version: 8,
+        version: 9,
         ..quick("cut", cut::cut)
     },
     NodeCode {
@@ -100,6 +101,10 @@ pub(crate) const CODES: &[NodeCode] = &[
     NodeCode {
         version: 5,
         ..quick("extrude_faces", extrude::extrude)
+    },
+    NodeCode {
+        version: 1,
+        ..quick("bridge_faces", bridge::bridge)
     },
     NodeCode {
         version: 4,
@@ -112,7 +117,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     NodeCode {
         reads: &[Reads::Id],
         sort: Sort::Whole(to_mesh::needs),
-        version: 8,
+        version: 9,
         ..rows("field_to_mesh", to_mesh::to_mesh)
     },
     rows("shape_bounds", meshes::around),
@@ -198,7 +203,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     },
     NodeCode {
         sort: Sort::Whole(filter::needs),
-        version: 10,
+        version: 11,
         ..quick("field_filter", filter::filter)
     },
     quick("field_half_space", |call| {

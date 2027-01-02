@@ -287,6 +287,9 @@ impl Making {
         spot: &Spot,
         deep: usize,
     ) -> Option<Vec<Group>> {
+        if seam.kind == SeamKind::Drawn {
+            return Some(self.groups(a, spot, deep + 1)); // the surface is as it was
+        }
         let seam = Edge {
             size: (seam.size * spot.size * MM) as f32,
             flat: match seam.kind {

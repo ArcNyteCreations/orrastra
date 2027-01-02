@@ -18,6 +18,7 @@ use super::nodes::{STEP, insert};
 use super::step_list::{home, in_order};
 use super::steps::put_on;
 use super::{Args, Command, Run, maybe, new, nodes, one_of, places, plain, text, three};
+use crate::commands::bridge::BRIDGE;
 use crate::commands::command;
 use crate::cutters::read_lines;
 use crate::picks::unit;
@@ -28,7 +29,7 @@ use crate::{Edit, State};
 const PATTERN: &str = "pattern";
 /// Steps that only join something to the shape or cut it out, so it can be done again elsewhere, and others after them change nothing
 /// of that.
-const JOINS: [&str; 5] = ["cut", "extrude_faces", "field_boolean", "hardware", PATTERN];
+const JOINS: [&str; 6] = ["cut", "extrude_faces", BRIDGE, "field_boolean", "hardware", PATTERN];
 
 pub(super) fn list() -> Vec<Command> {
     let own = kind(PATTERN).expect("it is in our own list");

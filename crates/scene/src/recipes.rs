@@ -117,6 +117,14 @@ pub(crate) trait Recipes {
         Matrix::NONE
     }
 
+    /// Whether a cut puts something on: also a drawn face that stands out.
+    fn puts_on(&self, cut: &str) -> bool {
+        match self.word(cut, "mode") {
+            "face" => self.number(cut, "height") > 0.0,
+            mode => mode == "add",
+        }
+    }
+
     /// Whether this is a box to which nothing was done but whole sides moved straight, so each of its flat faces is a
     /// whole side.
     fn whole_sides(&self, node: &str) -> bool {
@@ -192,7 +200,7 @@ pub(crate) trait Recipes {
             return Some(round(&self.moved(node), low, high));
         }
         // a cut takes away, so the box of what it cuts is one around it; and what it makes is a piece of its own
-        if kind == "cut" && self.word(node, "mode") != "add" {
+        if kind == "cut" && !self.puts_on(node) {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
         if kind == "hardware" && ["hole", "vent"].contains(&self.word(node, "what")) {
@@ -218,7 +226,7 @@ pub(crate) trait Recipes {
         // and so does what is cut out again and again
         if kind == "pattern" {
             let taken = |from: Option<&str>| match from.map(|from| (from, self.kind(from))) {
-                Some((from, "cut")) => self.word(from, "mode") != "add",
+                Some((from, "cut")) => !self.puts_on(from),
                 Some((from, "extrude_faces")) => self.number(from, "distance") <= 0.0,
                 Some((from, "hardware")) => ["hole", "vent"].contains(&self.word(from, "what")),
                 Some((from, "field_boolean")) => self.word(from, "mode") == "subtract",

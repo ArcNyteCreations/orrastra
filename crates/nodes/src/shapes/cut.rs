@@ -8,10 +8,11 @@ use std::sync::Arc;
 use anyhow::{Result, bail, ensure};
 use orrastra_field::outline::{in_pieces, moved, straight_line};
 use orrastra_field::{
-    Bend, Change, Contour, Deform, Ends, Gauge, Lean, Operation, Pulled, Seam, SeamKind, Shape, ShapeKind, Spot, Stand,
-    add, cross, dot, goes_round, long, rises, scale, stand, sub, unit,
+    Bend, Change, Contour, Deform, Ends, Gauge, Lean, Operation, Pulled, Rim, Rims, Seam, SeamKind, Shape, ShapeKind,
+    Spot, Stand, add, cross, dot, goes_round, long, rises, scale, stand, sub, unit,
 };
 
+use super::extrude::One;
 use super::outline::{Line, along_lines, corner_limit, cut_corners, drawn, ends_apart, go_on, joined, open_lines};
 use super::{P3, ZERO, shape, straight};
 use crate::{Anchor, Call, Data};
@@ -39,7 +40,7 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         let (rest, piece) = (rest.unwrap_or_else(|| of.clone()), piece.unwrap_or_else(nothing));
         Ok(vec![Data::Field(rest), Data::Field(piece)])
     };
-    let mode = call.word("mode");
+    let mode = way(call);
     let gap = if mode == "slice" { 0.5 * call.number("gap") } else { 0.0 };
     // a wall that leans is nearer than it is beside it
     let beside = (1.0 + rate(call).powi(2)).sqrt();
@@ -57,12 +58,18 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         at: there.outside([x, y, 0.0]),
         ..there
     };
-    let mut below = (mode == "add").then(|| under(&of, &solid, over)).flatten();
+    let mut below = ["add", "flat"]
+        .contains(&mode)
+        .then(|| under(&of, &solid, over))
+        .flatten();
     let mut round = now
-        .filter(|_| call.on("wrap"))
+        .filter(|_| call.on("wrap") || is_face(call))
         .map(|now| wall_round(&of, &solid, now, there))
         .transpose()?
         .flatten();
+    if mode == "flat" {
+        return both(Some(flat(call, &of, &solid, now, there, round.as_ref(), below)?), None);
+    }
     // a face that is folded or tilts is no plane below all of the outline
     let face = on
         .as_ref()
@@ -72,10 +79,14 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
     if let Some(wall) = &round {
         // toward the middle it can go nearly as far as that
         let deep = [reach.from, reach.floor].map(|z| -z * wall.radius.signum());
-        if deep.into_iter().fold(0.0, f64::max) > 0.95 * wall.radius.abs() {
+        if is_face(call) {
+            // pushed in it stays a face of the wall, so it stops there
+            reach.floor = reach.floor.max(-0.95 * wall.radius.abs()).min(0.95 * wall.radius.abs());
+        } else if deep.into_iter().fold(0.0, f64::max) > 0.95 * wall.radius.abs() {
             round = None;
             reach = self::reach(call, &of, &solid, over, face, below, None)?;
-        } else {
+        }
+        if round.is_some() {
             below = below.map(|[_, ends]| [0.0, ends]);
         }
     }
@@ -85,7 +96,7 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
     // what is added never comes out on the other side of a thin part
     if let Some([_, ends]) = below {
         bevel = bevel.min((1.0 - OFF) * ends);
-        if -reach.from >= ends && call.word("until") != "both" {
+        if -reach.from >= ends && until(call) != "both" {
             behind = core(call, there, now, ends, solid.far());
         }
     }
@@ -119,7 +130,14 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         _ => reach,
     };
     let twins = |solid: Option<Arc<Shape>>| solid.map(|solid| mirrored(call, solid));
-    let whole = |more: f64| twins(pulled(call, &solid, there, round, reach, more));
+    let one = |more: f64| {
+        let made = pulled(call, &solid, there, round, reach, more)?;
+        match (is_face(call), &on, round) {
+            (true, Some((anchor, now)), None) if now.flat => Some(on_face(call, &of, anchor, made, &solid, there)),
+            _ => Some(made),
+        }
+    };
+    let whole = |more: f64| twins(one(more));
     // a piece ends where the cut around it does, less the gap
     let piece = || -> Result<_> {
         let less = outline(call, -gap * beside)?;
@@ -140,7 +158,7 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
         "cut" if sinks(call).is_some() => both(sunk, None),
         "cut" => both(joined(whole(0.0), Subtract), None),
         "add" => {
-            let mut solid = pulled(call, &solid, there, round, reach, 0.0);
+            let mut solid = one(0.0);
             if let (Some(a), Some(b)) = (solid.clone(), behind) {
                 let (b, how, seam) = (vec![b], Subtract, Seam::SHARP);
                 solid = Some(shape(call, ShapeKind::Joined { a, b, how, seam }));
@@ -168,8 +186,12 @@ pub(super) fn cut(call: &Call) -> Result<Vec<Data>> {
     }
 }
 
-/// The solid of a cut with its images across the planes that are asked for, as one: where they meet no edge is left between them.
+/// The solid of a cut with its images across the planes that are asked for, as one: where they meet no edge is left between them. A drawn
+/// face has none, as flat it is no solid.
 fn mirrored(call: &Call, mut solid: Arc<Shape>) -> Arc<Shape> {
+    if is_face(call) {
+        return solid;
+    }
     let at: P3 = call.numbers("mirror_at");
     for (k, axis) in ["x", "y", "z"].into_iter().enumerate() {
         if call.word("mirror") != "none" && call.word("mirror").contains(axis) {
@@ -217,7 +239,7 @@ fn along_surface(
     let far = long(sub(high, low)) + long(sub(over, scale(add(low, high), 0.5))) + room;
     let until = match goes_around(call) {
         true => "through",
-        false => call.word("until"),
+        false => until(call),
     };
     if until == "through" {
         return Ok(Reach {
@@ -463,8 +485,8 @@ fn reach(
     below: Option<[f64; 2]>,
     bent: Option<&WallRound>,
 ) -> Result<Reach> {
-    let (mode, until, out) = (call.word("mode"), call.word("until"), there.axes[2]);
-    let (depth, lift) = (call.number("depth"), call.number("lift"));
+    let (mode, until, out) = (way(call), until(call), there.axes[2]);
+    let (depth, lift) = (depth(call), call.number("lift"));
     // how far the shape goes along the way out, from the place on the face
     let ends = || {
         let [low, high] = of.hold();
@@ -699,7 +721,7 @@ fn pulled(
     let more = more * (1.0 + u * u + v * v).sqrt();
     let floor = if up { floor + more } else { floor - more };
     let deep = (floor - from).abs();
-    if deep <= 0.0 || up != (floor > from) || up != matches!(call.word("mode"), "add" | "make") {
+    if deep <= 0.0 || up != (floor > from) || up != matches!(way(call), "add" | "make") {
         return None;
     }
     let edge = Bend {
@@ -732,9 +754,19 @@ fn pulled(
         tall: 0.5 * deep,
         low,
         high,
-        ends: if up { Ends::Edged } else { Ends::Open(air) },
+        ends: match up {
+            true => Ends::Edged,
+            false if is_face(call) => Ends::Pushed(air),
+            false => Ends::Open(air),
+        },
         ..solid.of.clone()
     };
+    Some(placed(call, solid, of, there, round))
+}
+
+/// The same where it belongs, with all that its outline is made of.
+fn placed(call: &Call, solid: &Outlined, of: Pulled, there: Spot, round: Option<&WallRound>) -> Arc<Shape> {
+    let ([x, y, middle], deep, none) = (of.at, 2.0 * of.tall, Bend::default());
     let half = 0.5 * solid.of.wall;
     let (sin, cos) = libm::sincos(solid.of.turn);
     // the round end goes, from where the line ends on
@@ -772,7 +804,7 @@ fn pulled(
     let alone = alone.collect();
     let solid = joined(capped(of.clone(), &solid.ends), alone, Operation::Union);
     let Some(WallRound { at, flat, radius, far }) = round else {
-        return Some(shape(call, ShapeKind::Placed(there, solid)));
+        return shape(call, ShapeKind::Placed(there, solid));
     };
     let turned = Spot {
         at: [*far, 0.0, 0.0],
@@ -787,7 +819,141 @@ fn pulled(
     });
     let of = shape(call, ShapeKind::Placed(turned, solid));
     let bent = shape(call, ShapeKind::Changed { of, change: bend });
-    Some(shape(call, ShapeKind::Placed(*at, bent)))
+    shape(call, ShapeKind::Placed(*at, bent))
+}
+
+/// A face of its own where the outline is, in the surface.
+fn flat(
+    call: &Call,
+    of: &Arc<Shape>,
+    solid: &Outlined,
+    face: Option<&Stand>,
+    there: Spot,
+    round: Option<&WallRound>,
+    below: Option<[f64; 2]>,
+) -> Result<Arc<Shape>> {
+    ensure!(
+        round.is_some() || face.is_none_or(|face| face.flat),
+        "A face can be drawn on flat faces and round walls only"
+    );
+    // it is only looked at from above, and its own ground is never the other side of the part
+    let most = below.map_or(f64::INFINITY, |[_, ends]| 0.5 * ends);
+    let most = round.map_or(most, |wall| most.min(0.5 * wall.radius.abs()));
+    // as deep as that, so it is still there when an offset takes the top away
+    let foot = if most.is_finite() { most } else { solid.wide };
+    let ([x, y], [off_x, off_y]) = (solid.aside, solid.off);
+    let top = Pulled {
+        at: [x, y, -0.5 * foot],
+        off: [off_x, off_y, -0.5 * foot],
+        tall: 0.5 * foot,
+        ends: Ends::Drawn,
+        ..solid.of.clone()
+    };
+    let (a, b) = (of.clone(), vec![placed(call, solid, top, there, round)]);
+    let seam = Seam {
+        kind: SeamKind::Drawn,
+        size: 1e-9 * solid.wide,
+        steps: 0,
+    };
+    let how = Operation::Subtract;
+    Ok(shape(call, ShapeKind::Joined { a, b, how, seam }))
+}
+
+/// What is pulled out of a drawn face, or pushed in, goes only as far as the face it was drawn on: not past its rim, nor into what stands
+/// in it or is cut out of it.
+fn on_face(call: &Call, of: &Arc<Shape>, face: &Anchor, made: Arc<Shape>, solid: &Outlined, there: Spot) -> Arc<Shape> {
+    let Some(rims) = of.whole_rims(&face.handle.of[0], face.rest, face.at) else {
+        return made;
+    };
+    // a hair outside of it, as its round sides are looked at in pieces
+    let around: Vec<P2> = solid.around(call, 0.0).iter().map(|p| p.map(|x| 1.03 * x)).collect();
+    let places = around.iter().map(|[x, y]| {
+        let [x, y, _] = rims
+            .at
+            .inside(there.outside([solid.aside[0] + x, solid.aside[1] + y, 0.0]));
+        [x, y]
+    });
+    let places: Vec<P2> = places.collect();
+    if is_clear(&places, &rims) {
+        return made;
+    }
+    let gauge = OnceCell::new();
+    let one = One {
+        call,
+        of,
+        gauge: &gauge,
+        rims: &rims,
+        beside: &[],
+        inset: 0.0,
+        grows: None,
+        holds: 2.0 * call.number("bevel"),
+    };
+    let far = depth(call) + call.number("wedge").abs() + solid.wide;
+    let mut all = match way(call) {
+        "add" => one.pulled(far),
+        _ => one.pushed(far),
+    };
+    if all.is_empty() {
+        return made;
+    }
+    let first = all.remove(0);
+    let whole = match all.is_empty() {
+        true => first,
+        false => super::extrude::joined(call, first, all, Operation::Union),
+    };
+    super::extrude::joined(call, made, vec![whole], Operation::Intersect)
+}
+
+/// Whether a line lies in a face without meeting its rim, and nothing is inside of it.
+fn is_clear(line: &[P2], rims: &Rims) -> bool {
+    let crosses = |a: &[P2], b: &[P2]| {
+        let sides = |of: &[P2]| -> Vec<[P2; 2]> { (0..of.len()).map(|i| [of[i], of[(i + 1) % of.len()]]).collect() };
+        let others = sides(b);
+        let left = |[a, b]: [P2; 2], p: P2| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        sides(a).into_iter().any(|one| {
+            let apart = |one: [P2; 2], other: [P2; 2]| left(one, other[0]) * left(one, other[1]) > 0.0;
+            others.iter().any(|other| !apart(one, *other) && !apart(*other, one))
+        })
+    };
+    let is_in = |p: P2, line: &[P2]| {
+        let n = line.len();
+        let over = (0..n).filter(|i| {
+            let (a, b) = (line[*i], line[(i + 1) % n]);
+            (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
+        });
+        over.count() % 2 == 1
+    };
+    let Some(first) = line.first() else { return true };
+    let in_one = rims.all.iter().any(|rim| !rim.is_hole && is_in(*first, &rim.points));
+    let meets = |rim: &Rim| {
+        crosses(line, &rim.points) || rim.is_hole && (is_in(rim.points[0], line) || is_in(*first, &rim.points))
+    };
+    in_one && !rims.all.iter().any(meets)
+}
+
+fn is_face(call: &Call) -> bool {
+    call.word("mode") == "face"
+}
+
+/// What it does. A drawn face is added to where it stands out, cut where it was pushed in, and else flat.
+fn way<'a>(call: &'a Call) -> &'a str {
+    match call.number("height") {
+        _ if !is_face(call) => call.word("mode"),
+        high if high > 0.0 => "add",
+        high if high < 0.0 => "cut",
+        _ => "flat",
+    }
+}
+
+fn until<'a>(call: &'a Call) -> &'a str {
+    if is_face(call) { "depth" } else { call.word("until") }
+}
+
+fn depth(call: &Call) -> f64 {
+    match is_face(call) {
+        true => call.number("height").abs(),
+        false => call.number("depth"),
+    }
 }
 
 /// A face that is given, as it was written down and as it is now. None when there is none, or that is gone.

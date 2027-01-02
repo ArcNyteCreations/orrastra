@@ -343,6 +343,65 @@ fn a_cut_is_mirrored_as_it_is_made() {
     assert_eq!(across.count(), 0);
 }
 
+/// A bridge joins a face with its own image, as it goes by the part that is seen.
+#[test]
+fn a_bridge_joins_both_halves() {
+    let mut edit = plate();
+    // a pad that stands on both halves
+    let [at, turn] = there(&edit, [0.6, 0.1, 0.2]);
+    let on = Value::List([face(&edit, [0.6, 0.1, 0.2]).write()].into());
+    let all = [
+        at,
+        turn,
+        ("on", on),
+        ("size", [0.2, 0.2].into()),
+        ("mode", "add".into()),
+        ("depth", 0.1.into()),
+    ];
+    go(&mut edit, "draw_cut", &all).unwrap();
+    let ends = [-0.6, 0.6].map(|x| face(&edit, [x, 0.1, 0.3]));
+    let parts = Value::List(ends.iter().map(Anchor::write).collect());
+    go(&mut edit, "bridge_faces", &[("parts", parts)]).unwrap();
+    // one arch over the middle
+    let [_, high] = shape(&edit).hold();
+    assert!(high[2] > 0.6, "{high:?}");
+}
+
+/// A drawn face has no image across the planes of a cut, flat or pulled: flat it is no solid.
+#[test]
+fn a_drawn_face_is_not_mirrored_with_the_cutter() {
+    let mut edit = plate();
+    let [at, turn] = there(&edit, [0.5, 0.2, 0.2]);
+    let on = Value::List([face(&edit, [0.5, 0.2, 0.2]).write()].into());
+    let all = [
+        at,
+        turn,
+        ("on", on),
+        ("size", [0.2, 0.2].into()),
+        ("mode", "face".into()),
+        ("mirror", "y".into()),
+    ];
+    go(&mut edit, "draw_cut", &all).unwrap();
+    let step = edit.state.nodes[0].clone();
+    let all = [
+        ("node", Value::Text(step)),
+        ("param", "height".into()),
+        ("value", (-0.1).into()),
+    ];
+    go(&mut edit, "set_node_param", &all).unwrap();
+    let shape = shape(&edit);
+    let gauge = Gauge::new(&shape);
+    let mut probe = gauge.probe();
+    // the part's own mirror still has it on both sides
+    for (at, is_cut) in [
+        ([0.5, 0.2, 0.15], true),
+        ([-0.5, 0.2, 0.15], true),
+        ([0.5, -0.2, 0.15], false),
+    ] {
+        assert_eq!(probe.value(at) > 0.0, is_cut, "{at:?}");
+    }
+}
+
 /// Has the shapes worked out as the 3D view does, and waits for all that was asked for.
 fn shown(desk: &Desk, version: u64) {
     let began = std::time::Instant::now();

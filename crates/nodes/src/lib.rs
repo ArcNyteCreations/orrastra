@@ -25,6 +25,7 @@ mod paint;
 mod plan;
 mod points;
 mod runs;
+mod screens;
 mod shapes;
 mod simulations;
 pub mod sky;
@@ -57,6 +58,7 @@ pub use measure::{Measure, Portion, Weight, balance, weight};
 pub use orrastra_scene::Time;
 pub use paint::{CHANNELS, Layers, Texture, hang, hangs_on};
 pub use runs::{Bake, Frames as RunFrames, Runs};
+pub use shapes::bridge::can_bridge;
 pub use shapes::cage::{read_cage, write_cage};
 pub use shapes::extrude::face_room;
 pub use shapes::hanging::cable_length;
@@ -153,6 +155,7 @@ pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
         models::CODES,
         moves::CODES,
         paint::CODES,
+        screens::CODES,
         shapes::CODES,
         zones::CODES,
         simulations::CODES,

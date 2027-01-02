@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::gauge::longest;
-use crate::shape::{Change, Ends, Shape, ShapeKind, Spot, Thread};
+use crate::shape::{Change, Shape, ShapeKind, Spot, Thread};
 use crate::vec3::{add, cross, dot, scale};
 
 /// How far the surface is moved, as the steps inside see it.
@@ -67,12 +67,10 @@ fn inside(shape: &Shape, by: f64) -> f64 {
 fn reaching(kind: &ShapeKind, by: f64) -> Option<ShapeKind> {
     match kind {
         ShapeKind::Pulled(pulled) => {
-            let Ends::Open(air) = pulled.ends else {
-                return None;
-            };
+            let air = pulled.ends.air()?;
             // what stands past it comes nearer as well, so it never has to go farther than that is now
             let [low, high] = air.map(|air| air.min(2.0 * by));
-            let left = Ends::Open([air[0] - low, air[1] - high]);
+            let left = pulled.ends.with_air([air[0] - low, air[1] - high]);
             let (tall, up) = (0.5 * (low + high), 0.5 * (high - low));
             let mut more = pulled.clone();
             more.ends = left;

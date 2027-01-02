@@ -11,6 +11,7 @@ use orrastra_ui::{Button, Cursor, Rect, Touch, Ui, theme as t};
 use orrastra_view::Parts;
 
 use crate::Inside;
+use crate::cutting::draws_face;
 use crate::grab::part_of;
 use crate::overlays::{X, Y, Z, line_on_screen};
 use crate::view::pointer;
@@ -251,7 +252,8 @@ impl Inside {
 
     /// The planes that a cut is mirrored across while it is made.
     fn cut_planes(&self, parts: &Parts) -> Option<Vec<Stands>> {
-        let asked = self.drag.as_ref()?.drag.asked()?;
+        let run = self.drag.as_ref().filter(|run| !draws_face(run))?;
+        let asked = run.drag.asked()?;
         let across = asked.text("mirror").filter(|m| ***m != *"none")?;
         let on = asked.get("on").and_then(Value::list).and_then(<[_]>::first);
         let on = on.and_then(|on| on.map()?.text("object").cloned());
