@@ -177,9 +177,11 @@ impl Masked<'_> {
         self.near.is_empty().then_some(if self.inverted { 0.0 } else { 1.0 })
     }
 
-    /// How much they may do at a place of the surface that faces this way.
-    pub fn free(&self, at: P3, out: P3) -> f64 {
-        let masked = ((self.near.at(at, out) - ENDS) / (1.0 - 2.0 * ENDS)).clamp(0.0, 1.0);
+    /// How much they may do at a place of the surface that faces this way, and as far around it as `cell`: a brush only knows corners that lie
+    /// so far apart, and what is masked between them would go along.
+    pub fn free(&self, at: P3, out: P3, cell: f64) -> f64 {
+        let wider = if self.inverted { -cell } else { cell };
+        let masked = ((self.near.at(at, out, wider) - ENDS) / (1.0 - 2.0 * ENDS)).clamp(0.0, 1.0);
         if self.inverted { masked } else { 1.0 - masked }
     }
 }

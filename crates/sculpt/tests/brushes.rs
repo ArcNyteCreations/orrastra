@@ -983,6 +983,46 @@ fn what_is_masked_holds_still() {
     }
 }
 
+/// A mask of a few centimeters lies between the corners that a large brush works with. There it was pulled along.
+#[test]
+fn a_small_mask_holds_under_a_large_brush() {
+    let below = block([0.5, 0.5], 1.0, 0.0);
+    let mut small = mask();
+    small.points.truncate(1);
+    small.points[0].at = [0.013, 0.007, 1.0];
+    small.points[0].radius = 0.02;
+    let before = Gauge::new(&below);
+    for name in ["Grab", "Clay"] {
+        let pulls = [[0.0, 0.0, 1.0], [0.0, 0.0, 1.05], [0.0, 0.0, 1.1]];
+        let over = stroke(
+            name,
+            0.3,
+            &[no_pen()],
+            pulls.map(|at| [at, [0.0, 0.0, 1.0]]).into_iter(),
+        );
+        for turned in [false, true] {
+            // the other way round, a place as small as this is all that is free
+            let first = if turned {
+                vec![small.clone(), inverts()]
+            } else {
+                vec![small.clone()]
+            };
+            let after = with(&below, &laid(&below, [first, vec![over.clone()]].concat()));
+            let far = |x: f64, y: f64| (high(&after, x, y) - high(&before, x, y)).abs();
+            let held = (0..36).map(|i| far(0.003 + 0.004 * f64::from(i % 6), -0.003 + 0.004 * f64::from(i / 6)));
+            if !turned {
+                lower(held.fold(0.0, f64::max), 1e-6);
+            }
+            let [free, whole] = [far(-0.1, 0.05), far(0.1, 0.1)];
+            if turned {
+                lower(free.max(whole), 1e-6)
+            } else {
+                lower(0.005, free.min(whole))
+            }
+        }
+    }
+}
+
 /// A large brush over an edge beside small strokes went through coarse and fine tiles. Where they met there were steps, and teeth
 /// along the edge.
 #[test]

@@ -491,7 +491,7 @@ fn lay<'a>(
             .collect();
         for (i, numbers) in tile.numbers.chunks_exact_mut(wide).enumerate() {
             let at = corner(cube, corners[i].into());
-            let covers = laid.covers(dabs.iter().copied(), at, outs.map(|all| all[i])) as f32;
+            let covers = laid.covers(dabs.iter().copied(), at, outs.map(|all| all[i]), 0.0) as f32;
             if covers <= 0.0 {
                 continue;
             }

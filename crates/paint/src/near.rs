@@ -30,14 +30,17 @@ impl<'a> Near<'a> {
         self.0.is_empty()
     }
 
-    /// The number of the channel at a place of the surface that faces this way, where it is 0 without any stroke.
-    pub fn at(&self, at: V3, out: V3) -> f64 {
+    /// The number of the channel at a place of the surface that faces this way, where it is 0 without any stroke. `wider`: strokes that lay more
+    /// than a half count as so much wider, and the others as so much narrower. Below 0 it is the other way round.
+    pub fn at(&self, at: V3, out: V3, wider: f64) -> f64 {
         let k = (1..3).fold(0, |k, i| if out[i].abs() > out[k].abs() { i } else { k });
         let side = 1 << (2 * k + usize::from(out[k] < 0.0));
         self.0.iter().fold(0.0, |now, (laid, value, dabs)| {
             let dabs = dabs.iter().copied().filter(|p| p.sides & side != 0);
-            let covers = laid.covers(dabs, at, laid.asks_out.then_some(out));
-            now + (value.unwrap_or(0.0) - now) * covers
+            let value = value.unwrap_or(0.0);
+            let wider = if value > 0.5 { wider } else { -wider };
+            let covers = laid.covers(dabs, at, laid.asks_out.then_some(out), wider);
+            now + (value - now) * covers
         })
     }
 }

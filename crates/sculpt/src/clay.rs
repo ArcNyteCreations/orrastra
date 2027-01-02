@@ -439,9 +439,10 @@ impl Ground {
         let there = |p: P3| std::array::from_fn(|k| p[k] / stretch[k]);
         let most = start.iter().fold(0f32, |most, v| most.max(v.abs()));
         let least = stretch.into_iter().fold(f64::INFINITY, f64::min);
+        let across = 3f64.sqrt() * slot.cell();
         let near = mask.near(
             there(slot.middle()),
-            (0.87 * slot.size() + 1.5 * f64::from(most)) / least,
+            (0.87 * slot.size() + 1.5 * f64::from(most) + across) / least,
         );
         if let Some(same) = near.same() {
             return (same < 1.0).then(|| vec![same as f32; Tiles::CORNERS]);
@@ -464,7 +465,7 @@ impl Ground {
                 (beside(true) - beside(false)) / (2.0 * cell)
             });
             let [at, out] = nearest(p, f64::from(start[i]), slope);
-            near.free(there(at), std::array::from_fn(|k| out[k] * stretch[k])) as f32
+            near.free(there(at), std::array::from_fn(|k| out[k] * stretch[k]), across / least) as f32
         };
         Some((0..Tiles::CORNERS).map(one).collect())
     }
