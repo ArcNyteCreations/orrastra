@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! A material of the scene as an OpenPBR surface in a file of MaterialX, with its pictures in a folder beside it.
+//! A material of the scene as an OpenPBR surface: in a file of MaterialX with its pictures in a folder beside it, or in a package of USD
+//! with all in one file.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use orrastra_exchange::mtlx::{Says, Wrote, written};
+use orrastra_exchange::usd;
 use orrastra_geometry::{Bench, Formula, MathTwo};
 use orrastra_scene::{FROM_FILE, Map, Material};
 
@@ -45,7 +47,9 @@ const KEPT: [(&str, &str); 7] = [
 /// Where it faces, in a picture of the kind other programs read.
 const NORMAL: &str = "geometry_normal";
 
-pub(crate) struct MaterialX {
+pub(crate) struct OpenPbr {
+    /// As a package of USD.
+    package: bool,
     numbers: BTreeMap<&'static str, Formula>,
     thin: bool,
     /// What the file it came from said beside these: the input, its type, its value and its unit.
@@ -108,8 +112,8 @@ fn is_black(f: &Formula) -> bool {
     flat(f).is_some_and(|all| all.iter().all(|x| *x <= 0.0))
 }
 
-impl MaterialX {
-    pub fn told(surface: &Surface, material: &Material) -> Told {
+impl OpenPbr {
+    pub fn told(surface: &Surface, material: &Material, package: bool) -> Told {
         let mut lost = vec![];
         let mut numbers = match surface.open.is_empty() {
             true => told_anew(surface),
@@ -148,6 +152,27 @@ impl MaterialX {
         if surface.open.is_empty() && !surface.is("anisotropic", 0.0) && !surface.is("anisotropic_rotation", 0.0) {
             lost.push("which way it is brushed".into());
         }
+        if package {
+            // in the order they are seen
+            let more = [
+                ("transmission_weight", "glass"),
+                ("subsurface_weight", "light under its surface"),
+                ("fuzz_weight", "sheen"),
+                ("thin_film_weight", "thin film"),
+                ("coat_color", "the color of its coat"),
+            ];
+            let more = more.into_iter().filter(|(name, _)| match (*name, numbers.get(*name)) {
+                ("coat_color", Some(f)) => flat(f).is_none_or(|c| c.iter().any(|x| *x < 1.0)),
+                (_, f) => f.is_some_and(|f| !is_black(f)),
+            });
+            let more: Vec<&str> = more.map(|(_, said)| said).collect();
+            if !more.is_empty() {
+                lost.push(format!(
+                    "in programs that read USD without MaterialX, such as those on phones: {}",
+                    more.join(", ")
+                ));
+            }
+        }
         let differ: Vec<(&str, &Formula)> = (numbers.iter())
             .filter(|(_, f)| flat(f).is_none())
             .map(|(name, f)| (*name, f))
@@ -162,7 +187,7 @@ impl MaterialX {
             .map(FROM_FILE)
             .and_then(|f| f.map("kept"))
             .unwrap_or(&none);
-        if kept.get("mtlx").is_some() {
+        if kept.get("mtlx").or(kept.get("usd")).is_some() {
             lost.push("what its file said in words that are not known here".into());
         }
         lost.extend(
@@ -182,7 +207,8 @@ impl MaterialX {
             baked: differ.iter().map(|(name, _)| words(name)).collect(),
             differ: differ.iter().map(|(_, f)| (*f).clone()).collect(),
             lost,
-            what: Box::new(MaterialX {
+            what: Box::new(OpenPbr {
+                package,
                 numbers,
                 thin: surface.thin,
                 kept,
@@ -191,7 +217,7 @@ impl MaterialX {
     }
 }
 
-impl Files for MaterialX {
+impl Files for OpenPbr {
     fn files(&self, name: &str, path: &Path, bench: &Bench, size: [usize; 2]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
         let differ: Vec<(&str, &Formula)> = (self.numbers.iter())
             .filter(|(_, f)| flat(f).is_none())
@@ -216,8 +242,11 @@ impl Files for MaterialX {
         let made = sheets::pictures(bench, size, &all, &sheets)?;
 
         let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let folder = format!("{stem}_textures");
-        let mut files = vec![];
+        let folder = match self.package {
+            true => "textures".to_owned(),
+            false => format!("{stem}_textures"),
+        };
+        let mut pictures = vec![];
         let mut says = vec![];
         let glows = differ
             .iter()
@@ -232,10 +261,7 @@ impl Files for MaterialX {
             let of = match differ.iter().position(|(name, _)| name == input) {
                 Some(at) => {
                     let file = format!("{folder}/{input}.png");
-                    files.push((
-                        path.with_file_name(&folder).join(format!("{input}.png")),
-                        made[at].0.clone(),
-                    ));
+                    pictures.push((file.clone(), made[at].0.clone()));
                     Says::Picture {
                         file,
                         screen: is_light(input),
@@ -259,9 +285,15 @@ impl Files for MaterialX {
             };
             says.push(Wrote { input, gives, of });
         }
+        if self.package {
+            let whole = usd::written(name, &says, self.thin, &self.kept, &pictures)?;
+            return Ok(vec![(path.to_owned(), whole)]);
+        }
         let text = written(name, &says, self.thin, &self.kept);
-        files.insert(0, (path.to_owned(), text.into_bytes()));
-        Ok(files)
+        let beside = pictures.into_iter().map(|(file, png)| (path.with_file_name(file), png));
+        Ok(std::iter::once((path.to_owned(), text.into_bytes()))
+            .chain(beside)
+            .collect())
     }
 
     #[cfg(test)]

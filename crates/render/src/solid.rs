@@ -422,9 +422,10 @@ fn on_card(turns: &mut Turns, load: &mut Load, all: &[u32]) -> Result<Buffer> {
 const NEVER_THIN: u32 = 4;
 
 fn code(has: Has) -> Code {
-    match (has.crowds, has.hair, has.pieces) {
+    match (has.turned, has.hair, has.pieces) {
         (true, true, _) => orrastra_gpu::code!("solid_hair_pieces_turned"),
-        (true, false, _) => orrastra_gpu::code!("solid_pieces_turned"),
+        (true, _, true) => orrastra_gpu::code!("solid_pieces_turned"),
+        (true, _, _) => orrastra_gpu::code!("solid_turned"),
         (_, true, _) => orrastra_gpu::code!("solid_hair_pieces"),
         (_, _, true) => orrastra_gpu::code!("solid_pieces"),
         _ => orrastra_gpu::code!("solid"),

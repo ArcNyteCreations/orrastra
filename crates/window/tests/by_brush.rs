@@ -558,6 +558,57 @@ fn what_is_not_masked_is_moved_by_hand() {
     assert!(last.contains("transform") && !last.contains("rough"), "{last}");
 }
 
+/// Project takes the top of a cube onto a block that stands a little higher, and lies over it. What was done stays when that block is
+/// hidden, and other brushes go on from there.
+#[test]
+fn project_goes_onto_what_else_is_picked() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    let now = s.now();
+    let cube = now.active.clone().unwrap();
+    let places = [[-0.25, 0.0, 1.0], [0.25, 0.0, 1.0]].map(|p| at(&mut s, p));
+    s.window.look().sculpts.take("Project");
+    let began = Instant::now();
+    s.drag(places[0], places[1]);
+    while !{ s.window.desk().notice() }.is_some_and(|n| n.text.contains("nothing to go onto")) {
+        s.step(vec![]);
+        assert!(began.elapsed() < Duration::from_secs(60), "it says nothing");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().iter().count() == 2 && n.active.as_ref() != Some(&cube));
+    let other = s.now().active.clone().unwrap();
+    s.window.desk().run("move", [("by", [0.3, 0.0, 0.03].into())]);
+    let names = Value::List([&other, &cube].map(|id| Value::Text(id.clone())).into());
+    s.window.desk().run("select", [("objects", names)]);
+    s.until(|n| n.picked.len() == 2 && n.active.as_ref() == Some(&cube));
+    s.drag(places[0], places[1]);
+    rest(&mut s, &[1]);
+    photo(&mut s, &mut camera, "projected");
+    s.window.desk().run("hide", [("objects", Value::Text(other.clone()))]);
+    s.until(|n| !n.picked.contains(&other));
+    photo(&mut s, &mut camera, "projected-alone");
+    let high = [[0.0, 0.0, 1.03], [-0.3, 0.0, 1.0], [0.0, 0.3, 1.0]];
+    let now = far(&mut s, &high);
+    assert!(now.iter().all(|d| d.abs() < 1e-3), "{now:?}");
+
+    s.window.look().sculpts.take("Clay");
+    s.drag(places[0], places[1]);
+    rest(&mut s, &[2]);
+    let now = far(&mut s, &high);
+    assert!(now[0] < -0.002 && now[2].abs() < 1e-3, "{now:?}");
+    photo(&mut s, &mut camera, "projected-and-clay");
+
+    // the step has what it went onto, and another stroke takes nothing of it away
+    s.window.desk().run("delete", [("objects", Value::Text(other.clone()))]);
+    s.until(|n| n.scene.objects().get(&other).is_none());
+    s.drag(places[0], places[1]);
+    rest(&mut s, &[3]);
+    let now = far(&mut s, &high);
+    assert!(now[0] < -0.002 && now[2].abs() < 1e-3, "{now:?}");
+}
+
 /// What has no mesh stays in sight when something comes that the engine doesn't draw, and comes back soon after the card was lost.
 #[test]
 fn nothing_goes_out_of_sight_for_want_of_a_mesh() {

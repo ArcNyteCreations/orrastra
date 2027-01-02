@@ -142,6 +142,13 @@ fn studio([x, y, _]: V3) -> f32 {
     sky + 0.35 * spot(y / 0.06, 0.0) + lamps
 }
 
+/// From 0 to 1 around a border. It takes some dots of the picture to do so: on a large flat side one sees each of them, and a sudden border as
+/// a stair.
+fn goes_over(border: f32, x: f32) -> f32 {
+    let part = ((x - border) / 0.16 + 0.5).clamp(0.0, 1.0);
+    part * part * (3.0 - 2.0 * part)
+}
+
 impl MatCap {
     pub fn named(name: &str) -> Option<&'static MatCap> {
         MATCAPS.iter().find(|m| m.name == name)
@@ -161,7 +168,10 @@ impl MatCap {
         // without a kink where the light ends, which would look like one of the surface
         let soft_end = |x: f32| if x < 0.1 { (x + 0.1).max(0.0).powi(2) / 0.4 } else { x };
         let wrapped = soft_end((straight + self.wraps) / (1.0 + self.wraps)).min(1.0);
-        let stepped = |x: f32| (x * self.steps + 0.5).floor() / self.steps;
+        let stepped = |x: f32| {
+            let next = (x * self.steps).floor() + 0.5;
+            (next - 0.5 + goes_over(next, x * self.steps)) / self.steps
+        };
         let bright = if self.steps > 0.0 { stepped(wrapped) } else { wrapped };
         let soft = soft_end(dot(way, fill)) * self.fill + z * z * 0.22 * (1.0 - self.mirrors);
         let light = (bright + soft + self.everywhere) * (0.725 + 0.275 * y); // its lower side is in its own shadow
@@ -169,7 +179,7 @@ impl MatCap {
         let half = unit([key[0], key[1], key[2] + 1.0]);
         let mut shine = dot(way, half).max(0.0).powf(self.gloss);
         if self.steps > 0.0 {
-            shine = f32::from(u8::from(shine > 0.25));
+            shine = goes_over(0.25, shine);
         }
         let white = shine * self.shine + (1.0 - z).powi(3) * self.rim * (0.5 + y).clamp(0.0, 1.0);
         let back = [2.0 * z * x, 2.0 * z * y, 2.0 * z * z - 1.0];
@@ -195,5 +205,32 @@ impl MatCap {
             r | g << 8 | b << 16
         })
         .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A flat side close to the eye has few dots of a ball all over it.
+    #[test]
+    fn no_ball_has_a_border_that_shows_its_dots() {
+        for ball in &MATCAPS {
+            let all = ball.picture();
+            let mut most = 0;
+            for (i, dot) in all.iter().enumerate() {
+                let beside = [(i % SIDE + 1 < SIDE).then(|| i + 1), Some(i + SIDE)];
+                for other in beside.into_iter().flatten().filter_map(|k| all.get(k)) {
+                    let apart = |k: usize| dot.to_le_bytes()[k].abs_diff(other.to_le_bytes()[k]);
+                    most = most.max((0..3).map(apart).max().unwrap_or(0));
+                }
+            }
+            println!("{}: {most}", ball.name);
+            assert!(
+                most <= 48,
+                "{} has dots beside each other that differ by {most}",
+                ball.name
+            );
+        }
     }
 }

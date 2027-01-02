@@ -104,6 +104,12 @@ impl Turns {
         Ok(())
     }
 
+    /// For whoever has nothing to do for a while: the memory that things went to the card through goes back. After [`Turns::finish`].
+    pub fn rest(&mut self) {
+        let over = self.turns.iter_mut().filter(|turn| turn.number.is_none());
+        over.for_each(|turn| turn.fresh.clear());
+    }
+
     /// How long the parts of the last turn took, as [`Work::times`]. After [`Turns::finish`].
     pub fn times(&mut self) -> Result<Vec<(&'static str, f32)>> {
         let last = self.last();

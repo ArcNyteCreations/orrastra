@@ -632,7 +632,7 @@ fn a_whole_copy_has_what_strokes_left() {
     let (done, made) = std::sync::mpsc::channel();
     desk.jobs().must(
         "Sculpting",
-        move |job| orrastra_sculpt::clay(job, &node, &floor, &strokes, &Value::Null).map(drop),
+        move |job| orrastra_sculpt::clay(job, &node, &floor, &Default::default(), &strokes, &Value::Null).map(drop),
         move |is| done.send(is).unwrap(),
     );
     made.recv().unwrap().unwrap();

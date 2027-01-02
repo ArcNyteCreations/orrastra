@@ -162,6 +162,19 @@ fn ending(path: &Path) -> String {
     path.extension().unwrap_or_default().to_string_lossy().to_lowercase()
 }
 
+/// Whether a picture that says nothing of itself is one for the eye, as USD has it: three channels of eight bits. None when it can't be
+/// read.
+pub fn is_for_the_eye(path: &Path, inside: &str) -> Option<bool> {
+    use image::ImageDecoder;
+    let bytes: Box<dyn Bytes> = match orrastra_exchange::has_pictures(path) {
+        true => Box::new(Cursor::new(orrastra_exchange::picture(path, inside).ok()?)),
+        false => Box::new(BufReader::new(File::open(path).ok()?)),
+    };
+    let reader = ImageReader::new(bytes).with_guessed_format().ok()?;
+    let color = reader.into_decoder().ok()?.color_type();
+    Some(matches!(color, ColorType::Rgb8 | ColorType::Rgba8))
+}
+
 pub(crate) fn read(bench: &Bench, path: &Path, space: Space) -> Result<Picture> {
     read_inside(bench, path, "", space)
 }
@@ -183,7 +196,7 @@ fn read_inside(bench: &Bench, path: &Path, inside: &str, space: Space) -> Result
             _ => picture,
         });
     }
-    let packed = match orrastra_exchange::is_model(path) {
+    let packed = match orrastra_exchange::has_pictures(path) {
         true => Some(orrastra_exchange::picture(path, inside)?),
         false => None,
     };

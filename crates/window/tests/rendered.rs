@@ -6,7 +6,7 @@ mod stage;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_gpu::{Card, Format, Image, Turns};
+use orrastra_gpu::{Format, Image, Turns};
 use orrastra_render::{Limits, Look, Quality, Subject, Tracer};
 use orrastra_scene::Value;
 use orrastra_ui::{Button, Event, Rect};
@@ -46,7 +46,7 @@ fn apart(a: &[[f64; 3]], b: &[[f64; 3]]) -> [f64; 2] {
 }
 
 /// What a render of the same is.
-fn render(card: &Arc<Card>, tracer: &mut Tracer, shown: &Shown, size: [u32; 2], samples: u32) -> Vec<u8> {
+fn render(card: &Arc<orrastra_gpu::Card>, tracer: &mut Tracer, shown: &Shown, size: [u32; 2], samples: u32) -> Vec<u8> {
     let rendering = shown.rendering.as_ref().unwrap();
     assert_eq!(
         (rendering.quality.clamp_indirect, rendering.quality.filter_glossy),
@@ -135,7 +135,7 @@ fn a_rendered_view_is_what_a_render_is() {
     let shown = picture.shown().unwrap();
     let size = [area.w as u32, area.h as u32];
     // one for all renders, as making its programs is most of the work
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
     tracer.ready().unwrap();
     let wants = render(&card, &mut tracer, shown, size, 48);

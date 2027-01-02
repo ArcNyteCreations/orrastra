@@ -3,7 +3,7 @@
 
 use anyhow::Result;
 use orrastra_scene::{Map, Name, Node, Scene, Value};
-use orrastra_sculpt::Strokes;
+use orrastra_sculpt::{Onto, Strokes};
 
 use crate::{Call, Data};
 
@@ -22,7 +22,16 @@ pub(super) fn layer(call: &Call) -> Result<Vec<Data>> {
     if strokes.is_empty() || opacity == 0.0 {
         return Ok(vec![Data::Field(below)]);
     }
-    let (seen, clay) = orrastra_sculpt::clay(&call.bench.job, call.node, &below, &strokes, call.setting("tiles"))?;
+    let mut onto = Onto::default();
+    if strokes.project() {
+        for other in call.all("onto") {
+            if let Data::Field(shape) = other {
+                onto.add(orrastra_scene::Matrix::NONE, shape);
+            }
+        }
+    }
+    let job = &call.bench.job;
+    let (seen, clay) = orrastra_sculpt::clay(job, call.node, &below, &onto, &strokes, call.setting("tiles"))?;
     if clay.is_empty() {
         return Ok(vec![Data::Field(below)]);
     }

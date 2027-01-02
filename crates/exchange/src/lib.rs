@@ -8,6 +8,7 @@ mod gltf;
 pub mod mtlx;
 mod place;
 mod track;
+pub mod usd;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -479,10 +480,19 @@ pub fn beside(path: &Path) -> Result<Vec<PathBuf>> {
     }
 }
 
+/// Whether pictures can lie in a file of this name.
+pub fn has_pictures(path: &Path) -> bool {
+    is_model(path) || usd::is_usd(path)
+}
+
 /// A picture that lies in a model file, by its name, or the first one. As it was packed: PNG, JPEG or WebP.
 pub fn picture(path: &Path, name: &str) -> Result<Vec<u8>> {
     let file = path.file_name().unwrap_or_default().to_string_lossy();
-    let picture = if is_gltf(path) { gltf::picture } else { fbx::picture };
+    let picture = match () {
+        () if usd::is_usd(path) => usd::picture,
+        () if is_gltf(path) => gltf::picture,
+        () => fbx::picture,
+    };
     picture(path, name).with_context(|| format!("No picture can be read from {file}"))
 }
 

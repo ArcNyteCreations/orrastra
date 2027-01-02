@@ -127,6 +127,7 @@ impl Inside {
             let kinds = MaterialFile::ALL.map(|file| match file {
                 MaterialFile::Gltf => "glTF (.glb), all in one file",
                 MaterialFile::MaterialX => "MaterialX (.mtlx), pictures in a folder beside it",
+                MaterialFile::Usd => "USD (.usdz), all in one file",
             });
             let at = MaterialFile::ALL.iter().position(|f| *f == self.sending.file);
             if let Some(i) = row(ui, "File", &kinds.map(item), at.unwrap_or(0)) {

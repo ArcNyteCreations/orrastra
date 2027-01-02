@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use orrastra_core::{Broken, Camera, Desk, Job, Recent, RowKind, State, Urgency, unused};
+use orrastra_exchange::usd::is_usd;
 use orrastra_exchange::{ENDINGS as MODELS, is_model};
 use orrastra_nodes::light::light_of;
 use orrastra_scene::one_file::{self, Along};
@@ -167,7 +168,7 @@ impl Inside {
             self.open_box(ui, Boxed::Dropped(path.into()));
         } else if is_model(path) {
             self.import_model(path);
-        } else if ending.eq_ignore_ascii_case("mtlx") {
+        } else if ending.eq_ignore_ascii_case("mtlx") || is_usd(path) {
             self.import_material(path);
         } else if SKIES.iter().any(|sky| ending.eq_ignore_ascii_case(sky)) {
             self.sky_picture(path);
@@ -177,7 +178,7 @@ impl Inside {
             let name = outside::file_name(&path.to_string_lossy()).to_owned();
             let kinds = MODELS.map(|ending| format!(".{ending}")).join(" and ");
             let text = format!(
-                "{name} can't be opened this way. Scenes, models ({kinds}), materials (.mtlx), sky pictures (.hdr and .exr) and light files (.ies) can"
+                "{name} can't be opened this way. Scenes, models ({kinds}), materials (.mtlx and USD), sky pictures (.hdr and .exr) and light files (.ies) can"
             );
             self.desk.tell(&text, true);
         }

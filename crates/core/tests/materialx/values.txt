@@ -10,12 +10,24 @@ place2d turned first	33 30	0.5947 0.57451 0.5
 place2d turned first	45 12	0.59687 0.43959 0.5
 place2d turned first	58 41	0.63712 0.55593 0.5
 place2d turned first	50 60	0.64114 0.68377 0.5
+switch from place to place	9 5	0.1 0.2 0.3
+switch from place to place	20 50	0.1 0.2 0.3
+switch from place to place	33 30	0.52344 0.47656 0.25
+switch from place to place	45 12	0.7 0.3 0.6
+switch from place to place	58 41	0.7 0.3 0.6
+switch from place to place	50 60	0.7 0.3 0.6
 rotate2d	9 5	0.50592 0.53379 0.5
 rotate2d	20 50	0.42029 0.65051 0.5
 rotate2d	33 30	0.49428 0.64146 0.5
 rotate2d	45 12	0.56147 0.63403 0.5
 rotate2d	58 41	0.51816 0.7234 0.5
 rotate2d	50 60	0.45661 0.74242 0.5
+rotate3d	9 5	0.55011 0.50016 0.5117
+rotate3d	20 50	0.70212 0.65502 0.51964
+rotate3d	33 30	0.70372 0.54502 0.53964
+rotate3d	45 12	0.70632 0.44533 0.55802
+rotate3d	58 41	0.82713 0.53153 0.57092
+rotate3d	50 60	0.84243 0.62602 0.55764
 UsdTransform2d	9 5	0.59775 0.50738 0.5
 UsdTransform2d	20 50	0.58714 0.62698 0.5
 UsdTransform2d	33 30	0.6775 0.64569 0.5
