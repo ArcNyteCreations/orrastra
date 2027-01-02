@@ -439,6 +439,8 @@ pub struct Tracer {
     load: Load,
     saving: Option<Saving>,
     saved: Option<Saved>,
+    /// The picture on its way to main memory, and with which work.
+    peeked: Option<(Buffer, u64)>,
     /// No path begins any more, and none is under way, as far as the newest counts go.
     stopped: bool,
     still: bool,
@@ -507,6 +509,7 @@ impl Tracer {
             load: Load::default(),
             saving: None,
             saved: None,
+            peeked: None,
             stopped: false,
             moves: false,
             once: false,
@@ -562,6 +565,7 @@ impl Tracer {
         self.exposed.clear();
         self.saving = None;
         self.saved = None;
+        self.peeked = None;
         (self.stopped, self.still, self.once) = (false, false, false);
         self.picture += 1;
         let (known, wires) = self.placed(subject, same, view, size)?;
@@ -1157,6 +1161,31 @@ impl Tracer {
     /// The light of the picture, as it was last shown: [`Format::Light`].
     pub fn picture(&self) -> Option<&Image> {
         Some(&self.pixels.as_ref()?.picture)
+    }
+
+    /// Has the picture come to main memory as far as it is, while paths go on. [`Tracer::peeked`] has it once it is there.
+    pub fn peek(&mut self) -> Result<()> {
+        if self.peeked.is_some() {
+            return Ok(());
+        }
+        self.show()?;
+        let pixels = self.pixels.as_ref().context("no picture was begun")?;
+        let to = Buffer::new(&self.card, pixels.picture.bytes(), Memory::Read)?;
+        let mut work = begun_beside(&mut self.turns, &mut self.load)?;
+        work.take(&pixels.picture, [0, 0], pixels.size, &to);
+        let number = work.number();
+        work.send()?;
+        self.peeked = Some((to, number));
+        Ok(())
+    }
+
+    /// The light of each pixel in 16 bits a number, row by row, from the last [`Tracer::peek`]. Waits for nothing.
+    pub fn peeked(&mut self) -> Result<Option<Vec<[u16; 4]>>> {
+        match &self.peeked {
+            Some((_, number)) if self.card.wait(*number, Duration::ZERO)? => {}
+            _ => return Ok(None),
+        }
+        Ok(self.peeked.take().map(|(there, _)| there.read()))
     }
 
     /// The same as it looks on a screen, into an image of the same size and of the format [`ToScreen::format`] says.

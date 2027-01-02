@@ -200,7 +200,7 @@ fn row(ui: &mut Ui, id: Id, r: Rect, one: &FinalNow, behind: bool) -> Option<&'s
 }
 
 /// Rendering shot  frame 34, 12 of 48  25 %  3 min left
-fn said(one: &FinalNow) -> String {
+pub(crate) fn said(one: &FinalNow) -> String {
     let (of, now) = (&one.of, &one.now);
     if now.stage.is_over() {
         return one.ended();

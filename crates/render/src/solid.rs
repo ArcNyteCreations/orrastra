@@ -10,12 +10,13 @@ use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::camera::{Iris, Projection, View};
+use crate::masked::{Masked, MaskedOnCard, MaskedThere};
 use crate::matcap::{self, MatCap};
 use crate::paths::{ShapesOnCard, SubjectOnCard, ViewOnCard};
 use crate::placed::SubjectThere;
 use crate::plain::Wires;
 use crate::programs::{Asks, Each, Has, side_by_side};
-use crate::subject::Subject;
+use crate::subject::{Rows, Subject};
 use crate::tracer::{Load, begun_beside, took};
 
 /// Pixels of a block each way: `SIDE` in shaders/solid.slang.
@@ -116,6 +117,8 @@ pub struct Looks {
     pub side: bool,
     /// From one strong line of the grid to the next, in meters.
     pub major: f32,
+    /// Of the thing with this id, which stands there.
+    pub masked: Option<(Masked, u32, Rows)>,
 }
 
 impl Looks {
@@ -131,6 +134,7 @@ impl Looks {
             && (self.clear, self.grid, self.axes, self.side, self.major) == (o.clear, o.grid, o.axes, o.side, o.major)
             && (self.stripes, self.sides, self.tones, self.cavity) == (o.stripes, o.sides, o.tones, o.cavity)
             && (self.shine, self.wires, self.peaking) == (o.shine, o.wires, o.peaking)
+            && self.masked == o.masked
     }
 }
 
@@ -201,6 +205,7 @@ struct LookOnCard {
     focus: f32,
     blurs: f32,
     lean: [f32; 2],
+    masked: MaskedOnCard,
 }
 
 /// A subject where a pane can see it.
@@ -224,6 +229,7 @@ pub struct Pane {
     /// See [`Looks::tints`].
     tints: Option<(Arc<[u32]>, Buffer)>,
     ball: Option<(&'static MatCap, Buffer)>,
+    masked: MaskedThere,
     /// For [`Looks::wires`], which triangle each pixel sees.
     faces: Option<Buffer>,
     /// For [`Cavity::reach`], how much lies higher and lower around each pixel.
@@ -261,6 +267,7 @@ impl Pane {
             all_marked: false,
             tints: None,
             ball: None,
+            masked: MaskedThere::default(),
             faces: None,
             deep: None,
             begins: Buffer::new(card, many(w.div_ceil(SIDE), h.div_ceil(SIDE), 4), Memory::Card)?,
@@ -322,7 +329,14 @@ impl Pane {
                 .flatten()
                 .map(Buffer::bytes)
                 .sum::<u64>();
-        self.seen.bytes() + behind + self.begins.bytes() + self.color.bytes() + mean + tints + ball
+        self.masked.bytes()
+            + self.seen.bytes()
+            + behind
+            + self.begins.bytes()
+            + self.color.bytes()
+            + mean
+            + tints
+            + ball
     }
 
     /// Before it sees: whether its picture will have [`Looks::wires`].
@@ -724,7 +738,16 @@ impl Solid {
         }
         let deepen = wide.map(|_| one_of(&self.deepen, &pane.card, orrastra_gpu::code!("look"), "deepen"));
         let deepen = deepen.transpose()?;
+        let masked = looks.masked.as_ref().map(|(masked, ..)| masked);
+        if masked.is_some() || pane.masked.bytes() > 0 {
+            let mut work = begun_beside(turns, load)?;
+            pane.masked.ready(&mut work, masked)?;
+            work.keep()?;
+        }
         let mut look = self.look(turns, load, aim, looks, pane)?;
+        if let Some((masked, id, place)) = &looks.masked {
+            look.masked = pane.masked.told(Some(masked), *id, place, aim.view.at);
+        }
         let cavity = cavity.map(|_| one_of(&self.cavity, &pane.card, orrastra_gpu::code!("look"), "cavity"));
         let wires = looks.wires.filter(|_| pane.faces.is_some());
         let wires = wires.map(|_| one_of(&self.wires, &pane.card, orrastra_gpu::code!("wires_turned"), "wires"));
@@ -913,6 +936,7 @@ impl Solid {
                 .peaking
                 .map_or(0.0, |iris| (iris.radius / half) as f32 * size[1] / 2.0),
             lean: looks.peaking.map_or([0.0; 2], |iris| iris.lean.map(|x| x as f32)),
+            masked: MaskedOnCard::default(),
         })
     }
 }

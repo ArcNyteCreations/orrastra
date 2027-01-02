@@ -2,8 +2,10 @@
 //! Finals: pictures that are rendered into files by a process of their own (`crates/output`), one after the other, whatever becomes of the
 //! window. Here is the window's side: what is asked for is looked at, put on the disk and begun, and how far it is gets known.
 
+mod kept;
 mod names;
 mod record;
+mod slots;
 mod video;
 
 use std::collections::HashSet;
@@ -24,8 +26,11 @@ use crate::desk::file_name;
 use crate::edit::checked;
 use crate::{Desk, State, lock, memory};
 
+pub use kept::{KeptPicture, how_made, made_apart};
 pub use names::{Format, file_of, frames_in, is_whole};
 pub use record::{Eye, Final, Finals, Progress, Stage, Wanted, is_full, unfinished};
+pub(crate) use slots::SlotAct;
+pub use slots::{SLOTS, Slot, Slots};
 pub use video::{Codec, encoder, sound as sound_of_video, step};
 
 /// The word a program is started with to render. Whoever has a `main` looks for it before anything else.
@@ -115,6 +120,8 @@ enum Message {
     /// It is on the disk, and begins when its turn comes.
     Added(Name),
     Do(Name, Act),
+    /// To a slot, by its place.
+    Slot(usize, SlotAct),
 }
 
 /// What the window knows of all finals.
@@ -123,6 +130,11 @@ pub(crate) struct FinalsShown {
     /// None without a place on the disk.
     finals: Option<Finals>,
     shown: Mutex<Arc<[FinalNow]>>,
+    slots: Mutex<Arc<Slots>>,
+    /// When a render window was looked at last, in milliseconds since this began.
+    watched: AtomicU64,
+    /// How often a person here had something rendered.
+    asked: AtomicU64,
     /// When a hand moved last, in milliseconds since this began.
     hand: AtomicU64,
     began: Instant,
@@ -142,7 +154,10 @@ struct Manager {
     /// Those that were there before this window. Only until they were looked at.
     old: Vec<Name>,
     hand: u64,
+    watched: u64,
     looked: bool,
+    /// That all slots are locked was said.
+    told_full: bool,
     tries: usize,
 }
 
@@ -160,12 +175,38 @@ impl Desk {
             .store(finals.began.elapsed().as_millis() as u64 + 1, Ordering::Relaxed);
     }
 
+    /// The pictures of the last renders, for the render window. Takes no time.
+    pub fn slots(&self) -> Arc<Slots> {
+        lock(&self.shared.finals.slots).clone()
+    }
+
+    /// Where the picture of a slot is, to be read with [`KeptPicture::read`].
+    pub fn slot_file(&self, slot: &Slot) -> Option<PathBuf> {
+        Some(self.shared.finals.finals.as_ref()?.picture_file(slot.of.as_ref()?))
+    }
+
+    /// A render window is looked at, so pictures are to be shown while they come.
+    pub fn watches_renders(&self) {
+        let finals = &self.shared.finals;
+        let now = finals.began.elapsed().as_millis() as u64 + 1;
+        finals.watched.store(now, Ordering::Relaxed);
+    }
+
+    /// Counts how often a person here had pictures rendered, and not a script.
+    pub fn renders_asked(&self) -> u64 {
+        self.shared.finals.asked.load(Ordering::Relaxed)
+    }
+
     /// Has pictures rendered, all of these or none. Looks first whether they can be, in a job, and says where they go.
     pub(crate) fn render(&self, state: &State, wishes: Vec<Wish>) {
         let state = state.clone();
         self.shared.finals.coming.fetch_add(wishes.len(), Ordering::AcqRel);
         self.quietly(move |desk| {
             let all = desk.add_finals(&state, &wishes)?;
+            if all.iter().any(|one| one.renders) {
+                desk.shared.finals.asked.fetch_add(1, Ordering::Relaxed);
+                desk.wake();
+            }
             let first = all
                 .first()
                 .map(|one| one.video.as_ref().filter(|_| !one.renders).unwrap_or(&one.output));
@@ -446,6 +487,11 @@ impl Desk {
     pub(crate) fn do_with_final(&self, id: &Name, act: Act) {
         let _ = self.shared.finals.to.send(Message::Do(id.clone(), act));
     }
+
+    /// `at`: its place, from 0.
+    pub(crate) fn do_with_slot(&self, at: usize, act: SlotAct) {
+        let _ = self.shared.finals.to.send(Message::Slot(at, act));
+    }
 }
 
 /// What stands for the words in the name of a file. Without a camera it is the view. A scene without a file says when
@@ -545,6 +591,9 @@ impl FinalsShown {
             to,
             finals: finals.clone(),
             shown: Mutex::new([].into()),
+            slots: Mutex::default(),
+            watched: AtomicU64::new(0),
+            asked: AtomicU64::new(0),
             hand: AtomicU64::new(0),
             began: Instant::now(),
             coming: AtomicUsize::new(0),
@@ -560,7 +609,9 @@ impl FinalsShown {
                 seen: vec![],
                 begun: vec![],
                 hand: 0,
+                watched: 0,
                 looked: false,
+                told_full: false,
                 tries: 0,
             };
             std::thread::Builder::new()
@@ -603,6 +654,13 @@ impl Manager {
                             self.desk.tell(&format!("{e:#}"), true);
                         }
                     }
+                    Ok(Message::Slot(at, act)) => {
+                        news = true;
+                        let at_work = slots::at_work(&self.desk.finals());
+                        if let Err(e) = self.finals.do_with_slot(at, act, &at_work) {
+                            self.desk.tell(&format!("{e:#}"), true);
+                        }
+                    }
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
@@ -623,6 +681,11 @@ impl Manager {
         if now != self.hand {
             self.hand = now;
             self.finals.hand_moves();
+        }
+        let now = self.desk.shared.finals.watched.load(Ordering::Relaxed);
+        if now != self.watched {
+            self.watched = now;
+            self.finals.watches();
         }
     }
 
@@ -709,6 +772,7 @@ impl Manager {
         self.tell(&all);
         self.start(&all, going);
         self.tidy(&all);
+        self.slots(&all);
         let all: Arc<[FinalNow]> = all.into();
         if all != before {
             *lock(&self.desk.shared.finals.shown) = all;
@@ -716,6 +780,20 @@ impl Manager {
         }
         self.looked = true;
         self.old.retain(|id| undecided.contains(id));
+    }
+
+    fn slots(&mut self, all: &[FinalNow]) {
+        let slots = self.finals.keep_slots(all);
+        if slots.full && !self.told_full {
+            let text =
+                "All slots of the render window are locked, so this render has none. Its file is where it should be";
+            self.desk.note(text);
+        }
+        self.told_full = slots.full;
+        if slots != *self.desk.slots() {
+            *lock(&self.desk.shared.finals.slots) = Arc::new(slots);
+            self.desk.wake();
+        }
     }
 
     /// Starts the process that goes through them, when there is something for it.

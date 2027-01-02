@@ -77,15 +77,16 @@ pub use desk::{
 pub use edit::Edit;
 pub use events::{Allow, SceneScript, scene_scripts, scripts_of_render};
 pub use finals::{
-    Codec, Eye, Final, FinalNow, Finals, Format, HAND_RESTS, Progress, RENDER, Stage, VideoOf, Wanted, Wish, apart,
-    encoder, file_of, frames_in, is_full, is_whole, long, now_in_words, sound_of_video, step, unfinished,
+    Codec, Eye, Final, FinalNow, Finals, Format, HAND_RESTS, KeptPicture, Progress, RENDER, SLOTS, Slot, Slots, Stage,
+    VideoOf, Wanted, Wish, apart, encoder, file_of, frames_in, how_made, is_full, is_whole, long, made_apart,
+    now_in_words, sound_of_video, step, unfinished,
 };
 pub use folders::Folders;
 pub use home::{Home, Recent};
 pub use lines::{line, lines, python as python_value};
 pub use look::{
-    Aim, Alone, Arrange, Colors, Editor, Go, Kinds, Look, Navigation, Only, Opens, Outline, Pie, Seen, Shading, Task,
-    Through, View, Ways, shown_mask,
+    Aim, Alone, Arrange, Channel, Colors, Compare, Editor, Go, Kinds, Look, Navigation, Only, Opens, Outline, Pie,
+    RenderAsk, Seen, Shading, Task, Through, View, Ways, shown_mask,
 };
 pub use memory::Use;
 pub use orrastra_jobs::{Job, Jobs, Urgency};

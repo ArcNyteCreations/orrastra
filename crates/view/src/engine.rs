@@ -281,10 +281,7 @@ impl Parts {
             });
             let [low, high] = around.unwrap_or_default().map(|p| p.map(|x| x as f32));
             objects.push(Object {
-                place: std::array::from_fn(|r| {
-                    let [x, y, z] = part.place.turn[r];
-                    [x, y, z, part.place.at[r]]
-                }),
+                place: standing(&part.place),
                 low,
                 high,
                 random: chance(&part.object),
@@ -375,6 +372,12 @@ impl Parts {
         self.lamps(scene, hidden, &mut materials, &mut subject);
         self.skies(scene, hidden, &mut materials, &mut subject);
         Ok((subject, materials, all.geometries))
+    }
+
+    /// The number of an object among all, and where it stands.
+    pub(crate) fn placed(&self, object: &Name) -> Option<(u32, Rows)> {
+        let id = *self.places.get(object)?;
+        Some((id, standing(&self.all[id as usize].place)))
     }
 
     /// Whether a plain view is better left to `Viewer`: shapes with bevels are seen, with no sculpt over them, which take the engine seven times as
@@ -1185,6 +1188,13 @@ pub(crate) fn rows(place: &Matrix, own: &Rows) -> Rows {
     std::array::from_fn(|r| {
         let on = |c: usize| (0..3).map(|k| place.turn[r][k] * own[k][c]).sum::<f64>();
         [on(0), on(1), on(2), on(3) + place.at[r]]
+    })
+}
+
+fn standing(place: &Matrix) -> Rows {
+    std::array::from_fn(|r| {
+        let [x, y, z] = place.turn[r];
+        [x, y, z, place.at[r]]
     })
 }
 

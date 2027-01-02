@@ -76,6 +76,10 @@ impl Shown {
             wires: self.wires,
             side: self.eye.side,
             major: (self.eye.grid() * 10.0) as f32,
+            masked: self.masked.as_ref().and_then(|(object, masked)| {
+                let (id, place) = self.parts.placed(object)?;
+                Some((masked.clone(), id, place))
+            }),
         }
     }
 }

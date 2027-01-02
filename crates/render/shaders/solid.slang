@@ -229,7 +229,7 @@ void through(uint2 at : SV_DispatchThreadID)
             }
             if (met.thing == NONE) break;
             Touched t = touched(s, b, met);
-            float4 color = colored(v, id_of(s, met.thing), step_of(met), t.up, a.way);
+            float4 color = colored(v, id_of(s, met.thing), step_of(met), a.from + a.way * met.far, t.up, a.way);
             color = thin(v, color, (step_of(met) & WIRE) != 0 ? 0.0 : abs(dot(t.up, a.way)));
             // the nearest first, and the farthest falls out
             if (many == LAYERS && met.far >= fars[LAYERS - 1]) break;

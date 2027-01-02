@@ -10,6 +10,7 @@ use orrastra_gpu::{Buffer, Card, Image, Work};
 use orrastra_ui::{Brush, Frame};
 
 use crate::Picture;
+use crate::slot_pen::SlotPen;
 use crate::thumbnail::{Taker, Thumbnail};
 use crate::view_pen::ViewPen;
 
@@ -18,6 +19,7 @@ pub struct Pen {
     card: Arc<Card>,
     brush: Brush,
     view: ViewPen,
+    slots: SlotPen,
     gray: Image,
     /// What was drawn last.
     last: Option<Arc<Frame>>,
@@ -30,6 +32,7 @@ impl Pen {
         Ok(Pen {
             brush: Brush::new(card, letters)?,
             view: ViewPen::new(card, desk)?,
+            slots: SlotPen::new(card, desk),
             gray: Image::new(card, [1, 1], orrastra_gpu::Format::Gray)?,
             last: None,
             taker: Taker::new(card),
@@ -60,11 +63,13 @@ impl Pen {
             let there = self.thumbnails.iter().find(|(t, _)| Arc::ptr_eq(p, t));
             there.map(|(_, image)| image)
         });
+        let slots = self.slots.draw(work, &picture.slots)?;
         let mut all = self.view.draw(work, &picture.views, again, picture.hand)?;
         if all.is_empty() {
             all.push(&self.gray);
         }
         all.extend(small);
+        all.extend(self.slots.drawn());
         work.part("window");
         self.brush.draw(work, canvas, &picture.frame, &all)?;
         let mut later = self.taker.collect()?;
@@ -76,6 +81,6 @@ impl Pen {
         {
             later = Some(self.taker.take(work, &mut self.brush, view, wanted)?);
         }
-        Ok(self.view.again().into_iter().chain(later).min())
+        Ok(self.view.again().into_iter().chain(later).chain(slots).min())
     }
 }
