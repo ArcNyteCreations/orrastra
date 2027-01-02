@@ -195,7 +195,7 @@ impl Scene {
     /// Whether anything reads a setting of a node while the others are as they are. Where one that decides over others can change by
     /// itself, all that it may decide on are read.
     pub fn reads(&self, node: &Node, setting: &str) -> bool {
-        if !["light", "pattern"].contains(&&*node.kind) {
+        if !["light", "pattern", "sky"].contains(&&*node.kind) {
             return true;
         }
         let driven = self.driven(node.all());
@@ -223,6 +223,28 @@ impl Scene {
                 "spacing" => area || (row || along) && fit(&["spacing", "fill"]),
                 "length" => row && fit(&["length", "fill"]),
                 "row_spacing" | "stagger" => area || row && (rows > 1.0 || driven.contains(&"rows")),
+                _ => true,
+            };
+        }
+        if *node.kind == *"sky" {
+            let of = |which: &[&str]| is("kind", "sky", which);
+            let [angles, time] = ["angles", "time"].map(|from| of(&["sky"]) && is("sun_from", "angles", &[from]));
+            let seen =
+                driven.contains(&"visible_camera") || node.setting("visible_camera") != Some(&Value::Bool(false));
+            let sun = driven.contains(&"sun_disc") || node.setting("sun_disc") != Some(&Value::Bool(false));
+            let behind = |which: &[&str]| seen && is("background", "sky", which);
+            return match setting {
+                "image" => of(&["picture"]),
+                "saturation" => of(&["sky", "picture"]),
+                "sun_elevation" | "sun_rotation" => angles,
+                "latitude" | "longitude" | "year" | "month" | "day" | "hour" | "time_zone" => time,
+                "sun_from" | "sun_disc" | "altitude" | "air" | "dust" | "ozone" => of(&["sky"]),
+                "sun_size" | "sun_strength" => of(&["sky"]) && sun,
+                "background" => seen,
+                "background_color" => behind(&["color"]),
+                "background_image" | "background_rotation" => behind(&["picture"]),
+                "background_strength" => behind(&["color", "picture"]),
+                "blur" => behind(&["picture"]) || behind(&["sky"]) && of(&["sky", "picture"]),
                 _ => true,
             };
         }

@@ -169,6 +169,7 @@ impl Rest {
         let mut all = vec![(by(card, own, plain), "bounce_lamps")];
         for has in [
             has(Asks::Formulas, false),
+            has(Asks::Formulas, true), // paint on what has bevels or was sculpted
             has(Asks::Probes, false),
             has(Asks::Numbers, true),
         ] {
@@ -184,6 +185,23 @@ impl Rest {
             }
         }
         all
+    }
+
+    /// What a picture of something with paint on it will ask for, all that can take a driver long. `pieces` and `lamps`: as for
+    /// what is painted on.
+    pub fn for_paint(card: &Card, own: bool, pieces: bool, lamps: bool) -> [(Code, &'static str); 4] {
+        let has = Has {
+            asks: Asks::Formulas,
+            pieces,
+            moves: false,
+        };
+        let bounce = if lamps { "bounce_lamps" } else { "bounce" };
+        [
+            (by(card, own, has), bounce),
+            (by(card, own, has), "glance"),
+            (by(card, own, has), "shadows"),
+            (slow(has), "slow"),
+        ]
     }
 
     pub fn new(card: &Arc<Card>, own: bool) -> Result<Rest> {

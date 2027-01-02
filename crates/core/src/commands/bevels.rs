@@ -17,7 +17,7 @@ use crate::Edit;
 /// The type of node that has them.
 pub const BEVEL: &str = "field_edge_bevel";
 /// What it is told of how they look.
-const LOOKS: [&str; 4] = ["size", "style", "ratio", "held"];
+const LOOKS: [&str; 5] = ["size", "style", "ratio", "held", "follow"];
 
 pub(super) fn list() -> Vec<Command> {
     let of_step = |id: &str| -> Setting {
@@ -47,6 +47,11 @@ pub(super) fn list() -> Vec<Command> {
             of_step("style"),
             of_step("ratio"),
             of_step("held"),
+            // a step from before there was this stays as it was
+            Setting {
+                default: true.into(),
+                ..of_step("follow")
+            },
             Setting {
                 default: true.into(),
                 ..switch(

@@ -33,7 +33,11 @@ fn cube() -> Stage {
 }
 
 fn alone(solid: &str) -> Stage {
-    let mut s = Stage::new();
+    framed(Stage::new(), solid)
+}
+
+/// A solid alone in this window, filling its view.
+fn framed(mut s: Stage, solid: &str) -> Stage {
     s.window.desk().run(solid, []);
     s.until(|n| n.picked.len() == 1);
     s.go(view(&s).middle());
@@ -374,7 +378,10 @@ fn the_other_ways_to_cut() {
 /// and as it will be.
 #[test]
 fn a_slice_follows_the_hand_as_a_cut_does() {
-    let mut s = cube();
+    // A smaller window than most: the software driver works out each pixel of nine whole pictures.
+    let mut s = Stage::new();
+    s.size = [960.0, 600.0];
+    let mut s = framed(s, "add_cube");
     let mut camera = Camera::new(&s);
     run(&mut s, "tool_cut_box");
     let [from, to] = [[-0.3, -0.35, 1.0], [0.1, -0.05, 1.0]].map(|p| at(&mut s, p));
@@ -430,7 +437,7 @@ fn a_slice_follows_the_hand_as_a_cut_does() {
         .filter(|(i, _)| v.has([(i % wide) as f32, (i / wide) as f32]))
         .filter(|(_, (a, b))| a.iter().zip(b.iter()).any(|(a, b)| a.abs_diff(*b) > 24))
         .count();
-        assert!(other < 400, "{other} pixels are others with {pieces} pieces");
+        assert!(other < 180, "{other} pixels are others with {pieces} pieces");
     }
 }
 

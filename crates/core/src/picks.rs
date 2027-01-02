@@ -159,6 +159,55 @@ fn goes_on(net: &Net, near: f64) -> HashMap<u32, Vec<u32>> {
             all.entry(*other).or_default().push(*i);
         }
     }
+    // and straight ones in one line between the same planes, as where something was filled in beside what was there. These can lie over
+    // each other for a part
+    struct Line {
+        key: f64,
+        way: V3,
+        foot: V3,
+        from: f64,
+        to: f64,
+        i: u32,
+    }
+    let straight = net.edges.iter().enumerate().filter_map(|(i, edge)| {
+        let (a, b) = (*edge.line.first()?, *edge.line.last()?);
+        let flat = |f: &u32| net.faces[*f as usize].flat;
+        if edge.closed || !edge.faces.iter().all(flat) || long(minus(b, a)) <= near {
+            return None;
+        }
+        let way = unit(minus(b, a));
+        let first = way.iter().find(|x| x.abs() > 1e-3)?;
+        let way = way.map(|x| x * first.signum());
+        let [s, t] = [a, b].map(|p| dot(p, way));
+        let foot = std::array::from_fn(|k| a[k] - way[k] * s);
+        // equal for one line, and hardly for another
+        let key = dot(foot, [0.61, 0.37, 0.7]) + dot(way, [0.53, 0.29, 0.79]);
+        let (from, to, i) = (s.min(t), s.max(t), i as u32);
+        Some(Line {
+            key,
+            way,
+            foot,
+            from,
+            to,
+            i,
+        })
+    });
+    let mut straight: Vec<Line> = straight.collect();
+    straight.sort_by(|a, b| a.key.total_cmp(&b.key).then(a.i.cmp(&b.i)));
+    for (k, a) in straight.iter().enumerate() {
+        let beside = straight[k + 1..].iter().take_while(|b| b.key - a.key <= 2.0 * near);
+        for b in beside {
+            let outs = |i: u32| &net.edges[i as usize].is.out;
+            let same = |x: V3, y: V3| dot(x, y) > 1.0 - 1e-9;
+            let (x, y) = (outs(a.i), outs(b.i));
+            let flush = same(x[0], y[0]) && same(x[1], y[1]) || same(x[0], y[1]) && same(x[1], y[0]);
+            let touch = a.from <= b.to + near && b.from <= a.to + near;
+            if flush && touch && same(a.way, b.way) && long(minus(a.foot, b.foot)) <= near {
+                all.entry(a.i).or_default().push(b.i);
+                all.entry(b.i).or_default().push(a.i);
+            }
+        }
+    }
     all
 }
 
@@ -492,7 +541,7 @@ impl Among {
         }
     }
 
-    /// The edges this one goes on in, where no point is between them.
+    /// The edges this one goes on in, where nobody sees a point between them.
     pub(crate) fn further(&self, edge: Item) -> impl Iterator<Item = u32> + '_ {
         let on = &self.bodies[edge.body].known.goes_on;
         on.get(&edge.i).into_iter().flatten().copied()
@@ -810,7 +859,11 @@ pub fn edge_loop(a: &Among, args: &Args) -> Result<Made> {
             let Some(p) = p else { continue };
             let others = net.points[*p as usize].edges.iter().filter(|e| **e != item.i);
             match way {
-                "SEAM" => all.extend(others.filter(|e| solids(**e) == own).map(|e| edge(*e))),
+                // of the solids it is between here, as they can change where it goes on
+                "SEAM" => {
+                    let here = solids(item.i);
+                    all.extend(others.filter(|e| solids(**e) == here).map(|e| edge(*e)));
+                }
                 _ => {
                     // the one that goes on straightest
                     let out = here.way(end);

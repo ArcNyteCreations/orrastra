@@ -9,6 +9,7 @@ use orrastra_scene::{
 
 use crate::camera::CAMERA;
 use crate::channels::setting_at;
+use crate::sky::SKY;
 use crate::values::colors::glowing;
 use crate::values::quick;
 use crate::{Data, NodeCode, places};
@@ -222,8 +223,8 @@ pub fn lights(scene: &Scene) -> impl Iterator<Item = &Name> {
     scene.nodes_typed(LIGHT).flat_map(|node| scene.objects_of(node))
 }
 
-/// Whether what a node makes is never a shape: a camera or a light. Lines stand for an object that shows it.
+/// Whether what a node makes is never a shape: a camera, a light or the sky. Lines stand for an object that shows it.
 pub fn never_a_shape(scene: &Scene, node: &str) -> bool {
     let node = scene.nodes().get(node);
-    node.is_some_and(|node| [CAMERA, LIGHT].contains(&&*node.kind))
+    node.is_some_and(|node| [CAMERA, LIGHT, SKY].contains(&&*node.kind))
 }
