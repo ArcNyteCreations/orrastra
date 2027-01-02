@@ -17,7 +17,7 @@ public static const float DOT = 1.5;                 // so much thicker than a l
 public struct Form
 {
     public float3 low; public uint kind;     // the box around it
-    public float3 high; public uint spare;
+    public float3 high; public uint hollow;  // 1: nothing is inside of it, as it is a line, a dot or an open sheet of triangles
     public uint64_t data;                    // the record of its kind
 };
 
@@ -62,7 +62,9 @@ public struct Shapes
     public float3 eye;                           // of the picture
     public float wire_wide, wire_grows;          // half of how thick lines are, and how much more with each meter from the eye
     public uint strands;                         // how those are drawn: see strands.slang
+    public uint clear_many, spare;
     public float4* ways;                         // see `Placing`
+    public Node* clear_nodes;                    // the same boxes, but only of things that are clear and have a rank: see inside.slang
 };
 
 public static const float ENDLESS = 1.0e30;
@@ -78,9 +80,6 @@ public struct Asked
     public bool asks;            // it may start inside of something, and nobody knows. Few rays do, and to ask costs all of them a lot
     public uint only;            // 1 and the number of an object: nothing else is met. 0: all. Only our own walk knows it
 };
-
-// What it met. `far` is as far as it was asked when it met nothing.
-public struct Met { public float far; public uint page, thing, box, step; };
 
 public Met nothing(float far) { return { far, 0, NONE, 0, 0 }; }
 

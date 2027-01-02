@@ -178,6 +178,10 @@ impl Subject {
     pub(crate) fn has_strands(&self) -> bool {
         self.forms.iter().any(|f| matches!(f.kind, Kind::Strands(_)))
     }
+
+    pub(crate) fn has_glass(&self) -> bool {
+        self.materials.iter().any(|m| m.clear().is_some())
+    }
 }
 
 /// Where things, objects and lamps are while the shutter is open, each by its number in the subject: at moments that are evenly apart, two

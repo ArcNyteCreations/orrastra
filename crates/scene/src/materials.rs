@@ -906,7 +906,7 @@ static SETTINGS: LazyLock<Vec<Part>> = LazyLock::new(|| {
                 setting(
                     "priority",
                     "Priority",
-                    "Where two clear things reach into each other, the one with more counts, as a glass over the drink in it. Not drawn yet",
+                    "Where two clear things reach into each other, the one with more counts, as a glass over the drink in it. Of two with the same, the one that bends light more",
                     "",
                     whole,
                     0.into(),

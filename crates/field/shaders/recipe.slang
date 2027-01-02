@@ -221,7 +221,13 @@ float arc(Step* s, float3 l)
 }
 
 // An outline carried along a line: src/sweep.rs says what these do.
-struct Leg { float3 from; float long_; float3 to; float size; float3 z; float size2; float3 x; float tilt; float3 y; float tilt2; };
+// Of one that bends `z`, `x` and `y` are so in its middle, `round_` points away from what it bends around and is 1 through the radius long,
+// and `high` is how far its middle lies from the straight way.
+struct Leg
+{
+    float3 from; float long_; float3 to; float size; float3 z; float size2; float3 x; float tilt; float3 y; float tilt2; float3 round_; float high;
+    bool bends() { return any(round_ != 0.0); }
+};
 struct Turn { float3 next, hinge, out_, last; bool is_one; };
 struct Swept
 {
@@ -236,9 +242,69 @@ struct Swept
     }
 };
 
-float past_ends(Swept w, int i, float t)
+float past_ends(Swept w, int i, float2 past)
 {
-    return max(w.neighbor(i, false) < 0 ? -t : -FAR, w.neighbor(i, true) < 0 ? t - w.leg(i).long_ : -FAR);
+    return max(w.neighbor(i, false) < 0 ? past.x : -FAR, w.neighbor(i, true) < 0 ? past.y : -FAR);
+}
+
+// Where a leg goes at one of its ends, and there away from what it bends around.
+struct Ways { float3 z, out_, across, middle; };
+
+Ways ways_at(Leg* leg, bool after)
+{
+    Ways w = { leg.z, 0.0, 0.0, 0.0 };
+    if (!leg.bends()) return w;
+    float round_ = length(leg.round_), sin_ = round_ * 0.5 * length(leg.to - leg.from) * (after ? -1.0 : 1.0), cos_ = 1.0 - round_ * leg.high;
+    w.middle = leg.round_ / round_;
+    w.z = leg.z * cos_ + w.middle * sin_;
+    w.out_ = w.middle * cos_ - leg.z * sin_;
+    w.across = cross(w.middle, leg.z);
+    return w;
+}
+
+// A place as a leg has it: beside its line, as in its middle, how far along it, and how far past the planes at its ends.
+struct Seen { float3 off; float t; float2 past; };
+
+Seen seen(Leg* leg, float3 p)
+{
+    Seen s;
+    if (!leg.bends())
+    {
+        s.off = p - leg.from;
+        s.t = dot(s.off, leg.z);
+        s.past = float2(-s.t, s.t - leg.long_);
+        return s;
+    }
+    float round_ = length(leg.round_), half_ = 0.5 * length(leg.to - leg.from), back = -leg.high;
+    float3 out_ = leg.round_ / round_, across = cross(out_, leg.z), l = p - 0.5 * (leg.from + leg.to) + out_ * back;
+    float x = dot(l, out_), y = dot(l, leg.z), sin_ = round_ * half_, cos_ = 1.0 + round_ * back;
+    s.past = (float2(-y, y) - half_) * cos_ - (x - back) * sin_;
+    bool after = y > 0.0;
+    float off;
+    if ((after ? s.past.y : s.past.x) > 0.0)
+    {
+        off = (x - back) * cos_ + (abs(y) - half_) * sin_;
+        s.t = after ? leg.long_ : 0.0;
+        if (after) s.past.x = min(s.past.x, 0.0); else s.past.y = min(s.past.y, 0.0);
+    }
+    else
+    {
+        float2 to = float2(1.0 + round_ * x, round_ * y);
+        off = (2.0 * x + round_ * (x * x + y * y)) / (length(to) + 1.0);
+        s.t = clamp(0.5 * leg.long_ + atan2(to.y, to.x) / round_, 0.0, leg.long_);
+    }
+    s.off = out_ * off + across * dot(l, across);
+    return s;
+}
+
+// A place in a leg that bends, taken round to one of its ends. At least `near` of the way there is as far as it is to that end.
+float3 carried(Leg* leg, float3 p, bool after, inout float near)
+{
+    if (!leg.bends()) return p;
+    Seen s = seen(leg, p);
+    Ways w = ways_at(leg, after);
+    near = max(near * cos(0.5 * length(leg.round_) * (after ? leg.long_ - s.t : s.t)), 0.5);
+    return (after ? leg.to : leg.from) + w.out_ * dot(s.off, w.middle) + w.across * dot(s.off, w.across);
 }
 
 float profile(Swept w, int i, float3 off, float t)
@@ -251,7 +317,7 @@ float profile(Swept w, int i, float3 off, float t)
     if (w.head[0].w == 0.0)
         return corner(abs(u) - (numbers.x * size - numbers.z), abs(v) - (numbers.y * size - numbers.z)) - numbers.z;
     float by = max(size, 1.0e-12);
-    return drawn(float2(u, v) / by, w.head + 2 + 5 * w.many(), uint(numbers.x)) * size;
+    return drawn(float2(u, v) / by, w.head + 2 + 6 * w.many(), uint(numbers.x)) * size;
 }
 
 Turn turn_at(Swept w, int i)
@@ -259,8 +325,8 @@ Turn turn_at(Swept w, int i)
     Turn t = {};
     int next = w.neighbor(i, true);
     if (next < 0) return t;
-    float3 z = w.leg(i).z;
-    t.next = w.leg(next).z;
+    float3 z = ways_at(w.leg(i), true).z;
+    t.next = ways_at(w.leg(next), false).z;
     float on = dot(z, t.next);
     float3 out_ = z * on - t.next, across = cross(z, t.next);
     if (dot(across, across) < 1.0e-12) return t;
@@ -271,24 +337,28 @@ Turn turn_at(Swept w, int i)
     return t;
 }
 
-// How far a place is from a leg, or from the corner at its end: from its side, and how far past the end of that it is. All of an outline is
-// worked out here only: it is most of what a sweep makes the card's programs long with.
-float2 at_leg(Swept w, int i, float3 p, bool in_corner, Turn turn)
+// How far a place is from a leg, or from the corner at its end: from its side, how far past the end of that corner it is, and how far past
+// both ends of the leg. All of an outline is worked out here only: it is most of what a sweep makes the card's programs long with.
+float4 at_leg(Swept w, int i, float3 p, bool in_corner, Turn turn)
 {
     Leg* leg = w.leg(i);
-    float3 off = p - leg.from;
-    float t = dot(off, leg.z), past = 0.0;
+    Seen s;
+    float past = 0.0;
     if (in_corner)
     {
+        Ways end = ways_at(leg, true);
         float3 from = p - leg.to, along = turn.hinge * dot(from, turn.hinge);
         float high = length(from - along), side = max(max(dot(from, turn.last), dot(from, turn.out_)), 0.0);
-        bool inside = dot(from, turn.next) < 0.0 && dot(from, leg.z) > 0.0;
-        off = turn.out_ * (inside ? high : side) + along;
+        bool inside = dot(from, turn.next) < 0.0 && dot(from, end.z) > 0.0;
+        s.off = turn.out_ * (inside ? high : side) + along;
+        if (leg.bends()) s.off = end.middle * dot(s.off, end.out_) + end.across * dot(s.off, end.across);
         past = inside ? 0.0 : sqrt(max(high * high - side * side, 0.0));
-        t = leg.long_;
+        s.t = leg.long_;
+        s.past = 0.0;
     }
-    float d = profile(w, i, off, t);
-    return in_corner ? float2(d, past) : float2(corner(d, past_ends(w, i, t)), 0.0);
+    else s = seen(leg, p);
+    float d = profile(w, i, s.off, s.t);
+    return in_corner ? float4(d, past, 0.0, 0.0) : float4(corner(d, past_ends(w, i, s.past)), 0.0, s.past);
 }
 
 // The nearest place on the far side of two planes through the middle.
@@ -309,13 +379,15 @@ float goes_on(Swept w, int begin, float3 p, float deep)
     {
         bool after = side == 1;
         float3 at = p;
+        float near = 1.0;
         int i = begin;
         for (int k = 0; k < many; k++)
         {
             int next = w.neighbor(i, after);
             if (next < 0) break;
+            at = carried(w.leg(i), at, after, near);
             int one = after ? i : next, two = after ? next : i;
-            float3 stop = w.leg(one).to, z = w.leg(one).z, from = at - stop;
+            float3 stop = w.leg(one).to, z = ways_at(w.leg(one), true).z, from = at - stop;
             Turn turn = turn_at(w, one);
             float3 start = turn.is_one ? turn.next : z;
             // beside a corner a place may lie beside both legs: the other one is reached only past the end of its own
@@ -324,12 +396,13 @@ float goes_on(Swept w, int begin, float3 p, float deep)
             {
                 if (j == 1 && !after && k == 0) continue; // it begins there, or around the other end
                 float3 to = j == 0 ? first : j == 1 ? second : at;
-                float2 d = at_leg(w, j == 1 ? two : one, to, j == 2, turn);
-                deep = min(deep, max(j == 2 ? max(d.y - length(at - p), length(at - p)) : length(to - p), -d.x));
+                float4 d = at_leg(w, j == 1 ? two : one, to, j == 2, turn);
+                float far = near * length(to - p);
+                deep = min(deep, max(j == 2 ? max(d.y - far, far) : far, -d.x));
             }
             at = after ? second : first;
             solids += 4;
-            if (length(at - p) >= deep) break;
+            if (near * length(at - p) >= deep) break;
             i = next;
         }
     }
@@ -340,14 +413,15 @@ float sweep(Recipe* r, Step* s, float3 p)
 {
     Swept w = { r.data + uint(s.a) };
     int i = int(s.b);
-    Leg* leg = w.leg(i);
     Turn turn = turn_at(w, i);
-    float t = dot(p - leg.from, leg.z), d = FAR;
+    float d = FAR;
     for (int j = 0; j < (turn.is_one ? 2 : 1); j++)
     {
-        float2 a = at_leg(w, i, p, j == 1, turn);
-        if (j == 0 && t < 0.0 && w.neighbor(i, false) >= 0) a.y = -t;
-        if (j == 0 && t > leg.long_ && w.neighbor(i, true) >= 0) a.y = t - leg.long_;
+        float4 a = at_leg(w, i, p, j == 1, turn);
+        // right between two legs is past neither
+        float hair = 1.0e-6 * w.leg(i).long_;
+        if (j == 0 && a.z > hair && w.neighbor(i, false) >= 0) a.y = a.z;
+        if (j == 0 && a.w > hair && w.neighbor(i, true) >= 0) a.y = a.w;
         d = min(d, a.y > 0.0 ? corner(a.x, a.y) : a.x);
     }
     if (d < 0.0) d = -goes_on(w, i, p, -d);
@@ -2040,6 +2114,18 @@ public Place place_at(Recipe* r, float3 p)
         cell = r.cells[64 * cell.first + (in_.z * 4 + in_.y) * 4 + in_.x];
     }
     return { cell.first, cell.many, cell.clear, corner, size };
+}
+
+// How far a place is from the surface, below 0 inside. Only the side it is on is sure.
+public float off_it(Recipe* r, float3 p)
+{
+    if (any(p < r.low) || any(p > r.low + r.size * float3(r.count))) return FAR;
+    Place c = place_at(r, p);
+    if (c.many == 0) return c.clear;
+    near_step = NUMBER;
+    if (THERE_ARE_PIECES) { along = 0.0; to_jump = FAR; at_least = false; }
+    uint owner;
+    return value(r, c.first, c.many, p, owner).v;
 }
 
 static const float LEAP = 0.05;

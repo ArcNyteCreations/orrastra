@@ -17,7 +17,9 @@ pub(crate) struct Has {
     pub asks: Asks,
     /// Some of its shapes are of many pieces, or have bevels (`PIECES` in recipe.slang).
     pub pieces: bool,
-    /// Hair, fur or tubes. Those programs have formulas and pieces too, and for probes they are those for what moves.
+    /// Some of them are clear and have an inside. Those programs have formulas and pieces too. Only bounces ask what a path is in.
+    pub glass: bool,
+    /// Hair, fur or tubes. Those programs have formulas and pieces too, and with glass or probes they are those for what moves.
     pub hair: bool,
     /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
     pub moves: bool,
@@ -33,27 +35,48 @@ pub(crate) enum Asks {
     Probes,
 }
 
+/// The programs for what few pictures have. Each more of them takes minutes to build, so what is rarely there together is in one.
+#[derive(Clone, Copy)]
+enum More {
+    Glass,
+    Hair,
+    All,
+    AndProbes,
+}
+
 impl Has {
-    fn without_probes(self) -> Has {
-        let asks = self.asks.min(Asks::Formulas);
-        Has { asks, ..self }
+    fn more(self) -> Option<More> {
+        Some(match self {
+            _ if !self.moves && !self.glass && !self.hair => return None,
+            _ if self.asks == Asks::Probes => More::AndProbes,
+            _ if self.moves || self.glass && (self.pieces || self.hair) => More::All,
+            _ if self.glass => More::Glass,
+            _ => More::Hair,
+        })
+    }
+
+    /// As much as what follows no path any farther needs.
+    fn plainer(self) -> Has {
+        Has {
+            asks: self.asks.min(Asks::Formulas),
+            glass: false,
+            ..self
+        }
     }
 }
 
 /// How first rays are asked on this card, for pictures that have at most this.
 fn by(card: &Card, own: bool, has: Has) -> Code {
-    if has.moves || has.hair && has.asks == Asks::Probes {
-        return match (card.asks_rays() && !own, has.asks) {
-            (true, Asks::Probes) => orrastra_gpu::code!("by_rays_formulas_hair_moves_pieces_probes"),
-            (true, _) => orrastra_gpu::code!("by_rays_formulas_hair_moves_pieces"),
-            (false, Asks::Probes) => orrastra_gpu::code!("by_own_formulas_hair_moves_pieces_probes"),
-            (false, _) => orrastra_gpu::code!("by_own_formulas_hair_moves_pieces"),
-        };
-    }
-    if has.hair {
-        return match card.asks_rays() && !own {
-            true => orrastra_gpu::code!("by_rays_formulas_hair_pieces"),
-            false => orrastra_gpu::code!("by_own_formulas_hair_pieces"),
+    if let Some(more) = has.more() {
+        return match (card.asks_rays() && !own, more) {
+            (true, More::Glass) => orrastra_gpu::code!("by_rays_formulas_glass"),
+            (true, More::Hair) => orrastra_gpu::code!("by_rays_formulas_hair_pieces"),
+            (true, More::All) => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces"),
+            (true, More::AndProbes) => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces_probes"),
+            (false, More::Glass) => orrastra_gpu::code!("by_own_formulas_glass"),
+            (false, More::Hair) => orrastra_gpu::code!("by_own_formulas_hair_pieces"),
+            (false, More::All) => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces"),
+            (false, More::AndProbes) => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces_probes"),
         };
     }
     match (card.asks_rays() && !own, has.asks, has.pieces) {
@@ -74,7 +97,7 @@ fn by(card: &Card, own: bool, has: Has) -> Code {
 
 fn slow(has: Has) -> Code {
     if has.moves {
-        return orrastra_gpu::code!("slow_formulas_hair_moves_pieces");
+        return orrastra_gpu::code!("slow_formulas_glass_hair_moves_pieces");
     }
     if has.hair {
         return orrastra_gpu::code!("slow_formulas_hair_pieces");
@@ -88,7 +111,7 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 9]);
+pub(crate) struct Each<T>([OnceLock<T>; 10]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -105,12 +128,9 @@ impl<T> Each<T> {
     }
 
     fn of(&self, has: Has) -> &OnceLock<T> {
-        let probes = has.asks == Asks::Probes;
-        &self.0[match has {
-            _ if !has.hair && !has.moves => has.asks as usize + 3 * usize::from(has.pieces),
-            _ if probes => 8,
-            _ if has.moves => 7,
-            _ => 6,
+        &self.0[match has.more() {
+            None => has.asks as usize + 3 * usize::from(has.pieces),
+            Some(more) => 6 + more as usize,
         }]
     }
 
@@ -160,20 +180,20 @@ impl First {
 
     /// `own`: all rays take our own walk, as on a card without ray hardware.
     pub fn glance(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
-        let has = has.without_probes();
+        let has = has.plainer();
         let make = || Compute::new(card, by(card, own, has), "glance");
         self.glance.get(has, make)
     }
 
     pub fn learn(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
-        let has = has.without_probes();
+        let has = has.plainer();
         self.learn.get(has, || Compute::new(card, by(card, own, has), "learn"))
     }
 }
 
 impl Rest {
-    /// What a rendered view will want once a material reads something, as paint and worn edges do, or there are lamps or shapes of many
-    /// pieces.
+    /// What a rendered view will want once a material reads something, as paint and worn edges do, or there are lamps, glass or shapes of
+    /// many pieces.
     pub fn later(card: &Card, own: bool) -> Vec<(Code, &'static str)> {
         let has = |asks, pieces| Has {
             asks,
@@ -187,8 +207,12 @@ impl Rest {
             has(Asks::Formulas, true), // paint on what has bevels or was sculpted
             has(Asks::Probes, false),
             has(Asks::Numbers, true),
+            Has {
+                glass: true,
+                ..has(Asks::Formulas, false)
+            },
         ] {
-            let plainer = has.without_probes();
+            let plainer = has.plainer();
             all.push((by(card, own, has), "bounce"));
             all.push((by(card, own, has), "bounce_lamps"));
             if has == plainer {
@@ -202,20 +226,22 @@ impl Rest {
         all
     }
 
-    /// What a picture of something with paint on it will ask for, all that can take a driver long. `pieces` and `lamps`: as for
-    /// what is painted on.
-    pub fn for_paint(card: &Card, own: bool, pieces: bool, lamps: bool) -> [(Code, &'static str); 4] {
+    /// What a picture of something with paint on it will ask for, all that can take a driver long. `pieces`, `glass` and `lamps`: as
+    /// for what is painted on.
+    pub fn for_paint(card: &Card, own: bool, [pieces, glass, lamps]: [bool; 3]) -> [(Code, &'static str); 4] {
         let has = Has {
             asks: Asks::Formulas,
             pieces,
+            glass,
             ..Default::default()
         };
+        let plainer = has.plainer();
         let bounce = if lamps { "bounce_lamps" } else { "bounce" };
         [
             (by(card, own, has), bounce),
-            (by(card, own, has), "glance"),
-            (by(card, own, has), "shadows"),
-            (slow(has), "slow"),
+            (by(card, own, plainer), "glance"),
+            (by(card, own, plainer), "shadows"),
+            (slow(plainer), "slow"),
         ]
     }
 
@@ -244,7 +270,7 @@ impl Rest {
     /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays. `lamps`: the
     /// picture has more of them than a lone sun. That program too is made only once a picture needs it.
     pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool) -> Result<[&Compute; 3]> {
-        let plainer = has.without_probes();
+        let plainer = has.plainer();
         let name = if lamps { "bounce_lamps" } else { "bounce" };
         let bounces = &self.bounce[usize::from(lamps)];
         let bounce = || {

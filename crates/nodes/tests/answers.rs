@@ -195,7 +195,7 @@ fn nodes_answer_as_the_old_app() {
         Value::Map(node) => text(node, "type").map(str::to_string),
         _ => None,
     }));
-    // cut.rs, hardware.rs, objects.rs, extrude.rs and move_faces.rs beside this look at cuts and faces; crates/view/tests/picture.rs, like_cycles.rs,
+    // cut.rs, hardware.rs, objects.rs, extrude.rs, bridge.rs and move_faces.rs beside this look at cuts and faces; crates/view/tests/picture.rs, like_cycles.rs,
     // simulations.rs, copies.rs, linked.rs, sculpt.rs and strokes.rs look at these, crates/core/tests/lights.rs at lights, pull.rs
     // there at cages, sky.rs and models.rs beside this at model files, cables.rs at what hangs, and engine.rs of the view at energy surfaces
     // and how thick curves are
@@ -205,6 +205,7 @@ fn nodes_answer_as_the_old_app() {
         "hardware",
         "object_shape",
         "extrude_faces",
+        "bridge_faces",
         "pattern",
         "move_faces",
         "field_stretch",
@@ -606,7 +607,7 @@ fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, case: &Map) -
         (Data::Geometry(made), Value::Map(want)) if want.get("counts").is_some() => {
             same(bench, text(case, "type").unwrap(), made, want, frame)
         }
-        (Data::Field(made), Value::Map(want)) => same_shape(made, want),
+        (Data::Field(made), Value::Map(want)) => same_shape(made, want, text(case, "type") == Some("field_spline")),
         (Data::Objects(made), Value::Map(want)) => same_boxes(made, want),
         (Data::Nothing, Value::Map(want))
             if text(want, "is") == Some("Bundle") && want.get("rigid_boxes").is_none() =>
@@ -1017,14 +1018,19 @@ fn same(bench: &Bench, of: &str, made: &Geometry, want: &Map, frame: f64) -> Res
     Ok(())
 }
 
-/// Its box, on which side of the surface 64 places around it are, and how far a few rays go until they meet it.
-fn same_shape(made: &Arc<Shape>, want: &Map) -> Result<(), String> {
+/// Its box, on which side of the surface 64 places around it are, and how far a few rays go until they meet it. `tight`: ours may be
+/// smaller, as the old app takes the same room all around a curve, and we know how far an outline goes.
+fn same_shape(made: &Arc<Shape>, want: &Map, tight: bool) -> Result<(), String> {
     let gauge = Gauge::new(made);
     let [low, high] = gauge.bounds();
     let theirs = flat(want.get("bounds").unwrap());
     let size = (0..3).map(|k| theirs[k + 3] - theirs[k]).fold(0.0, f64::max);
     let most = (size * 1e-5).max(1e-5);
-    if low.iter().chain(&high).zip(&theirs).any(|(a, b)| (a - b).abs() > most) {
+    let room = if tight { size * 0.06 } else { most };
+    if (0..3).any(|k| {
+        let inside = [low[k] - theirs[k], theirs[k + 3] - high[k]];
+        inside.iter().any(|d| *d < -most || *d > room)
+    }) {
         return Err(format!("its box is {low:?} to {high:?}, not {theirs:?}"));
     }
     let none = Map::default();

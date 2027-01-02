@@ -161,6 +161,7 @@ impl Form {
                 boxes: inside.into(),
                 columns: columns_there.collect(),
                 told: 2 * stretches.len() as u32,
+                closed: false,
             }),
             low,
             high,

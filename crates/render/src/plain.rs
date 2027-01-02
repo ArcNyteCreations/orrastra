@@ -86,6 +86,8 @@ pub struct Plain {
     pub(crate) columns: Arc<[V3]>,
     /// How many of those corners there are.
     pub(crate) told: u32,
+    /// Something can be inside of it: it is balls, or triangles without an open side.
+    pub(crate) closed: bool,
 }
 
 impl Plain {
@@ -103,6 +105,11 @@ impl Kind {
             Kind::Triangles(p) | Kind::Lines(p) | Kind::Dots(p) | Kind::Balls(p) | Kind::Strands(p) => Some(p),
             _ => None,
         }
+    }
+
+    /// Whether anything can be inside of it.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.plain().is_none_or(|p| p.closed)
     }
 
     pub(crate) fn is_wire(&self) -> bool {
@@ -148,6 +155,7 @@ impl Form {
             boxes: Arc::default(),
             columns: Arc::default(),
             told: 0,
+            closed: false,
         };
         let are_balls = matches!(kind(nothing), Kind::Balls(_));
         let around = corners.iter().map(|all| {
@@ -183,6 +191,7 @@ impl Form {
             boxes: inside.into(),
             columns: columns_there.collect(),
             told: (EACH * corners.len()) as u32,
+            closed: are_balls || EACH == 3 && is_closed(points, corners),
         });
         let right = match kind {
             Kind::Triangles(_) => 3,
@@ -257,6 +266,51 @@ pub(crate) fn stand_ins(tree: &Tree, inside: &mut [Inside], line: impl Fn(u32) -
         let all = parts.iter().map(|(one, _)| (*one, apart(*one)));
         let best = all.min_by(|a, b| a.1.total_cmp(&b.1)).expect("no box is empty");
         (inside[i].one, inside[i].apart) = best;
+    }
+}
+
+/// Whether each side of a triangle has another one that goes the other way along it. By places, as what is flat or has a seam has several
+/// points in one. All sides that cancel out add up to 0, and others don't but for one chance in 2^64.
+fn is_closed<const EACH: usize>(points: &[Point], corners: &[[u32; EACH]]) -> bool {
+    use std::hash::BuildHasher;
+    let sure = std::collections::hash_map::RandomState::new();
+    let place = |c: u32| points[c as usize].at.map(|x| (x + 0.0).to_bits());
+    let side = |from: [u32; 3], to: [u32; 3]| match from.cmp(&to) {
+        std::cmp::Ordering::Less => sure.hash_one((from, to)),
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => sure.hash_one((to, from)).wrapping_neg(),
+    };
+    let all = corners.iter().map(|c| {
+        let sides = (0..EACH).map(|k| side(place(c[k]), place(c[(k + 1) % EACH])));
+        sides.fold(0, u64::wrapping_add)
+    });
+    all.fold(0, u64::wrapping_add) == 0
+}
+
+impl Plain {
+    /// Whether a place in the form's own space is inside of it: by the angle that all its triangles cover from there, or how far its balls
+    /// are. Only of one that is `closed`.
+    pub(crate) fn holds(&self, p: V3, are_balls: bool) -> bool {
+        let point = |c: &u32| &self.points[*c as usize];
+        if are_balls {
+            return self
+                .corners
+                .iter()
+                .map(point)
+                .any(|b| long(sub(p, b.at)) < f32::from_bits(b.up));
+        }
+        let all = self.corners.as_chunks::<3>().0.iter().map(|c| {
+            let [a, b, c]: [[f64; 3]; 3] =
+                std::array::from_fn(|k| std::array::from_fn(|i| f64::from(point(&c[k]).at[i]) - f64::from(p[i])));
+            let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            let long = |a: [f64; 3]| dot(a, a).sqrt();
+            let all = a[0] * (b[1] * c[2] - b[2] * c[1])
+                + a[1] * (b[2] * c[0] - b[0] * c[2])
+                + a[2] * (b[0] * c[1] - b[1] * c[0]);
+            let (x, y, z) = (long(a), long(b), long(c));
+            2.0 * all.atan2(x * y * z + dot(a, b) * z + dot(b, c) * x + dot(c, a) * y)
+        });
+        all.sum::<f64>().abs() > 2.0 * std::f64::consts::PI
     }
 }
 
