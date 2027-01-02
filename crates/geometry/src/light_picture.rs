@@ -35,7 +35,8 @@ pub fn height_of(v: f64, fine: bool) -> f64 {
     FRAC_PI_2 * if fine { l * l.abs() } else { l }
 }
 
-fn packed(light: [f32; 3]) -> u32 {
+/// Three numbers of 9 bits over an exponent of 5: `light_in` in shaders/sky.slang.
+pub(crate) fn packed(light: [f32; 3]) -> u32 {
     let most = light.into_iter().fold(0.0, f32::max);
     if most < 2f32.powi(-25) {
         return 0;
