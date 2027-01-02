@@ -12,6 +12,7 @@ use orrastra_geometry::{Bench, Column, Domain, Geometry, Ids, mixed_id};
 use orrastra_scene::{Name, Scene, Time};
 use orrastra_store::{drive, size};
 
+use crate::left_out::Left;
 use crate::plan::{Plan, Within};
 use crate::runs::{self, Frame, Part, Place, State, can_keep};
 use crate::upstream::{Made, data};
@@ -320,10 +321,7 @@ impl Stepper {
         let mut made: Made = HashMap::new();
         for (into, spec, out) in plan.comes_into(part, act) {
             let (came, without) = data(&self.engine, bench, &spec, out, &mut made)?;
-            // its frames are kept, and nobody would see in them that something is missing
-            if let Some(left) = without.first() {
-                bail!("{}: {}", left.title, left.why);
-            }
+            refuse(&without)?;
             new.data[into] = came;
         }
         if let Data::Nothing = new.data[0] {
@@ -342,7 +340,9 @@ impl Stepper {
             let spec = plan.spec(&node);
             let kind = self.scene.nodes().get(&node).and_then(|n| self.scene.kind(n));
             let behind = kind.map_or(0, |kind| kind.outputs.len());
-            if let Data::Geometry(kept) = data(&self.engine, bench, &spec, behind, &mut made)?.0 {
+            let (kept, without) = data(&self.engine, bench, &spec, behind, &mut made)?;
+            refuse(&without)?;
+            if let Data::Geometry(kept) = kept {
                 new.carried.insert(node, kept);
             }
         }
@@ -473,4 +473,12 @@ fn lasting(bench: &Bench, was: &Geometry, now: &Geometry, pass: u64) -> Result<G
 
 fn sums(column: &Column) -> impl Iterator<Item = orrastra_store::Sum> + '_ {
     column.blocks().iter().map(|b| b.sum())
+}
+
+/// The frames of a simulation are kept, and nobody would see in them that something is missing.
+fn refuse(without: &[Left]) -> Result<()> {
+    match without.first() {
+        Some(left) => bail!("{}: {}", left.title, left.why),
+        None => Ok(()),
+    }
 }

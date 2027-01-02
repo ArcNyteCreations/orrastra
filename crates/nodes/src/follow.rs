@@ -205,8 +205,10 @@ fn make(spec: &Spec, made: &HashMap<Key, Result<Came, Left>>) -> Result<Came, Le
         How::Kept(_) | How::Facts => return none(Wrong::Waits(spec.node.clone())),
         // what takes longer is not worked out here: the shape before it stands for it
         How::Code { code, muted: false, .. } if !matches!(code.sort, Sort::Quick) => {
-            let mut before = inputs.iter().flatten().zip(&spec.inputs);
-            let first = before.find_map(|(came, (_, _, out))| Some((field(came.get(*out)?)?, came)));
+            let first = inputs.iter().zip(&spec.inputs).find_map(|(came, (_, _, out))| {
+                let came = came.as_ref().ok()?;
+                Some((field(came.get(*out)?)?, came))
+            });
             return first.map_or_else(
                 || none(Wrong::Waits(spec.node.clone())),
                 |(shape, came)| {
