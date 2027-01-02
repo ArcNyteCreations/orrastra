@@ -39,6 +39,9 @@ pub fn main() {
                 &["PIECES"],
                 &["shaders/solid.slang", "shaders/sort.slang", "tests/meet.slang"],
             ),
+            (&["HAIR", "PIECES", "TURNED"], &["shaders/solid.slang"]),
+            (&["PIECES", "TURNED"], &["shaders/solid.slang"]),
+            (&["TURNED"], &["shaders/wires.slang"]),
             (
                 &[],
                 &[
@@ -49,7 +52,6 @@ pub fn main() {
                     "shaders/screen.slang",
                     "shaders/solid.slang",
                     "shaders/sort.slang",
-                    "shaders/wires.slang",
                     "tests/there_and_back.slang",
                 ],
             ),

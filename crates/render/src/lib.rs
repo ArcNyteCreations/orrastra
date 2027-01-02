@@ -20,6 +20,7 @@ mod matcap;
 mod material;
 mod moved;
 mod pace;
+mod pages;
 mod paths;
 mod placed;
 mod plain;
@@ -44,7 +45,9 @@ pub use kinds::{Kinds, SHOWS_MOST, Shows};
 pub use lights::{Doors, Front, Lamp, LampKind, Slide};
 pub use masked::{Masked, MaskedOnCard, MaskedThere};
 pub use matcap::{MATCAPS, MatCap};
-pub use material::{Column, KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot};
+pub use material::{
+    Column, GlassShadow, KNOWN, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Relief, Slot,
+};
 pub use moved::{Finder, Moved, Sight};
 pub use plain::{Plain, Point};
 pub use reference::{Reference, reference};
@@ -52,6 +55,6 @@ pub use renderer::{Drawn, Follows, Heard, OnCard, Order, Renderer, Shown, Wanted
 pub use screen::{Lay, ToScreen};
 pub use shutter::{Exposure, Lines, Rolling};
 pub use solid::{Cavity, Looks, Pane, Seen, Shine};
-pub use subject::{Form, Kind, Moves, Object, Rows, Strands, Subject, Thing};
+pub use subject::{Crowd, CrowdPlaced, Form, Kind, Moves, Object, Rows, Strands, Subject, Thing};
 pub use surface::{ONLY_WAY, Spot, Surface, Way};
 pub use tracer::{Done, Given, Limits, Load, Pixel, Plainly, Quality, Saved, Tracer};

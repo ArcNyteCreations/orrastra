@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use orrastra_geometry::{Bench, Formula, ValueKind};
 use orrastra_nodes::{self as nodes, Data, Layers, Results, Shader, Want, Wrong};
-use orrastra_render::{Column, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Slot};
+use orrastra_render::{Column, GlassShadow, Lobe, Look, Material, Mixed, Mixture, NITS, OpenPbr, Principled, Slot};
 use orrastra_scene::{
     DISPLACEMENT, MODELS, Material as Kept, Name, Object, SURFACE, Scene, Value, material_setting, matter,
 };
@@ -427,6 +427,7 @@ fn by_nodes(
                     hidden_back_shadows: base.hidden_back_shadows,
                     bumps_as_they_are: base.bumps_as_they_are,
                     priority: base.priority,
+                    glass_shadow: base.glass_shadow,
                     group,
                     ..shaded(&shader.drawn(gain))
                 };
@@ -637,6 +638,11 @@ fn look(material: &Kept) -> Material {
         hidden_back_shadows: is("backface_culling_shadow"),
         bumps_as_they_are: !value(material, "bump_correction").unwrap_or(true),
         priority: value(material, "priority").unwrap_or(0.0_f32) as i32,
+        glass_shadow: match material.setting("glass_shadow").and_then(Value::text) {
+            Some("straight") => GlassShadow::Straight,
+            Some("dark") => GlassShadow::Dark,
+            _ => GlassShadow::Caustic,
+        },
         ..Material::new(look)
     }
 }
@@ -714,6 +720,8 @@ numbers! { Principled, "principled", principled, set_principled,
     base_color metallic roughness ior alpha thin_wall diffuse_roughness
     subsurface_weight subsurface_anisotropy
     specular_ior_level specular_tint anisotropic anisotropic_rotation transmission_weight
+    transmission_depth transmission_scatter transmission_scatter_anisotropy
+    transmission_dispersion_scale transmission_dispersion_abbe_number
     coat_weight coat_roughness coat_ior coat_tint sheen_weight sheen_roughness sheen_tint
     emission_color emission_strength thin_film_thickness thin_film_ior
 }
@@ -721,7 +729,9 @@ numbers! { Principled, "principled", principled, set_principled,
 numbers! { OpenPbr, "openpbr", open_pbr, set_open_pbr,
     base_weight base_color base_metalness base_diffuse_roughness
     specular_weight specular_color specular_roughness specular_roughness_anisotropy specular_ior
-    transmission_weight transmission_color subsurface_weight subsurface_color subsurface_scatter_anisotropy
+    transmission_weight transmission_color transmission_depth transmission_scatter transmission_scatter_anisotropy
+    transmission_dispersion_scale transmission_dispersion_abbe_number
+    subsurface_weight subsurface_color subsurface_scatter_anisotropy
     coat_weight coat_color coat_roughness coat_roughness_anisotropy coat_ior coat_darkening
     fuzz_weight fuzz_color fuzz_roughness thin_film_weight thin_film_thickness thin_film_ior
     emission_luminance emission_color geometry_opacity geometry_thin_walled

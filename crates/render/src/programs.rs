@@ -19,12 +19,16 @@ pub(crate) struct Has {
     pub pieces: bool,
     /// Some of them are clear and have an inside. Those programs have formulas and pieces too. Only bounces ask what a path is in.
     pub glass: bool,
+    /// Light goes straight through some of those, so shadow rays ask it too.
+    pub straight: bool,
     /// Hair, fur or tubes. Those programs have formulas and pieces too, and with glass or probes they are those for what moves.
     pub hair: bool,
     /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
     pub moves: bool,
     /// Its light is also kept in kinds, for a compositor. The programs for that have all the rest in them.
     pub kinds: bool,
+    /// It has crowds, which only plain views have (`TURNED` in shapes.slang). The programs for that have those for pieces in them.
+    pub crowds: bool,
 }
 
 /// Of its materials, whichever asks most.
@@ -61,7 +65,7 @@ impl Has {
     fn plainer(self) -> Has {
         Has {
             asks: self.asks.min(Asks::Formulas),
-            glass: false,
+            glass: self.straight,
             kinds: false,
             ..self
         }
@@ -72,6 +76,15 @@ impl Has {
         Has {
             kinds: self.kinds,
             ..self.plainer()
+        }
+    }
+
+    /// What makes the bounces. `lamps`: there are more than a lone sun. Programs with glass in them have only the one for all lamps.
+    fn bounce(self, lamps: bool) -> &'static str {
+        match self.more() {
+            _ if self.kinds => "bounce_lamps",
+            None | Some(More::Hair) if !lamps => "bounce",
+            _ => "bounce_lamps",
         }
     }
 }
@@ -116,11 +129,10 @@ fn slow(has: Has) -> Code {
     if has.kinds {
         return orrastra_gpu::code!("slow_formulas_glass_hair_moves_pieces_kinds");
     }
-    if has.moves {
-        return orrastra_gpu::code!("slow_formulas_glass_hair_moves_pieces");
-    }
-    if has.hair {
-        return orrastra_gpu::code!("slow_formulas_hair_pieces");
+    match has.more() {
+        None => (),
+        Some(More::Hair) => return orrastra_gpu::code!("slow_formulas_hair_pieces"),
+        Some(_) => return orrastra_gpu::code!("slow_formulas_glass_hair_moves_pieces"),
     }
     match (has.asks, has.pieces) {
         (Asks::Numbers, false) => orrastra_gpu::code!("slow"),
@@ -131,7 +143,7 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 11]);
+pub(crate) struct Each<T>([OnceLock<T>; 13]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -149,7 +161,8 @@ impl<T> Each<T> {
 
     fn of(&self, has: Has) -> &OnceLock<T> {
         &self.0[match has.more() {
-            _ if has.kinds => 10,
+            _ if has.kinds => 12,
+            _ if has.crowds => 10 + usize::from(has.hair),
             None => has.asks as usize + 3 * usize::from(has.pieces),
             Some(more) => 6 + more as usize,
         }]
@@ -185,6 +198,8 @@ pub(crate) struct Rest {
     pub calm: crate::calm::Programs,
     /// Without lamps but a sun, and with all.
     bounce: [Each<Compute>; 2],
+    /// What chosen lamps send out.
+    throws: Each<Compute>,
     /// What follows shadow rays, and slow rays.
     beside: Each<[Compute; 2]>,
 }
@@ -230,7 +245,7 @@ impl Rest {
         let has = |asks, pieces| Has {
             asks,
             pieces,
-            ..Default::default()
+            ..Has::default()
         };
         let plain = Has::default();
         let mut all = vec![(by(card, own, plain), "bounce_lamps")];
@@ -245,8 +260,8 @@ impl Rest {
             },
         ] {
             let plainer = has.plainer();
-            all.push((by(card, own, has), "bounce"));
-            all.push((by(card, own, has), "bounce_lamps"));
+            all.extend((!has.glass).then(|| (by(card, own, has), has.bounce(false))));
+            all.push((by(card, own, has), has.bounce(true)));
             if has == plainer {
                 all.extend([
                     (by(card, own, has), "glance"),
@@ -265,12 +280,11 @@ impl Rest {
             asks: Asks::Formulas,
             pieces,
             glass,
-            ..Default::default()
+            ..Has::default()
         };
         let plainer = has.plainer();
-        let bounce = if lamps { "bounce_lamps" } else { "bounce" };
         [
-            (by(card, own, has), bounce),
+            (by(card, own, has), has.bounce(lamps)),
             (by(card, own, plainer), "glance"),
             (by(card, own, plainer), "shadows"),
             (slow(plainer), "slow"),
@@ -295,16 +309,26 @@ impl Rest {
             make,
             show,
             bounce: [Each::new(bounce), Each::default()],
+            throws: Each::default(),
             beside: Each::new([shadows, slow]),
         })
+    }
+
+    /// Made only once a lamp is chosen for that. There is one for plain glass and one for all else.
+    pub fn throws(&self, card: &Arc<Card>, own: bool, mut has: Has) -> Result<&Compute> {
+        if has.pieces || has.hair || has.moves {
+            has.asks = Asks::Probes;
+        }
+        self.throws
+            .get(has, || Compute::new(card, by(card, own, has), "throws"))
     }
 
     /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays. `lamps`: the
     /// picture has more of them than a lone sun. That program too is made only once a picture needs it.
     pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool) -> Result<[&Compute; 3]> {
         let plainer = has.beside();
-        let name = if lamps { "bounce_lamps" } else { "bounce" };
-        let bounces = &self.bounce[usize::from(lamps)];
+        let name = has.bounce(lamps);
+        let bounces = &self.bounce[usize::from(name == "bounce_lamps")];
         let bounce = || {
             bounces.get(has, || {
                 side_by_side(card, [(by(card, own, has), name)]).map(|[made]| made)
@@ -347,7 +371,10 @@ fn what_is_made_for_later_is_there() {
             ..Default::default()
         };
         assert!(
-            by(&card, own, kinds).has("bounce_lamps") && by(&card, own, kinds).has("tell") && slow(kinds).has("slow")
+            ["bounce_lamps", "shadows", "throws", "tell"]
+                .iter()
+                .all(|name| by(&card, own, kinds).has(name))
+                && slow(kinds).has("slow")
         );
         for (code, name) in crate::solid::later(own).into_iter().chain(Rest::later(&card, own)) {
             assert!(code.has(name), "{name}");

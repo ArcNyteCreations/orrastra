@@ -15,6 +15,7 @@ mod handles;
 mod hang;
 mod inset;
 mod leaf;
+mod loft;
 mod mesh;
 mod mouths;
 pub mod nurbs;
@@ -41,6 +42,7 @@ pub use handles::{
     NetPiece, NetPoint, Reached, Rim, RimSide, Rims, Sight, Standing, Twin, Unbeveled, face_axes,
 };
 pub use hang::{Ground, Stand, Stands, goes_round, rises, stand};
+pub use loft::{Loft, Section, SectionForm};
 pub use mesh::{Crossing, Meshed, Mesher};
 pub use shape::{
     Bar, Bend, Change, Contour, Ends, Inside, Lean, Material, Operation, Pattern, Pulled, Relief, Seam, SeamKind,

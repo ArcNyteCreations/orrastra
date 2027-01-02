@@ -21,12 +21,13 @@ use crate::{Edit, State};
 /// The type of node that mirrors a part.
 const MIRROR: &str = "field_mirror";
 /// Steps that a new one can go under: each does the same to the part whether that is there or not.
-const PASSED: [&str; 9] = [
+const PASSED: [&str; 10] = [
     "cut",
     "extrude_faces",
     "move_faces",
     "field_edge_bevel",
     "hardware",
+    super::kit::KIND,
     "pattern",
     "field_material",
     "field_inside",
@@ -367,7 +368,14 @@ pub(super) fn one_side() -> Setting {
 }
 
 /// The steps a mirror can be before or after: those that are about a place.
-const PLACED: [&str; 5] = ["cut", "hardware", "extrude_faces", "move_faces", "field_edge_bevel"];
+const PLACED: [&str; 6] = [
+    "cut",
+    "hardware",
+    super::kit::KIND,
+    "extrude_faces",
+    "move_faces",
+    "field_edge_bevel",
+];
 
 /// What made the faces that are picked, else the steps that are.
 fn meant(state: &State) -> Vec<Name> {
@@ -822,6 +830,10 @@ fn reflect(node: &mut Node, plane: &Plane, name: impl Fn(Anchor) -> Anchor) -> R
     }
     let all: Vec<(Name, Value)> = match &*node.kind {
         "move_faces" => vec![("tilt_x".into(), other_way(node.setting("tilt_x")))],
+        super::kit::KIND => vec![
+            ("turn".into(), other_way(node.setting("turn"))),
+            ("mirror".into(), (node.setting("mirror") != Some(&true.into())).into()),
+        ],
         _ => {
             let own = ["points", "places", "turn", "off", "wedge_side"];
             let own = own.into_iter().filter_map(|id| Some((id, node.setting(id)?)));

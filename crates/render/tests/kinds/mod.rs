@@ -202,3 +202,48 @@ fn the_share_of_each_thing_in_a_pixel_is_exact() {
     assert!(soft > 30, "{soft}");
     assert_eq!(stage.card.mistakes(), 0);
 }
+
+/// The bright patterns that glass throws are light the floor scatters, and it came over other surfaces: lamps send it, paths from the eye
+/// don't.
+#[test]
+fn patterns_of_glass_are_in_the_parts_too() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let floor = Material::new(Look::Principled(Principled {
+        base_color: [0.6; 3],
+        specular_ior_level: 0.0,
+        ..Default::default()
+    }));
+    let places = [(0, upright([0.0, 0.0, -0.5], 1.0)), (1, upright([0.0, 0.0, 0.8], 1.0))];
+    let shapes = [block([4.0, 4.0, 0.5]), trials::round(0.5)];
+    let mut subject = trials::subject(&shapes, &places, sun([0.5, 0.0, 1.0], [3.0; 3], 0.5));
+    subject.materials = vec![floor, glass::clear(1.5, [1.0; 3])];
+    subject.objects = vec![Object::default(); 2];
+    subject.sky = [0.0; 3];
+    for thing in &mut subject.things {
+        thing.object = thing.id;
+    }
+    subject.objects[1].throws = true;
+    subject.lamps[0].throws = true;
+    let view = look([0.0, -3.0, 2.0], [-0.3, 0.0, 0.0], 0.5);
+    let mut tracer = stage.tracer(SMALL);
+    tracer.kinds(true);
+    let saved = sums(&mut began(tracer, &(subject, view), [48, 48], 16));
+    let (light, kinds) = (saved.light(all_of(&saved)), saved.kinds(all_of(&saved)).unwrap());
+    let given = saved.given();
+    let mut brightest = 0.0f32;
+    for ((light, kinds), given) in light.iter().zip(&kinds).zip(&given) {
+        let parts: &[[f32; 3]; 8] = bytemuck::cast_ref(kinds);
+        let sum: f64 = parts.iter().map(|p| f64::from(p[1])).sum();
+        assert!(
+            (sum - f64::from(light[1])).abs() < 1e-6 * sum.max(1.0),
+            "{sum}, not {light:?}"
+        );
+        if given.thing == 0 && parts[2..6].iter().all(|p| p[1] == 0.0) {
+            brightest = brightest.max(kinds.scattered[1][1]);
+        }
+    }
+    // the sun alone gives 3 * 0.6 at most there, and the glass bundles it
+    assert!(brightest > 2.0, "{brightest}");
+    assert_eq!(stage.card.mistakes(), 0);
+}

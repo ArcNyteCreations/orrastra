@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Model files of other programs.
 
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, ensure};
 use orrastra_exchange::{Channel, ENDINGS, Form, Material as Theirs, Model, Outside, SeeThrough, Shown, is_model};
-use orrastra_scene::{Kind, Map, Material, Name, Node, Object, Setting, Value, matter, outside};
+use orrastra_scene::{Kind, Map, Material, Name, Object, Scene, Setting, Value, matter, outside};
 
 use super::{Args, Command, Run, collections, materials, maybe, new, nodes, plain, text};
 use crate::edit::checked;
 use crate::{Desk, Edit, State, Urgency};
 
-const NODE: &str = "file_geometry";
+pub(super) const NODE: &str = "file_geometry";
 /// Its setting with the materials of the scene that stand for those of the file.
 const SLOTS: &str = "materials";
 
@@ -90,6 +92,8 @@ struct Found {
     faces: u64,
     lines: u64,
     dots: u64,
+    /// Things in the file that have a shape.
+    objects: usize,
     reach: Option<[[f32; 3]; 2]>,
     left_out: Vec<String>,
 }
@@ -120,6 +124,12 @@ fn import(desk: &Desk, state: &State, args: &Args) -> Result<()> {
             let all = model.chosen("");
             let many = model.size(&all).points.max(1);
             let (mut found, mut done) = (Found::default(), 0);
+            let shown = model
+                .things
+                .iter()
+                .zip(&all)
+                .filter(|(thing, is)| **is && thing.size.points > 0);
+            found.objects = shown.count();
             model.read(model.frames[0], &all, |piece| {
                 done += piece.points.len() as u64;
                 job.is_at(done as f32 / many as f32)?;
@@ -171,6 +181,12 @@ fn said(name: &str, found: &Found) -> String {
     let [low, high] = found.reach.unwrap_or_default();
     let long = (0..3).map(|k| f64::from(high[k] - low[k])).fold(0.0, f64::max);
     let mut text = format!("Imported {name}: {}", counted.collect::<Vec<_>>().join(", "));
+    if found.objects > 1 {
+        text += &format!(
+            " in {} objects. Object > Separate Model into Its Objects parts them",
+            found.objects
+        );
+    }
     // most often a file that was made in other units than it says
     if long < 0.001 || long > 1000.0 {
         let size = if long < 1.0 {
@@ -194,19 +210,9 @@ fn add(edit: &mut Edit, args: &Args) -> Result<()> {
     let object = edit.id()?;
     let below = edit.state.scene.nodes().len() as f64 * 62.0;
     let node = edit.add_node(NODE, [0.0, below])?;
-    // the same file again has the materials it had
-    let slots = {
-        let of = |n: &Node, id: &str| n.setting(id).cloned();
-        let mut all = edit.state.scene.nodes().iter().map(|(_, n)| n);
-        all.find_map(|n| {
-            let same = *n.kind == *NODE && of(n, "path")? == path.into();
-            of(n, SLOTS).filter(|all| same && all.map().is_some_and(|all| !all.is_empty()))
-        })
-    };
+    let slots = slots_of(&edit.state.scene, path);
     let mut settings = edit.bare_node(&node)?;
-    if let Some(slots) = slots {
-        settings.set(SLOTS, slots);
-    }
+    settings.set(SLOTS, Value::Map(slots));
     settings.set("path", path.into());
     edit.put_node(&node, settings);
     let mut record = Object::new(&edit.state.scene.free_label(&stem), Some(&node));
@@ -216,6 +222,27 @@ fn add(edit: &mut Edit, args: &Args) -> Result<()> {
     materials_for(edit, &node, args)?;
     edit.pick(vec![object]);
     Ok(())
+}
+
+/// The materials of the scene that stand for those of this file, in all that shows it: the same file again has the materials it had.
+fn slots_of(scene: &Scene, path: &str) -> Map {
+    let mut all = Map::default();
+    for (_, node) in scene.nodes().iter().filter(|(_, n)| *n.kind == *NODE) {
+        if node
+            .setting("path")
+            .and_then(Value::text)
+            .is_none_or(|p| p.trim() != path)
+        {
+            continue;
+        }
+        for (name, id) in node.setting(SLOTS).and_then(Value::map).into_iter().flat_map(Map::iter) {
+            let is_there = id.text().is_some_and(|id| scene.materials().get(id).is_some());
+            if is_there && all.get(name).is_none() {
+                all.set(name, id.clone());
+            }
+        }
+    }
+    all
 }
 
 /// What a file says of a material: the settings that are not as usual, and its pictures.
@@ -328,8 +355,15 @@ fn materials_for(edit: &mut Edit, node: &Name, args: &Args) -> Result<()> {
         let id = slots.text(name);
         id.is_some_and(|id| edit.state.scene.materials().get(id).is_some())
     };
+    let mut elsewhere = None;
     for (name, of) in described.iter() {
         if let Some(of) = of.map().filter(|_| !known(edit, &slots, name)) {
+            let path = now.setting("path").and_then(Value::text).unwrap_or_default().trim();
+            let others = elsewhere.get_or_insert_with(|| slots_of(&edit.state.scene, path));
+            if let Some(id) = others.get(name) {
+                slots.set(name, id.clone());
+                continue;
+            }
             slots.set(name, Value::Text(material(edit, name, of)?));
         }
     }
@@ -504,14 +538,33 @@ fn import_materials(desk: &Desk, state: &State, args: &Args) -> Result<()> {
         let node = scene.objects().get(id).and_then(|o| o.node());
         all.extend(node.into_iter().flat_map(|node| scene.steps(node, 200)));
     }
-    let mut files = vec![];
+    struct One {
+        node: Name,
+        path: Name,
+        /// The one object of the file that it shows, when it isn't all of it.
+        part: Name,
+        /// What the scene has a material for.
+        known: HashSet<Name>,
+    }
+    let mut files: Vec<One> = vec![];
     for id in given.iter().chain(&all) {
         let Some(node) = scene.nodes().get(id).filter(|n| *n.kind == *NODE) else {
             continue;
         };
         let path = node.setting("path").and_then(Value::text).unwrap_or_default();
-        if !path.trim().is_empty() && !files.iter().any(|(other, _)| other == id) {
-            files.push((id.clone(), Name::from(path)));
+        if !path.trim().is_empty() && !files.iter().any(|one| one.node == *id) {
+            let part = node.setting("part").and_then(Value::text).unwrap_or_default();
+            let slots = node.setting(SLOTS).and_then(Value::map).into_iter().flat_map(Map::iter);
+            let is_there = |id: &Value| id.text().is_some_and(|id| scene.materials().get(id).is_some());
+            files.push(One {
+                node: id.clone(),
+                path: path.trim().into(),
+                part: part.into(),
+                known: slots
+                    .filter(|(_, id)| is_there(id))
+                    .map(|(name, _)| name.clone())
+                    .collect(),
+            });
         }
     }
     ensure!(!files.is_empty(), "Pick an object that shows a model file");
@@ -521,16 +574,36 @@ fn import_materials(desk: &Desk, state: &State, args: &Args) -> Result<()> {
         ("Importing", "materials"),
         Urgency::Hand,
         move |job| {
-            let read = |(id, path): (Name, Name)| {
+            let mut models: HashMap<Name, Model> = HashMap::new();
+            let read = |One {
+                            node,
+                            path,
+                            part,
+                            known,
+                        }: One| {
                 job.check()?;
-                let model = Model::open(Path::new(path.trim()), fps)?;
-                Ok((id, model.materials.iter().map(described_as).collect::<Map>()))
+                // a model that was parted is shown by thousands
+                let model = match models.entry(path.clone()) {
+                    Entry::Occupied(known) => known.into_mut(),
+                    Entry::Vacant(new) => new.insert(Model::open(Path::new(&*path), fps)?),
+                };
+                // one object of the file has only what is on it
+                let mut used = vec![part.is_empty(); model.materials.len()];
+                if let Some(thing) = model.called(&part) {
+                    model.read_own(model.frames[0], thing, false, |piece| {
+                        piece.materials.iter().filter_map(|m| m.1).for_each(|m| used[m] = true);
+                        Ok(())
+                    })?;
+                }
+                let all = model.materials.iter().zip(used);
+                let all = all.filter(|(m, is)| *is && !known.contains(&*m.name));
+                Ok((node, all.map(|(m, _)| described_as(m)).collect::<Map>()))
             };
             files.into_iter().map(read).collect::<Result<Vec<_>>>()
         },
         move |found| match found {
             Ok(found) => {
-                for (node, materials) in found {
+                for (node, materials) in found.into_iter().filter(|(_, new)| !new.is_empty()) {
                     to.run(
                         "add_materials",
                         [("node", Value::Text(node)), ("materials", Value::Map(materials))],
