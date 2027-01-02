@@ -55,7 +55,7 @@ function Test-Pen($window) {
         foreach ($x in 0..15) { foreach ($y in 0..19) {
             if ($before.GetPixel($x * 10, $y * 10) -ne $after.GetPixel($x * 10, $y * 10)) { $new++ }
         } }
-        $after.Save("$(Resolve-Path $Pictures)\pen.png")
+        if ($new -gt 100) { $after.Save("$(Resolve-Path $Pictures)\pen.png") }
         Write-Host "pen: $new of 320 places changed"
         $new
     }

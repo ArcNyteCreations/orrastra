@@ -564,6 +564,51 @@ fn a_material_moves_faces() {
     }
 }
 
+/// What feeds the normal of a material itself does what the same wire into a Principled BSDF does, also with bumps on top.
+#[test]
+fn a_material_faces_as_a_node_says() {
+    use orrastra_scene::{DISPLACEMENT, NORMAL, SURFACE};
+    let desk = Desk::open(|| {});
+    let nodes = [
+        ("high", "value_noise", r#"{"scale": 3}"#),
+        ("bump", "look_bump", r#"{"distance": 0.1}"#),
+        ("by", "look_displace", "{}"),
+        ("surface", "look_surface", "{}"),
+        ("box", "box_mesh", "{}"),
+    ];
+    let wires = [
+        "high.value bump.height",
+        "bump.normal surface.normal",
+        "high.value by.height",
+    ];
+    let mut scene = wired(&nodes, &wires);
+    let mut looks = |feeds: &[(&str, &str, &str)]| {
+        let mut material = Material::usual().clone();
+        // the node has no light of its own said in this way
+        material.set("principled.emission_color", [0.0; 3].into());
+        material.set("principled.emission_strength", 1.0.into());
+        for (to, node, out) in feeds {
+            material.feed(to, Some((node, out)));
+        }
+        scene.set_material("m1", Some(material));
+        let (id, object) = scene.objects().iter().next().unwrap();
+        let (id, mut object) = (id.clone(), Object::clone(object));
+        object.set("material", "m1".into());
+        scene.set_object(&id, object);
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+        assert!(wrong.is_empty(), "{wrong:?}");
+        subject.materials[subject.things[0].material as usize].clone()
+    };
+    let (alone, by_surface) = ((NORMAL, "bump", "normal"), (SURFACE, "surface", "shader"));
+    let bumps = (DISPLACEMENT, "by", "move");
+    let plain = looks(&[]);
+    assert_ne!(looks(&[alone]), plain);
+    assert_eq!(looks(&[alone]), looks(&[by_surface]));
+    assert_eq!(looks(&[alone, bumps]), looks(&[by_surface, bumps]));
+    assert_ne!(looks(&[alone, bumps]), looks(&[alone]));
+}
+
 /// The same material moves our own shapes, with no mesh: they stay steps, and what it says is made of them as before.
 #[test]
 fn a_material_moves_our_own_shapes() {

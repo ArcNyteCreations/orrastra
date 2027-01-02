@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::on_principled;
 use orrastra_scene::{
-    DISPLACEMENT, Kind, MATTER, MODELS, Map, Material, Matter, Name, SURFACE, Setting, Value, material_setting,
+    DISPLACEMENT, Kind, MATTER, MODELS, Map, Material, Matter, NORMAL, Name, SURFACE, Setting, Value, material_setting,
     material_settings, matter, stem,
 };
 
@@ -468,6 +468,12 @@ pub(super) fn by_node(edit: &mut Edit, id: &Name) -> Result<()> {
             None => {}
         }
     }
+    if let Some((from, out)) = new.fed(NORMAL).map(|(node, out)| (Name::from(node), out.to_owned())) {
+        if edit.state.scene.nodes().get(&from).is_some() {
+            edit.connect(&from, &out, &node, "normal")?;
+        }
+        new.feed(NORMAL, None);
+    }
     new.feed(SURFACE, Some((&node, "shader")));
     edit.put_material(id, new);
     edit.state.nodes = [node].into();
@@ -485,12 +491,12 @@ fn feed(edit: &mut Edit, args: &Args) -> Result<()> {
     let mut new = known(edit, &id)?;
     let setting = material_setting(to).filter(|s| matches!(s.kind, Kind::Number(_) | Kind::Color(_)));
     let looks = setting.is_some_and(|s| !s.id.starts_with("made_of."));
-    if !looks && ![SURFACE, DISPLACEMENT].contains(&to) {
+    if !looks && ![SURFACE, NORMAL, DISPLACEMENT].contains(&to) {
         let all = MODELS
             .iter()
             .flat_map(|m| material_settings(m))
             .flat_map(|(_, all)| all);
-        let all = all.map(|s| &*s.id).chain([SURFACE, DISPLACEMENT]);
+        let all = all.map(|s| &*s.id).chain([SURFACE, NORMAL, DISPLACEMENT]);
         bail!("No node can say {to} of a material{}", crate::near::meant(to, all));
     }
     if node.is_empty() {

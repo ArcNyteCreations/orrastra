@@ -3,17 +3,18 @@
 //! from place to place become pictures, and what is left out is told.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
-use orrastra_geometry::{Bench, Column, Cuts, Domain, Formula, Geometry, Math, MathTwo, ValueKind};
+use orrastra_geometry::{Formula, Math, MathTwo, ValueKind};
 use orrastra_nodes::{Data, Lobe, Part, Results, Shader, Want};
-use orrastra_scene::{DISPLACEMENT, Material, Name, SURFACE, Scene, Value, material_setting};
+use orrastra_scene::{DISPLACEMENT, Material, NORMAL, Name, SURFACE, Scene, Value, material_setting};
 
 /// Numbers by the names of Blender's Principled BSDF, with "normal" where the surface is uneven.
 pub(crate) struct Surface {
     has: HashMap<&'static str, Formula>,
     pub thin: bool,
+    /// The numbers of OpenPBR by their names there, where the material is told by them.
+    pub open: HashMap<&'static str, Formula>,
     /// What it doesn't say of the material, in words.
     pub lost: Vec<String>,
 }
@@ -45,8 +46,40 @@ const NUMBERS: [&str; 18] = [
     "thin_film_thickness",
     "thin_film_ior",
 ];
+/// The numbers of an OpenPBR surface, by the names of the standard.
+pub(crate) const OPEN_PBR: [&str; 29] = [
+    "base_weight",
+    "base_color",
+    "base_diffuse_roughness",
+    "base_metalness",
+    "specular_weight",
+    "specular_color",
+    "specular_roughness",
+    "specular_roughness_anisotropy",
+    "specular_ior",
+    "transmission_weight",
+    "transmission_color",
+    "subsurface_weight",
+    "subsurface_color",
+    "subsurface_scatter_anisotropy",
+    "coat_weight",
+    "coat_color",
+    "coat_roughness",
+    "coat_roughness_anisotropy",
+    "coat_ior",
+    "coat_darkening",
+    "fuzz_weight",
+    "fuzz_color",
+    "fuzz_roughness",
+    "thin_film_weight",
+    "thin_film_thickness",
+    "thin_film_ior",
+    "emission_luminance",
+    "emission_color",
+    "geometry_opacity",
+];
 /// What a white screen gives, as the OpenPBR standard counts light.
-const NITS: f64 = 1000.0;
+pub(crate) const NITS: f64 = 1000.0;
 
 /// How much there is at least of what shines: a program that shows none of a thing shows none of its light. A picture can hold it.
 const LEAST_SEEN: f64 = 5.0 / 255.0;
@@ -114,8 +147,8 @@ impl Surface {
             },
             None => None,
         };
-        let shader = match shader {
-            Some(shader) => shader,
+        let (shader, open) = match shader {
+            Some(shader) => (shader, HashMap::new()),
             None => plain(scene, material, results)?,
         };
         let shader = moves.as_ref().map_or_else(|| shader.clone(), |by| shader.moved(by));
@@ -125,18 +158,7 @@ impl Surface {
             made.lost
                 .push("that its surface really moves: it goes out as bumps".into());
         }
-        if let Some(model) = Some(material.model()).filter(|m| *m == "openpbr" && material.fed(SURFACE).is_none()) {
-            for (name, usual, said) in [
-                ("transmission_color", 1.0, "the color of its glass"),
-                ("coat_roughness_anisotropy", 0.0, "the brushing of its coat"),
-            ] {
-                let value = material.setting(&format!("{model}.{name}"));
-                let as_usual = value.is_none_or(|v| v.number() == Some(usual) || v.numbers() == Some([usual; 3]));
-                if !as_usual {
-                    made.lost.push(said.into());
-                }
-            }
-        }
+        made.open = open;
         Ok(made)
     }
 
@@ -305,7 +327,12 @@ impl Surface {
             has.insert("normal", sum.unit());
         }
         let thin = parts.iter().any(|p| p.thin);
-        Surface { has, thin, lost }
+        Surface {
+            has,
+            thin,
+            open: HashMap::new(),
+            lost,
+        }
     }
 }
 
@@ -322,8 +349,10 @@ fn usual(name: &str) -> Formula {
     setting.and_then(|s| fixed(&s.default)).unwrap_or_else(|| 0.0.into())
 }
 
-/// The numbers of a material that has no shader wired in, in the words of the Principled BSDF.
-fn plain(scene: &Scene, material: &Material, results: &Results) -> Result<Shader> {
+type Numbers = HashMap<&'static str, Formula>;
+
+/// The numbers of a material that has no shader wired in, in the words of the Principled BSDF, and in those of OpenPBR if it is told so.
+fn plain(scene: &Scene, material: &Material, results: &Results) -> Result<(Shader, Numbers)> {
     let model = material.model();
     let feeds: HashMap<&Name, (&str, &str)> = material.feeds().map(|(to, node, out)| (to, (node, out))).collect();
     let said = |name: &str| -> Result<Formula> {
@@ -341,7 +370,11 @@ fn plain(scene: &Scene, material: &Material, results: &Results) -> Result<Shader
     };
     let on = |name: &str| material.setting(&format!("{model}.{name}")) == Some(&Value::Bool(true));
     let mut has: Vec<(&'static str, Formula)> = vec![];
+    let mut open = Numbers::new();
     let thin = if model == "openpbr" {
+        for name in OPEN_PBR {
+            open.insert(name, said(name)?);
+        }
         for (ours, name) in [
             ("metallic", "base_metalness"),
             ("diffuse_roughness", "base_diffuse_roughness"),
@@ -370,6 +403,9 @@ fn plain(scene: &Scene, material: &Material, results: &Results) -> Result<Shader
         let under = said("subsurface_weight")?;
         let color = said("base_color")?.sized(3) * said("base_weight")?;
         let color = &color * (1.0 - &under) + said("subsurface_color")?.sized(3) * &under;
+        // the color of glass is its base color there, and comes from it twice
+        let (clear, glass) = (said("transmission_weight")?, said("transmission_color")?.sized(3));
+        let color = color * (1.0 - &clear) + &glass * &glass * clear;
         has.extend([
             ("base_color", color),
             ("specular_ior_level", said("specular_weight")? * 0.5),
@@ -389,16 +425,22 @@ fn plain(scene: &Scene, material: &Material, results: &Results) -> Result<Shader
         has.push(("emission_strength", said("emission_strength")?));
         on("thin_wall")
     };
+    if let Some((node, out)) = material.fed(NORMAL)
+        && let Some(Data::Value(f)) = given(scene, results, node, out)?
+    {
+        has.push(("normal", f.sized(3)));
+    }
     let part = Part {
         much: Formula::fixed(&[1.0; 3], ValueKind::Vector),
         lobe: Lobe::All,
         thin,
         has,
     };
-    Ok(Shader {
+    let shader = Shader {
         parts: vec![part],
         ..Shader::default()
-    })
+    };
+    Ok((shader, open))
 }
 
 /// What formulas hang on beside their place, in words: a file can't say it.
@@ -444,48 +486,4 @@ pub(crate) fn by_place(all: &[Formula]) -> bool {
     let all = Formula::all_attributes(all);
     all.iter()
         .any(|(name, _)| matches!(&**name, "P" | "obj_own" | "obj_low"))
-}
-
-/// As many dots as fit into the memory of one step.
-const AT_ONCE: usize = 1 << 20;
-
-/// Works formulas out on a flat square of one meter, whose UV map goes from 0 to 1, as so many dots across and down. `row` gets the numbers of
-/// each, row by row from the top.
-pub(crate) fn lay(
-    bench: &Bench,
-    [wide, high]: [usize; 2],
-    all: &[Formula],
-    mut rows: impl FnMut(usize, &[Vec<f32>]) -> Result<()>,
-) -> Result<()> {
-    let way = |v: [f64; 3]| Formula::vector(v);
-    let given: HashMap<Arc<str>, Formula> = [
-        ("sh_step", (1.0 / wide.max(high) as f64).into()),
-        ("sh_tangent", way([1.0, 0.0, 0.0])),
-        ("sh_uv_u", way([1.0, 0.0, 0.0])),
-        ("sh_uv_v", way([0.0, 1.0, 0.0])),
-        ("obj_size", way([1.0; 3])),
-    ]
-    .into_iter()
-    .map(|(name, f): (&str, Formula)| (name.into(), f))
-    .collect();
-    let all = Formula::filled(all, &given);
-    let band = (AT_ONCE / wide).max(1);
-    for first in (0..high).step_by(band) {
-        bench.job.check()?;
-        let many = band.min(high - first);
-        let at = |i: usize, of: usize| (i as f32 + 0.5) / of as f32;
-        let places: Vec<f32> = (first..first + many)
-            .flat_map(|y| (0..wide).flat_map(move |x| [at(x, wide), 1.0 - at(y, high), 0.0]))
-            .collect();
-        let cuts = Cuts::even((many * wide) as u64);
-        let place = Column::from_vec(bench, &cuts, 3, places)?;
-        let mut flat = Geometry::points(place.clone(), cuts);
-        flat.points.set("uv", place);
-        let mut made: Vec<Vec<f32>> = vec![vec![]; all.len()];
-        for block in flat.worked_out(bench, Domain::Point, &all, |_, made| Ok(made))? {
-            made.iter_mut().zip(block).for_each(|(all, block)| all.extend(block));
-        }
-        rows(many, &made)?;
-    }
-    Ok(())
 }

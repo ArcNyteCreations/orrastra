@@ -21,6 +21,9 @@ pub const FROM_FILE: &str = "from_file";
 /// What a way feeds by which the surface is moved.
 pub const DISPLACEMENT: &str = "displacement";
 
+/// What a way feeds that the surface faces, for the light on it, where no whole shader says it.
+pub const NORMAL: &str = "normal";
+
 /// What the graph says about the material of objects that name none.
 const DEFAULT: &str = "default_material";
 
@@ -152,7 +155,7 @@ impl Material {
         }
     }
 
-    /// The outputs of nodes that say how it looks: what each one gives ([`SURFACE`], [`DISPLACEMENT`] or the path of a number), the node and
+    /// The outputs of nodes that say how it looks: what each one gives ([`SURFACE`], [`DISPLACEMENT`], [`NORMAL`] or the path of a number), the node and
     /// its output.
     pub fn feeds(&self) -> impl Iterator<Item = (&Name, &str, &str)> {
         let all = self.all.map("look").and_then(|look| look.map(NODES));
