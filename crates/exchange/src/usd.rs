@@ -7,7 +7,7 @@ mod out;
 use std::collections::HashMap;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use openusd::ar::{Asset, DefaultResolver, ResolvedPath, Resolver};
@@ -37,6 +37,9 @@ struct Near {
     files: DefaultResolver,
     /// The server the file itself lies on.
     server: Option<String>,
+    /// The folders above the file: where each really lies, and what it is called in the name that the file was opened by. A drive can
+    /// stand for a server, and a link for another folder.
+    folders: Vec<(PathBuf, PathBuf)>,
 }
 
 fn server(path: &str) -> Option<String> {
@@ -65,6 +68,29 @@ fn plain(path: String) -> String {
 }
 
 impl Near {
+    fn new(path: &str) -> Near {
+        let really = |folder: &Path| Some(plain(folder.canonicalize().ok()?.to_str()?.to_owned()).into());
+        let folders = Path::new(path).ancestors().skip(1);
+        let folders = folders.filter_map(|f| Some((really(f)?, f.to_owned())));
+        Near {
+            files: DefaultResolver::new(),
+            server: server(path),
+            folders: folders
+                .filter(|(really, said): &(PathBuf, PathBuf)| really != said)
+                .collect(),
+        }
+    }
+
+    /// The name of a file in the way the person named the first one.
+    fn as_opened(&self, path: String) -> String {
+        let path = plain(path);
+        let named = |(really, said): &(PathBuf, PathBuf)| {
+            let rest = Path::new(&path).strip_prefix(really).ok()?;
+            Some(said.join(rest).to_str()?.to_owned())
+        };
+        self.folders.iter().find_map(named).unwrap_or(path)
+    }
+
     fn may(&self, path: &str) -> bool {
         !path.contains("://") && (server(path).is_none() || server(path) == self.server)
     }
@@ -73,7 +99,7 @@ impl Near {
 impl Resolver for Near {
     fn create_identifier(&self, path: &str, anchor: Option<&ResolvedPath>) -> String {
         match self.may(path) {
-            true => plain(self.files.create_identifier(path, anchor)),
+            true => self.as_opened(self.files.create_identifier(path, anchor)),
             false => path.to_owned(),
         }
     }
@@ -81,7 +107,7 @@ impl Resolver for Near {
     fn resolve(&self, path: &str) -> Option<ResolvedPath> {
         let found = self.may(path).then(|| self.files.resolve(path))??;
         Some(match found.to_str() {
-            Some(said) => ResolvedPath::new(plain(said.to_owned())),
+            Some(said) => ResolvedPath::new(self.as_opened(said.to_owned())),
             None => found,
         })
     }
@@ -125,11 +151,7 @@ pub fn recipes(path: &Path, known: fn(&str) -> bool) -> Result<Recipes> {
 }
 
 fn open(path: &str, only: Option<StagePopulationMask>) -> Result<Stage> {
-    let near = Near {
-        files: DefaultResolver::new(),
-        server: server(path),
-    };
-    let mut stage = Stage::builder().resolver(near);
+    let mut stage = Stage::builder().resolver(Near::new(path));
     if let Some(only) = only {
         stage = stage.mask(only);
     }

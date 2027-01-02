@@ -47,6 +47,18 @@ fn no_material_is_left_out_without_a_word() {
     let found = Recipes::read(&(all + "</materialx>")).unwrap();
     assert_eq!((found.materials.len(), found.nodes.len()), (3000, 24_000));
 
+    let found = Recipes::read(
+        r#"<materialx version="1.39">
+            <standard_surface name="S" type="surfaceshader"><input name="base" type="float" nodename="T"/></standard_surface>
+            <image name="T" type="float"/>
+            <add name="R" type="surfaceshader"><input name="in1" type="surfaceshader" nodename="R"/></add>
+            <surfacematerial name="Round" type="material"><input name="surfaceshader" type="surfaceshader" nodename="R"/></surfacematerial>
+            <surfacematerial name="Good" type="material"><input name="surfaceshader" type="surfaceshader" nodename="S"/></surfacematerial>
+        </materialx>"#,
+    )
+    .unwrap();
+    assert_eq!((found.materials.len(), found.left_out.unwrap().0), (1, 1));
+
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("round.usda");
     let round = material("Round", "UsdPreviewSurface", 1).replace(
@@ -102,4 +114,24 @@ fn strange_materials_keep_their_own_text() {
     }
     let glint = found.materials.iter().find(|m| &*m.name == "Glint").unwrap();
     assert!(glint.text.contains("Glint_0.png"), "{}", glint.text);
+}
+
+/// A drive that stands for a server was taken for that server, and a file on it was refused. A link is the same for the reader.
+#[cfg(unix)]
+#[test]
+fn files_are_named_as_the_person_named_the_first() {
+    use orrastra_exchange::mtlx::From;
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    std::fs::create_dir_all(at("really/town")).unwrap();
+    std::fs::create_dir(at("really/maps")).unwrap();
+    std::os::unix::fs::symlink(at("really"), at("drive")).unwrap();
+    std::fs::write(at("really/maps/a.png"), "").unwrap();
+    let all = "#usda 1.0\n".to_owned() + &material("A", "UsdPreviewSurface", 1);
+    std::fs::write(at("really/maps/a.usda"), all.replace("A_0.png", "./a.png")).unwrap();
+    std::fs::write(at("drive/town/b.usda"), "#usda 1.0\n(subLayers = [@../maps/a.usda@])\n").unwrap();
+    let found = recipes(&at("drive/town/b.usda"), is_known).unwrap();
+    let picture = found.nodes.iter().find_map(|n| n.input("file")).unwrap();
+    let From::Value(said) = &picture.from else { panic!() };
+    assert_eq!(said, at("drive/maps/a.png").to_str().unwrap());
 }

@@ -113,6 +113,7 @@ impl Recipes {
             first: (0, 0),
         };
         let mut materials = vec![];
+        let mut wrong: Option<(usize, anyhow::Error)> = None;
         let whole: Arc<str> = text.into();
         let ours = |kind: &'static str| root.children().filter(move |e| e.attribute("type") == Some(kind));
         for material in ours("material").filter(|e| e.is_element()) {
@@ -124,20 +125,34 @@ impl Recipes {
                 text: whole.clone(),
             };
             reads.first = (reads.nodes.len(), reads.insides);
-            for input in inputs(material) {
-                let name = input.attribute("name").unwrap_or_default();
-                let node = match reads.input(input, &Scope::top())?.from {
-                    From::Node(at, _) => Some(at),
-                    From::Value(_) => None,
-                };
-                match name {
-                    "surfaceshader" => made.surface = node,
-                    "displacementshader" => made.displacement = node,
-                    _ if node.is_some() => made.left_out.push(name.to_owned()),
-                    _ => {}
+            let mut all = || -> Result<()> {
+                for input in inputs(material) {
+                    let name = input.attribute("name").unwrap_or_default();
+                    let node = match reads.input(input, &Scope::top())?.from {
+                        From::Node(at, _) => Some(at),
+                        From::Value(_) => None,
+                    };
+                    match name {
+                        "surfaceshader" => made.surface = node,
+                        "displacementshader" => made.displacement = node,
+                        _ if node.is_some() => made.left_out.push(name.to_owned()),
+                        _ => {}
+                    }
                 }
+                Ok(())
+            };
+            // the others are whole
+            if let Err(why) = all() {
+                reads.forget();
+                wrong.get_or_insert((0, why)).0 += 1;
+                continue;
             }
             materials.push(made);
+        }
+        if materials.is_empty()
+            && let Some((_, why)) = wrong
+        {
+            return Err(why);
         }
         if materials.is_empty() {
             for shader in ours("surfaceshader").filter(|e| e.is_element()) {
@@ -159,7 +174,7 @@ impl Recipes {
                 .filter_map(|e| e.attribute("href").map(str::to_owned))
                 .collect(),
             meters: 1.0,
-            left_out: None,
+            left_out: wrong.map(|(many, why)| (many, why.to_string())),
         })
     }
 }
@@ -228,6 +243,13 @@ fn holds<'a>(at: Xml<'a, 'a>, name: &str) -> &'a str {
 }
 
 impl<'a> Reads<'a> {
+    /// Takes away what there is of the material that is read now.
+    fn forget(&mut self) {
+        let first = self.first.0;
+        self.nodes.truncate(first);
+        self.known.retain(|_, at| *at < first);
+    }
+
     fn named(&self, inside: Xml<'a, 'a>, name: &'a str) -> Option<Xml<'a, 'a>> {
         self.names.get(&(inside.id(), name)).copied()
     }
