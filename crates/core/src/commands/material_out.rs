@@ -21,7 +21,7 @@ pub const SIZES: [&str; 6] = ["auto", "512", "1024", "2048", "4096", "8192"];
 
 pub(super) fn list() -> Vec<Command> {
     vec![Command {
-        words: "gltf glb mtlx materialx openpbr shader textures bake save write send",
+        words: "gltf glb usd usdz mtlx materialx openpbr shader textures bake save write send",
         refuses: |s| {
             let none = s.scene.materials().iter().next().is_none();
             none.then_some("The scene has no materials")
@@ -30,7 +30,7 @@ pub(super) fn list() -> Vec<Command> {
             text(
                 "path",
                 "File",
-                "Where to write it: .glb is glTF with all in one file, .mtlx is MaterialX with its pictures in a folder beside it",
+                "Where to write it: .glb is glTF with all in one file, .usdz is USD with all in one file, .mtlx is MaterialX with its pictures in a folder beside it",
             ),
             text("material", "Material", "Which one. Left out: that of what is picked"),
             one_of(
@@ -44,7 +44,7 @@ pub(super) fn list() -> Vec<Command> {
             "export_material",
             "Export Material to File...",
             ("File", 3),
-            "Write a material for other programs, as glTF on a ball or as MaterialX. What is made by nodes becomes pictures, and what the file can't say is listed",
+            "Write a material for other programs, as glTF or USD on a ball, or as MaterialX. What is made by nodes becomes pictures, and what the file can't say is listed",
             Run::Outside(export),
         )
     }]
@@ -71,7 +71,7 @@ fn export(desk: &Desk, state: &State, args: &Args) -> Result<()> {
         path.set_extension("glb");
     }
     let file = MaterialFile::of(&path);
-    let file = file.ok_or_else(|| anyhow!("A material can be written as .glb or .mtlx"))?;
+    let file = file.ok_or_else(|| anyhow!("A material can be written as .glb, .mtlx or .usdz"))?;
     let size = args.text("size").parse().ok().map(|x: usize| [x; 2]);
     leave(desk, state, &id, file, move |desk, leaving, job| {
         let leaving = leaving?;

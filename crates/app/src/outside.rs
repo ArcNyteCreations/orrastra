@@ -72,8 +72,12 @@ pub fn ask_file(file: File, material: String, now: &State, window: &Window, to: 
         File::Bring => ("Bring In from Scene", &["orrastra", "orrun"]),
         File::Link => ("Link Scene", &["orrastra", "orrun"]),
         File::Model => ("Import Model", &orrastra_exchange::ENDINGS),
-        File::Material => ("Import Material", &["glb", "gltf", "mtlx", "fbx", "obj"]),
+        File::Material => (
+            "Import Material",
+            &["glb", "gltf", "mtlx", "usdz", "usd", "usda", "usdc", "fbx", "obj"],
+        ),
         File::SendMaterial if material.ends_with(".mtlx") => ("Export Material", &["mtlx"]),
+        File::SendMaterial if material.ends_with(".usdz") => ("Export Material", &["usdz"]),
         File::SendMaterial => ("Export Material", &["glb"]),
         File::Sky => (
             "Sky Picture",
@@ -107,6 +111,7 @@ pub fn ask_file(file: File, material: String, now: &State, window: &Window, to: 
             _ if matches!(file, File::Model | File::Material) => "Model",
             "glb" if file == File::SendMaterial => "glTF",
             "mtlx" => "MaterialX",
+            "usdz" => "USD",
             _ if matches!(file, File::Sky | File::SaveRender) => "Picture",
             _ => "Scene",
         };

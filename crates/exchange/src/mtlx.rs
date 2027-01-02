@@ -12,16 +12,16 @@ use roxmltree::{Document, Node as Xml, NodeId, ParsingOptions};
 /// A file that is larger is none that people or programs write.
 const MOST_BYTES: u64 = 32 << 20;
 /// A short file can name nodes of its own in nodes of its own, and lay out more than any computer holds.
-const MOST_NODES: usize = 20_000;
-const DEEPEST: usize = 100;
+pub(crate) const MOST_NODES: usize = 20_000;
+pub(crate) const DEEPEST: usize = 100;
 
 pub struct Recipes {
     pub nodes: Vec<Told>,
     pub materials: Vec<Recipe>,
-    /// Other files it takes things from. They are not read.
+    /// Other files it takes things from, that are not read.
     pub names: Vec<String>,
-    /// The file as it is.
-    pub text: String,
+    /// How long a length of 1 is that says no unit.
+    pub meters: f64,
 }
 
 /// One material, by the places of its nodes in the list.
@@ -31,6 +31,8 @@ pub struct Recipe {
     pub displacement: Option<usize>,
     /// What the material says beside these, in the words of the file.
     pub left_out: Vec<String>,
+    /// As the file has it, to be kept with a material that nobody here can show as it is meant.
+    pub text: Arc<str>,
 }
 
 /// A node as a file tells it.
@@ -94,6 +96,7 @@ impl Recipes {
             insides: 0,
         };
         let mut materials = vec![];
+        let whole: Arc<str> = text.into();
         let ours = |kind: &'static str| root.children().filter(move |e| e.attribute("type") == Some(kind));
         for material in ours("material").filter(|e| e.is_element()) {
             let mut made = Recipe {
@@ -101,6 +104,7 @@ impl Recipes {
                 surface: None,
                 displacement: None,
                 left_out: vec![],
+                text: whole.clone(),
             };
             for input in inputs(material) {
                 let name = input.attribute("name").unwrap_or_default();
@@ -125,6 +129,7 @@ impl Recipes {
                     surface: Some(at),
                     displacement: None,
                     left_out: vec![],
+                    text: whole.clone(),
                 });
             }
         }
@@ -134,7 +139,7 @@ impl Recipes {
             names: (root.children().filter(|e| e.tag_name().name() == "include"))
                 .filter_map(|e| e.attribute("href").map(str::to_owned))
                 .collect(),
-            text: text.to_owned(),
+            meters: 1.0,
         })
     }
 }
@@ -157,7 +162,10 @@ impl Scope {
     }
 
     fn deeper(&self) -> Result<Scope> {
-        ensure!(self.deep < DEEPEST, "its nodes go round in a circle");
+        ensure!(
+            self.deep < DEEPEST,
+            "its nodes go round in a circle, or more than 100 of them lie behind each other"
+        );
         Ok(Scope {
             deep: self.deep + 1,
             ..self.clone()
@@ -381,16 +389,21 @@ pub struct Wrote<'a> {
     pub of: Says,
 }
 
-/// A file with one material, an OpenPBR surface of these numbers. What they don't say is as the standard has it. `more`: inputs that go
-/// along as they are, each by its name, type, value and unit.
-pub fn written(name: &str, all: &[Wrote], thin: bool, more: &[[String; 4]]) -> String {
+/// A name that files take.
+pub(crate) fn plain(name: &str) -> String {
     let plain: String = (name.chars())
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    let plain = match plain.chars().next() {
+    match plain.chars().next() {
         Some(first) if first.is_ascii_alphabetic() => plain,
         _ => format!("M_{plain}"),
-    };
+    }
+}
+
+/// A file with one material, an OpenPBR surface of these numbers. What they don't say is as the standard has it. `more`: inputs that go
+/// along as they are, each by its name, type, value and unit.
+pub fn written(name: &str, all: &[Wrote], thin: bool, more: &[[String; 4]]) -> String {
+    let plain = plain(name);
     let quoted = |text: &str| {
         let text = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         text.replace('"', "&quot;")
@@ -436,7 +449,7 @@ pub fn written(name: &str, all: &[Wrote], thin: bool, more: &[[String; 4]]) -> S
     for [name, gives, value, unit] in more {
         let unit = match unit.is_empty() {
             true => String::new(),
-            false => format!(" unit=\"{}\"", quoted(unit)),
+            false => format!(" unittype=\"distance\" unit=\"{}\"", quoted(unit)),
         };
         inputs += &format!(
             "    <input name=\"{}\" type=\"{}\" value=\"{}\"{unit} />\n",
