@@ -647,7 +647,8 @@ impl Twin {
         there
     }
 
-    /// An edge from one end to the other, or once round, no more than `fine` off. Only the place itself for anything else.
+    /// An edge from one end to the other, or once round, no more than `fine` off. Only the place itself for anything else. A straight one
+    /// goes on where others lie flush with its faces: for whoever looks at it, it is one.
     pub fn line(&self, edge: &Reached, fine: f64) -> Vec<P3> {
         let [a, b] = &edge.sides[..] else { return vec![edge.at] };
         let mut find = self.finder(1e-3 * fine);
@@ -659,6 +660,12 @@ impl Twin {
         let (mut all, _) = find.follow([a, b], edge.at, scale(along, -1.0), fine);
         all.reverse();
         all.extend(&ahead[1..]);
+        if edge.flat {
+            for _ in 0..2 {
+                all.reverse();
+                self.goes_on(&mut find, edge, &mut all, fine);
+            }
+        }
         all
     }
 
@@ -676,6 +683,27 @@ impl Twin {
         };
         let is_one = matches!(&sides[..], [one] if one.len() == 1) && ways.iter().all(goes_there);
         (is_one && face.flat).then(|| [face.at, face.out[0]])
+    }
+
+    /// Past its last place.
+    fn goes_on(&self, find: &mut Finder, edge: &Reached, all: &mut [P3], fine: f64) {
+        const MOST: usize = 64;
+        let out = [edge.out[0], edge.out[1]];
+        for _ in 0..MOST {
+            let [.., before, last] = all[..] else { return };
+            let way = unit(sub(last, before));
+            let Some(next) = find.goes_on(out, last, way) else {
+                return;
+            };
+            let [a, b] = &next.sides[..] else { return };
+            let (more, _) = find.follow([a, b], next.at, way, fine);
+            let Some(end) = more.last().filter(|p| dot(sub(**p, last), way) > 0.0) else {
+                return;
+            };
+            // straight, so nothing between counts
+            let n = all.len() - 1;
+            all[n] = *end;
+        }
     }
 
     /// Where a face is seen along a straight line over the view, looked at every `apart` pixels: places on the shape as it is
@@ -1457,6 +1485,21 @@ impl<'a> Finder<'a> {
             return (all, false);
         }
         (all, false)
+    }
+
+    /// The edge between two other sides that lie in the same planes, right past the end of a straight one. `out` is which way its two
+    /// faces look.
+    fn goes_on(&mut self, out: [P3; 2], end: P3, way: P3) -> Option<Reached> {
+        // an end is known to this much
+        let p = add(end, scale(way, 50.0 * self.fine));
+        let near = self.near(p, 2.0 * self.fine);
+        let all = self.showing(p, &near);
+        let two = out.map(|out| {
+            let same = |(s, o): &&(Side, P3)| dot(*o, out) > 1.0 - 1e-9 && is_plane(self.of, s);
+            all.iter().find(same).cloned()
+        });
+        let [Some(a), Some(b)] = two else { return None };
+        Some(self.reached(HandleKind::Edge, p, vec![a, b]))
     }
 
     fn shows(&mut self, two: [&Side; 2], p: P3) -> bool {

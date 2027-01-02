@@ -1133,3 +1133,58 @@ fn round_edges_of_cages_face_the_right_way() {
     assert!(wrong.iter().sum::<usize>() == 0, "{wrong:?} of {asked:?}");
     assert_eq!(bench.card.mistakes(), 0);
 }
+
+#[allow(dead_code)]
+#[path = "../../../field/tests/edges/mod.rs"]
+mod edges;
+
+/// Where a round begins it lies next to nothing below its wall, and a ray stops a little before both. Dark dots stood along there.
+#[test]
+fn bevels_face_the_right_way_where_they_begin() {
+    let mut bench = Bench::new();
+    let normal = [0.2588, 0.0, 0.9659];
+    let top = edges::named(ShapeKind::HalfSpace { normal, offset: 0.25 }, "top");
+    let block = edges::cube([0.0; 3], [0.7, 0.5, 0.4], "block");
+    let pocket = edges::cube([0.0, 0.0, 0.5], [0.2, 0.2, 0.35], "pocket");
+    let sharp = edges::joined(&block, vec![top], Operation::Intersect, "tilt");
+    let sharp = edges::joined(&sharp, vec![pocket], Operation::Subtract, "in");
+    let on_top = |x: f64, y: f64| [x, y, (0.25 - normal[0] * x) / normal[2]];
+    let rim = [[0.2, 0.05], [-0.2, 0.05], [0.05, 0.2], [0.05, -0.2]];
+    let rim = rim.map(|[x, y]| (on_top(x, y), add(on_top(0.5 * x, 0.5 * y), [0.0, 0.0, 0.5])));
+    let (shape, _) = edges::beveled(&sharp, &rim, edges::round(0.015), "bevel");
+    let gauge = Gauge::new(&shape);
+    let parts = bench.parts(std::slice::from_ref(&gauge)).remove(0).unwrap();
+    let (mut probe, mut dice) = (gauge.probe(), Dice(3));
+    let (mut rays, mut all) = (vec![], vec![]);
+    for _ in 0..20_000 {
+        let side = [1.0, -1.0][dice.of(2) as usize];
+        let (x, y) = (side * (0.2 + dice.roll(0.017, 0.021)), dice.roll(-0.15, 0.15));
+        let at = on_top(x, y);
+        let way = unit([dice.roll(-0.8, 0.8), dice.roll(-0.8, 0.8), -1.0]);
+        let from = sub(at, scale(way, 0.4));
+        let (mut ray, enter) = parts[0].ray(from, way);
+        ray.wide = (dice.roll(0.0, 0.001) / parts[0].unit()) as f32;
+        rays.push(ray);
+        all.push((from, way, enter));
+    }
+    let mut off = vec![];
+    for ((from, way, enter), (ray, hit)) in all.into_iter().zip(rays.iter().zip(bench.meet(&rays))) {
+        let there = probe.hit_in(5_100, from, way, 1e3).unwrap();
+        let p = add(from, scale(way, there.far));
+        let n = normal; // within 8 degrees
+        let far = (f64::from(hit.far) + enter) * parts[0].unit();
+        let lean = (0..3).map(|k| n[k] * f64::from(hit.up[k])).sum::<f64>();
+        if lean < 0.985 || (far - there.far).abs() > 1e-3 {
+            let t = (0..3).map(|k| normal[k] * p[k]).sum::<f64>() - 0.25;
+            off.push(format!(
+                "x {:.6} top {t:.7} wide {} lean {lean:.3} far {:.6} up {:?} {hit:?}",
+                p[0],
+                ray.wide,
+                far - there.far,
+                hit.up
+            ));
+        }
+    }
+    off.iter().take(25).for_each(|o| println!("OFF {o}"));
+    assert!(off.is_empty(), "{} of {}", off.len(), rays.len());
+}
