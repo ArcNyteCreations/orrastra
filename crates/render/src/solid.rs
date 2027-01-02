@@ -15,7 +15,7 @@ use crate::matcap::{self, MatCap};
 use crate::paths::{ShapesOnCard, SubjectOnCard, ViewOnCard};
 use crate::placed::SubjectThere;
 use crate::plain::Wires;
-use crate::programs::{Asks, Each, Has, side_by_side};
+use crate::programs::{Each, Has, side_by_side};
 use crate::subject::{Rows, Subject};
 use crate::tracer::{Load, begun_beside, took};
 
@@ -580,11 +580,16 @@ impl Solid {
             },
             ..Told::default()
         };
-        // no material is asked here
+        // only what `code` goes by: with glass or what moves named too, one program stood for shapes that it doesn't know
+        let Has {
+            pieces, hair, crowds, ..
+        } = subject.has;
         let has = Has {
-            asks: Asks::Numbers,
-            bevels: subject.only_bevels && !subject.has.crowds && !subject.has.hair,
-            ..subject.has
+            pieces,
+            bevels: subject.only_bevels && !crowds && !hair,
+            hair,
+            crowds,
+            ..Has::default()
         };
         let programs = self
             .follow

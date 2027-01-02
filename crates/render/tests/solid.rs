@@ -4,6 +4,9 @@
 #[allow(dead_code)]
 #[path = "../../field/tests/dice/mod.rs"]
 mod dice;
+#[allow(dead_code)]
+#[path = "../../field/tests/edges/mod.rs"]
+mod edges;
 mod exact;
 
 use std::sync::Arc;
@@ -15,8 +18,8 @@ use orrastra_field::{Gauge, Shape, ShapeKind};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_render::trials::{self, look, upright};
 use orrastra_render::{
-    Cavity, Crowd, CrowdPlaced, Form, Given, Kind, Lamp, LampKind, Limits, Looks, MATCAPS, Material, Pane, Part,
-    Plainly, Point, Projection, Renderer, Seen, Shine, Subject, Thing, Tracer, View, Wanted,
+    Cavity, Crowd, CrowdPlaced, Form, Given, Kind, Lamp, LampKind, Limits, Look, Looks, MATCAPS, Material, Pane, Part,
+    Plainly, Point, Principled, Projection, Renderer, Seen, Shine, Subject, Thing, Tracer, View, Wanted,
 };
 
 use exact::Exact;
@@ -272,6 +275,37 @@ fn a_ball_is_round_in_a_plain_view() {
     let balls: Vec<_> = seen.iter().filter(|s| s.id != NOTHING && s.id != 0).collect();
     assert!(balls.len() > 50, "{}", balls.len());
     assert!(balls.iter().all(|s| s.step & 1 << 31 == 0), "`WIRE` in studio.slang");
+    assert_eq!(card.mistakes(), 0);
+}
+
+/// Beside glass and bevels a smooth surface that came later was not seen: the programs for bevels alone stayed.
+#[test]
+fn what_comes_later_is_seen() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let plate = edges::cube([0.0; 3], [0.6, 0.5, 0.2], "plate");
+    let edge = ([0.0, -0.5, 0.2], [0.0, -1.2, 1.0]);
+    let (beveled, _) = edges::beveled(&plate, &[edge], edges::round(0.05), "bevel");
+    let torus = dice::shape(ShapeKind::Surface(Surface::torus(0.5, 0.2)));
+    let shapes = [beveled, trials::round(0.3), torus];
+    let things = [-1.0, 0.0, 1.1].map(|x| upright([x, 0.0, 0.0], 1.0));
+    let things: Vec<_> = (0..).zip(things).collect();
+    let (view, size) = (look([0.5, -5.0, 3.0], [0.0; 3], 0.5), [150, 100]);
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    for many in [2, 3] {
+        let mut subject = trials::subject(&shapes[..many], &things[..many], DAY);
+        let glass = Principled {
+            transmission_weight: 1.0,
+            ..Principled::default()
+        };
+        subject.materials[1] = Material::new(Look::Principled(glass));
+        let mut pane = Pane::new(&card, size).unwrap();
+        tracer.see(&mut pane, &Arc::new(subject), &view, None).unwrap();
+        let seen = tracer.seen(&pane).unwrap();
+        let each: Vec<_> = (0..many as u32)
+            .map(|id| seen.iter().filter(|s| s.id == id).count())
+            .collect();
+        assert!(each.iter().all(|pixels| *pixels > 50), "{each:?}");
+    }
     assert_eq!(card.mistakes(), 0);
 }
 
