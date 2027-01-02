@@ -8,6 +8,7 @@ use super::{Lies, NetPiece, Run, lies};
 use crate::gauge::{Face, Gone};
 use crate::handles::{Finder, LEVEL, Side, Twin, center_of};
 use crate::hang::Stand;
+use crate::leaf::HIGH;
 use crate::outline;
 use crate::shape::{Bend, Spot};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
@@ -103,7 +104,19 @@ impl Twin {
     /// unless they are in `with`: what is made out of several of them is made as of one. None when it isn't flat, or its line doesn't
     /// close.
     pub fn rims(&self, face: &Face, rest: P3, near: P3, with: &[Face]) -> Result<Option<Rims>, Gone> {
+        self.lines_around(face, rest, near, Some(with))
+    }
+
+    /// Without `with` no face in its plane is parted from another.
+    pub(crate) fn lines_around(
+        &self,
+        face: &Face,
+        rest: P3,
+        near: P3,
+        with: Option<&[Face]>,
+    ) -> Result<Option<Rims>, Gone> {
         let mut find = self.finder(1e-6 * self.real.long());
+        find.whole = with.is_none();
         // a copy of a node has another id, and the same lines
         find.by_step = true;
         let (routes, sides) = find.of.find(face)?;
@@ -134,13 +147,61 @@ impl Twin {
             size: 1.0,
             axes,
         };
-        let pieces = self.around(&mut find, &first, &at, with);
+        let pieces = self.around(&mut find, &first, &at, with.unwrap_or_default());
         Ok(chained(pieces, 1e-5 * self.real.long()).map(|loops| Rims::new(at, self.ordered(&find, loops))))
+    }
+
+    /// The lines around faces that were drawn on others, where they show, and which way the surface faces there.
+    pub(crate) fn drawn_lines(&self) -> Vec<([P3; 2], P3)> {
+        let mut find = self.finder(1e-6 * self.real.long());
+        if !find.drawn {
+            return vec![];
+        }
+        let (routes, _) = find.of.all_routes(MOST);
+        let routes = routes.into_iter().filter(|route| find.of.leaf(route).is_drawn());
+        let drawn: Vec<Lies> = routes.filter_map(|route| lies(&find, route)).collect();
+        let mut found = NetPiece::default();
+        for (i, one) in drawn.iter().enumerate() {
+            let top = Lies {
+                sides: vec![HIGH],
+                ..one.clone()
+            };
+            let inside = Side {
+                route: one.route.clone(),
+                side: HIGH,
+            };
+            for (k, other) in drawn.iter().enumerate() {
+                let walls = other.sides.iter().copied().filter(|side| *side > HIGH);
+                let line = Side {
+                    route: other.route.clone(),
+                    side: HIGH + 1,
+                };
+                if i == k {
+                    // of one solid each side meets those behind it in the list
+                    let sides = std::iter::once(HIGH).chain(walls).collect();
+                    find.between(&top, &Lies { sides, ..other.clone() }, &mut found);
+                } else if find.is_inside(&line, &inside) {
+                    let sides = walls.collect();
+                    find.between(&top, &Lies { sides, ..other.clone() }, &mut found);
+                }
+            }
+        }
+        let pieces = found.edges.iter().flat_map(|run| {
+            let pieces = run.line.windows(2);
+            pieces.map(|two| {
+                let middle = scale(add(two[0], two[1]), 0.5);
+                let out = find.slope(&run.faces[0].0, middle).1;
+                ([two[0], two[1]], unit(out))
+            })
+        });
+        pieces.collect()
     }
 
     /// Every piece of an edge that ends this side, or one that goes on in its plane.
     fn around(&self, find: &mut Finder, first: &Side, at: &Spot, with: &[Face]) -> Vec<Piece> {
         let out = at.axes[2];
+        let is_drawn = |find: &Finder, s: &Side| find.of.leaf(&s.route).is_drawn();
+        find.beyond = !is_drawn(find, first);
         let mut goes_with: Vec<Side> = vec![first.clone()];
         for face in with.iter().filter(|_| find.is_level(first)) {
             let Ok((routes, sides)) = find.of.find(face) else {
@@ -181,8 +242,13 @@ impl Twin {
                 }
                 let own = flush == *first;
                 let is_with = goes_with.contains(&flush);
-                // another face of the same cage in this plane is a face of its own
-                if !is_with && find.is_level(&flush) && flush.route == first.route {
+                // another face of the same cage in this plane is a face of its own, and so is one that was drawn
+                let is_level = find.is_level(&flush) && flush.route == first.route;
+                let is_apart = match find.whole {
+                    true => is_drawn(find, &flush),
+                    false => !is_with && (is_level || is_drawn(find, &flush) || is_drawn(find, first)),
+                };
+                if is_apart {
                     continue;
                 }
                 let alone = Lies {
@@ -358,7 +424,7 @@ fn piece(find: &mut Finder, run: Run, at: &Spot, own: bool, face: &Side) -> Opti
         far(a).total_cmp(&far(b))
     })?;
     let along = scale(unit(along), dot(along, sub(near[1], near[0])).signum());
-    let is_left = find.is_left(&run.is, i, along)?;
+    let is_left = find.is_left(run.is.at, &(run.is.sides[i].clone(), run.is.out[i]), along)?;
     let beside = run.is.sides[1 - i].clone();
     let two = [&run.is.sides[0], &run.is.sides[1]];
     let flat = |p: P3| {

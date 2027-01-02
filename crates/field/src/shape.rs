@@ -34,10 +34,12 @@ pub struct Shape {
     /// The marks of all steps in it: one whose mark is not there is not in it. See [`crate::hang`].
     pub(crate) holds: u64,
     tiled: bool,
+    /// A face was drawn on another somewhere in it.
+    has_drawn: bool,
 }
 
 /// A face, where on its solid and where in the shape, and what came of it.
-type Asked = (Face, Box<[Face]>, [[f64; 3]; 2], Option<Arc<Rims>>);
+type Asked = (Face, Option<Box<[Face]>>, [[f64; 3]; 2], Option<Arc<Rims>>);
 
 #[derive(Debug)]
 pub enum ShapeKind {
@@ -183,13 +185,16 @@ pub enum SeamKind {
     Sunk,
     SunkV,
     SunkRound,
+    /// Nothing is taken out or put on: what the top of the second shape covers of the first is a face of its own, see [`Ends::Drawn`].
+    /// The top counts as lying in the surface where it is no farther than the size from it.
+    Drawn,
 }
 
 impl SeamKind {
     /// Whether the second shape is only a guide, and the first stays on both sides of it.
     pub(crate) fn marks(self) -> bool {
         use SeamKind::*;
-        matches!(self, Engrave | Groove | Tongue) || self.sinks()
+        matches!(self, Engrave | Groove | Tongue | Drawn) || self.sinks()
     }
 
     pub fn sinks(self) -> bool {
@@ -485,6 +490,30 @@ pub enum Ends {
     /// cut, or is in the part anywhere. An end in the air is a mouth, and an offset of the part leaves it open, see
     /// [`Shape::with_mouths`].
     Open([f64; 2]),
+    /// As [`Ends::Edged`], of a face that was drawn on another: only its top is there, as part of the surface. The walls are where that
+    /// ends, and have no height. Only with [`SeamKind::Drawn`].
+    Drawn,
+    /// As [`Ends::Open`], of a drawn face that was pushed in: its floor is called `+z`, as the face was.
+    Pushed([f64; 2]),
+}
+
+impl Ends {
+    /// How much air is past the low and the high end of what is cut out.
+    pub fn air(self) -> Option<[f64; 2]> {
+        match self {
+            Ends::Open(air) | Ends::Pushed(air) => Some(air),
+            _ => None,
+        }
+    }
+
+    /// The same with other air, where there is some.
+    pub fn with_air(self, air: [f64; 2]) -> Ends {
+        match self {
+            Ends::Open(_) => Ends::Open(air),
+            Ends::Pushed(_) => Ends::Pushed(air),
+            other => other,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -604,6 +633,7 @@ impl Shape {
             bevels: Mutex::default(),
             holds: 0,
             tiled: false,
+            has_drawn: false,
         };
         let inside = shape.from().into_iter().fold(0, |all, s| all | s.holds);
         shape.holds = inside | mark(by);
@@ -615,6 +645,8 @@ impl Shape {
             }
         );
         shape.tiled = has_own || shape.from().iter().any(|s| s.tiled);
+        let is_drawn = matches!(&shape.kind, ShapeKind::Joined { seam, .. } if seam.kind == SeamKind::Drawn);
+        shape.has_drawn = is_drawn || shape.from().iter().any(|s| s.has_drawn);
         Arc::new(shape)
     }
 
@@ -626,23 +658,38 @@ impl Shape {
     /// What a flat face is bounded by, see [`Twin::rims`]. None when it is gone, or isn't flat. While something is dragged that was made
     /// out of the face, the same is asked for each picture, so the last ones are kept.
     pub fn rims(self: &Arc<Shape>, face: &Face, rest: [f64; 3], near: [f64; 3], with: &[Face]) -> Option<Arc<Rims>> {
+        self.lines_around(face, rest, near, Some(with))
+    }
+
+    /// The same as if no face in its plane were parted from another, by a loop cut or by what was drawn there.
+    pub fn whole_rims(self: &Arc<Shape>, face: &Face, rest: [f64; 3], near: [f64; 3]) -> Option<Arc<Rims>> {
+        self.lines_around(face, rest, near, None)
+    }
+
+    fn lines_around(
+        self: &Arc<Shape>,
+        face: &Face,
+        rest: [f64; 3],
+        near: [f64; 3],
+        with: Option<&[Face]>,
+    ) -> Option<Arc<Rims>> {
         const KEPT: usize = 32;
         let known = || self.rims.lock().unwrap_or_else(PoisonError::into_inner);
         let asked = [rest, near];
         if let Some((.., made)) = known()
             .iter()
-            .find(|(f, w, at, _)| f == face && **w == *with && *at == asked)
+            .find(|(f, w, at, _)| f == face && w.as_deref() == with && *at == asked)
         {
             return made.clone();
         }
-        let made = Twin::new(self).rims(face, rest, near, with).ok().flatten();
+        let made = Twin::new(self).lines_around(face, rest, near, with).ok().flatten();
         // all of it is covered by something now
         let made = made.filter(|rims| !rims.all.is_empty()).map(Arc::new);
         let mut all = known();
         if all.len() == KEPT {
             all.remove(0);
         }
-        all.push((face.clone(), with.into(), asked, made.clone()));
+        all.push((face.clone(), with.map(Into::into), asked, made.clone()));
         made
     }
 
@@ -677,14 +724,19 @@ impl Shape {
         .collect()
     }
 
-    /// The edges of these that can't be seen on the surface, as the faces beside them lie in one plane, and the way out of it.
-    pub fn partings(&self) -> Vec<([[f64; 3]; 2], [f64; 3])> {
+    /// The edges of these that can't be seen on the surface, as the faces beside them lie in one plane, and the way out of it. Also the
+    /// lines around faces that were drawn on others.
+    pub fn partings(self: &Arc<Shape>) -> Vec<([[f64; 3]; 2], [f64; 3])> {
         let all = self.cages().into_iter();
-        all.flat_map(|(cage, spot)| {
+        let all = all.flat_map(|(cage, spot)| {
             let lines = cage.partings();
             lines.map(move |(ends, out)| (ends.map(|p| spot.outside(p)), spot.turn(out)))
-        })
-        .collect()
+        });
+        let drawn = match self.has_drawn {
+            true => Twin::new(self).drawn_lines(),
+            false => vec![],
+        };
+        all.chain(drawn).collect()
     }
 
     fn cages(&self) -> Vec<(&Cage, Spot)> {

@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use crate::gauge::{Face, Gauge, Gone, Probe, Route};
 use crate::hang::Stand;
-use crate::leaf::Leaf;
+use crate::leaf::{HIGH, Leaf};
 use crate::outline::{area, moved};
 use crate::shape::{Bend, Contour, Ends, Lean, Pulled, Seam, SeamKind, Shape, ShapeKind};
 use crate::vec3::{add, cross, dot, long, scale, sub, unit};
@@ -184,6 +184,10 @@ pub(crate) struct Finder<'a> {
     by_step: bool,
     /// Faces of a cage that are one plane count as one, as for what runs along an edge of both.
     whole: bool,
+    /// Whether faces were drawn on the shape.
+    drawn: bool,
+    /// The line around a drawn face is an edge of the face it was drawn on, not of its own.
+    beyond: bool,
 }
 
 impl Eye {
@@ -960,6 +964,8 @@ impl<'a> Finder<'a> {
             asked: Cell::new(0),
             by_step: false,
             whole: false,
+            drawn: of.has_drawn(),
+            beyond: false,
         }
     }
 
@@ -1107,6 +1113,28 @@ impl<'a> Finder<'a> {
         Some(all)
     }
 
+    /// Whether a side is a line around a drawn face.
+    fn is_outline(&self, s: &Side) -> bool {
+        self.drawn && self.of.leaf(&s.route).is_outline(s.side)
+    }
+
+    /// Whether a side is the drawn face that a line goes around. One can be made of several solids, as with the cut ends of a stripe.
+    fn is_inside(&self, line: &Side, s: &Side) -> bool {
+        let own = |s: &Side| {
+            let face = self.of.name(&s.route, s.side);
+            (face.by, face.copies)
+        };
+        s.side == HIGH && self.of.leaf(&s.route).is_drawn() && (s.route == line.route || own(s) == own(line))
+    }
+
+    /// Of the sides that show at a place on the line around a drawn face: that face, and the one past the line.
+    fn beside_line<'s>(&self, line: &Side, all: &'s [(Side, P3)]) -> Option<[&'s (Side, P3); 2]> {
+        let inside = all.iter().find(|(s, _)| self.is_inside(line, s))?;
+        let is_past =
+            |(s, n): &&(Side, P3)| dot(*n, inside.1) > 1.0 - 1e-9 && !self.is_outline(s) && !self.is_inside(line, s);
+        Some([inside, all.iter().find(is_past)?])
+    }
+
     /// Which way the edge of two sides goes at a place.
     fn along(&self, two: [&Side; 2], p: P3) -> P3 {
         let apart = self.apart(&two, p);
@@ -1169,6 +1197,13 @@ impl<'a> Finder<'a> {
                 all.push(((*s).clone(), out));
             }
         }
+        // such a line shows where the face in it and the one around it do
+        if self.drawn && !self.whole {
+            let lines = through.iter().filter(|(s, _)| self.is_outline(s));
+            let lines = lines.filter_map(|(s, _)| Some(((*s).clone(), self.beside_line(s, &all)?[1].1)));
+            let lines: Vec<_> = lines.collect();
+            all.extend(lines);
+        }
         all.sort_by_cached_key(|(s, _)| (self.by_step.then_some(s.route.leaf), self.of.name(&s.route, s.side)));
         all
     }
@@ -1194,6 +1229,13 @@ impl<'a> Finder<'a> {
         {
             return None; // that is the face beside it
         }
+        if self.drawn && !self.whole {
+            // what was drawn there is a face of its own
+            let who = self.probe.owner(p).1.leaf;
+            if who != s.route.leaf && (self.of.solid(who).is_drawn() || self.of.leaf(&s.route).is_drawn()) {
+                return None;
+            }
+        }
         let [a, b] = [step, -step].map(|by| self.probe.value(add(p, scale(n, by))));
         match (a > 0.0, b > 0.0) {
             (true, false) => Some(n),
@@ -1208,10 +1250,19 @@ impl<'a> Finder<'a> {
         for i in 0..all.len() {
             for k in i + 1..all.len() {
                 for l in k + 1..all.len() {
+                    // a line belongs to the face in it
+                    let three = [i, k, l].map(|i| &all[i].0);
+                    let mut lines = three.iter().filter(|s| self.is_outline(s)).peekable();
+                    if lines.peek().is_some() && !lines.any(|line| three.iter().any(|s| self.is_inside(line, s))) {
+                        continue;
+                    }
                     let folds = [(i, k), (k, l), (i, l)]
                         .iter()
                         .any(|(i, k)| self.is_fold(&all[*i].0, &all[*k].0));
-                    let mut three = [i, k, l].map(|i| all[i].1);
+                    let mut three = [i, k, l].map(|i| match self.is_outline(&all[i].0) {
+                        true => unit(self.slope(&all[i].0, p).1),
+                        false => all[i].1,
+                    });
                     if let Some(apart) = self.apart(&[i, k, l].map(|i| &all[i].0), p) {
                         three = [0, 1, 2].map(|i| unit(self.slope(&apart[i], p).1));
                     }
@@ -1228,12 +1279,32 @@ impl<'a> Finder<'a> {
     /// The edge of two sides at a place, if both show there. Another two that lie in the same planes may have come first.
     fn edge(&mut self, p: P3, near: &[Side], [a, b]: [&Side; 2]) -> Option<Reached> {
         let all = self.showing(p, near);
+        if let (true, Some((line, other))) = (
+            self.drawn,
+            [(a, b), (b, a)].into_iter().find(|(s, _)| self.is_outline(s)),
+        ) {
+            let exact = |s: &Side| all.iter().find(|(t, _)| t == s).cloned();
+            let line = exact(line)?;
+            let [inside, past] = self.beside_line(&line.0, &all)?;
+            let flat = dot(unit(self.slope(other, p).1), inside.1).abs() > 1.0 - 1e-9;
+            let face = if self.beyond && *other != inside.0 {
+                past
+            } else {
+                inside
+            };
+            return flat.then(|| self.reached(HandleKind::Edge, p, vec![face.clone(), line]));
+        }
         let own = |s: &Side| {
-            if self.is_level(s) {
+            if self.is_level(s) || self.drawn && self.of.leaf(&s.route).is_drawn() {
                 return all.iter().find(|(t, _)| t == s).cloned();
             }
             let n = unit(self.slope(s, p).1);
-            all.iter().find(|(_, m)| dot(n, *m).abs() > 1.0 - 1e-9).cloned()
+            let mut level = all.iter().filter(|(_, m)| dot(n, *m).abs() > 1.0 - 1e-9);
+            let first = level.next()?;
+            // a drawn face only where the one it was drawn on is not
+            let is_drawn = |(s, _): &&(Side, P3)| self.of.leaf(&s.route).is_drawn();
+            let mut other = || level.find(|one| !is_drawn(one)).unwrap_or(first);
+            Some(if self.drawn && is_drawn(&first) { other() } else { first }.clone())
         };
         let two = vec![own(a)?, own(b)?];
         if self.is_fold(&two[0].0, &two[1].0) {
@@ -1569,7 +1640,11 @@ fn without_bends(p: &Pulled) -> Option<Pulled> {
         low: none,
         high: none,
         lean: Lean::default(),
-        ends: Ends::Edged,
+        // these say what the ends are called
+        ends: match p.ends {
+            Ends::Drawn | Ends::Pushed(_) => p.ends,
+            _ => Ends::Edged,
+        },
         ..p.clone()
     })
 }

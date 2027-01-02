@@ -290,7 +290,7 @@ impl Written {
                     left.push((*a, spot, Some(*said)));
                     continue;
                 }
-                Node::Inside(a, _) => {
+                Node::Inside(a, _) | Node::Drawn(a, ..) => {
                     left.push((*a, spot, said));
                     continue;
                 }
@@ -475,7 +475,7 @@ impl Gauge {
     fn has_copies(&self, mut node: usize) -> bool {
         loop {
             match &self.nodes[node] {
-                Node::Placed(_, a) | Node::Material(a, _) | Node::Inside(a, _) => node = *a,
+                Node::Placed(_, a) | Node::Material(a, _) | Node::Inside(a, _) | Node::Drawn(a, ..) => node = *a,
                 Node::Least(group) => return group.items.iter().any(|i| i.spot.is_some()),
                 _ => return false,
             }
@@ -501,6 +501,7 @@ fn parts(of: &Gauge) -> Vec<Parts> {
             Node::Shell(a, _) | Node::Between(a, ..) | Node::Tiles(a, _) => first(*a),
             Node::Placed(_, a)
             | Node::Inside(a, _)
+            | Node::Drawn(a, ..)
             | Node::Without(a, _)
             | Node::Chain(a, _)
             | Node::Offset(a, _)
@@ -536,7 +537,7 @@ impl Wanted {
         while let Some(node) = left.pop() {
             match &of.nodes[node] {
                 _ if parts[node].len() < 2 => all.push(node),
-                Node::Without(a, _) | Node::Inside(a, _) => left.push(*a),
+                Node::Without(a, _) | Node::Inside(a, _) | Node::Drawn(a, ..) => left.push(*a),
                 Node::Least(group) if group.items.iter().all(|i| i.spot.is_none()) => {
                     left.extend(group.items.iter().map(|i| i.node).filter(|i| self.takes(&parts[*i])));
                 }
@@ -569,7 +570,7 @@ fn needs(of: &Gauge) -> Vec<Needs> {
                 solid: true,
                 ..Needs::default()
             },
-            Node::Placed(_, a) | Node::Material(a, _) | Node::Inside(a, _) => of(*a),
+            Node::Placed(_, a) | Node::Material(a, _) | Node::Inside(a, _) | Node::Drawn(a, ..) => of(*a),
             Node::Shell(a, _)
             | Node::Offset(a, _)
             | Node::Mirror(a, ..)
@@ -679,7 +680,7 @@ impl Writer<'_> {
             Node::Nothing => bail!("there is nothing of it"),
             Node::Leaf(..) => self.join(node, f, &Joint::sharp(How::Begins, deep)),
             Node::Placed(at, a) => self.node(*a, &f.spot(at), deep),
-            Node::Material(a, _) | Node::Inside(a, _) => self.node(*a, f, deep),
+            Node::Material(a, _) | Node::Inside(a, _) | Node::Drawn(a, ..) => self.node(*a, f, deep),
             Node::Matrix(a, at, back, least) => self.node(*a, &f.then(*at, *back, *least), deep),
             Node::Least(group) => {
                 let taken: Vec<_> = group.items.iter().filter(|i| self.takes(i.node)).collect();
@@ -897,7 +898,7 @@ impl Writer<'_> {
         match &of.nodes[node] {
             Node::Leaf(_, leaf) => self.solid(leaf, f, joint),
             Node::Placed(at, a) => self.join(*a, &f.spot(at), joint),
-            Node::Material(a, _) | Node::Inside(a, _) => self.join(*a, f, joint),
+            Node::Material(a, _) | Node::Inside(a, _) | Node::Drawn(a, ..) => self.join(*a, f, joint),
             Node::Matrix(a, at, back, least) => self.join(*a, &f.then(*at, *back, *least), joint),
             // one after the other is the same, without a seam
             Node::Least(group) if joint.kind == SeamKind::Sharp && matches!(joint.how, How::Union | How::Subtract) => {

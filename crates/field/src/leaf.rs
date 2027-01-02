@@ -233,6 +233,16 @@ impl Leaf {
         }
     }
 
+    /// Whether this is a face drawn on another, see [`Ends::Drawn`].
+    pub fn is_drawn(&self) -> bool {
+        matches!(self, Leaf::Pulled(o) if o.ends == Ends::Drawn)
+    }
+
+    /// Whether a side is the line around a drawn face, which has no height.
+    pub fn is_outline(&self, side: u32) -> bool {
+        side >= WALL && self.is_drawn()
+    }
+
     /// What a side is called.
     pub fn side_name(&self, side: u32) -> String {
         match self {
@@ -617,7 +627,7 @@ fn lattice(pattern: Pattern, cell: f64, p: P3) -> f64 {
 
 /// The numbers of sides: the two ends, then those around. Of an outline every second is the inside of a wall.
 const LOW: u32 = 0;
-const HIGH: u32 = 1;
+pub(crate) const HIGH: u32 = 1;
 const WALL: u32 = 2;
 
 fn end(z: f64) -> u32 {
@@ -871,7 +881,11 @@ impl Outlined {
     /// As [`Pulled::side`] reads it. The inside of a wall says so.
     fn side_name(&self, side: u32) -> String {
         if side < WALL {
-            return ["-", "+"][side as usize].to_owned() + AXES[self.along];
+            let ends = match self.ends {
+                Ends::Pushed(_) => ["+", "-"],
+                _ => ["-", "+"],
+            };
+            return ends[side as usize].to_owned() + AXES[self.along];
         }
         let i = (side - WALL) as usize / 2;
         let name = match &self.outline {

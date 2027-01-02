@@ -108,6 +108,7 @@ impl Gauge {
             Node::Material(of, _) | Node::Inside(of, _) => next(*of, 0, p, d),
             // it is not known how far these move a surface
             Node::Tiles(of, _) => next(*of, 0, p, f64::INFINITY),
+            Node::Drawn(a, b, _) => [a, b].into_iter().zip(0..).for_each(|(of, i)| next(*of, i, p, d)),
             Node::Between(a, b, ..) => [a, b]
                 .into_iter()
                 .zip(0..)
@@ -260,7 +261,8 @@ impl Gauge {
         self.solid(route.leaf)
     }
 
-    fn solid(&self, leaf: u32) -> &Leaf {
+    /// A solid by its place in the list of them.
+    pub(crate) fn solid(&self, leaf: u32) -> &Leaf {
         match &self.nodes[self.places[leaf as usize] as usize] {
             Node::Leaf(_, leaf) => leaf,
             _ => unreachable!("a solid stays where it was put"),

@@ -254,6 +254,7 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
                 &["cut", "add", "intersect", "slice", "extract", "make", "mark"],
             ),
             ("S", "mode", &["slice", "cut"]),
+            ("K", "mode", &["face", "cut"]),
             ("T", "until", &["depth", "through", "both", "wall"]),
             ("Shift+B", "bevel_style", ROUND),
             ("Shift+F", "floor_style", ROUND),

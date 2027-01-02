@@ -39,7 +39,11 @@ pub enum FoundKind {
 
 /// What people look for that is not here yet: its name, other words for it, and what it comes with. A tool that is built goes out
 /// of here.
-const LATER: [(&str, &str, &str); 1] = [("Knife", "cut topology", "It comes with editing points and faces")];
+const LATER: [(&str, &str, &str); 1] = [(
+    "Add a Section",
+    "loft ring swell flow",
+    "It comes with shapes that blend from one outline to another",
+)];
 
 /// The kind of zone, as `create_zone` calls it, that a type of node is the start or the end of; true for the start.
 pub fn zone_of(kind: &str) -> Option<(&'static str, bool)> {
