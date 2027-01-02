@@ -463,11 +463,27 @@ fn what_is_masked_by_hand_is_darker_and_holds_still() {
     assert!(now[0].abs() < 1e-9 && now[1] < -5e-3, "{now:?}");
     photo(&mut s, &mut camera, "drawn-around-a-mask");
 
-    // the older drawing, which has what the engine is slow at, shows it too
-    let picture = s.step(vec![]);
-    let by_rays = &picture.shown().unwrap().parts.plain.by_rays;
-    by_rays.refused.store(true, std::sync::atomic::Ordering::Relaxed);
-    until_meshed(&mut s, 1);
+    // the older drawing, which draws all where there is a shape with bevels, shows it too
+    let object = s.now().active.clone().unwrap();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 2);
+    s.window.desk().run("move", [("by", [0.0, 50.0, 0.0].into())]);
+    let now = s.now();
+    let other = now.active.clone().unwrap();
+    let cube = now.scene.objects().get(&other).unwrap().node().unwrap().clone();
+    let edge = format!(
+        r#"[{{"object": "{other}", "kind": "edge", "of": [{{"shape": "{cube}", "face": "+x"}},
+            {{"shape": "{cube}", "face": "+z"}}]}}]"#
+    );
+    let parts = Value::read(&edge).unwrap();
+    s.window.desk().run("bevel", [("parts", parts), ("size", 0.1.into())]);
+    s.window.desk().run("select", [("objects", object.as_ref().into())]);
+    s.until(|n| n.active.as_ref() == Some(&object) && n.picked.len() == 1);
+    let began = Instant::now();
+    while s.step(vec![]).shown().unwrap().rendering.is_some() {
+        assert!(began.elapsed() < Duration::from_secs(60), "the engine still draws it");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     until_dark(&mut s, &mut camera, &places, &was, &[true, false]);
     photo(&mut s, &mut camera, "masked-in-the-older-drawing");
 
