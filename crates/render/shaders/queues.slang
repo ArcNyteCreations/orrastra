@@ -40,6 +40,14 @@ void plan()
     c.make_groups = groups(c.make_many);
     c.bounce_groups = groups(c.bounce_many);
     c.slow_groups = groups(c.slow_many);
+    c.throw_many = 0;
+    if (e.aims_many != 0)
+    {
+        uint64_t to = thrown_by(e, c.begun);
+        c.throw_first = thrown_by(e, c.make_first);
+        c.throw_many = uint(to - c.throw_first);
+    }
+    c.throw_groups = groups(c.throw_many);
     *e.counts = c;
 }
 
@@ -59,7 +67,8 @@ void make(uint i : SV_DispatchThreadID)
         uint place = place_of(e, pixel.x | (pixel.y << 16));
         e.pixels.samples[place] = 0;
         for (uint k = 0; k < SUMS; k++)
-            if (uint64_t(e.pixels.sums[k]) != 0) e.pixels.sums[k][place] = {};
+            // lamps send light to pixels that are not begun yet, so that sum is emptied before
+            if (uint64_t(e.pixels.sums[k]) != 0 && (k != BOUNCED || e.aims_many == 0)) e.pixels.sums[k][place] = {};
     }
     Chance chance = chance_at(e, pixel, sample);
     float2 inside = chance.two(0, IN_PIXEL);

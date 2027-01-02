@@ -12,6 +12,11 @@ principled.specular_tint [1.0, 1.0, 1.0]
 principled.anisotropic 0.0
 principled.anisotropic_rotation 0.0
 principled.transmission_weight 0.0
+principled.transmission_depth 0.0
+principled.transmission_scatter [0.0, 0.0, 0.0]
+principled.transmission_scatter_anisotropy 0.0
+principled.transmission_dispersion_scale 0.0
+principled.transmission_dispersion_abbe_number 20.0
 principled.coat_weight 0.0
 principled.coat_roughness 0.03
 principled.coat_ior 1.5
@@ -34,6 +39,11 @@ openpbr.specular_roughness_anisotropy 0.0
 openpbr.specular_ior 1.5
 openpbr.transmission_weight 0.0
 openpbr.transmission_color [1.0, 1.0, 1.0]
+openpbr.transmission_depth 0.0
+openpbr.transmission_scatter [0.0, 0.0, 0.0]
+openpbr.transmission_scatter_anisotropy 0.0
+openpbr.transmission_dispersion_scale 0.0
+openpbr.transmission_dispersion_abbe_number 20.0
 openpbr.subsurface_weight 0.0
 openpbr.subsurface_color [0.8, 0.8, 0.8]
 openpbr.subsurface_scatter_anisotropy 0.0
