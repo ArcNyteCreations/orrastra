@@ -166,6 +166,10 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
         a.out.is_some() || a.reference.is_some() || a.measure.is_some() || a.window,
         "Which picture? For example hall.png\n\n{HELP}"
     );
+    ensure!(
+        !a.flight || a.measure.is_some(),
+        "--flight needs --measure report.txt, for what it finds"
+    );
     a.quality.samples = a.samples.unwrap_or(a.quality.samples);
     Ok(Some(a))
 }
