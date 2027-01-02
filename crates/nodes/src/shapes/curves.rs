@@ -287,7 +287,9 @@ fn in_arcs(parts: &[Part], profile: &Profile, grows: impl Fn(f64) -> f64, twist:
         for two in ends.windows(2) {
             let on = |s: f64| two[0] + s * (two[1] - two[0]);
             let most = [0.0, 0.5, 1.0].iter().fold(0.0, |a: f64, s| a.max(size(on(*s))));
-            let off = (OFF * goes * most).max(1e-11 * all);
+            // where it has no size there is nothing to see
+            let least = if most > 0.0 { 1e-11 } else { 1e-6 };
+            let off = (OFF * goes * most).max(least * all);
             let piece = match is_straight {
                 true => {
                     let mut piece = Wire::from(part(two[0]).0);

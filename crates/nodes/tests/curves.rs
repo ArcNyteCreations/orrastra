@@ -144,6 +144,10 @@ fn odd_curves_are_made_too() {
             assert!(stops(&made) < 400, "{points}: {}", stops(&made));
         }
     }
+    // no size, so nothing to see
+    let points = r#"[{"co": [0, 0, 0], "radius": 0}, {"co": [1, 2, 0], "radius": 0}, {"co": [3, 0, 1], "radius": 0}]"#;
+    let made = spline([("points", points.into()), ("radius", 0.05.into())]);
+    assert!(stops(&made) < 400, "{}", stops(&made));
 }
 
 /// A bar around a bend tighter than it is wide has nothing missing on the inside.
