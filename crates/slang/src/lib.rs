@@ -57,6 +57,9 @@ pub fn compile(files: &[&str], beside: &[&str]) {
 ///
 /// What was made before from the same words lies in `target/shaders` and is taken from there. So a build from nothing makes none of them
 /// again, and the automatic build makes them once for all its machines, on Linux for Windows too: a program for the card is the same on both.
+///
+/// The automatic build shares them out between two machines: with `ORRASTRA_SHADERS_HALF` set to 1 or 2, only every other program is made,
+/// and `target/shaders` keeps none of the rest. Cargo's build never has it set.
 pub fn compile_all(sets: &[(&[&str], &[&str])], beside: &[&str]) {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("run by a build script"));
     let target = out
@@ -80,9 +83,12 @@ pub fn compile_all(sets: &[(&[&str], &[&str])], beside: &[&str]) {
         add_words(folder, &mut words);
     }
 
+    let half: Option<usize> = env::var("ORRASTRA_SHADERS_HALF").ok().map(|h| h.parse().expect("1 or 2"));
     let mut missing = Vec::new();
+    let mut count = 0;
     for &(names, files) in sets {
         for file in files {
+            count += 1;
             let mut name = Path::new(file).file_stem().expect("a file name").display().to_string();
             name.extend(names.iter().map(|n| format!("_{}", n.to_lowercase())));
             let args = args(file, names, beside);
@@ -90,6 +96,10 @@ pub fn compile_all(sets: &[(&[&str], &[&str])], beside: &[&str]) {
             sum.update(args.join("\n"));
             let (to, name) = (out.join(format!("{name}.spv")), format!("{owner}-{name}-"));
             let from = kept.join(format!("{name}{}.spv", hex(&sum.finalize())));
+            if half.is_some_and(|half| count % 2 != half % 2) {
+                drop_others(&kept, &name, None); // the other machine's: nothing old of it is passed on
+                continue;
+            }
             if fs::copy(&from, &to).is_err() {
                 missing.push((args, name, from, to));
             }
@@ -154,8 +164,13 @@ fn keep(kept: &Path, name: &str, from: &Path, made: &Path) {
     let fresh = from.with_extension(std::process::id().to_string());
     fs::copy(made, &fresh).expect("the target folder can be written");
     let _ = fs::rename(&fresh, from);
+    drop_others(kept, name, Some(from));
+}
+
+/// Takes away what is kept of a program, but for `wanted`.
+fn drop_others(kept: &Path, name: &str, wanted: Option<&Path>) {
     for old in fs::read_dir(kept).expect("just made").flatten() {
-        let other = old.path() != from;
+        let other = Some(old.path().as_path()) != wanted;
         // after the name comes the sum and nothing else
         let ours = old
             .file_name()
