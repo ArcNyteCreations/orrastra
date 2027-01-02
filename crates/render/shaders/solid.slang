@@ -47,8 +47,7 @@ Asked ray_of(uint2 at)
 uint step_of(Met met)
 {
     Shapes* s = &told.subject.shapes;
-    Thing* t = s.things + met.thing;
-    uint kind = s.forms[t.form].kind, made_of = min(t.material, MADE_OF_MOST) << MADE_OF;
+    uint kind = kept(s, met.thing).form.kind, made_of = min(material_of(s, met.thing), MADE_OF_MOST) << MADE_OF;
     return made_of | (is_wire(kind) ? WIRE : min(met.step, STEP_MOST));
 }
 
@@ -58,11 +57,11 @@ void keep(uint2 at, Asked a, Met met)
 {
     Seen s = { met.far, 0, NONE, 0 };
     if (met.thing != NONE)
-        s = { met.far, pack_way16(touched(&told.subject.shapes, a, met).up), told.subject.shapes.things[met.thing].id, step_of(met) };
+        s = { met.far, pack_way16(touched(&told.subject.shapes, a, met).up), id_of(&told.subject.shapes, met.thing), step_of(met) };
     told.seen[at.y * told.size.x + at.x] = s;
     if (told.faces == nullptr) return;
     Shapes* all_ = &told.subject.shapes;
-    bool has = met.thing != NONE && all_.forms[all_.things[met.thing].form].kind == TRIANGLES;
+    bool has = met.thing != NONE && kept(all_, met.thing).form.kind == TRIANGLES;
     told.faces[at.y * told.size.x + at.x] = has ? uint2(met.thing, met.box) : uint2(NONE);
 }
 
@@ -128,8 +127,8 @@ void go_on(uint i : SV_DispatchThreadID)
 // How far all rays of a block surely meet nothing of a thing: `wide` to each side where they start, and `grows` more with each meter.
 float clear_of(Shapes* s, uint n, Asked a, float wide, float grows, float enter)
 {
-    Thing t = s.things[n];
-    Form* f = s.forms + t.form;
+    Thing t = thing_of(s, n);
+    Form* f = t.form;
     if (f.kind != RECIPE) return enter;
     Recipe* r = (Recipe*)f.data;
     if (r.many > STEPS) return enter;
@@ -152,20 +151,32 @@ void blocks_begin(uint2 block : SV_DispatchThreadID)
     far = a.far;
     a.near = min(a.near, 0.0);               // where the near plane is, each pixel knows: along their rays it is not equally far
     float wide = 0.75 * SIDE * a.wide, grows = 0.75 * SIDE * a.grows;
-    float3 over = 1.0 / select(abs(a.way) < 1.0e-9, float3(1.0e-9), a.way);
-    uint n = 0, i = 0;
-    for (; n < s.nodes_many && i < BOXES; i++)
+    Asked own = a;
+    float3 by = 0.0;
+    float longer = 1.0;                      // as long as a width can get in a page
+    uint page = 0, n = 0, i = 0;
+    for (; page < s.pages_many && i < BOXES; i++)
     {
-        Node* node = s.nodes + n;
-        float3 middle = 0.5 * (node.low + node.high) - a.from;
-        float room = wide + grows * (length(middle) + 0.5 * length(node.high - node.low));
-        float3 one = (node.low - room - a.from) * over, two = (node.high + room - a.from) * over, near = min(one, two), past = max(one, two);
+        Page* p = s.pages + page;
+        if (n == 0)
+        {
+            own = within(p, a);
+            by = over(own.way);
+            if (p.turned != 0) longer = sqrt(dot(p.back[0], p.back[0]) + dot(p.back[1], p.back[1]) + dot(p.back[2], p.back[2]));
+            else longer = 1.0;
+        }
+        Node* node = p.nodes + n;
+        float3 middle = 0.5 * (node.low + node.high) - own.from;
+        float room = (wide + grows * (length(middle) + 0.5 * length(node.high - node.low)) / p.least) * longer;
+        float3 one = (node.low - room - own.from) * by, two = (node.high + room - own.from) * by, near = min(one, two), past = max(one, two);
         float enter = max(max(near.x, max(near.y, near.z)), a.near), leave = min(past.x, min(past.y, past.z));
-        if (enter > leave || enter >= far) { n = node.past; continue; }
-        if (node.thing != NONE) { far = min(far, clear_of(s, node.thing, a, wide, grows, enter)); n = node.past; continue; }
-        n++;
+        bool outside = enter > leave || enter >= far;
+        if (!outside && node.thing == NONE) { n++; continue; }
+        if (!outside) far = min(far, clear_of(s, page << IN_PAGE | node.thing, a, wide, grows, enter));
+        n = node.past;
+        if (n >= p.nodes_many) { n = 0; page++; }
     }
-    told.begins[block.y * blocks().x + block.x] = n < s.nodes_many ? 0.0 : far * 0.9999;
+    told.begins[block.y * blocks().x + block.x] = page < s.pages_many ? 0.0 : far * 0.9999;
 }
 
 static const uint LAYERS = 24;               // of things one looks through, the nearest ones
@@ -184,17 +195,22 @@ void through(uint2 at : SV_DispatchThreadID)
     float fars[LAYERS] = {};
     float4 colors[LAYERS] = {};
     uint many = 0;
-    float3 over = 1.0 / select(abs(a.way) < 1.0e-9, float3(1.0e-9), a.way);
-    for (uint n = 0; n < s.nodes_many;)
+    Asked own = a;
+    float3 by = 0.0;
+    for (uint page = 0, n = 0; page < s.pages_many;)
     {
-        Node* node = s.nodes + n;
-        float3 one = (node.low - a.from) * over, two = (node.high - a.from) * over, near = min(one, two), past = max(one, two);
+        Page* p = s.pages + page;
+        if (n == 0) { own = within(p, a); by = over(own.way); }
+        Node* node = p.nodes + n;
+        uint thing = page << IN_PAGE | node.thing;
+        float3 one = (node.low - own.from) * by, two = (node.high - own.from) * by, near = min(one, two), past = max(one, two);
         float enter = max(max(near.x, max(near.y, near.z)), a.near), leave = min(min(past.x, min(past.y, past.z)), a.far);
         bool outside = enter > leave + 1.0e-6 * abs(leave) || (many == LAYERS && enter > fars[LAYERS - 1]);
         if (!outside && node.thing == NONE) { n++; continue; }
+        bool is_marched = !outside && p.things[node.thing].form.kind == RECIPE;
         n = node.past;
+        if (n >= p.nodes_many) { n = 0; page++; }
         if (outside) continue;
-        bool is_marched = s.forms[s.things[node.thing].form].kind == RECIPE;
         Asked b = a;
         for (uint side = 0; side < (is_marched ? 1 : FACES); side++)
         {
@@ -203,17 +219,17 @@ void through(uint2 at : SV_DispatchThreadID)
             {
                 float reached = 0.0;
                 Marched m = { PAUSED, 0.0, 0 };
-                for (uint i = 0; i < 64 && m.how == PAUSED; i++) m = meet_thing(s, node.thing, b, a.far, reached, MARCH_LOOKS, 8 * MARCH_SOLIDS);
-                if (m.how == MET) met = { m.far, 0, node.thing, 0, m.step };
+                for (uint i = 0; i < 64 && m.how == PAUSED; i++) m = meet_thing(s, thing, b, a.far, reached, MARCH_LOOKS, 8 * MARCH_SOLIDS);
+                if (m.how == MET) met = { m.far, page_of(thing), thing, 0, m.step };
             }
             else
             {
                 uint from = 0;
-                for (uint i = 0; i < 64; i++) if (meet_plain(told.subject, page_of(s, node.thing), node.thing, b, met, from, PLAIN_BOXES)) break;
+                for (uint i = 0; i < 64; i++) if (meet_plain(told.subject, thing, b, met, from, PLAIN_BOXES)) break;
             }
             if (met.thing == NONE) break;
             Touched t = touched(s, b, met);
-            float4 color = colored(v, s.things[met.thing].id, step_of(met), a.from + a.way * met.far, t.up, a.way);
+            float4 color = colored(v, id_of(s, met.thing), step_of(met), a.from + a.way * met.far, t.up, a.way);
             color = thin(v, color, (step_of(met) & WIRE) != 0 ? 0.0 : abs(dot(t.up, a.way)));
             // the nearest first, and the farthest falls out
             if (many == LAYERS && met.far >= fars[LAYERS - 1]) break;

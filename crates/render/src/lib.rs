@@ -19,6 +19,7 @@ mod matcap;
 mod material;
 mod moved;
 mod pace;
+mod pages;
 mod paths;
 mod placed;
 mod plain;
@@ -52,6 +53,6 @@ pub use renderer::{Drawn, Follows, Heard, OnCard, Order, Renderer, Shown, Wanted
 pub use screen::{Lay, ToScreen};
 pub use shutter::{Exposure, Lines, Rolling};
 pub use solid::{Cavity, Looks, Pane, Seen, Shine};
-pub use subject::{Form, Kind, Moves, Object, Rows, Strands, Subject, Thing};
+pub use subject::{Crowd, CrowdPlaced, Form, Kind, Moves, Object, Rows, Strands, Subject, Thing};
 pub use surface::{ONLY_WAY, Spot, Surface, Way};
 pub use tracer::{Done, Given, Limits, Load, Pixel, Plainly, Quality, Saved, Tracer};

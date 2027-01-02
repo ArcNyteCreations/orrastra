@@ -24,7 +24,7 @@ public struct Hardware : IWalk
     {
         if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
         Shapes* s = &subject.shapes;
-        uint thing = s.pages[page].first_thing + query.CommittedInstanceID(), triangle = query.CommittedPrimitiveIndex();
+        uint thing = page << IN_PAGE | query.CommittedInstanceID(), triangle = query.CommittedPrimitiveIndex();
         if (met.page == page && met.thing == thing && met.box == triangle) return true;
         Met now = { triangle_far(s, thing, triangle, a, query.CommittedRayT()), page, thing, triangle, 0 };
         if (!ends_at(subject, a, now) && !is_nearer(now.far, thing, met)) return false;
@@ -40,7 +40,7 @@ public struct Hardware : IWalk
         bool unsure = false;         // there may be something nearer than `met`, or in a shadow's way: a march did not end
         bool unseen = false;         // boxes of lines or dots were left
         uint before = spent(), boxes = 0;
-        float3 over = 1.0 / select(abs(a.way) < 1.0e-9, float3(1.0e-9), a.way);
+        float3 by = over(a.way);
         // through every page that begins nearer than what was met, the nearest first
         float last = -1.0;
         uint last_page = 0;
@@ -51,7 +51,7 @@ public struct Hardware : IWalk
             for (uint k = 0; k < s.pages_many; k++)
             {
                 Page* p = s.pages + k;
-                float3 one = (p.low - a.from) * over, two = (p.high - a.from) * over, n = min(one, two), x = max(one, two);
+                float3 one = (p.low - a.from) * by, two = (p.high - a.from) * by, n = min(one, two), x = max(one, two);
                 float enter = max(max(n.x, max(n.y, n.z)), a.near), leave = min(x.x, min(x.y, x.z));
                 bool is_left = i == 0 || enter > last || (enter == last && k > last_page);
                 if (enter <= leave + 1.0e-6 * abs(leave) && is_left && enter < next) { next = enter; page = k; }
@@ -59,13 +59,14 @@ public struct Hardware : IWalk
             if (page == NONE || next > looks_to(a, met)) break;
             last = next;
             last_page = page;
-            uint first = s.pages[page].first_thing;
+            Page* p = s.pages + page;
+            Asked own = within(p, a);
             RayQuery<RAY_FLAG_NONE> query;
-            RayDesc ray = { a.from, a.near, a.way, looks_to(a, met) };
-            query.TraceRayInline(RaytracingAccelerationStructure(s.pages[page].tree), a.any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_FORCE_OPAQUE, 0xff, ray);
+            RayDesc ray = { own.from, a.near, own.way, looks_to(a, met) };
+            query.TraceRayInline(RaytracingAccelerationStructure(p.tree), a.any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_FORCE_OPAQUE, 0xff, ray);
             while (query.Proceed())
             {
-                uint thing = first + query.CandidateInstanceID();
+                uint own_number = query.CandidateInstanceID(), thing = page << IN_PAGE | own_number;
                 if (!is_there(s, thing, a.time)) continue;
                 if (boxes++ >= BOXES_MOST || spent() - before >= SOLIDS_MOST)
                 {
@@ -81,11 +82,11 @@ public struct Hardware : IWalk
                     continue;
                 }
                 if (triangle(subject, a, query, page, met)) unsure = false;
-                if (is_plain(s.forms[thing_at(s, thing, a.time).form].kind))
+                if (is_plain(p.things[own_number].form.kind))
                 {
                     Met was = met;
                     uint at = 0;
-                    if (!meet_plain(subject, page, thing, a, met, at, 4 * PLAIN_BOXES)) unseen = true;
+                    if (!meet_plain(subject, thing, a, met, at, 4 * PLAIN_BOXES)) unseen = true;
                     if (ends_at(subject, a, met)) { query.Abort(); return true; }
                     if (a.any || met.thing != thing || (was.thing == thing && was.far == met.far)) continue;
                     unsure = false;

@@ -38,8 +38,9 @@ shared!(ThingOnCard {
     back: [V3; 3],
     at: V3,
     least: f32,
-    form: u32,
     material: u32,
+    /// The address of its [`FormOnCard`].
+    form: u64,
     id: u32,
     object: u32,
     moves: u32,
@@ -48,10 +49,19 @@ shared!(ThingOnCard {
 
 shared!(Page {
     low: V3,
-    first_thing: u32,
+    turned: u32,
     high: V3,
-    spare: u32,
+    nodes_many: u32,
     tree: u64,
+    things: u64,
+    nodes: u64,
+    made_of: u64,
+    back: [V3; 3],
+    at: V3,
+    rows: [V3; 3],
+    least: f32,
+    id: u32,
+    object: u32,
 });
 
 shared!(
@@ -102,12 +112,9 @@ shared!(SubjectOnCard {
 });
 
 shared!(ShapesOnCard {
-    forms: u64,
-    things: u64,
-    nodes: u64,
     pages: u64,
     pages_many: u32,
-    nodes_many: u32,
+    beside: u32,
     eye: V3,
     wire_wide: f32,
     wire_grows: f32,

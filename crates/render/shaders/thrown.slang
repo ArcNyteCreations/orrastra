@@ -53,14 +53,15 @@ float3 somewhere_on(Aim* aim, float which, float2 u)
     return aim.low + p * size;
 }
 
-static const uint GOES = 256; // until a ray is given up that nothing ends
+static const uint GOES = 256; // as many works as a path may take, until a ray is given up that nothing ends
 
 Met met_by<W : IWalk>(Subject* s, Asked a)
 {
     Met met;
     Stand stand;
     bool done = W.meet(s, a, met, stand);
-    for (uint i = 0; i < GOES && !done; i++) done = walk(s, a, met, stand, 512, 2 * MARCH_SOLIDS);
+    // in one walk: asked for again and again, Mesa's driver for no card reads from nowhere once no ray is left
+    if (!done) done = walk(s, a, met, stand, 512 * GOES, 2 * MARCH_SOLIDS * GOES);
     return done ? met : nothing(a.far);
 }
 
@@ -114,8 +115,13 @@ public void one_throw<W : IWalk>(Told told, uint i)
     bool is_sun = aim.lamp < lights.suns_many;
     float3 way = -from.to;
     // the light of a sun starts before everything
-    Node* all_ = s.shapes.nodes;
-    float far = is_sun ? distance(at, 0.5 * (all_.low + all_.high)) + length(all_.high - all_.low) : from.far;
+    float3 low = ENDLESS, high = -ENDLESS;
+    for (uint k = 0; is_sun && k < s.shapes.pages_many; k++)
+    {
+        low = min(low, s.shapes.pages[k].low);
+        high = max(high, s.shapes.pages[k].high);
+    }
+    float far = is_sun ? distance(at, 0.5 * (low + high)) + length(high - low) : from.far;
     float3 start = at + from.to * far;
     // this line may have been chosen by every box that the lamp is sent through
     float likely = 0.0;
@@ -213,7 +219,7 @@ public void one_throw<W : IWalk>(Told told, uint i)
             // above it, and what is sent has to be as bright as what they find
             float closer = dense / s.materials.clear[top(sides.before)].ior;
             if (bounce > 0) fell = { true, p.through * (closer * closer), sides.color, a.way, spot, sides.before, sides.beyond, 0.0, 0, bounce };
-            bool scatters = s.shapes.things[met.thing].throws == 0;
+            bool scatters = kept(&s.shapes, met.thing).throws == 0;
             ends = bounce + 1 >= e.bounces_most;
             if (ends) continue;
             float2 layer = chance.two(turn, WHICH_LAYER);

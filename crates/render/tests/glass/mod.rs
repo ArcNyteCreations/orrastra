@@ -151,8 +151,13 @@ fn clear_things_in_each_other_have_one_surface_between_them() {
         ("eye in both", &reaches, &none, 0.45, &[GLASS, 1.0], WHITE),
         ("eye in both of triangles", &reaches, &every, 0.45, &[GLASS, 1.0], WHITE),
     ];
-    for own_walk in [false, true] {
-        let mut tracer = stage.tracer(Limits { own_walk, ..SMALL });
+    // what is clear is found in all pages alike
+    for (own_walk, page) in [(false, 2), (true, SMALL.page)] {
+        let mut tracer = stage.tracer(Limits {
+            own_walk,
+            page,
+            ..SMALL
+        });
         for (name, plates, triangles, high, iors, color) in &cases {
             // straight down and aslant, but not so far that no light gets out
             for aslant in [0.0, 0.6_f64] {
@@ -558,6 +563,7 @@ fn bright_patterns_are_the_light_that_paths_find() {
         let other = Limits {
             fixed: Some([1000, 300]),
             own_walk: true,
+            page: 2,
             ..SMALL
         };
         if view.iris.is_some() {
@@ -622,7 +628,8 @@ fn patterns_under_water_are_as_bright_as_paths_find_them() {
     let view = look([0.0, 0.0, 0.9], [0.0, 1e-4, 0.0], 0.4);
     let mut mean = |throws, samples| {
         subject.lamps[0].throws = throws;
-        let mut tracer = stage.tracer(SMALL);
+        // the light of a sun starts before every page
+        let mut tracer = stage.tracer(Limits { page: 1, ..SMALL });
         tracer
             .begin(&subject, false, &view, [48, 48], quality(samples), None)
             .unwrap();

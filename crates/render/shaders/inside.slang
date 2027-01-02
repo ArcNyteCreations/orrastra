@@ -59,7 +59,7 @@ static const uint BOXES_MOST = 512;
 // The rank that a thing has for whoever is inside of it.
 uint rank_of(Subject* s, uint thing, uint material)
 {
-    return s.shapes.forms[s.shapes.things[thing].form].hollow != 0 ? AIR : s.materials.all[material].rank;
+    return kept(&s.shapes, thing).form.hollow != 0 ? AIR : s.materials.all[material].rank;
 }
 
 // What is around a place. Our own shapes are asked there, so two that only just touch are told apart as well as two that don't, and nothing
@@ -80,7 +80,7 @@ public uint2 around(Subject* subject, float3 at, float time, uint but, uint2 kno
         n = !outside && node.thing == NONE ? n + 1 : node.past;
         if (outside || node.thing == NONE || node.thing == but) continue;
         Thing t = thing_at(s, node.thing, time);
-        Form* f = s.forms + t.form;
+        Form* f = t.form;
         uint rank = all.all[t.material].rank;
         if (f.kind != RECIPE || rank == AIR || all.clear[rank].by_list != 0 || holds(there, rank)) continue;
         if (off_it((Recipe*)f.data, inward(t, at - t.at)) < 0.0) there = with(there, rank);
@@ -204,27 +204,32 @@ public bool meets_at_once(Subject* subject, Asked a, uint left, bool through, ui
     met = nothing(a.far);
     float3 from = a.from + a.way * a.near, to = a.from + a.way * a.far;
     float3 more = a.far - a.near, low = min(from, to) - more, high = max(from, to) + more;
-    Node* nodes = through ? s.nodes : s.clear_nodes;
-    uint many = through ? s.nodes_many : s.clear_many;
-    for (uint i = 0, n = 0; n < many && i < BOXES_MOST; i++)
+    // the clear ones are in one list, and all of them in their pages
+    uint pages = through ? s.pages_many : 1;
+    for (uint i = 0, n = 0, page = 0; page < pages && i < BOXES_MOST; i++)
     {
         looks++;
-        Node* node = nodes + n;
+        Page* p = s.pages + page;
+        uint many = through ? p.nodes_many : s.clear_many;
+        if (n >= many) { page++; n = 0; continue; }
+        Node* node = (through ? p.nodes : s.clear_nodes) + n;
+        uint thing = node.thing;
+        if (through && thing != NONE) thing |= page << IN_PAGE;
         bool outside = any(high < node.low) || any(low > node.high);
-        if (!outside && node.thing != NONE && !is_there(s, node.thing, a.time)) outside = true;
-        n = !outside && node.thing == NONE ? n + 1 : node.past;
-        if (outside || node.thing == NONE || node.thing == left) continue;
-        Thing t = thing_at(s, node.thing, a.time);
-        uint rank = rank_of(subject, node.thing, t.material), page = page_of(s, node.thing), at = 0;
+        if (!outside && thing != NONE && !is_there(s, thing, a.time)) outside = true;
+        n = !outside && thing == NONE ? n + 1 : node.past;
+        if (outside || thing == NONE || thing == left) continue;
+        Thing t = thing_at(s, thing, a.time);
+        uint rank = rank_of(subject, thing, t.material), at = 0;
         if (rank == AIR ? !through : holds(in_, rank)) continue;
-        if (is_plain(s.forms[t.form].kind))
+        if (is_plain(t.form.kind))
         {
-            meet_plain(subject, page, node.thing, a, met, at, PLAIN_BOXES);
+            meet_plain(subject, thing, a, met, at, PLAIN_BOXES);
             continue;
         }
         float reached = 0.0;
-        Marched m = meet_thing(s, node.thing, a, met.far, reached, MARCH_LOOKS, MARCH_SOLIDS);
-        if (m.how == MET && is_nearer(m.far, node.thing, met)) met = { m.far, page, node.thing, 0, m.step };
+        Marched m = meet_thing(s, thing, a, met.far, reached, MARCH_LOOKS, MARCH_SOLIDS);
+        if (m.how == MET && is_nearer(m.far, thing, met)) met = { m.far, page_of(thing), thing, 0, m.step };
     }
     return met.thing != NONE;
 }

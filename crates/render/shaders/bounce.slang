@@ -152,7 +152,7 @@ void give_out(Engine* e, Given* given, Spot spot, Looks looks_, Chance chance)
     uint2 shift = uint2(chance.two(0, IN_PIXEL) * 255.0 + 0.5);
     given.rough_shift = uint(looks_.rough * 255.0) | (shift.x << 16) | (shift.y << 24);
     given.moved = 0;
-    given.thing = e.subject.shapes.things[spot.met.thing].id;
+    given.thing = id_of(&e.subject.shapes, spot.met.thing);
     given.material = spot.material;
 }
 
@@ -262,7 +262,7 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
             ends = passed + 1 >= PASSES_MOST;
             return false;
         }
-        gathered = (p.sum_links & GATHERED) != 0 && s.things[p.thing].throws != 0;
+        gathered = (p.sum_links & GATHERED) != 0 && kept(s, p.thing).throws != 0;
     }
     bool not_caustic = THERE_IS_GLASS && sides.is_clear && sides.shadow != CAUSTIC;
     uint wide = pack_wide(float2(spot.wide, a.grows)), sum = bounce == 0 ? DIRECT : BOUNCED;
