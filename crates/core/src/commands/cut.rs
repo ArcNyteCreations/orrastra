@@ -3,14 +3,15 @@
 //! for it, which stays changeable and goes along with the face it was drawn on.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use orrastra_field::HandleKind;
 use orrastra_field::outline::{LinePoint, bounds};
+use orrastra_field::{Face, Handle, HandleKind};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{
     Kind, Map, Matrix, Name, Node, OutlinePoint, Range, Rotation, Scene, Setting, Turn, V3, Value, Wire, after,
     flipped, kind, lengths, minus, neat, turned, volume, write_outline,
 };
 
+use super::mirrored::{Under, across, one_side};
 use super::nodes::STEP;
 use super::places::set_origin;
 use super::steps::put_on;
@@ -29,7 +30,7 @@ const NO_SHAPE: &str =
 
 pub(super) fn list() -> Vec<Command> {
     let own = kind(CUT).expect("it is in the list");
-    let given = |s: &&Setting| !["center", "rotation", "off", "on", "stays"].contains(&&*s.id);
+    let given = |s: &&Setting| !["center", "rotation", "off", "on", "stays", "mirror_at"].contains(&&*s.id);
     let settings = own.settings.iter().filter(given).cloned().map(|mut s| {
         // what is drawn to the left or down, and what is drawn out of the face, is below 0
         if let ("size" | "depth", Kind::Number(range) | Kind::Numbers(range)) = (&*s.id, &mut s.kind) {
@@ -49,7 +50,7 @@ pub(super) fn list() -> Vec<Command> {
              sides it is always the middle: off, the size goes from there to the rim",
         )
     };
-    let across = switch(
+    let edge_to_edge = switch(
         "across",
         "From Edge to Edge",
         "Of a circle and equal sides: the location is on the rim, and the size goes on from there to the other side",
@@ -68,7 +69,7 @@ pub(super) fn list() -> Vec<Command> {
         inputs: [objects()]
             .into_iter()
             .chain(place)
-            .chain([from_middle, across, on])
+            .chain([from_middle, edge_to_edge, on, one_side()])
             .chain(settings)
             .chain([new()])
             .collect(),
@@ -278,6 +279,7 @@ fn cut(edit: &mut Edit, args: &Args) -> Result<()> {
     let depth = number(args, "depth");
     let mode = way_of(args.text("mode"), args.text("until"), depth);
     let (mut made, mut pieces): (Vec<Name>, Vec<Name>) = (vec![], vec![]);
+    let mut faces: Vec<(Name, Name)> = vec![];
     for object in &all {
         let first = on.as_ref().is_some_and(|a| a.object.as_ref() == Some(object));
         let Some(shape) = edit.object(object)?.node().cloned() else {
@@ -289,15 +291,19 @@ fn cut(edit: &mut Edit, args: &Args) -> Result<()> {
         if made.contains(&shape) || !first && !reaches(edit, object, &shape, &outline, args, mode) {
             continue;
         }
-        let settings = settings(edit, object, &outline, args, mode, on.as_ref().filter(|_| first))?;
+        let (settings, under) = settings(edit, object, &outline, args, mode, on.as_ref().filter(|_| first))?;
         let [x, y] = edit.place(&shape);
         let node = edit.add_node(CUT, [x + STEP, y])?;
         let mut one = edit.node(&node)?;
         settings.iter().for_each(|(name, value)| one.set(name, value.clone()));
         edit.put_node(&node, one);
         put_on(edit, object, &node, &node)?;
+        under.put(edit, &node, object)?;
         if WITH_PIECE.contains(&mode) {
             pieces.push(piece(edit, object, &node)?);
+        }
+        if mode == "face" {
+            faces.push((object.clone(), node.clone()));
         }
         made.push(node);
     }
@@ -307,8 +313,39 @@ fn cut(edit: &mut Edit, args: &Args) -> Result<()> {
     if !pieces.is_empty() {
         edit.pick(pieces);
     }
+    if mode == "face" {
+        // what was drawn is picked, to go on with it
+        let faces = faces.iter().map(|(object, node)| drawn_face(edit, object, node));
+        edit.state.parts = faces.collect::<Result<Vec<_>>>()?.into();
+    }
     edit.state.nodes = made.into();
     Ok(())
+}
+
+/// The face that a step has just drawn on an object, where it lies flat.
+fn drawn_face(edit: &Edit, object: &Name, step: &Name) -> Result<Anchor> {
+    let step = (step, edit.node(step)?);
+    let numbers = |name| step.1.setting(name).and_then(Value::numbers::<3>).unwrap_or_default();
+    let turn = step.1.setting("turn").and_then(Value::number).unwrap_or_default();
+    let axes = after(&turned(numbers("rotation")), &turned([0.0, 0.0, turn]));
+    let axes = flipped(&axes);
+    Ok(Anchor {
+        object: Some(object.clone()),
+        handle: Handle {
+            kind: HandleKind::Face,
+            of: vec![Face {
+                by: (&**step.0).into(),
+                solid: 0,
+                side: "+z".into(),
+                copies: vec![],
+            }],
+        },
+        on: 0,
+        rest: [0.0; 3],
+        at: numbers("center"),
+        axes: Some(axes),
+        out: Some(axes[2]),
+    })
 }
 
 /// An object that shows the piece of a cut, where it was cut from. Its origin is in the middle of it.
@@ -555,8 +592,13 @@ fn settings(
     args: &Args,
     mode: &str,
     on: Option<&Anchor>,
-) -> Result<Map> {
-    let Stands { mut all, size, side } = stands(edit, object, outline.at, &outline.turn, on)?;
+) -> Result<(Map, Under)> {
+    let Stands {
+        mut all,
+        size,
+        side,
+        under,
+    } = stands(edit, object, outline.at, &outline.turn, on, args.is("one_side"))?;
     let real = |x: f64| Value::from(x / size);
     let point = |p: &OutlinePoint| OutlinePoint {
         at: [side * p.at[0] / size, p.at[1] / size],
@@ -582,17 +624,27 @@ fn settings(
                 // the face to go up to is one of this very object, or it is of no use to it
                 let to = value.list().and_then(<[_]>::first).map(Anchor::read).transpose()?;
                 let own = to.filter(|to| to.object.as_ref().is_none_or(|of| of == object));
-                let own = own.map(|to| Anchor { object: None, ..to }.write());
+                let own = own.map(|to| {
+                    Anchor {
+                        object: None,
+                        ..under.source(&to).0
+                    }
+                    .write()
+                });
                 Value::List(own.into_iter().collect())
             }
             "rotation" | "on" => continue,
+            "wedge_side" if side < 0.0 => across(&setting.id, value)?,
             "depth" => real(number(args, "depth").abs()),
             _ if *setting.unit == *"m" => real(value.number().unwrap_or_default()),
             _ => value.clone(),
         };
         all.set(&setting.id, value);
     }
-    Ok(all)
+    if args.text("mirror") != "none" {
+        all.set("mirror_at", edit.object(object)?.transform().origin.into());
+    }
+    Ok((all, under))
 }
 
 /// A place of the world as an object has it.
@@ -603,28 +655,43 @@ pub(super) struct Stands {
     pub size: f64,
     /// -1 in a mirrored object: what is drawn along X has to be mirrored there, to be seen in the world as it was drawn.
     pub side: f64,
+    /// The mirrors of the part that the step goes under.
+    pub under: Under,
 }
 
-pub(super) fn stands(edit: &Edit, object: &Name, at: V3, turn: &Turn, on: Option<&Anchor>) -> Result<Stands> {
+/// With `one_side` a mirror of the part doesn't count, and only the side where this is has it.
+pub(super) fn stands(
+    edit: &Edit,
+    object: &Name,
+    at: V3,
+    turn: &Turn,
+    on: Option<&Anchor>,
+    one_side: bool,
+) -> Result<Stands> {
     let world = edit.world(object);
     let size = even_size(edit, object)?;
     // its own axes, each of length 1
     let own: Turn = world.turn.map(|row| row.map(|x| x / size));
     let back = flipped(&own);
     let at = minus(at, world.at);
-    let at: V3 = std::array::from_fn(|i| (0..3).map(|k| back[i][k] * at[k]).sum::<f64>() / size);
+    let mut at: V3 = std::array::from_fn(|i| (0..3).map(|k| back[i][k] * at[k]).sum::<f64>() / size);
     let mut turn = after(&back, turn);
-    let side = if volume(&world.turn) < 0.0 { -1.0 } else { 1.0 };
+    let mut on = on.cloned();
+    let under = match edit.object(object)?.node() {
+        Some(shape) if !one_side => Under::of(edit, shape, on.as_slice()),
+        _ => Under::default(),
+    };
+    under.place(&mut at, &mut turn, &mut on);
+    let side = if volume(&turn) < 0.0 { -1.0 } else { 1.0 };
     turn.iter_mut().for_each(|row| row[0] *= side);
     let mut all = Map::default();
     all.set("center", at.into());
     all.set("rotation", Rotation::of(&turn).into());
-    if let Some(on) = on {
-        let mut on = on.clone();
+    if let Some(mut on) = on {
         on.object = None;
         all.set("on", Value::List([on.write()].into()));
     }
-    Ok(Stands { all, size, side })
+    Ok(Stands { all, size, side, under })
 }
 
 /// Whether the outline comes to this shape at all, by the boxes around both. When that is not known without working the shape out, it
@@ -665,6 +732,10 @@ fn reaches(edit: &Edit, object: &Name, shape: &Name, outline: &Outline, args: &A
         };
     let edge = 1e-6 * wide;
     let beside = (0..2).all(|i| low[i] < wide - edge && high[i] > edge - wide);
+    if mode == "face" {
+        // one that the plane goes through may have no face there
+        return beside && high[2].abs() <= 1e-4 * wide;
+    }
     // what is added has to touch it, a cut to go into it
     beside && low[2] < top + if ["add", "make"].contains(&mode) { edge } else { -edge } && high[2] > bottom - edge
 }

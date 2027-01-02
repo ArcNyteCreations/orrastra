@@ -11,6 +11,8 @@ use anyhow::Result;
 use orrastra_color::{Check, Colors, Grade, Output};
 use orrastra_core::{CardShare, CardUse, Desk, Only, PAINT, Rendered, Shading, Urgency, shown_mask};
 use orrastra_gpu::{Card, Image};
+use orrastra_nodes::light::LIGHT;
+use orrastra_nodes::light::front::has_pictures;
 use orrastra_nodes::sky::skies;
 use orrastra_nodes::{Time, Want};
 use orrastra_render::{
@@ -685,12 +687,14 @@ impl Inside {
         let alone = masks.clone();
         // How materials look is asked of nodes only where a view shows it.
         let (engine, number, time) = (self.desk.engine().clone(), self.now.version, self.wanted.time);
+        let covered = |id: &Name| scene.nodes().get(id).is_some_and(|node| has_pictures(&scene, node));
         let looks = Some((number, time, masks.clone()));
         let fed = match self.rendering.looks == looks {
             true => self.rendering.fed,
             false => {
                 scene.has_paint()
                     || skies(&scene).next().is_some()
+                    || scene.nodes_typed(LIGHT).any(covered)
                     || scene.materials().iter().any(|(_, m)| m.feeds().next().is_some())
                     || scene.output_shaders().next().is_some()
             }

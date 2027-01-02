@@ -340,7 +340,7 @@ Numbers are names, not the order. An empty last column means: nothing of stage 3
 
 Lists that many pieces add to (commands, node types, `LATER` in `core/src/search.rs`, `names.txt`, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted.
 
-**Until the library (24) is there,** 3 and 17 keep a person's cutters and brushes as files in their own folder, in the library's form, and 24 takes them over. 26 exports without UVs until 27 is merged, and says so.
+**Until the library (24) is there,** 3, 11 and 17 keep a person's cutters, kit pieces and brushes as files in their own folder, in the library's form, and 24 takes them over. 26 exports without UVs until 27 is merged, and says so.
 
 **Order.** Three groups, and the first carries the stage.
 
@@ -638,7 +638,7 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *Passes if* choices 1, 2 (that corner alone) and 6 do what they say, one test each; cuts, bevels, strokes, measures and pins on a box hang where they hung after it became an outline, a cage, and a box again; cuts and bevels after a cage measure what was typed; on chance cages with crossings, inside is what a slow count of windings says, in the picture, the cut, the weight and the export, and the crossing is red; every tool leaves a closed solid closed; on the 4090, the whole way with scene and nodes, a corner dragged in a cage with sharp edges stays within 25 ms in 99 of 100 pictures at 192 triangles, and at 768 within 25 in the middle and 33 in 99 of 100, turning the view too; a cage of 12,288 can still be pulled.
 
-**First part built:** a corner or an edge of a box or of a drawn outline goes alone with *G*, its faces fold and *F* turns the fold, a crossing is red, and *Back to a Box*. Points, edges and faces of a free shape are pulled alike. How it works: DESIGN.md, *Pulling*. **Then:** loop cut, by hand and in scripts. **Left:** the curved bridge, splitting a face with the cutter, and Add a Section (see *No tool is there only to keep a mesh tidy*); extrude and inset on a cage; only what is near the hand worked out anew; the speeds on the 4090; the old names for scripts.
+**First part built:** a corner or an edge of a box or of a drawn outline goes alone with *G*, its faces fold and *F* turns the fold, a crossing is red, and *Back to a Box*. Points, edges and faces of a free shape are pulled alike. How it works: DESIGN.md, *Pulling*. **Then:** loop cut, by hand and in scripts. **In place of a knife:** the cutter draws any outline on a flat face or a round wall, and what is inside is a face that can be pulled (DESIGN.md, *The cutter*). **Left:** the curved bridge, and Add a Section (see *No tool is there only to keep a mesh tidy*); extrude and inset on a cage; only what is near the hand worked out anew; the speeds on the 4090; the old names for scripts.
 
 ### 8. Origins, copies, order among objects
 
@@ -662,13 +662,13 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *Passes if* a changed copy keeps its change when the count grows; the middle of a mirror has no seam and no doubled edge; 1,000 copies cost the drag no more than one.
 
-**Built, first two parts.** Rows, grids and rings of any steps that cut or add, as one step, by V while cutting, by a drag or by a command, with copies left out, moved, turned, sized or deepened. How it works: DESIGN.md, *Patterns*. Left, in this order: the time of a drag on a real card; the mirrored part; along an edge and over a face. Bevels of edges picked by hand (piece 4) aren't repeated yet.
+**Built.** Rows, grids and rings of any steps that cut or add, along edges and over a face, as one step, by V while cutting, by a drag or by a command, with copies left out, moved, turned, sized or deepened. Mirrored parts that are worked on from either side, and cuts that are mirrored while they are made. How it works: DESIGN.md, *Patterns* and *Mirrored parts*. **Left:** the line of a pattern follows its face but not a new outline of it; a slice of the part repeated around an axis (C-146); bevels of edges picked by hand (piece 4) aren't repeated; drawing the path of a pattern by hand.
 
 ### 11. Lines, slots, holes, hardware
 
 *A person can* draw a panel line along edges or freely, cut slots, vents and real holes for real screws, and drop in bolts, rivets and small parts that ride on the face.
 
-**Built:** lines and slots as kinds of cut, clicked point by point with arcs, closed on the first point or with round or flat ends; square, V or round; straight in, or following the surface over edges and round walls, or round the whole part; pulled point by point; lines beside the edges of picked faces; crossings closed. Holes, screws, rivets, vents, panels and handles in metric and inch sizes, dropped, drawn as a box, or along edges; threads as real ridges when asked for. How it works: DESIGN.md, *The cutter*. **Left:** parts of one's own as hardware; greebles; a material of its own for a screw; shading only; a line where two shapes cross; round bevels on lines that follow the surface.
+**Built:** lines and slots as kinds of cut, clicked point by point with arcs, closed on the first point or with round or flat ends; square, V or round; straight in, or following the surface over edges and round walls, or round the whole part; pulled point by point; lines beside the edges of picked faces; crossings closed. Holes, screws, rivets, vents, panels and handles in metric and inch sizes, dropped, drawn as a box, or along edges, and moved along their face by hand; threads as real ridges when asked for. Kit pieces: parts of one's own, kept with a picture, found in a box, put on a face with a click, joined or cut in, bent around a round wall, and swapped for others. How it works: DESIGN.md, *The cutter*. **Left:** points where kit pieces snap to each other, and walls filled with them; paint and sculpted shapes in a kit piece; greebles; a material of its own for a screw; shading only; a line where two shapes cross; thin lines without breaks when seen from afar in Solid; moving from one face to another; round bevels on lines that follow the surface.
 
 The old Slot, Panel Line and Plug as kinds of cut. Panel lines may stand as shading only, and be made real by a switch.
 
@@ -724,13 +724,15 @@ Draw, clay, grab, smooth, flatten, crease, pinch and trim in sight; the old app'
 
 *Passes if* test 4 holds in the app; a stroke next to a sharp edge leaves the edge sharp, and one over it leaves no crease; undo of 100 strokes gives back the same bits; the file opens as the same shape on another card without playing a stroke; a scene killed in the middle of a stroke comes back without that stroke at worst; the strokes of the old test scenes give the old shape within a named difference.
 
-**Built:** what a sculpt is kept in, the crate `sculpt` with 36 brushes (claw, sword, mace, fist and branch among them, shaping only, and all of the old app's but *Project* and *Mask*, which come with 19), the step *Sculpt* of a part, which also plays the old app's strokes, the finished tiles in the file and in the session, and sculpting by hand in the 3D view: the ring, size and strength by the mouse, the pressure and the eraser of a pen, mirrors, and taking a sculpt off as an object (DESIGN.md, *Sculpting*). **Left:** moving and turning a part, which needs the masks of 19; sharpening, evening and rounding a whole shape (rounding edges, smoothing, blurring, growing and bumps are steps already).
+**Built:** what a sculpt is kept in, the crate `sculpt` with 36 brushes that shape (claw, sword, mace, fist and branch among them, and all of the old app's but *Project*, which comes with 19), the step *Sculpt* of a part, which also plays the old app's strokes, the finished tiles in the file and in the session, and sculpting by hand in the 3D view: the ring, size and strength by the mouse, the pressure and the eraser of a pen, mirrors, and taking a sculpt off as an object (DESIGN.md, *Sculpting*). **Left:** moving and turning a part, which needs the masks of 19; sharpening, evening and rounding a whole shape (rounding edges, smoothing, blurring, growing and bumps are steps already).
 
 ### 19. Masks, groups, sculpt layers
 
 *A person can* protect parts, hide them, work in groups, keep detail in layers with a strength, and make a shape even again.
 
 *Passes if* a masked place does not change by a bit; a layer at strength 0 is the shape without it, at 1 the shape as sculpted; a made-even half is the other's mirror exactly.
+
+**Built:** the steps *Sculpt* as layers with a strength; the Mask brush, which paints what other brushes leave alone, its eraser, and turning a mask around (*Ctrl+I*) or taking it off (*Alt+M*). **Left:** blurring, growing and shrinking a mask (P-046), masks by shape (P-047) and from the surface (P-048); moving and turning what is not masked; the Project brush; groups, hiding and made-even halves.
 
 ### 20. Paint layers and rules
 

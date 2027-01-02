@@ -34,7 +34,7 @@ pub(crate) struct Recover {
     /// The question about the file is on screen.
     asks: bool,
     /// The small pictures on screen, for the places after the 3D views.
-    shows: Vec<Arc<Thumbnail>>,
+    pub(crate) shows: Vec<Arc<Thumbnail>>,
     /// What the last small picture shows, and when it was asked for.
     wanted: Option<(Arc<Wanted>, u64, Instant)>,
 }

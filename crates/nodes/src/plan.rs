@@ -8,9 +8,11 @@ use std::sync::{Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orrastra_scene::outside::{self, Print};
-use orrastra_scene::{Frames, Kind, Map, Matrix, Name, NodeKind, Opened, Scene, User, Value, still_frames};
+use orrastra_scene::{
+    Channel, Frames, Kind, Map, Matrix, Name, Node, NodeKind, Opened, Scene, User, Value, still_frames,
+};
 
-use crate::call::{SKIPPED, film_frame, skips};
+use crate::call::{Past, SKIPPED, film_frame, skips};
 use crate::channels::{moves, setting_at};
 use crate::key::KeyMaker;
 use crate::linked::{self, look};
@@ -47,7 +49,7 @@ pub(crate) enum How {
     Code {
         code: &'static NodeCode,
         kind: &'static NodeKind,
-        settings: Vec<Value>,
+        settings: Box<[Value]>,
         muted: bool,
         time: Option<Time>,
         id: Option<Name>,
@@ -56,6 +58,7 @@ pub(crate) enum How {
         camera: Option<Box<Seen>>,
         /// Where the objects stand that it reads.
         placed: Box<[Option<Matrix>]>,
+        past: Box<Past>,
         /// When the name of a file comes in by a wire.
         names: Option<Box<Scene>>,
         /// For a type that has what comes before it worked out itself.
@@ -934,6 +937,7 @@ impl Plan {
                 | Reads::Camera
                 | Reads::Objects
                 | Reads::Places(_)
+                | Reads::Past(_)
                 | Reads::Step
                 | Reads::World => {}
             }
@@ -1004,6 +1008,11 @@ impl Plan {
             if !rest(scene, kind, setting) {
                 frames = Frames::NONE;
             }
+        }
+        let mut past = Past::default();
+        for read in code.reads.iter().filter(|_| !muted) {
+            let Reads::Past(ids) = *read else { continue };
+            past = before_now(scene, node, kind, ids, now);
         }
         let mut shot: Arc<[Output]> = Arc::new([]);
         let mut shot_key = None;
@@ -1082,6 +1091,9 @@ impl Plan {
         for place in &placed {
             key.text(&place.map_or(Value::Null, |place| place.value()).write_short());
         }
+        for x in past.of.iter().flat_map(|(_, all)| all) {
+            key.number(x.to_bits());
+        }
         if let Some(shot) = &shot_key {
             key.key(shot);
         }
@@ -1140,7 +1152,7 @@ impl Plan {
             step,
             code,
             kind,
-            settings,
+            settings: settings.into(),
             muted,
             time,
             id,
@@ -1148,6 +1160,7 @@ impl Plan {
             files: files.into(),
             camera: seen.map(Box::new),
             placed: placed.into(),
+            past: past.into(),
             shot,
             names: by_wire.then(|| Box::new(scene.clone())),
             within: within.then(|| {
@@ -1396,5 +1409,40 @@ fn cannot(node: &Name, title: Name, why: Wrong) -> Spec {
         inputs: vec![],
         frames: Frames::ALL,
         passing: false,
+    }
+}
+
+/// Moments of the past that are looked at, at the most. Further on they lie further apart.
+const MOMENTS: f64 = 100_000.0;
+
+/// What these settings were from frame 0 to now, by their keys. An expression may hang on anything, so it counts as it is now.
+fn before_now(scene: &Scene, node: &Node, kind: &NodeKind, ids: &[&'static str], now: Time) -> Past {
+    let action = node.action().and_then(|a| scene.actions().get(a));
+    let told = node.all().map("expr");
+    let keyed = |id: &&str| {
+        let channel = action.and_then(|action| action.channel(id));
+        channel.is_some_and(|c| Channel::read(c).moves()) && told.is_none_or(|all| all.get(id).is_none())
+    };
+    if now.frame <= 0.0 || !ids.iter().any(keyed) {
+        return Past::default();
+    }
+    let apart = f64::max(0.5, now.frame / MOMENTS);
+    let many = (now.frame / apart).ceil() as usize;
+    let frames: Vec<f64> = (0..many).map(|i| i as f64 * apart).chain([now.frame]).collect();
+    let each = ids.iter().map(|id| {
+        let setting = kind.setting(id).expect("a setting of this type");
+        let at = |frame: f64| {
+            let now = setting_at(scene, "", node, setting, now.at(frame), None);
+            now.number().unwrap_or_default()
+        };
+        let all = match keyed(id) {
+            true => frames.iter().map(|frame| at(*frame)).collect(),
+            false => vec![at(now.frame); frames.len()],
+        };
+        (*id, all)
+    });
+    Past {
+        of: each.collect(),
+        seconds: frames.iter().map(|frame| now.at(*frame).seconds()).collect(),
     }
 }

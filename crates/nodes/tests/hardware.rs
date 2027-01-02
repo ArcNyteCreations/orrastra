@@ -249,3 +249,20 @@ fn a_screw_fits_its_nut_by_the_standard() {
     assert!((met(-7.5) - 5.0).abs() < 2e-3, "{}", met(-7.5));
     assert!((met(-8.25) - 4.25).abs() < 2e-3, "{}", met(-8.25));
 }
+
+/// What the window hides for a kind may still be set from before, for a screw with a real thread for one.
+#[test]
+fn settings_that_are_not_shown_change_nothing() {
+    let hidden = r#""fit": "loose", "thread": "real", "pitch": 0.05, "left": true, "length": 0.03, "tip": 90"#;
+    for what in [
+        r#""what": "rivet""#,
+        r#""what": "vent""#,
+        r#""what": "handle""#,
+        r#""what": "panel", "held": "screws""#,
+        r#""what": "panel", "held": "holes""#,
+    ] {
+        let [with, without] =
+            [format!("{{{what}, {hidden}}}"), format!("{{{what}}}")].map(|all| format!("{:?}", put(&all)));
+        assert!(with == without, "{what}");
+    }
+}

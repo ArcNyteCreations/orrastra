@@ -12,6 +12,7 @@ cost something, and out when it no longer applies.
 - [docs/STAGE3.md](docs/STAGE3.md): the design and the pieces of the next stage, the picture engine. Nothing of it is built before the
   foundation's clean-up pass is merged, except its tests on the owner's PC (piece 0).
 - [docs/STAGE4.md](docs/STAGE4.md): the same for the stage after, making things by hand. Its pieces wait for the parts of stage 3 they name, except its tests.
+- [docs/STAGE5.md](docs/STAGE5.md): the same for things that move. Nothing of it is built before stage 4 is done, except its tests. Whoever writes a piece of stage 3 or 4 reads its table *What stages 3 and 4 must still leave room for*.
 - [docs/DECISIONS.md](docs/DECISIONS.md): what is settled in the code, and what is still open. Don't settle an open one
   by accident.
 - The old app, [orrun-fx](https://github.com/ArcNyteCreations/orrun-fx), is for reading only: no fixes, branches or issues
@@ -94,6 +95,7 @@ Builds go quicker so (4 cores, measured Dec 31):
 Tests need a Vulkan driver. Without a graphics card, Mesa's software driver does it. On Linux:
 `apt-get install libfontconfig-dev mesa-vulkan-drivers vulkan-validationlayers` (the last is Vulkan's own checker; debug builds and tests use
 it when it is there, and a mistake it finds fails the test). On GitHub's Windows machines `ci/software-vulkan.ps1` sets it up.
+The picture tests go quicker with `GALLIVM_PERF=nopt`; on Linux say `ulimit -s 65536` first, or the driver may run out of stack.
 To try the window without a screen: `ci/see-window.sh`.
 
 **All checks on GitHub together take 15 minutes at most, waiting for a machine included.** They run side by side, so when one nears 9 minutes, split it into two jobs in

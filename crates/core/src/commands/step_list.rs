@@ -15,7 +15,7 @@ use super::{Args, Command, Run, maybe, new, nodes, plain, text};
 use crate::steps::{Steps, each_face, lost_parts, main_wire};
 use crate::{Edit, State, graph};
 
-const PICKED: fn(&State) -> Option<&'static str> = |s| s.nodes.is_empty().then_some("No step is picked");
+pub(super) const PICKED: fn(&State) -> Option<&'static str> = |s| s.nodes.is_empty().then_some("No step is picked");
 
 pub(super) fn list() -> Vec<Command> {
     let object = || {
@@ -435,7 +435,7 @@ fn wire(edit: &mut Edit, steps: &Steps, at: usize, order: &[Name]) -> Result<()>
     Ok(())
 }
 
-fn move_to(edit: &mut Edit, steps: &Steps, at: usize, nodes: &[Name], order: &[Name]) -> Result<()> {
+pub(super) fn move_to(edit: &mut Edit, steps: &Steps, at: usize, nodes: &[Name], order: &[Name]) -> Result<()> {
     let old = &steps.chains[at].steps;
     if old[..] == *order {
         return Ok(());

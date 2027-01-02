@@ -26,7 +26,7 @@ pub(super) fn list() -> Vec<Command> {
     const WINDOW: &str = "Window";
     const PANEL: &str = "Panel";
     const SPACE: &str = "Workspace";
-    let rows: [Row; 42] = [
+    let rows: [Row; 44] = [
         (
             "Sidebar",
             "toggle_sidebar",
@@ -71,6 +71,15 @@ pub(super) fn list() -> Vec<Command> {
             "script console",
             "Show or hide the place to write scripts",
             ask!(Arrange::Toggle(Editor::Python)),
+        ),
+        (
+            "Render Window",
+            "toggle_render_window",
+            &["F11"],
+            (WINDOW, 1),
+            "image editor picture slots compare result",
+            "Show or hide the pictures of your renders, while they come and after, and compare two",
+            ask!(Arrange::Toggle(Editor::Render)),
         ),
         (
             "Next Panel",
@@ -269,6 +278,15 @@ pub(super) fn list() -> Vec<Command> {
             "editor type claude mcp agent",
             "Show in this panel what AI programs do",
             ask!(Arrange::Become(Editor::Ai)),
+        ),
+        (
+            "Render Here",
+            "panel_render",
+            &[],
+            (PANEL, 0),
+            "editor type image picture slots compare",
+            "Show the pictures of your renders in this panel",
+            ask!(Arrange::Become(Editor::Render)),
         ),
         (
             "Pin",

@@ -195,19 +195,23 @@ fn nodes_answer_as_the_old_app() {
         Value::Map(node) => text(node, "type").map(str::to_string),
         _ => None,
     }));
-    // cut.rs, hardware.rs, objects.rs, extrude.rs and move_faces.rs beside this look at cuts and faces; crates/view/tests/picture.rs, like_cycles.rs,
+    // cut.rs, hardware.rs, kit.rs, objects.rs, extrude.rs, bridge.rs and move_faces.rs beside this look at cuts and faces; crates/view/tests/picture.rs, like_cycles.rs,
     // simulations.rs, copies.rs, linked.rs, sculpt.rs and strokes.rs look at these, crates/core/tests/lights.rs at lights, pull.rs
-    // there at cages, sky.rs and models.rs beside this at model files, cables.rs at what hangs, and engine.rs of the view at energy surfaces
+    // there at cages, sky.rs and models.rs beside this at model files, cables.rs at what hangs, screens.rs at windows, and engine.rs of the view
+    // at energy surfaces and how thick curves are
     let others = [
         "cage",
         "cut",
         "hardware",
+        "kit_piece",
         "object_shape",
         "extrude_faces",
+        "bridge_faces",
         "pattern",
         "move_faces",
         "field_stretch",
         "particle_step",
+        "curve_radius",
         "push_apart",
         "change_copy",
         "linked_scene",
@@ -226,7 +230,7 @@ fn nodes_answer_as_the_old_app() {
     here.iter()
         // cameras.rs and paint.rs beside this look at them
         .filter(|of| {
-            !["camera_", "mask_", "paint_", "tex_"]
+            !["camera_", "mask_", "paint_", "tex_", "window"]
                 .iter()
                 .any(|start| of.starts_with(start))
         })
@@ -340,6 +344,7 @@ fn check(works: &Works, bench: &Bench, case: &Map) -> Result<Option<&'static str
             let files = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/old-app/files/");
             settings.set("image", (*format!("{files}{name}")).into());
         }
+        as_it_was(text(one, "type").unwrap(), &mut settings);
         let mut made = Node::new(text(one, "type").unwrap(), settings, [0.0; 2]);
         if &*made.kind == "value_image" {
             // it knew of no other way
@@ -604,7 +609,7 @@ fn same_data(bench: &Bench, name: &str, made: &Data, want: &Value, case: &Map) -
         (Data::Geometry(made), Value::Map(want)) if want.get("counts").is_some() => {
             same(bench, text(case, "type").unwrap(), made, want, frame)
         }
-        (Data::Field(made), Value::Map(want)) => same_shape(made, want),
+        (Data::Field(made), Value::Map(want)) => same_shape(made, want, text(case, "type") == Some("field_spline")),
         (Data::Objects(made), Value::Map(want)) => same_boxes(made, want),
         (Data::Nothing, Value::Map(want))
             if text(want, "is") == Some("Bundle") && want.get("rigid_boxes").is_none() =>
@@ -660,7 +665,8 @@ fn source(scene: &mut Scene, from: &str, case: &Map) -> Result<String, &'static 
     let one = GRAPH.map("nodes").unwrap().map(name).unwrap();
     let of = text(one, "type").unwrap();
     if codes().any(|code| code.of == of) {
-        let settings = one.map("params").cloned().unwrap_or_default();
+        let mut settings = one.map("params").cloned().unwrap_or_default();
+        as_it_was(of, &mut settings);
         scene.set_node(name, Node::new(of, settings, [0.0; 2]));
         for ends in GRAPH.get("wires").and_then(Value::list).unwrap() {
             let [from, to] = [0, 1].map(|i| ends.list().unwrap()[i].text().unwrap());
@@ -1015,14 +1021,28 @@ fn same(bench: &Bench, of: &str, made: &Geometry, want: &Map, frame: f64) -> Res
     Ok(())
 }
 
-/// Its box, on which side of the surface 64 places around it are, and how far a few rays go until they meet it.
-fn same_shape(made: &Arc<Shape>, want: &Map) -> Result<(), String> {
+/// What the old app always did, and only a choice does now.
+fn as_it_was(of: &str, settings: &mut Map) {
+    match of {
+        "field_spline" => settings.set("smooth", false.into()),
+        "field_curve" => settings.set("corner_angle", 0.0.into()),
+        _ => {}
+    }
+}
+
+/// Its box, on which side of the surface 64 places around it are, and how far a few rays go until they meet it. `tight`: ours may be
+/// smaller, as the old app takes the same room all around a curve, and we know how far an outline goes.
+fn same_shape(made: &Arc<Shape>, want: &Map, tight: bool) -> Result<(), String> {
     let gauge = Gauge::new(made);
     let [low, high] = gauge.bounds();
     let theirs = flat(want.get("bounds").unwrap());
     let size = (0..3).map(|k| theirs[k + 3] - theirs[k]).fold(0.0, f64::max);
     let most = (size * 1e-5).max(1e-5);
-    if low.iter().chain(&high).zip(&theirs).any(|(a, b)| (a - b).abs() > most) {
+    let room = if tight { size * 0.06 } else { most };
+    if (0..3).any(|k| {
+        let inside = [low[k] - theirs[k], theirs[k + 3] - high[k]];
+        inside.iter().any(|d| *d < -most || *d > room)
+    }) {
         return Err(format!("its box is {low:?} to {high:?}, not {theirs:?}"));
     }
     let none = Map::default();

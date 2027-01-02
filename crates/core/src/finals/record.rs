@@ -28,6 +28,8 @@ const MADE: &str = "made.txt";
 const GOING: &str = "going";
 /// How the files of pictures that wait begin.
 const WAITS: &str = "waits-";
+/// There from when a render window looks last, so that whoever renders shows how far the picture is.
+const WATCHED: &str = "watched";
 /// There from when a window starts that process until it holds its turn.
 const STARTING: &str = "starting";
 /// After so long it is not coming any more.
@@ -182,7 +184,7 @@ fn text(path: &Path) -> Value {
     path.to_string_lossy().as_ref().into()
 }
 
-fn short(all: Vec<(&str, Value)>) -> String {
+pub(super) fn short(all: Vec<(&str, Value)>) -> String {
     let all: Map = all.into_iter().map(|(name, value)| (name.into(), value)).collect();
     Value::Map(all).write_short()
 }
@@ -193,7 +195,7 @@ const BLOCK: usize = 4096;
 
 /// Whoever reads it finds the old one or the new one. It is not forced to the disk: this is written every second, and after the PC went
 /// down an older one is as good. On a full drive it goes over the old one's text, or nobody would hear that it is full.
-fn swap(path: &Path, all: Vec<(&str, Value)>) -> Result<()> {
+pub(super) fn swap(path: &Path, all: Vec<(&str, Value)>) -> Result<()> {
     let fresh = path.with_extension(format!("{}", std::process::id()));
     let mut words = short(all).into_bytes();
     words.resize(words.len().max(BLOCK), b' ');
@@ -209,15 +211,34 @@ fn swap(path: &Path, all: Vec<(&str, Value)>) -> Result<()> {
         }
         return Err(e).with_context(|| format!("{} can't be written", path.display()));
     }
-    let mut did = fs::rename(&fresh, path);
+    put_over(&fresh, path)
+}
+
+pub(super) fn put_over(fresh: &Path, path: &Path) -> Result<()> {
+    let mut did = fs::rename(fresh, path);
     for _ in 0..20 {
         if did.is_ok() {
             break;
         }
         std::thread::sleep(Duration::from_millis(5)); // on Windows somebody may be reading the old one
-        did = fs::rename(&fresh, path);
+        did = fs::rename(fresh, path);
     }
     did.with_context(|| format!("{} can't be written", path.display()))
+}
+
+/// A value as a person reads it, without its unit.
+pub(super) fn text_of(value: &Value) -> String {
+    match value {
+        Value::List(all) => all.iter().map(text_of).collect::<Vec<_>>().join(", "),
+        value if *value == true.into() => "on".into(),
+        value if *value == false.into() => "off".into(),
+        value => match (value.text(), value.number()) {
+            (Some(text), _) => text.to_owned(),
+            (_, Some(n)) if n.abs() < 1e-4 || n.abs() > 1e9 => n.to_string(),
+            (_, Some(n)) => ((n * 1e4).round() / 1e4).to_string(),
+            _ => value.write_short(),
+        },
+    }
 }
 
 /// Whether it says that a drive has no room, or no more for this person.
@@ -227,7 +248,7 @@ pub fn is_full(e: &std::io::Error) -> bool {
 }
 
 /// None also while somebody is just putting another one there.
-fn read(path: &Path) -> Option<Map> {
+pub(super) fn read(path: &Path) -> Option<Map> {
     Value::read(&fs::read_to_string(path).ok()?).ok()?.map().cloned()
 }
 
@@ -517,7 +538,21 @@ impl Finals {
 
     /// Whether a hand moved so shortly ago. What was written long ago means nothing, whoever wrote it.
     pub fn hand_moved(&self, within: Duration) -> bool {
-        let at = fs::read_to_string(self.0.join(HAND))
+        self.was(HAND, within)
+    }
+
+    /// Marks that a render window is open, so that pictures are shown while they come.
+    pub(crate) fn watches(&self) {
+        let _ = fs::write(self.0.join(WATCHED), millis().to_string()); // without it there is a picture at the end
+    }
+
+    /// Whether somebody looked so shortly ago.
+    pub fn watched(&self, within: Duration) -> bool {
+        self.was(WATCHED, within)
+    }
+
+    fn was(&self, mark: &str, within: Duration) -> bool {
+        let at = fs::read_to_string(self.0.join(mark))
             .ok()
             .and_then(|t| t.trim().parse::<u128>().ok());
         at.is_some_and(|at| millis().abs_diff(at) < within.as_millis())

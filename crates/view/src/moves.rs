@@ -15,7 +15,9 @@ use orrastra_scene::{
     Matrix, Name, Rotation, STILL, Scene, Time, V3, after, back, flipped, minus, nearest, unit, volume,
 };
 
-use crate::engine::{lamp, rows};
+use crate::coats::Coats;
+use crate::engine::{Tells, in_front, lamp, rows};
+use crate::materials::Materials;
 use crate::parts::{Part, Parts, Source, is_lit_by_keys};
 
 /// When a picture gets its light.
@@ -526,7 +528,8 @@ impl Parts {
     }
 
     /// What of a subject made of these moves while the shutter is open: objects and lamps by their own places. For jobs only.
-    pub fn moves(&self, subject: &Subject, scene: &Scene, shutter: &Shutter, job: &Arc<Job>) -> Result<Moves> {
+    pub fn moves(&self, subject: &Subject, results: &Results, shutter: &Shutter, job: &Arc<Job>) -> Result<Moves> {
+        let scene = &results.scene;
         let movers = scene.movers();
         let moves = |id: &Name| movers.contains(id) && blurs(scene, id);
         let parts = self.all.iter().zip(0..).filter(|(part, _)| moves(&part.object));
@@ -570,8 +573,14 @@ impl Parts {
             Some((number, taken(way, thing.id, &thing.place)))
         });
         let object = |(part, way): (&u32, &Vec<Pose>)| (*part, way.iter().map(|s| rows(&s.place, &OWN)).collect());
-        let lamps = lamps.iter().zip(ways).filter_map(|((number, _), way)| {
-            let all: Option<Vec<Lamp>> = way?.iter().map(|s| Some(lamp(s.light.as_ref()?, &s.place))).collect();
+        let old = Coats::default();
+        let materials = Materials::new(Some(results), Coats::default(), &old, &Tells::Lit);
+        let mut pictures = subject.light_pictures.clone();
+        let lamps = lamps.iter().zip(ways).filter_map(|((number, id), way)| {
+            // the same pictures all along
+            let covers = in_front(scene, id, &materials).unwrap_or_default();
+            let at = |s: &Pose| Some(lamp(s.light.as_ref()?, &covers, &s.place, &mut pictures));
+            let all: Option<Vec<Lamp>> = way?.iter().map(at).collect();
             Some((*number, all?))
         });
         Ok(Moves {

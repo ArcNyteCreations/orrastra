@@ -25,7 +25,11 @@ void paint(uint2 at : SV_DispatchThreadID)
     if (any(at >= uint2(v.size))) return;
     Seen s = shown(v, at.y * uint(v.size.x) + at.x);
     float4 color = { backdrop(v, float2(at) + 0.5), NOTHING };
-    if (s.id != NONE) color = colored(v, s.id, s.step, unpack_way16(s.facing), ray(v, float2(at) + 0.5 + v.shift).way);
+    if (s.id != NONE)
+    {
+        Ray r = ray(v, float2(at) + 0.5 + v.shift);
+        color = colored(v, s.id, s.step, r.from + r.way * s.far, unpack_way16(s.facing), r.way);
+    }
     pictures[v.color][at] = color;
 }
 

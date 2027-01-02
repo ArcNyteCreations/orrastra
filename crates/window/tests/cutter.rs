@@ -5,7 +5,7 @@ mod stage;
 
 use std::time::{Duration, Instant};
 
-use orrastra_core::{Look, Preferences};
+use orrastra_core::{Desk, Folders, Look, Preferences, Start};
 use orrastra_scene::{Node, V3, Value};
 use orrastra_ui::{Event, Rect, rect};
 use stage::{Camera, Stage};
@@ -749,6 +749,132 @@ fn a_cut_is_repeated_by_hand() {
     has(&ring, "center", &[0.0, 0.0, 0.5]);
 }
 
+/// On the side of a mirrored part that is the image, a cut and its copies go as the hand does, and the plane goes with its arrow.
+#[test]
+fn a_mirrored_part_is_cut_and_repeated_on_either_side() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    s.window.desk().run("mirror_part", []);
+    s.until(|n| n.scene.nodes().len() == 2);
+    let mirror = s.now().nodes[0].clone();
+
+    run(&mut s, "tool_cut_circle");
+    let [from, to] = [[-0.3, 0.1, 1.0], [-0.25, 0.1, 1.0]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 3);
+    s.write("100mm");
+    s.key("V");
+    for _ in 0..3 {
+        let to = at(&mut s, [-0.15, 0.1, 1.0]);
+        s.go([to[0] + 3.0, to[1]]);
+        s.go(to);
+        s.until(|_| true);
+    }
+    s.key("X");
+    s.write("150mm");
+    // a click on a button over the view is for the button
+    let magnet = s.place("Snap   Shift+Tab");
+    let was = s.window.look().handling.snapping.on;
+    s.click(magnet);
+    assert_ne!(s.window.look().handling.snapping.on, was);
+    let to = at(&mut s, [-0.15, 0.1, 1.0]);
+    s.click(to);
+    s.until(|n| n.scene.nodes().len() == 4 && n.nodes.len() == 1);
+    photo(&mut s, &mut camera, "pattern-on-mirrored");
+    let row = pattern(&s).unwrap();
+    has(&row, "spacing", &[0.15]);
+    has(&cuts(&s)[0], "center", &[0.3, 0.1, 0.5]); // on the half that is there
+    let top = |s: &Stage| s.now().scene.objects().iter().next().unwrap().1.node().cloned();
+    assert_eq!(top(&s), Some(mirror.clone()));
+
+    run(&mut s, "tool_select");
+    let nodes = [("nodes", Value::List([Value::Text(mirror.clone())].into()))];
+    s.window.desk().run("select_nodes", nodes);
+    s.until(|n| n.nodes.first() == Some(&mirror));
+    photo(&mut s, &mut camera, "mirror-plane");
+    let [from, to] = [[0.04, 0.0, 0.5], [0.14, 0.0, 0.5]].map(|p| at(&mut s, p));
+    s.go(from);
+    s.press();
+    s.go([(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0]);
+    s.go(to);
+    s.step(vec![]);
+    photo(&mut s, &mut camera, "mirror-plane-moved");
+    s.release();
+    let center = |n: &orrastra_core::State| {
+        let at = n
+            .scene
+            .nodes()
+            .get(&mirror)
+            .unwrap()
+            .setting("center")
+            .and_then(Value::numbers::<3>);
+        at.unwrap_or_default()[0]
+    };
+    s.until(|n| (center(n) - 0.1).abs() < 0.01);
+}
+
+/// While the hand repeats a cut, E puts it along the edges of its face and F over all of it, as far apart as the hand said, also where
+/// the part is mirrored.
+#[test]
+fn a_cut_is_repeated_along_edges_and_over_a_face() {
+    for (key, layout, next) in [("E", "along", -0.28), ("F", "area", -0.26)] {
+        let mut s = cube();
+        let mut camera = Camera::new(&s);
+        s.window.desk().run("mirror_part", []);
+        s.until(|n| n.scene.nodes().len() == 2);
+        run(&mut s, "tool_cut_circle");
+        let [from, to] = [[-0.4, 0.0, 1.0], [-0.37, 0.0, 1.0]].map(|p| at(&mut s, p));
+        s.drag(from, to);
+        s.until(|n| n.scene.nodes().len() == 3);
+        s.write("100mm");
+        s.key("V");
+        for by in [3.0, 0.0] {
+            s.until(|_| true);
+            let to = at(&mut s, [next, 0.0, 1.0]);
+            s.go([to[0] + by, to[1]]);
+        }
+        s.until(|n| n.scene.nodes().len() == 4);
+        s.key(key);
+        let is = |n: &Node| n.setting("layout").and_then(Value::text) == Some(layout);
+        s.until(|n| n.scene.nodes().iter().any(|(_, n)| is(n)));
+        photo(&mut s, &mut camera, &format!("pattern-{layout}"));
+        assert_eq!(s.now().scene.nodes().len(), 4);
+        has(&pattern(&s).unwrap(), "spacing", &[next + 0.4]);
+        // the cut and its copies are two steps to undo
+        s.key("Ctrl+Z");
+        s.until(|n| n.scene.nodes().len() == 3);
+    }
+}
+
+/// M while cutting mirrors the cut across the part's own planes, which are drawn then. The next cut is not mirrored.
+#[test]
+fn a_cut_is_mirrored_while_it_is_made() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    let draws = |s: &mut Stage, many: usize| {
+        run(s, "tool_cut_box");
+        let [from, to] = [[-0.4, -0.4, 1.0], [-0.15, -0.25, 1.0]].map(|p| at(s, p));
+        s.drag(from, to);
+        s.until(|n| n.scene.nodes().len() == many);
+        s.write("100mm");
+    };
+    draws(&mut s, 2);
+    s.key("M");
+    s.key("M");
+    s.until(|_| true);
+    photo(&mut s, &mut camera, "mirrored-cut");
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    let word = |s: &Stage, i: usize| cuts(s)[i].setting("mirror").and_then(Value::text).map(str::to_owned);
+    assert_eq!(word(&s, 0).as_deref(), Some("y"));
+    s.key("Ctrl+Z");
+    s.until(|n| n.scene.nodes().len() == 1);
+    draws(&mut s, 2);
+    s.key("Return");
+    s.until(|n| n.nodes.len() == 1);
+    assert_eq!(word(&s, 0).as_deref(), Some("none"));
+}
+
 /// A shape of more than 128 cuts has a mesh for the old way of drawing. The hand waited for that at each move.
 #[test]
 fn many_copies_go_with_the_hand() {
@@ -1053,6 +1179,49 @@ fn screws_are_dropped_on_a_face() {
     assert_eq!(screw.setting("what").and_then(Value::text), Some("screw"));
     let on = screw.setting("on").and_then(Value::list).unwrap();
     assert_eq!(on.len(), 1, "it hangs on the face");
+
+    // a click on it puts no other there but picks it, and G takes it along
+    s.key("Escape");
+    s.window.desk().run("select_nodes", [("nodes", Value::List([].into()))]);
+    s.until(|n| n.nodes.is_empty());
+    run(&mut s, "tool_cut_screw");
+    let there = at(&mut s, [0.2, 0.1, 1.0]);
+    s.go([there[0] + 1.0, there[1]]);
+    s.until(|_| true);
+    s.click([there[0] + 1.0, there[1]]);
+    s.until(|n| n.nodes == now.nodes);
+    assert_eq!(s.now().scene.nodes().len(), 2);
+    let center = |s: &Stage| -> [f64; 3] {
+        let now = s.now();
+        let screw = now.scene.nodes().get(&now.nodes[0]).unwrap();
+        screw.setting("center").and_then(Value::numbers).unwrap()
+    };
+    let (was, object) = (center(&s), now.scene.objects().get(&now.picked[0]).unwrap().transform());
+    s.key("G");
+    let to = at(&mut s, [-0.1, -0.2, 1.0]);
+    s.go([to[0] + 1.0, to[1]]);
+    s.until(|n| n.scene.write() != now.scene.write());
+    s.click([to[0] + 1.0, to[1]]);
+    s.until(|_| true);
+    let went: [f64; 3] = std::array::from_fn(|i| center(&s)[i] - was[i]);
+    let near = went.iter().zip([-0.3, -0.3, 0.0]).all(|(a, b)| (a - b).abs() < 0.02);
+    assert!(near, "{went:?}");
+    assert_eq!(s.now().scene.objects().get(&now.picked[0]).unwrap().transform(), object);
+    photo(&mut s, &mut camera, "screw-moved");
+    s.key("Ctrl+Z");
+    s.until(|_| true);
+    assert_eq!(center(&s), was);
+
+    // the Shape tool takes it along by its head
+    run(&mut s, "tool_shape");
+    s.go(there);
+    s.until(|_| true);
+    s.drag(there, to);
+    s.key("Return");
+    s.until(|_| true);
+    let went: [f64; 3] = std::array::from_fn(|i| center(&s)[i] - was[i]);
+    let near = went.iter().zip([-0.3, -0.3, 0.0]).all(|(a, b)| (a - b).abs() < 0.02);
+    assert!(near, "{went:?}");
     s.key("Escape");
 
     let (object, of) = (
@@ -1065,12 +1234,24 @@ fn screws_are_dropped_on_a_face() {
             .0,
     );
     let face = format!(
-        r#"[{{"object": "{object}", "kind": "face", "of": [{{"shape": "{of}", "face": "+x"}}], "rest": [0.5, 0, 0]}}]"#
+        r#"[{{"object": "{object}", "kind": "face", "of": [{{"shape": "{of}", "face": "+z"}}], "rest": [0.4, 0.4, 0.5]}}]"#
     );
     s.window
         .desk()
         .run("select_parts", [("parts", Value::read(&face).unwrap())]);
     s.until(|n| n.parts.len() == 1);
+    // the window of this asks nothing about vents, and all of it can be reached
+    s.key("F3");
+    s.write("Screws along Edges");
+    s.key("Return");
+    s.step(vec![]);
+    assert!(s.find("Spacing").is_some() && s.find("Slots").is_none() && s.find("Span Width").is_none());
+    let does = s.find("Cancel").unwrap().1;
+    assert!(does.bottom() < s.size[1], "{does:?}");
+    photo(&mut s, &mut camera, "screws-along-edges-asked");
+    s.key("Escape");
+    s.until(|_| true);
+    // it goes along the outside of the face, not around the screw in it
     let big = [
         ("inset", 0.12.into()),
         ("spacing", 0.25.into()),
@@ -1110,4 +1291,201 @@ fn a_vent_fills_the_box_that_is_drawn() {
     let span: [f64; 2] = vent.setting("span").and_then(Value::numbers).unwrap();
     assert!(span.iter().all(|x| (x - 0.4).abs() < 0.02), "{span:?}");
     assert!(center[..2].iter().all(|x| (x + 0.1).abs() < 0.01), "{center:?}");
+}
+
+/// A part that was made is kept with its picture, found in the box by its name, put on faces with a click each, and swapped for another.
+#[test]
+fn a_part_is_kept_and_put_on_faces_by_a_click() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders {
+        person: folder.path().join("person"),
+        local: folder.path().join("local"),
+    };
+    let desk = Desk::open_in(Some(folders), Start::default(), || {});
+    let mut s = Stage::of(desk);
+    for (solid, name) in [("add_cylinder", "Knob"), ("add_cone", "Spike")] {
+        s.window.desk().run(solid, []);
+        s.until(|n| n.picked.len() == 1);
+        s.window.desk().run("scale", [("by", [0.1; 3].into())]);
+        s.window.desk().run("keep_kit_piece", [("name", name.into())]);
+        let began = Instant::now();
+        while !s.window.desk().notice().is_some_and(|n| n.text.contains(name)) {
+            assert!(began.elapsed().as_secs() < 30, "{name} was not kept");
+            s.step(vec![]);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        s.window.desk().run("delete", []);
+        s.until(|n| n.scene.objects().is_empty());
+    }
+    let mut s = framed(s, "add_cube");
+    let mut camera = Camera::new(&s);
+
+    // with none in the hand the tool asks which
+    run(&mut s, "tool_cut_kit");
+    let listed = |s: &mut Stage, name: &str| {
+        let began = Instant::now();
+        while s.find(name).is_none() {
+            assert!(began.elapsed().as_secs() < 30, "{name} is not in the box");
+            s.step(vec![]);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    listed(&mut s, "Knob");
+    listed(&mut s, "Spike");
+    photo(&mut s, &mut camera, "kit-box");
+    s.write("kno");
+    assert!(s.find("Spike").is_none());
+    s.key("Return");
+    let began = Instant::now();
+    while s.window.look().kit.is_none() {
+        assert!(began.elapsed().as_secs() < 30, "it never came into the hand");
+        s.step(vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        s.find("Spike").is_none() && s.find("Kit Pieces").is_none(),
+        "the box is shut"
+    );
+
+    let pieces = |s: &Stage| -> Vec<(orrastra_scene::Name, std::sync::Arc<Node>)> {
+        let now = s.now();
+        let all = now.scene.nodes().iter().filter(|(_, n)| *n.kind == *"kit_piece");
+        all.map(|(id, n)| (id.clone(), n.clone())).collect()
+    };
+    let places = [[0.2, 0.1, 1.0], [-0.3, -0.3, 1.0]];
+    for (i, place) in places.into_iter().enumerate() {
+        let on = at(&mut s, place);
+        s.go(on);
+        s.until(|_| true);
+        photo(&mut s, &mut camera, "kit-before-the-click");
+        s.click(on);
+        s.until(|n| {
+            n.scene.nodes().iter().filter(|(_, n)| *n.kind == *"kit_piece").count() == i + 1 && n.nodes.len() == 1
+        });
+    }
+    photo(&mut s, &mut camera, "kit-two-knobs");
+    let now = s.now();
+    let second = now.nodes[0].clone();
+    assert_eq!(&*now.scene.title(&second), "Knob.001");
+    let center = |s: &Stage| -> [f64; 3] {
+        let now = s.now();
+        now.scene
+            .nodes()
+            .get(&second)
+            .unwrap()
+            .setting("center")
+            .and_then(Value::numbers)
+            .unwrap()
+    };
+    let was = center(&s);
+    assert!(was[..2].iter().all(|x| (x + 0.3).abs() < 0.02), "{was:?}");
+
+    // a click on the top of the first picks it, and G takes the picked one along
+    let top = at(&mut s, [0.2, 0.1, 1.1]);
+    s.go(top);
+    s.until(|_| true);
+    s.click(top);
+    s.until(|n| !n.nodes.is_empty() && n.nodes[0] != second);
+    assert_eq!(pieces(&s).len(), 2, "no other was put on it");
+    let first = s.now().nodes[0].clone();
+    let place = |s: &Stage| -> [f64; 3] {
+        let now = s.now();
+        now.scene
+            .nodes()
+            .get(&first)
+            .unwrap()
+            .setting("center")
+            .and_then(Value::numbers)
+            .unwrap()
+    };
+    let was = place(&s);
+    s.key("G");
+    let to = at(&mut s, [0.2, -0.2, 1.0]);
+    s.go(to);
+    s.until(|_| true);
+    s.click(to);
+    s.until(|n| {
+        n.scene
+            .nodes()
+            .get(&first)
+            .unwrap()
+            .setting("center")
+            .and_then(Value::numbers::<3>)
+            != Some(was)
+    });
+    let now = place(&s);
+    assert!(
+        now[1] < was[1] - 0.1 && (now[2] - was[2]).abs() < 1e-9,
+        "{was:?} {now:?}"
+    );
+
+    // another one in its place
+    run(&mut s, "show_kit");
+    listed(&mut s, "Spike");
+    s.click_on("Swap the picked one");
+    s.click_on("Spike");
+    s.until(|n| *n.scene.title(&first) == *"Spike");
+    photo(&mut s, &mut camera, "kit-swapped");
+    assert_eq!(place(&s), now);
+    let now = s.now();
+    let of = |id: &str| now.scene.wires_in(id).filter(|w| *w.into == *"joins").count();
+    assert_eq!([of(&first), of(&second)], [1, 1]);
+}
+
+/// With K a circle is only drawn: its inside is a face, picked and ready to be pulled. Pressed later, what was deep already is flat.
+#[test]
+fn a_face_is_drawn_and_pulled() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    run(&mut s, "tool_cut_circle");
+    let [from, to] = [[0.0, -0.1, 1.0], [0.25, -0.1, 1.0]].map(|p| at(&mut s, p));
+    s.go(from);
+    s.until(|_| true);
+    s.press();
+    s.go(to);
+    s.until(|n| n.scene.nodes().len() == 2);
+    s.key("K");
+    photo(&mut s, &mut camera, "face-while-drawn");
+    s.release();
+    s.until(|n| n.nodes.len() == 1 && n.parts.len() == 1);
+    photo(&mut s, &mut camera, "face-drawn");
+    let height = |s: &Stage, i: usize| cuts(s)[i].setting("height").and_then(Value::number);
+    assert_eq!(height(&s, 0), Some(0.0));
+
+    // the tool that pulls it is in the hand
+    let up = at(&mut s, [0.0, -0.1, 1.2]);
+    s.go(from);
+    s.key("G");
+    s.go(up);
+    s.until(|n| {
+        n.scene
+            .nodes()
+            .iter()
+            .any(|(_, n)| n.setting("height").and_then(Value::number) > Some(0.1))
+    });
+    photo(&mut s, &mut camera, "face-pulled");
+    s.write("-0.1");
+    s.key("Return");
+    s.until(|n| {
+        n.scene
+            .nodes()
+            .iter()
+            .any(|(_, n)| n.setting("height").and_then(Value::number) == Some(-0.1))
+    });
+    photo(&mut s, &mut camera, "face-pushed");
+    assert_eq!(s.now().scene.nodes().len(), 2, "it is the same step");
+
+    run(&mut s, "tool_cut_box");
+    let [from, to] = [[-0.45, -0.4, 1.0], [-0.3, 0.3, 1.0]].map(|p| at(&mut s, p));
+    s.drag(from, to);
+    s.until(|n| n.scene.nodes().len() == 3);
+    s.go([to[0], to[1] + 40.0]);
+    s.until(|_| true);
+    s.key("K");
+    s.until(|n| n.nodes.len() == 1 && n.parts.len() == 1 && n.scene.nodes().len() == 3);
+    let flat = |c: &std::sync::Arc<Node>| {
+        c.setting("mode").and_then(Value::text) == Some("face")
+            && c.setting("height").and_then(Value::number) == Some(0.0)
+    };
+    assert_eq!(cuts(&s).iter().filter(|c| flat(c)).count(), 1);
 }

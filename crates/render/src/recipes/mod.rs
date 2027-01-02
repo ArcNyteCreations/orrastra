@@ -442,4 +442,4 @@ fn begun(turns: &mut Turns) -> Result<orrastra_gpu::Work<'_>> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

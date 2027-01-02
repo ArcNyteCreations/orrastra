@@ -87,6 +87,20 @@ fn shape(data: Option<&[Data]>) -> String {
     format!("{shape:?}")
 }
 
+/// The same in words, and numbers as near as a ray finds a wall.
+fn is_alike(a: &str, b: &str, what: &str) {
+    let split = |c: char| ",[]() ".contains(c);
+    let (a, b): (Vec<_>, Vec<_>) = (a.split(split).collect(), b.split(split).collect());
+    assert_eq!(a.len(), b.len(), "{what}");
+    for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+        let near = match (x.parse::<f64>(), y.parse::<f64>()) {
+            (Ok(x), Ok(y)) => x == y || (x - y).abs() < 1e-5,
+            _ => x == y,
+        };
+        assert!(near, "{what}: {x} and {y} after {:?}", &a[i.saturating_sub(40)..i]);
+    }
+}
+
 fn change(id: &str, value: Value) -> Map {
     [(id.into(), value)].into_iter().collect()
 }
@@ -125,6 +139,98 @@ fn the_short_way_shows_what_the_engine_makes() {
         }
     }
     assert!(tried > 200, "only {tried} were on the way to what is shown");
+}
+
+/// A block with cuts, holes, screws and vents all over, and for each step a setting to drag.
+fn wall(chance: &mut Chance, steps: usize) -> (Scene, Vec<(String, &'static str)>) {
+    let mut scene = Scene::new();
+    node(&mut scene, "n0", "field_box", [("size", [2.0, 2.0, 0.5].into())]);
+    let mut all = vec![("n0".into(), "size")];
+    for i in 1..steps {
+        let id = format!("n{i}");
+        let [x, y] = [0, 1].map(|_| 2.0 * chance.number() - 1.1);
+        let (side, z, turned) = [("+z", 0.25, 0.0), ("-z", -0.25, 180.0)][chance.below(2)];
+        let on = format!(
+            r#"[{{"kind": "face", "of": [{{"shape": "n0", "face": "{side}"}}], "rest": [{x}, {y}, {z}], "at": [{x}, {y}, {z}]}}]"#
+        );
+        let place = [
+            ("center", [x, y, z].into()),
+            ("rotation", [turned, 0.0, 0.0].into()),
+            ("on", Value::read(&on).unwrap()),
+        ];
+        let until = ["depth", "through", "wall"][chance.below(3)];
+        let (kind, drag, own) = match chance.below(3) {
+            0 => {
+                let size = [chance.number(), 0.2 * chance.number()];
+                let bevel = [0.0, 0.01][chance.below(2)];
+                let mode = ["cut", "cut", "add", "slice"][chance.below(4)];
+                (
+                    "cut",
+                    "depth",
+                    vec![
+                        ("size", size.into()),
+                        ("depth", (0.3 * chance.number()).into()),
+                        ("bevel", bevel.into()),
+                        ("mode", mode.into()),
+                        ("until", until.into()),
+                    ],
+                )
+            }
+            _ => {
+                let what = ["hole", "screw", "vent", "panel"][chance.below(4)];
+                (
+                    "hardware",
+                    ["center", "span"][chance.below(2)],
+                    vec![("what", what.into()), ("until", until.into())],
+                )
+            }
+        };
+        node(&mut scene, &id, kind, place);
+        let mut one = (**scene.nodes().get(&id).unwrap()).clone();
+        own.into_iter().for_each(|(setting, value)| one.set(setting, value));
+        scene.set_node(&id, one);
+        wire(&mut scene, &format!("n{}.field", i - 1), &format!("{id}.field"));
+        all.push((id, drag));
+    }
+    (scene, all)
+}
+
+#[test]
+fn what_is_far_from_the_drag_is_not_looked_at_again_and_comes_out_the_same() {
+    let works = Works::new(4, 1 << 30, &[]);
+    let bench = works.bench();
+    let mut chance = Chance(11);
+    for _ in 0..40 {
+        let (scene, all) = wall(&mut chance, 16);
+        let shown = &all.last().unwrap().0;
+        for _ in 0..6 {
+            let (held, drag) = &all[chance.below(all.len())];
+            let ahead = ahead(&works, &scene, held, shown).unwrap();
+            let old = scene.nodes().get(held).unwrap();
+            for _ in 0..2 {
+                let value: Value = match *drag {
+                    "size" => [2.0, 2.0 + chance.number(), 0.5].into(),
+                    "span" => [0.2 * chance.number(), 0.2 * chance.number()].into(),
+                    "center" => {
+                        let Value::List(at) = old.setting("center").unwrap() else {
+                            panic!()
+                        };
+                        let at: Vec<f64> = at.iter().map(|x| x.number().unwrap()).collect();
+                        [at[0] + 0.2 * chance.number(), at[1], at[2]].into()
+                    }
+                    _ => (0.5 * chance.number()).into(),
+                };
+                let soon = ahead.shown(&change(drag, value.clone()), &bench).unwrap();
+                let mut later = scene.clone();
+                let mut new = (**old).clone();
+                new.set(drag, value);
+                later.set_node(held, new);
+                let results = works.work(&later, [shown]);
+                let exact = shape(results.all[&want(shown)].data.as_deref());
+                is_alike(&shape(Some(&soon)), &exact, &format!("{held} {drag}"));
+            }
+        }
+    }
 }
 
 #[test]

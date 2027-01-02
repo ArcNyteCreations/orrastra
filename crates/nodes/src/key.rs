@@ -81,6 +81,13 @@ impl KeyMaker {
         self
     }
 
+    /// A file as it is now.
+    pub fn file(&mut self, path: &std::path::Path) -> std::io::Result<&mut KeyMaker> {
+        let is = std::fs::metadata(path)?;
+        self.text(&path.to_string_lossy()).number(is.len());
+        Ok(self.text(&format!("{:?}", is.modified().ok())))
+    }
+
     pub fn key(&mut self, key: &Key) -> &mut KeyMaker {
         self.0.update(&key.0);
         self

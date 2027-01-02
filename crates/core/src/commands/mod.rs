@@ -3,6 +3,7 @@
 //! here and nowhere else.
 
 mod bevels;
+mod bridge;
 mod bring;
 mod cables;
 pub(crate) mod cameras;
@@ -26,18 +27,22 @@ mod help;
 mod hiding;
 mod history;
 mod keys;
+mod kit;
 mod layers;
 mod lights;
 mod lines;
 mod loading;
 mod matching;
 mod materials;
+mod mirrored;
 mod models;
 mod move_faces;
+mod move_on_face;
 mod naming;
 mod nearby;
 mod nodes;
 mod objects;
+mod on_lines;
 mod origins;
 mod paint;
 mod paints;
@@ -57,12 +62,14 @@ mod select;
 mod separate;
 mod settings;
 pub(crate) mod simulations;
+mod slots;
 mod step_list;
 mod steps;
 mod tied;
 mod tools;
 mod towards;
 mod view;
+mod windows;
 
 pub use bevels::{BEVEL, bevel_of, beveled_by, is_left_over};
 pub use custom::custom_values;
@@ -70,6 +77,7 @@ pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
 pub use layers::{is_off, layers_stay};
+pub use mirrored::{MirrorPlane, has_mirrors, mirror_plane};
 pub use nearby::nearby;
 pub use paints::painted_by;
 pub(crate) use parents::hold;
@@ -138,6 +146,8 @@ pub enum Where {
     Anywhere,
     View,
     Nodes,
+    /// The render window.
+    Render,
 }
 
 /// What a command asked for in the view does with picked objects that are hidden.
@@ -700,6 +710,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         expressions::list(),
         materials::list(),
         cables::list(),
+        windows::list(),
         paint::list(),
         layers::list(),
         collections::list(),
@@ -711,10 +722,15 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         cut::list(),
         face_lines::list(),
         hardware::list(),
+        kit::list(),
+        move_on_face::list(),
         pull::list(),
         extrude::list(),
+        bridge::list(),
         patterns::list(),
+        on_lines::list(),
         move_faces::list(),
+        mirrored::list(),
         remove_parts::list(),
         frames::list(),
         groups::list(),
@@ -722,6 +738,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         settings::list(),
         simulations::list(),
         renders::list(),
+        slots::list(),
         rulers::list(),
         checks::list(),
         scripts::list(),

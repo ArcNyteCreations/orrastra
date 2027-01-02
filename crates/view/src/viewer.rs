@@ -11,7 +11,7 @@ use bytemuck::{Pod, Zeroable};
 use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Painting, Work};
 use orrastra_jobs::{Jobs, Urgency};
 use orrastra_levels::{MeshKind, Spot};
-use orrastra_render::{Cavity, Iris, Shine};
+use orrastra_render::{Cavity, Iris, Masked, MaskedOnCard, MaskedThere, Rows, Shine};
 use orrastra_scene::Name;
 use orrastra_scene::{Turn, back};
 use orrastra_store::CardShare;
@@ -80,6 +80,8 @@ pub struct Shown {
     pub peaking: Option<Iris>,
     /// Everything lets through so much of what is behind it, from 0 to 1.
     pub xray: Option<f32>,
+    /// What of this object brushes may not touch.
+    pub masked: Option<(Name, Masked)>,
     /// Objects this view leaves out.
     pub hidden: Arc<HashSet<Name>>,
     /// The view shows what the picture engine makes of it. Until that has something, and for the lines around things, it is drawn as
@@ -104,6 +106,7 @@ impl Shown {
             && (self.by_material, self.cavity, self.shine, self.wires) == (o.by_material, o.cavity, o.shine, o.wires)
             && (self.stripes, self.sides) == (o.stripes, o.sides)
             && (self.lens, self.peaking) == (o.lens, o.peaking)
+            && self.masked == o.masked
             && self.rendering.is_some() == o.rendering.is_some()
     }
 }
@@ -162,6 +165,7 @@ struct View {
     hover_share: f32,
     mean: u32,
     spare: u32,
+    masked: MaskedOnCard,
 }
 
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
@@ -192,6 +196,7 @@ pub struct Viewer {
     marks: Paints,
     /// For shapes one looks through, made when someone does: they would keep the first picture waiting.
     thin: Option<Look>,
+    masked: MaskedThere,
     pool: Pool,
     /// By view.
     settles: Vec<Settles>,
@@ -495,6 +500,7 @@ impl Viewer {
             solid,
             marks,
             thin: None,
+            masked: MaskedThere::default(),
             pool: Pool::new(card, jobs, share),
             settles: vec![],
             past: vec![],
@@ -782,6 +788,8 @@ impl Viewer {
                 self.card.save_programs();
             }
             held.many = 0;
+            self.masked
+                .ready(work, shown.masked.as_ref().map(|(_, masked)| masked))?;
             let whole = draw(self, work, &mut held)?;
             let waits = self.settles.get(view).is_some_and(|s| s.waits);
             held.shows = (whole && !waits).then(|| shown.clone());
@@ -797,6 +805,15 @@ impl Viewer {
             .any(|s| s.is_full && (s.coarse > 0 || s.left_out > 0));
         self.pool.say(Chooser::STEP.powi(coarsest as i32), is_full, left_out);
         Ok(())
+    }
+
+    fn masked(&self, shown: &Shown) -> MaskedOnCard {
+        let of = shown.masked.as_ref().and_then(|(object, masked)| {
+            let place = shown.parts.placed(object)?;
+            Some((masked, place))
+        });
+        let told = |(masked, (id, place)): (_, (_, Rows))| self.masked.told(Some(masked), id, &place, shown.eye.at);
+        of.map(told).unwrap_or_default()
     }
 
     /// The view as the card knows it.
@@ -1050,7 +1067,8 @@ impl Viewer {
                 low: [0.0; 3],
                 flags: u32::from(picked.contains(&part.object))
                     | u32::from(shown.active.as_ref() == Some(&part.object)) << 2
-                    | u32::from(is_hover) << 3,
+                    | u32::from(is_hover) << 3
+                    | u32::from(shown.masked.as_ref().is_some_and(|(of, _)| *of == part.object)) << 4,
                 high: [0.0; 3],
                 unit: 1000.0,
                 turn,
@@ -1233,6 +1251,7 @@ impl Viewer {
             rough,
             clock,
             shift,
+            masked: self.masked(shown),
             ..Self::view(shown, size)
         };
         let told = Told {

@@ -89,6 +89,8 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("add_cube", args([])),
         ("paint_stroke", args([("stroke", stroke.as_str().into())])),
         ("sculpt_stroke", args([("stroke", stroke.as_str().into())])),
+        ("sculpt_mask_invert", args([])),
+        ("sculpt_mask_clear", args([])),
         ("sculpt_take_off", args([])),
         ("delete", args([])),
         ("select", args([("objects", "Cube".into())])),
@@ -322,6 +324,10 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("add_point_light", args([])),
         ("add_sky", args([])),
         ("add_sky_picture", args([("path", "day.hdr".into())])),
+        ("add_flag", args([])),
+        ("add_net", args([])),
+        ("add_diffusion", args([])),
+        ("add_bounce_card", args([])),
         (
             "add_sun_light",
             args([("looks_at", [0.0, 1.0, 2.0].into()), ("looks_wide", 3.0.into())]),
@@ -341,6 +347,13 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             args([("parts", top()), ("tilt_x", 5.0.into()), ("new", TILT.into())]),
         ),
         ("remove_parts", args([("parts", top_of(TILT))])),
+        (
+            "bridge_faces",
+            args([(
+                "parts",
+                Value::List(["+x", "-x"].map(|side| part("Cube", &[side]).write()).to_vec().into()),
+            )]),
+        ),
         ("clear_location", args([])),
         ("clear_rotation", args([])),
         ("clear_scale", args([])),
@@ -487,6 +500,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             "hang_cable",
             args([("objects", "Cube, Sphere".into()), ("kind", "chain".into())]),
         ),
+        ("create_window", args([("kind", "monitor".into())])),
         (
             "add_materials",
             args([
@@ -734,6 +748,15 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
             ]),
         ),
         ("put_hardware", args([("location", [0.0, 0.0, 50.0].into())])),
+        ("move_on_face", args([("by", [0.0, 0.2, 0.0].into())])),
+        (
+            "put_kit_piece",
+            args([("location", [0.0, 0.0, 50.0].into()), ("piece", PIECE.into())]),
+        ),
+        (
+            "swap_kit_piece",
+            args([("piece", PIECE.into()), ("called", "Lid".into())]),
+        ),
         (
             "pattern",
             args([("nodes", HOLE.into()), ("count", 4.into()), ("new", ROW.into())]),
@@ -750,6 +773,18 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
             "bring_back_copies",
             args([("node", ROW.into()), ("copies", "2".into())]),
         ),
+        ("mirror_part", args([("new", MIRROR.into())])),
+        ("move_mirror", args([("node", MIRROR.into()), ("by", (-1.0).into())])),
+        (
+            "draw_cut",
+            args([
+                ("location", [-9.0, 0.0, 50.0].into()),
+                ("size", [1.0, 1.0].into()),
+                ("new", NOTCH.into()),
+            ]),
+        ),
+        ("one_side_only", args([("nodes", NOTCH.into())])),
+        ("on_both_sides", args([("nodes", NOTCH.into())])),
         (
             "draw_cut",
             args([
@@ -830,6 +865,8 @@ const ASSET: &str = "~00000000000000000000080000";
 const OPENED: &str = "~00000000000000000000090000";
 
 const HOLE: &str = "~00000000000000000000120000";
+const MIRROR: &str = "~00000000000000000000130000";
+const NOTCH: &str = "~00000000000000000000140000";
 const ROW: &str = "~00000000000000000000110000";
 const PLATE: &str = "~000000000000000000000b0000";
 const PLATE_BOX: &str = "~000000000000000000000b0001";
@@ -2999,8 +3036,9 @@ fn every_tool_can_be_found_on_screen() {
             );
         }
         for key in c.keys {
-            // over the nodes a key can mean the same thing for nodes, and that goes first
-            let both = |a: Where, b: Where| a == b || a == Where::Anywhere && b != Where::Nodes;
+            // over the nodes and in the render window a key can mean something for those, and that goes first
+            let own = [Where::Nodes, Where::Render];
+            let both = |a: Where, b: Where| a == b || a == Where::Anywhere && !own.contains(&b);
             let clash = keys
                 .iter()
                 .find(|(k, at, _)| k == key && (both(*at, c.at) || both(c.at, *at)));

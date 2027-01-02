@@ -2,8 +2,8 @@
 //! The strip: the settings of a command, one control each. The same one shows for a tool that runs, for the last thing done and
 //! for a finished step. It knows which of them it is of, so nobody else has to.
 
-use orrastra_core::{Ask, State, is_left_over, names_things};
-use orrastra_scene::{Kind, Map, Name, Setting, Value};
+use orrastra_core::{Ask, State, has_mirrors, is_left_over, names_things};
+use orrastra_scene::{Kind, Map, Name, Setting, Value, hardware_reads};
 
 use crate::Input;
 
@@ -50,9 +50,12 @@ pub enum Turned {
     Ask(Ask),
 }
 
+/// It says something only of a mirrored part, which no tool knows while it runs.
+const ONE_SIDE: &str = "one_side";
+
 /// Whether a setting changes anything, with the others as they are now. Places come from the hand.
-pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<Value>) -> bool {
-    if matches!(setting.kind, Kind::Parts) || *setting.id == *"off" {
+pub fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<Value>) -> bool {
+    if matches!(setting.kind, Kind::Parts) || ["off", ONE_SIDE].contains(&&*setting.id) {
         return false;
     }
     if ["reach", "falloff"].contains(&&*setting.id) && now("pull_along").is_some() {
@@ -77,41 +80,15 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
         };
     }
     if ["hardware", "put_hardware", "hardware_along_edges"].contains(&of) {
-        let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
-        let (hole, screw) = (is("what", "hole"), is("what", "screw"));
-        let (vent, panel, handle) = (is("what", "vent"), is("what", "panel"), is("what", "handle"));
-        let blind = is("until", "depth");
-        if vent || panel || handle {
-            let screws = panel && is("held", "screws");
-            return match &*setting.id {
-                "what" | "span" | "high" | "scale" => true,
-                "corner" => !handle,
-                "slots" | "slot" | "slant" | "until" => vent,
-                "depth" => vent && blind,
-                "held" => panel,
-                "size" => panel && !is("held", "nothing"),
-                "diameter" => panel && !is("held", "nothing") && is("size", "own"),
-                "head" => screws,
-                "sunk" => screws && !is("head", "countersunk"),
-                "mouth" => panel && is("held", "holes"),
-                "bar" => handle,
-                _ => false,
-            };
-        }
+        // where it is the hand says
+        let place = ["center", "location", "rotation", "centered", "on", "places"];
+        return !place.contains(&&*setting.id) && hardware_reads(&setting.id, now);
+    }
+    if ["kit_piece", "put_kit_piece"].contains(&of) {
+        let some = |id: &str| now(id).is_some_and(|v| v.number() != Some(0.0));
         return match &*setting.id {
-            "center" | "location" | "rotation" | "centered" | "on" | "places" => false,
-            "span" | "high" | "corner" | "slots" | "slot" | "slant" | "held" | "bar" => false,
-            "diameter" => is("size", "own"),
-            "head" => !hole,
-            "sunk" => screw && !is("head", "countersunk"),
-            "mouth" => hole,
-            "fit" => !is("what", "rivet"),
-            "depth" => blind,
-            "tip" => blind && !is("what", "rivet"),
-            "thread" => screw || hole && is("fit", "tapped"),
-            "pitch" | "left" => is("thread", "real") && (screw || hole && is("fit", "tapped")),
-            "length" | "nut" => screw && (*setting.id == *"length" || !blind),
-            "turn" | "by_chance" => screw,
+            "center" | "location" | "rotation" | "on" | "piece" | "called" => false,
+            "bevel_style" => some("bevel"),
             _ => true,
         };
     }
@@ -119,16 +96,23 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
         let is = |id: &str, what: &str| now(id).is_some_and(|v| v.text() == Some(what));
         let by_hand = now("by").is_some_and(|v| v != Value::Null);
         let (ring, more) = (is("layout", "ring"), now("rows").and_then(|v| v.number()) > Some(1.0));
+        let [along, area] = ["along", "area"].map(|what| is("layout", what));
+        let line = along || area;
         return match &*setting.id {
-            "angle" | "turns" => ring,
-            "fit" | "rows" => !ring,
+            "path" | "margin" | "clipped" if !line => false,
+            "margin" | "clipped" => area,
+            "angle" => ring,
+            "turns" => ring || along,
+            "fit" => !ring && !area,
+            "rows" => !ring && !line,
             // the hand says these
-            "turn" => !ring && !by_hand,
-            "spacing" => !ring && !is("fit", "length") && (!by_hand || is("fit", "fill")),
-            "length" => !ring && !is("fit", "spacing") && !by_hand,
-            "count" => ring || !is("fit", "fill"),
-            "row_spacing" | "stagger" => !ring && more,
-            "square_to" | "location" | "orientation" | "axes" => false,
+            "turn" => !ring && !along && !by_hand,
+            "spacing" => area || !ring && !is("fit", "length") && (!by_hand || is("fit", "fill")),
+            "length" => !ring && !line && !is("fit", "spacing") && !by_hand,
+            "centered" => !area,
+            "count" => ring || !area && !is("fit", "fill"),
+            "row_spacing" | "stagger" => area || !ring && !along && more,
+            "square_to" | "seen_at" | "path" | "location" | "orientation" | "axes" => false,
             _ => true,
         };
     }
@@ -149,13 +133,23 @@ pub(crate) fn counts(of: &str, setting: &Setting, now: impl Fn(&str) -> Option<V
     let around = line && on("around");
     let by_width = banded && !is("profile", "square") && now("profile").is_some();
     let sunk = banded && (by_width || around || on("follow"));
+    // flat it has no walls yet
+    let face = is("mode", "face");
     match &*setting.id {
-        "center" | "location" | "rotation" | "centered" | "across" | "on" | "up_to" | "points" => false,
+        "height" => face,
+        "depth" | "until" | "past" | "gap" | "lift" | "wrap" | "mirror" if face => false,
+        "bevel" | "floor" | "taper" | "wedge" | "bevel_style" | "floor_style" | "wedge_side"
+            if face && !some("height") =>
+        {
+            false
+        }
+        "center" | "location" | "rotation" | "centered" | "across" | "on" | "up_to" | "points" | "mirror_at" => false,
         "depth" => !by_width && (sunk || !out && !is("until", "face")),
         "until" => !around,
         "profile" => banded,
         "follow" => banded && !by_width && !around,
         "around" => line,
+        "mirror" => !around,
         "ends" => line && !around,
         "taper" | "lift" => !sunk,
         "past" => is("until", "face"),
@@ -225,7 +219,10 @@ impl Strip {
                 .command
                 .inputs
                 .iter()
-                .filter(|s| counts(last.command.id, s, |id| last.args.0.get(id).cloned()))
+                .filter(|s| {
+                    counts(last.command.id, s, |id| last.args.0.get(id).cloned())
+                        || *s.id == *ONE_SIDE && has_mirrors(state)
+                })
                 .filter_map(control)
                 .collect(),
         })

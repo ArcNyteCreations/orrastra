@@ -12,6 +12,7 @@ use orrastra_nodes::camera::{CAMERA, Lens};
 use orrastra_nodes::light::{Measure, light_of};
 use orrastra_nodes::sky::sky_of;
 use orrastra_nodes::{Facts, Followed, Time, never_a_shape, places, try_at};
+use orrastra_scene::one_file::names_a_file;
 use orrastra_scene::{
     Constraint, DIMENSIONS, DrawnAs, Kind, Map, Material, Name, Node, Object, PARTS, Range, STILL, SURFACE, Scene,
     Setting, Units, User, Value, color_settings, constraint_of, is_id, lengths, object_settings, render_settings,
@@ -23,7 +24,6 @@ use orrastra_ui::{
     rect, theme as t,
 };
 
-use crate::Inside;
 use crate::cameras::camera_of;
 use crate::drawn::{is_drawn, tall_drawn};
 use crate::form::numeric;
@@ -34,6 +34,7 @@ use crate::names;
 use crate::nodes::shade;
 use crate::rules::rule_id;
 use crate::same::{Named, Same};
+use crate::{File, Inside};
 
 /// At the end of a row, for the mark that says whether it has keys.
 const MARK: f32 = 16.0;
@@ -1603,6 +1604,7 @@ impl Inside {
             mixed: differs(i) || any && matches!(s.kind, Kind::Color(_)),
             off,
             edge: edges.get(i).copied().flatten(),
+            zero: s.at_zero(),
             // what is set whole can't slide along with others
             group: (!matches!(of, Of::Custom(..) | Of::Addon(_))).then(|| Id::of((of.id(), &*s.unit))),
             rungs: if *s.id == *"fstop" { &F_STOPS } else { &[] },
@@ -1857,6 +1859,15 @@ impl Inside {
                     framed: true,
                 };
                 self.sheet.fields.insert(id, of.path(&s.id));
+                if let Of::Node(node, its, _) = of
+                    && names_a_file(&its.kind, &s.id)
+                {
+                    let choose = row.cut_right(26.0);
+                    if ui.tool(id.and("choose"), choose, "file_folder", "Choose a File", false, None) {
+                        self.file_for = Some((node.clone(), s.id.clone()));
+                        self.file = Some(File::Setting);
+                    }
+                }
                 if let Some(Typed::Done(text) | Typed::Enter(text)) = ui.text_field(id, row, &written, how)
                     && text != written
                 {
@@ -2456,7 +2467,8 @@ pub(crate) fn promoted(scene: &Scene, group: &Name) -> Vec<(Name, Setting)> {
 pub fn axis(s: &Setting, i: usize) -> String {
     // a pair is a place or a size on a face: people call those X and Y, whatever a script calls them
     if matches!(s.kind, Kind::Numbers(_)) && s.wide() == 2 {
-        return ["X", "Y"][i].into();
+        let of_a_box = *s.id == *"span";
+        return if of_a_box { ["Width", "Height"] } else { ["X", "Y"] }[i].into();
     }
     let channel = s.channel(i);
     channel.rsplit('.').next().unwrap_or_default().to_uppercase()

@@ -77,6 +77,17 @@ pub(crate) trait Recipes {
         self.setting(node, name).and_then(Value::text).unwrap_or_default()
     }
 
+    /// Whether a kit piece only takes away.
+    fn piece_cuts(&self, node: &str) -> bool {
+        let joins = || self.wires_to(node).any(|w| **w.1 == *"joins");
+        self.kind(node) == "kit_piece"
+            && match self.word(node, "mode") {
+                "cut" => true,
+                "join" => false,
+                _ => !joins(),
+            }
+    }
+
     fn is_off(&self, node: &str) -> bool {
         let flags = self.node(node).and_then(|n| n.map("flags"));
         flags.and_then(|f| f.get("bypass")) == Some(&Value::Bool(true))
@@ -115,6 +126,14 @@ pub(crate) trait Recipes {
             return there.of(&Matrix::moved(self.three(node, "pivot").map(|x| 0.0 - x)));
         }
         Matrix::NONE
+    }
+
+    /// Whether a cut puts something on: also a drawn face that stands out.
+    fn puts_on(&self, cut: &str) -> bool {
+        match self.word(cut, "mode") {
+            "face" => self.number(cut, "height") > 0.0,
+            mode => mode == "add",
+        }
     }
 
     /// Whether this is a box to which nothing was done but whole sides moved straight, so each of its flat faces is a
@@ -192,10 +211,10 @@ pub(crate) trait Recipes {
             return Some(round(&self.moved(node), low, high));
         }
         // a cut takes away, so the box of what it cuts is one around it; and what it makes is a piece of its own
-        if kind == "cut" && self.word(node, "mode") != "add" {
+        if kind == "cut" && !self.puts_on(node) {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
-        if kind == "hardware" && ["hole", "vent"].contains(&self.word(node, "what")) {
+        if kind == "hardware" && ["hole", "vent"].contains(&self.word(node, "what")) || self.piece_cuts(node) {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
         let tilts = |id| self.number(node, id) != 0.0;
@@ -218,9 +237,10 @@ pub(crate) trait Recipes {
         // and so does what is cut out again and again
         if kind == "pattern" {
             let taken = |from: Option<&str>| match from.map(|from| (from, self.kind(from))) {
-                Some((from, "cut")) => self.word(from, "mode") != "add",
+                Some((from, "cut")) => !self.puts_on(from),
                 Some((from, "extrude_faces")) => self.number(from, "distance") <= 0.0,
                 Some((from, "hardware")) => ["hole", "vent"].contains(&self.word(from, "what")),
+                Some((from, "kit_piece")) => self.piece_cuts(from),
                 Some((from, "field_boolean")) => self.word(from, "mode") == "subtract",
                 _ => false,
             };

@@ -6,17 +6,19 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use orrastra_core::{Axes, Camera, Kept, Pointer, PreferenceChange, Targets, command, cutter_of, nearby};
+use orrastra_core::{Axes, Camera, Kept, Pointer, PreferenceChange, SHAPE, Targets, command, cutter_of, nearby};
 use orrastra_nodes::Time;
 use orrastra_scene::{Map, Name, Scene, Units, Value, flipped};
 use orrastra_tools::{ALONE, Around, Drag, End, Follows, Guide, Held, Hold, Input, Let, Lock, Tool, tool};
-use orrastra_ui::{Button, Color, Cursor, Entry, Face, Quad, Rect, Ui, Unit, reckon, rect, theme as t};
+use orrastra_ui::{Button, Color, Cursor, Entry, Face, Id, Quad, Rect, Ui, Unit, reckon, rect, theme as t};
 use orrastra_view::Parts;
 
 use crate::Inside;
+use crate::cutting::draws_face;
 use crate::left::Left;
 use crate::looping::loop_says;
 use crate::overlays::{X, Y, Z, line_on_screen, on_screen};
+use crate::repeating::Next;
 use crate::side::shown_unit;
 use crate::snapping::{Among, Seeks, WAITS, landing_mark, name_of};
 use crate::view::pointer;
@@ -483,15 +485,26 @@ impl Inside {
             let others = self.other_tools(&run.drag);
             if let Some((_, tool)) = others.into_iter().find(|(key, _)| ui.key(key)) {
                 self.end(ui, run, Input::GiveUp);
-                self.next = Some(tool); // once that is done
+                self.next = Some(Next::Tool(tool)); // once that is done
                 return;
             }
+        }
+        if run.typing.is_empty()
+            && let Some(next) = self.repeats_otherwise(ui, &run.drag)
+        {
+            self.end(ui, run, Input::GiveUp);
+            self.next = Some(next);
+            return;
         }
         // the cut is kept, and made again in a row
         let cuts = run.drag.tool().command.id == "draw_cut" && !run.drag.draws() && run.waits.is_none();
         if cuts && self.is_free(&run, "V") && ui.key("V") {
+            let asked = run.drag.asked().cloned().unwrap_or_default();
             self.end(ui, run, Input::Keep);
-            self.next = Some("pattern");
+            self.next = Some(Next::Repeat {
+                cut: asked.text("new").cloned(),
+                at: asked.get("location").and_then(Value::numbers),
+            });
             return;
         }
         if !run.typing.sums() {
@@ -546,6 +559,14 @@ impl Inside {
                 }
             }
         }
+        // one that was being pulled is flat then, and done
+        if !run.drag.draws()
+            && run.drag.follows() != Some(Follows::Across)
+            && self.cuts_at_once(&run)
+            && draws_face(&run)
+        {
+            return self.end(ui, run, Input::Keep);
+        }
         if let Some(mut lent) = run.lent.take() {
             // a hand that lets go of all at once wants what it sees
             let over = run.pressed && !ui.held(Button::Left);
@@ -597,8 +618,10 @@ impl Inside {
         if let (Some((view, mouse)), Some(parts)) = (mouse.filter(|_| goes || run.chooses.is_some()), parts) {
             fresh = self.land(ui, &mut run, parts, view, mouse);
         }
+        // a click on a button that lies over the view is not for the tool
+        let click = ui.pressed(Button::Left) && !ui.is_taken(Id::of("view"));
         if let (Some(chooses), Some(here)) = (run.chooses, here) {
-            if ui.pressed(Button::Left) || ui.key("Return") || run.waits.is_some() {
+            if click || ui.key("Return") || run.waits.is_some() {
                 let waits = run.waits.get_or_insert(Waits {
                     ends: false,
                     mouse: mouse.map(|m| m.1).unwrap_or_default(),
@@ -615,7 +638,7 @@ impl Inside {
             self.drag = Some(run);
             return;
         }
-        let next = !run.pressed && ui.pressed(Button::Left);
+        let next = !run.pressed && click;
         let let_go = run.pressed && view.is_some() && !ui.held(Button::Left);
         let enter = space || ui.key("Return");
         if !fresh
@@ -804,6 +827,9 @@ impl Inside {
         self.told(&mut run, how, &camera);
         if keeps && run.drag.tool().command.id == "draw_cut" {
             self.left = Left::Asked;
+            if draws_face(&run) {
+                self.look.tool = Some(SHAPE); // the new face is picked, and this pulls it
+            }
         }
         self.forget_snaps();
         ui.again(0.0);
@@ -1021,6 +1047,8 @@ impl Inside {
             keys
         } else if let Some(keys) = self.extrude_says(&run.drag, run.pressed, !run.typing.is_empty()) {
             keys
+        } else if let Some(keys) = self.mirror_moves_says(&run.drag, run.pressed) {
+            keys
         } else if let Some(keys) = self.repeat_says(&run.drag, !run.typing.is_empty()) {
             keys
         } else if let Some(keys) = loop_says(&run.drag, !run.typing.is_empty()) {
@@ -1130,7 +1158,7 @@ fn type_into(ui: &mut Ui, run: &mut Running, units: &Units) {
 fn color_of(way: &str) -> Color {
     match way {
         "add" => t::GOOD,
-        "intersect" | "mark" => t::CYAN,
+        "intersect" | "mark" | "face" => t::CYAN,
         "slice" | "extract" | "make" => t::WARNING,
         _ => t::ERROR,
     }

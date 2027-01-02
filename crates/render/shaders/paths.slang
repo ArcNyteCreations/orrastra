@@ -22,7 +22,7 @@ public struct Path
     public uint page, thing, box, step; // the hit: thing NONE is nothing. box: of the thing's boxes, or the triangle. step: who owns it
     public uint2 inside;         // what it is in: four materials with their ranks
     public uint at; public float reached; // where a walk stopped that goes on in another work: see walk.slang
-    public uint sum_links;       // which sum its light goes to; the links of the surface it left
+    public uint sum_links;       // which sum its light goes to; the links of the surface it left; EYE_PLACED
     public uint swatch;          // the one it waits for
     public uint record;          // of learned directions
     public uint history;         // what it did on its way: see below
@@ -38,6 +38,8 @@ public static const uint WAITS = 1u << 29;       // a swatch is missing
 public static const uint ASKS = 1u << 30;        // it may start inside of something: it comes from the eye, or the path went through a surface or began inside
 public static const uint INSIDE = 1u << 31;      // it does start inside of something. Looked at for the ray from the eye alone
 // ASKS is also for a shadow ray, in `sample_sum`.
+
+public static const uint EYE_PLACED = 1u << 11;  // in `sum_links`: `inside` has what the eye is in
 
 // The history of a path, for materials that ask: how many surfaces it went straight through, how many it came off scattered, came off as
 // from a mirror and went through, and what the last of them was.
@@ -57,7 +59,10 @@ public uint after(uint history, uint was)
     return (history & COUNTS) + ((was & WAS_THROUGH) != 0 ? THROUGH_ONE : (was & WAS_DIFFUSE) != 0 ? DIFFUSE_ONE : GLOSSY_ONE) | was;
 }
 
-// 72 bytes.
+// What a ray met. `far` is as far as it was asked when it met nothing.
+public struct Met { public float far; public uint page, thing, box, step; };
+
+// 88 bytes.
 public struct ShadowRay
 {
     public uint pixel;
@@ -67,10 +72,10 @@ public struct ShadowRay
     public float far;
     public float3 light;         // what arrives if nothing is in the way
     public uint lamp;
-    public uint group_links;
     public uint wide;
     public uint time_wave;
     public uint at; public float reached;
+    public Met met;              // what it found so far, while it waits for the next go of the slow ones
     public uint history;         // of its path
 };
 

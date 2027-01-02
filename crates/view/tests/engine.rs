@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
-use orrastra_render::{Form, Kind, Lamp, LampKind, Limits, Projection, Quality, Tracer, View};
+use orrastra_render::{Form, Kind, Lamp, LampKind, Limits, Projection, Quality, Strands, Tracer, View};
 use orrastra_scene::{Material, Name, Object, Scene, Value, Wire};
 use orrastra_view::{Parts, Shutter, Subjects, Tells};
 
@@ -280,6 +280,100 @@ fn points_with_a_radius_are_balls() {
         // they lie on a box of a meter, and its sides are in millimeters
         let reach = form.high[0] - form.low[0];
         assert!((reach > 1050.0) == is_wide && reach < 1101.0, "{reach}");
+    }
+}
+
+/// A curve that says how thick it is is a strand of that size, in the shape the render settings choose, and a copy of it as well. Set Curve
+/// Radius says so, from the start to the tip.
+#[test]
+fn a_curve_with_a_radius_is_a_strand() {
+    let desk = Desk::open(|| {});
+    for (tip, shape) in [(0.0, Strands::Ribbons), (1.0, Strands::Round)] {
+        let wide = format!(r#"{{"radius": 0.05, "tip": {tip}}}"#);
+        let nodes = [
+            ("line", "line", r#"{"direction": [0, 0, 1], "length": 1, "points": 5}"#),
+            ("wide", "curve_radius", &*wide),
+            ("ground", "grid", r#"{"size": [6, 6, 0], "rows": 2, "columns": 2}"#),
+            ("all", "instance_on_points", "{}"),
+        ];
+        let wires = [
+            "line.geometry wide.geometry",
+            "ground.geometry all.points",
+            "wide.geometry all.things",
+        ];
+        let mut scene = wired(&nodes, &wires);
+        if shape == Strands::Ribbons {
+            scene.set_render("curve_shape", "ribbons".into());
+        }
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
+        assert_eq!((subject.strands, subject.things.len()), (shape, 4));
+        let [form] = &subject.forms[..] else {
+            panic!("{} forms", subject.forms.len())
+        };
+        assert!(matches!(form.kind, Kind::Strands(_)));
+        // in millimeters: round at the start, and at the tip too unless it is a point
+        let long = form.high[2] - form.low[2];
+        assert!((long - (1050.0 + 50.0 * tip as f32)).abs() < 1.0, "{long}");
+        assert!((form.high[0] - form.low[0] - 100.0).abs() < 1.0);
+    }
+}
+
+/// What the points of a strand say, such as their color, goes from one to the next along it.
+#[test]
+fn a_strand_says_what_its_points_say() {
+    let desk = Desk::open(|| {});
+    let color = |of: &str, rgb: &str| format!(r#"{{"name": "Cd", "type": "vector", "group": "{of}", "value": {rgb}}}"#);
+    let (red, blue) = (color("", "[0.8, 0, 0]"), color("1", "[0, 0, 0.8]"));
+    let nodes = [
+        (
+            "line",
+            "line",
+            r#"{"origin": [-1, 0, 0], "direction": [1, 0, 0], "length": 2, "points": 2}"#,
+        ),
+        ("wide", "curve_radius", r#"{"radius": 0.3}"#),
+        ("red", "attribute_create", &*red),
+        ("blue", "attribute_create", &*blue),
+        ("said", "value_attribute", "{}"),
+        ("look", "look_surface", "{}"),
+        ("all", "look_output", "{}"),
+    ];
+    let wires = [
+        "line.geometry wide.geometry",
+        "wide.geometry red.geometry",
+        "red.geometry blue.geometry",
+        "blue.geometry all.geometry",
+        "said.colour look.colour",
+        "look.shader all.shader",
+    ];
+    let scene = wired(&nodes, &wires);
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    let (mut subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+    assert_eq!(wrong, Vec::<String>::new());
+    (subject.sky, subject.lamps) = ([1.0; 3], vec![]);
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut view = View::plain([0.0, 0.0, 3.0], axes, 0.5);
+    view.kind = Projection::Flat { half: 1.0, before: 0.0 };
+    let quality = Quality {
+        samples: 16,
+        bounces: 2,
+        ..Default::default()
+    };
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
+    tracer.begin(&subject, false, &view, [32, 32], quality, None).unwrap();
+    while !tracer.is_finished() {
+        tracer.work().unwrap();
+    }
+    let light = tracer.light().unwrap();
+    for x in [4, 12, 20, 28] {
+        let [r, g, b] = light.pixels()[16 * 32 + x];
+        // what is white of it is the sky in its skin
+        let share = (b - g) / (r + b - 2.0 * g);
+        // the curve through two points is slower at its ends, as Blender's is
+        let (t, along) = (share, (x as f32 + 0.5) / 32.0);
+        let at = ((1.5 - t) * t + 0.5) * t;
+        assert!((at - along).abs() < 0.02, "{share} at {along}");
     }
 }
 
@@ -702,10 +796,13 @@ fn a_sky_is_what_is_around_a_scene() {
             let (_, _, results) = stage::with_looks(&desk, &scene, &parts);
             let made = stage::next(&desk, &Subjects::default(), &parts, &scene, &results, &views);
             let subject = made.get(&views[0]).unwrap();
-            return ((subject.sky, subject.lamps.clone(), subject.skies.clone()), vec![]);
+            return (
+                (subject.sky, subject.lamps.clone(), subject.light_pictures.clone()),
+                vec![],
+            );
         }
         let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
-        ((subject.sky, subject.lamps, subject.skies), wrong)
+        ((subject.sky, subject.lamps, subject.light_pictures), wrong)
     };
     let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
     let sun = |lamps: &[Lamp]| {
@@ -822,4 +919,96 @@ fn what_is_too_much_for_steps_has_no_faces() {
         "{}",
         wide(&subject)
     );
+}
+
+/// What stands in front of a light gets to the engine with it, and a light whose file is gone shines without it and says so.
+#[test]
+fn a_light_shines_through_what_is_in_front_of_it() {
+    let desk = Desk::open(|| {});
+    let light = |settings: &str| {
+        let mut scene = Scene::new();
+        scene.set_node("lamp", shape("light", settings));
+        scene.set_object("lamp", Object::new("Key", Some("lamp")));
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+        (subject.lamps[0], subject.light_pictures.len(), wrong)
+    };
+    let spot = r#"{"kind": "spot", "spot_angle": 90, "radius": 0, "pattern": "window", "pattern_distance": 2, "pattern_x": 0.5, "barn_doors": true}"#;
+    let (lamp, pictures, wrong) = light(spot);
+    assert!(wrong.is_empty() && pictures == 1, "{wrong:?}");
+    let front = lamp.front.unwrap();
+    let slide = front.slide.unwrap();
+    assert!(
+        (slide.size[0] - 4.0).abs() < 1e-9 && (slide.middle[0] - 2.0).abs() < 1e-9,
+        "as wide as the cone is there: {slide:?}"
+    );
+    assert!(front.doors.is_some() && front.axes[2] == [0.0, 0.0, 1.0]);
+
+    let (bare, _, _) = light(r#"{"power": 10}"#);
+    let (gone, pictures, wrong) = light(r#"{"power": 10, "ies_file": "/nowhere/gone.ies"}"#);
+    assert!(bare.front.is_none() && gone == bare && pictures == 0);
+    assert!(
+        wrong.len() == 1 && wrong[0].contains("Key shines without") && wrong[0].contains("gone.ies"),
+        "{wrong:?}"
+    );
+}
+
+/// The cards around a light: each does to the light on a block what it is for, and no camera sees one.
+#[test]
+fn cards_around_a_light_shape_what_it_lights() {
+    let desk = Desk::open(|| {});
+    desk.run("add_cube", []);
+    desk.run(
+        "add_light",
+        [
+            ("kind", "point".into()),
+            ("location", [-1.0, 0.0, 5.0].into()),
+            ("power", 300.0.into()),
+        ],
+    );
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
+    let mut seen = || {
+        while desk.behind() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let scene = desk.now().scene.clone();
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let (mut subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+        assert!(wrong.is_empty(), "{wrong:?}");
+        subject.sky = [0.0; 3];
+        // the top from above, and the side in the shade
+        let down = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let side = [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]];
+        [([0.0, 0.0, 1.0], down), ([0.5, 0.0, 0.5], side)].map(|(at, axes)| {
+            let quality = Quality {
+                samples: 256,
+                bounces: 8,
+                ..Default::default()
+            };
+            let view = View::plain(at, axes, 0.02);
+            tracer.begin(&subject, false, &view, [8, 8], quality, None).unwrap();
+            while !tracer.is_finished() {
+                tracer.work().unwrap();
+            }
+            let light = tracer.light().unwrap();
+            light.pixels().iter().map(|p| f64::from(p[1])).sum::<f64>() / 64.0
+        })
+    };
+    let [bare, shade] = seen();
+    assert!(bare > 0.1 && shade < 0.001 * bare, "{bare} {shade}");
+    for (card, top) in [
+        ("add_flag", 0.0..0.01),
+        ("add_net", 0.47..0.53),
+        ("add_diffusion", 0.02..0.6),
+        ("add_bounce_card", 0.99..1.2),
+    ] {
+        desk.run(card, []);
+        let [lit, side] = seen();
+        println!("{card}: {:.3} of the light, {:.4} on the side", lit / bare, side / bare);
+        assert!(top.contains(&(lit / bare)), "{card}: {lit} of {bare}");
+        assert_eq!(side > 0.02 * bare, card == "add_bounce_card", "{card}: {side}");
+        desk.run("undo", []);
+    }
+    assert_eq!(tracer.card().mistakes(), 0);
 }

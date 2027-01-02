@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! What extruding, insetting, moving and tilting faces need of the window: which faces the hand takes hold of, and how far they can go.
+//! What extruding, insetting, moving, tilting and bridging faces need of the window: which faces the hand takes hold of, and how far they can go.
 
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use orrastra_core::command;
-use orrastra_nodes::{Anchor, can_move, face_room};
+use orrastra_nodes::{Anchor, can_bridge, can_move, face_room};
 use orrastra_scene::{Map, Value};
 use orrastra_tools::{Drag, Hold, tool};
 use orrastra_ui::Ui;
@@ -37,9 +37,32 @@ pub(crate) enum FaceRoom {
     Known(u64, Most),
 }
 
+/// Two faces that are looked at, and whether a bridge can join them.
+pub(crate) struct Bridging {
+    faces: Vec<Anchor>,
+    coming: Receiver<Result<(), String>>,
+}
+
 impl Inside {
     /// Begins one of these with the faces that are picked.
     pub(crate) fn extrudes(&mut self, ui: &mut Ui, id: &str) {
+        self.extrudes_if(ui, id, false);
+    }
+
+    /// Begins the bridge once it is known that it can join the two faces, or says why not and leaves the object as it is.
+    pub(crate) fn bridge_comes(&mut self, ui: &mut Ui) {
+        let Some(asked) = self.bridging.take() else { return };
+        match asked.coming.try_recv() {
+            Err(TryRecvError::Empty) => self.bridging = Some(asked),
+            Err(TryRecvError::Disconnected) => {}
+            // the person may have gone on to something else
+            Ok(_) if self.drag.is_some() || self.now.parts[..] != asked.faces[..] => {}
+            Ok(Ok(())) => self.extrudes_if(ui, "bridge_faces", true),
+            Ok(Err(why)) => self.desk.tell(&why, true),
+        }
+    }
+
+    fn extrudes_if(&mut self, ui: &mut Ui, id: &str, fits: bool) {
         let Some(tool) = tool(id) else { return };
         let picked: Vec<Anchor> = self.now.parts.iter().filter(|p| is_face(p)).cloned().collect();
         let found: Vec<(Found, Arc<Grip>)> = picked
@@ -58,7 +81,10 @@ impl Inside {
         };
         if found.iter().any(|(_, grip)| !grip.flat) {
             self.desk.tell(
-                "A round face can't go as a whole. Pull it instead: that changes its radius",
+                match id {
+                    "bridge_faces" => "A bridge goes from one flat face to another, and one of these is round",
+                    _ => "A round face can't go as a whole. Pull it instead: that changes its radius",
+                },
                 true,
             );
             return;
@@ -72,6 +98,20 @@ impl Inside {
             return;
         };
         let all: Vec<Anchor> = found.iter().map(|(_, grip)| grip.anchor.clone()).collect();
+        if id == "bridge_faces"
+            && !fits
+            && let [(a, _), (b, _)] = &found[..]
+            && a.object == b.object
+            && let Some(shape) = on.shape.shape().cloned()
+            && let [one, other] = <[Anchor; 2]>::try_from(all.clone()).expect("they are two")
+        {
+            let can = move |_: &Arc<_>| Ok(can_bridge(&shape, [&one, &other]).map_err(|why| format!("{why:#}")));
+            self.bridging = Some(Bridging {
+                faces: self.now.parts.to_vec(),
+                coming: self.work_out(can),
+            });
+            return;
+        }
         let mut given = Map::default();
         given.set("parts", Value::List(all.iter().map(Anchor::write).collect()));
         // the same id for all that one drag does, so the view can go ahead of the scene
@@ -91,7 +131,8 @@ impl Inside {
             snapping: self.look.handling.snapping,
             ..held.hold()
         };
-        if !self.takes(ui, tool, hold, &all, None) {
+        let objects = all.iter().filter_map(|p| p.object.clone()).collect();
+        if !self.takes(ui, tool, hold, objects, None) {
             return;
         }
         if id == "tilt_faces"
@@ -105,6 +146,9 @@ impl Inside {
                 self.told(&mut run, other, &camera);
             }
             self.drag = Some(run);
+        }
+        if id == "bridge_faces" {
+            return; // it says itself what it can't do
         }
         let Some(run) = &self.drag else { return };
         let own = all.into_iter().filter(|p| p.object.as_ref() == Some(&last.object));
@@ -156,6 +200,7 @@ impl Inside {
             "inset_faces" => "D: depth   O: outset",
             "offset_faces" => "",
             "tilt_faces" => "Y: the other way   H: what stays",
+            "bridge_faces" => "Wheel: roundness",
             _ => return None,
         };
         let keep = if pressed { "Let go" } else { "Click, Enter" };
@@ -183,7 +228,7 @@ impl Inside {
         if typing {
             return (!stops.is_empty()).then(|| format!("{stops}Enter: keep   Escape: back   Backspace: delete"));
         }
-        let several = if self.now.parts.len() > 1 && !MOVES.contains(&id) {
+        let several = if self.now.parts.len() > 1 && !MOVES.contains(&id) && id != "bridge_faces" {
             "   T: each on its own"
         } else {
             ""

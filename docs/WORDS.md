@@ -62,9 +62,10 @@ wrong way costs a reader more than no name at all.
 | outline | The line a cut or a pulled solid goes by, seen along its depth | `core::Outline`, a box or lasso that picks |
 | band | A cut only along its outline, so wide | |
 | pattern, copy | A step that does others again in a row, a grid or a ring: the node `pattern`; one place where it does so. Copy 0 is the step itself | A copy of an object |
-| piece | What a cut took out, as an object of its own | |
+| piece | What a cut took out, as an object of its own | A kit piece |
 | cutter | What was cut with, without its place: outline, size, depth, edges | |
 | hardware, `hardware` | Holes, screws, rivets, vents, panels and handles by standard sizes: one step on a face | The graphics card and other parts of a computer |
+| kit piece, `kit_piece`, `core::KitPiece` | A part a person kept, to put it on faces: the step on a face; the file of it | `core::Kit` |
 | stand, `field::Stand` | Where a face is now, and its axes: what a step that hangs on it goes by | |
 | brush, `strokes::Brush` | All that a person sets for sculpting, painting or combing by hand | `ui::Brush`, which draws the window; the round pick of parts |
 | stroke, `strokes::Stroke` | One press of a brush until it is let go, kept with the brush as it was then | `ui::Stroke`, a key |
@@ -72,7 +73,7 @@ wrong way costs a reader more than no name at all.
 | touch, `strokes::Touch` | The place of the surface under a place of the view | `scene::Touched` |
 | layer of paint, `nodes::Layers` | Paint, a picture or a rule over the look of an object. Shows where its mask lets it | A layer of a material (`scene::Material`), which is matter with a thickness; the finals' layers |
 | paint of an object, `scene::Object::paint` | The topmost of the layers that lie over its material, named by its node | The material, which is what it is made of |
-| mask | Where a layer of paint shows, 0 to 1. A value like any other | |
+| mask | Where a layer of paint shows, 0 to 1. A value like any other. In sculpting: how much a place is kept from the brushes, 0 to 1. Both are painted with the same strokes (`orrastra_paint::Laid`) | |
 | channel of paint, `nodes::CHANNELS` | One thing a layer can paint, such as roughness | A setting's channel; a color of a picture |
 | only, `core::Only` | The one channel of paint, or the mask, that a view shows without light. `view::Tells` is what that view asks of the engine | *alone*: only some of the objects are shown |
 | texture, `nodes::Texture` | What paint has at each place, for each channel | The texture nodes of values, which give a color or a number |
@@ -92,6 +93,7 @@ wrong way costs a reader more than no name at all.
 | dragged, `core::Dragged` | The newest command of the drag that goes on, and the state it began with | |
 | answers, `core::Answers` | What a picture has to do with a drag: which change it was asked for, and up to which one its shapes go | |
 | ahead, `nodes::Ahead`, `view::Parts::ahead` | What a node will show with other settings of one before it, worked out before the scene has them | `field::Eye::ahead`, the way a person looks |
+| footprint, `shapes::Footprint` in `nodes` | What a cut or a piece of hardware covers of the face it is on. Only there does it look at the part | |
 | hold, `tools::Hold` | What a tool took hold of when it began: objects, the point it goes about, their axes | `Hand`'s grip on a view |
 | landing, `tools::Landing` | A place near the pointer that something can be put on, and which way is out there | |
 | target, `core::Target` | A kind of landing: point, middle, center, face | `Camera::target`, what it looks at |
@@ -117,6 +119,9 @@ wrong way costs a reader more than no name at all.
 | zone, `nodes::Zone` | The nodes between a start and an end, which run once for each piece or many times | |
 | final, `core::Final` | One render into files, of a still or an animation, with a copy of the scene as it was. It has a folder, and never changes. On screen it is a "render" | The picture in a view, which is never done; `Progress`, how far a final is |
 | video, `output::Video` | One file made of a final's pictures, or of pictures that are there. `output::Frame` is one of those pictures, read | The number on the time bar; `nodes::runs::Frame` |
+| slot, `core::Slot` | One of the 8 places of the render window, with the picture of one final. On screen the same, as in Blender | The slot of an object, which holds a material |
+| kept picture, `core::KeptPicture` | The light of a final's picture as the render window shows it, in a file of its own, with what it was made with. It comes while the final renders | The file a person gets; `render::Saved`, the sums |
+| looked, `window::slots::Looked` | What one render window shows, and how: its slots, the zoom, the line between two | `core::Look`, all that the window shows of a scene |
 | burned in, `output::Burn` | Words that are part of the picture's pixels, such as the frame's number | Words over the view, which are in no file; what a file says of itself |
 | sums, `render::Saved` | The light each pixel got so far, not yet divided by its samples: what a picture goes on from | A checksum, `store::Sum` |
 | grain, `denoise::Denoiser` | What chance leaves in a picture of few samples, and what takes it out. On screen that is "Denoise" | Noise, a pattern in a material; `Grain` in `render/shaders` |
@@ -222,7 +227,9 @@ wrong way costs a reader more than no name at all.
 | sheet, `nurbs::Sheet` | A part of a smooth surface that is one formula and only a little bent | A flat piece of cloth or metal |
 | hem | What hangs down from the edge of a patch, so no gap shows to a finer one | A seam: that is of recipes |
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
-| plain, `render::Plain` | Of a form in the picture engine: triangles, lines or dots as they come, without a recipe | A plain material |
+| plain, `render::Plain` | Of a form in the picture engine: triangles, lines, dots, balls or strands as they come, without a recipe | A plain material |
+| strand, `render::Strands` | A hair or a tube: a ball that goes along a curve, as wide as the points say. `Strands`: how all of them are drawn | A line, which is as wide on the screen wherever it is; a strand of a rope |
+| stretch | Of a strand: a part between two of its points that hardly turns | Stretching a shape (`field_stretch`) |
 | wire (in the picture engine), `Kind::is_wire` | A line or a dot, as thick as a pixel or two wherever it is | A wire between nodes |
 | performance log, `core::PerformanceLog` | How busy PC and Orrastra were, second by second. `core::Load` is one reading of the PC, `Average` that of a while | `store`'s record of a result; the list of messages |
 | kind of work | What a job does, in the program's own words: the part of a `jobs::JobName` that has no names in it. `jobs::Worked` is what the workers did, by kind | `scene::Kind` |
@@ -324,6 +331,7 @@ wrong way costs a reader more than no name at all.
 | `render::Material`, `Look`, `Principled`, `OpenPbr` | What a thing is made of, as the engine knows it; how it takes light, in Blender's model or in OpenPBR's |
 | `render::Lamp`, `LampKind` | Something that only gives light, as the engine knows it; a sun, a point, a spot or an area, as in Blender, or a sky with a picture. Its `shares` say how much of it counts for what scatters, shines and lets light through |
 | `geometry::LightPicture` | The light from everywhere as a picture, with how likely each part of it is asked for |
+| `render::Front`, `Slide`, `Doors` | What stands in front of a lamp: a picture its light goes through, and four flaps. In the window a slide is a *Pattern*, with its picture, and doors are *Barn Doors* |
 | in `render/src/lights`: `Lamps`, `Tree`, `Branch`, `Shine` | All lamps as the card has them; what a path goes down to choose one; one box of it; where the light of what is in a box gets to |
 | `render::Slot`, `Relief` | A number of a look that a formula can give; noise as a relief of the surface, whose finest part becomes roughness |
 | `render::Mixture`, `Part`, `Lobe` | Surfaces that share the light; one of them, with how much; whether a surface is all of a look or only one way it takes light |
