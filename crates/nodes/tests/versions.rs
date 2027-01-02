@@ -65,11 +65,18 @@ fn answers(works: &Works, of: &str) -> String {
         if of == "field_filter" {
             settings.set("cell", 0.1.into()); // with its own it takes a minute here
         }
-        if ["extrude_faces", "move_faces"].contains(&of) {
+        if ["extrude_faces", "move_faces", "bridge_faces"].contains(&of) {
             // without a face it answers nothing
-            let top =
-                r#"[{"kind": "face", "of": [{"shape": "field", "face": "+z"}], "rest": [0, 0, 1], "at": [0, 0, 1]}]"#;
-            settings.set("faces", Value::read(top).unwrap());
+            let [top, side] = [("+z", "[0, 0, 1]"), ("+x", "[1, 0, 0]")].map(|(face, at)| {
+                format!(
+                    r#"{{"kind": "face", "of": [{{"shape": "field", "face": "{face}"}}], "rest": {at}, "at": {at}}}"#
+                )
+            });
+            let faces = match of {
+                "bridge_faces" => format!("[{top}, {side}]"),
+                _ => format!("[{top}]"),
+            };
+            settings.set("faces", Value::read(&faces).unwrap());
         }
         let mut scene = Scene::new();
         node(&mut scene, "field", "field_box", []);

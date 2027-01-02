@@ -13,7 +13,7 @@ use super::hull::hull;
 use crate::{Call, Data};
 
 /// Points and faces that are all in memory, `closed` for faces, not for curves.
-pub(super) fn built(bench: &Bench, place: &[P3], faces: &[impl AsRef<[usize]>], closed: bool) -> Result<Geometry> {
+pub(crate) fn built(bench: &Bench, place: &[P3], faces: &[impl AsRef<[usize]>], closed: bool) -> Result<Geometry> {
     let [points, corners, sides] =
         [place.len(), faces.iter().map(|f| f.as_ref().len()).sum(), faces.len()].map(|many| Cuts::even(many as u64));
     let place = Column::from_vec(bench, &points, 3, place.iter().flatten().map(|x| *x as f32).collect())?;

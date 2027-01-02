@@ -1868,7 +1868,7 @@ impl Drag {
             }
         };
         let (sin, cos) = number("turn").to_radians().sin_cos();
-        let wrap = self.hold.round.filter(|_| is("wrap"));
+        let wrap = self.hold.round.filter(|_| is("wrap") || &*text("mode") == "face");
         // so far in from the face
         let place = |[x, y]: [f64; 2], deep: f64| {
             let (u, v, out) = (self.hold.axis(0), self.hold.axis(1), self.hold.axis(2));
@@ -1904,6 +1904,7 @@ impl Drag {
             };
         let floor = match &*text("until") {
             _ if self.draws() && self.follows() != Some(Follows::Side) => None,
+            _ if &*text("mode") == "face" => None,
             "through" => Some(self.hold.deep),
             "wall" | "face" => None, // only the scene knows how deep that is
             _ => Some(depth),

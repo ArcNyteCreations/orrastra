@@ -180,6 +180,7 @@ fn work_out(
             (Some((shot, name.clone())), shutter)
         }
     };
+    let without = left_out(&state.scene, &results);
     let mut wrong = wrongs(&state.scene, &results);
     let (engine, scene) = (engine.clone(), state.scene.clone());
     let known = meshes.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -241,7 +242,7 @@ fn work_out(
         parts.put_shapes(&mut subject, &all_of, &all);
         let shutter = shutter.clone();
         subject = in_job(desk, who, move |job| {
-            subject.moves = parts.moves(&subject, &scene, &shutter, job)?;
+            subject.moves = parts.moves(&subject, &results, &shutter, job)?;
             Ok(subject)
         })?;
     }
@@ -252,7 +253,6 @@ fn work_out(
             .is_some_and(|(_, why)| more.iter().any(|m| m.ends_with(why)))
     });
     wrong.extend(more);
-    let without = left_out(&state.scene, &results);
     wrong.splice(0..0, without.iter().map(|left| left.said(&state.scene)));
     Ok(Ready {
         subject,

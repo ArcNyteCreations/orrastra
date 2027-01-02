@@ -509,7 +509,7 @@ The old app's 15 commands for lights and world work. A missing sky picture or IE
 
 *Passes if* a table lists Blender's light and world settings and each has its control and its picture against a reference; a lamp typed in lumens, candela or lux lights a gray card as its numbers say. (Lamps of scenes from the old app are left out: only one of its scenes matters, and that is lit anew by hand.)
 
-It comes in steps. **Built:** a light of each type that one adds, moves, aims and changes, with color, temperature, power, exposure, size, cone and spread, and the engine shines them ([DESIGN.md](DESIGN.md), *Lights*). Its strength can be typed in lumens, candela, nits or lux, its shadow can be left out, and one says whether the camera sees it and how much it gives to what scatters, shines and lets light through. The world is there as a sky: clear, with its sun by angles or by time and place, an HDRI or one color, turned by its object, with a background apart from it. **Still to come, in this order:** gels, patterns, IES, barn doors and flags; then of the sky: its sun taken out of an HDRI (R-052), a picture laid on the ground (R-053), its bright spot placed by a click (R-048), strength in lux (R-055), and the sky in what materials ask of lamps.
+It comes in steps. **Built:** a light of each type that one adds, moves, aims and changes, with color, temperature, power, exposure, size, cone and spread, and the engine shines them ([DESIGN.md](DESIGN.md), *Lights*). Its strength can be typed in lumens, candela, nits or lux, its shadow can be left out, and one says whether the camera sees it and how much it gives to what scatters, shines and lets light through. The world is there as a sky: clear, with its sun by angles or by time and place, an HDRI or one color, turned by its object, with a background apart from it. In front of a light stand gels, eleven patterns or a picture, IES files and barn doors, and around it flags, nets, diffusion and bounce cards. **Still to come, in this order:** IES files drawn as their shape (L-021); then of the sky: its sun taken out of an HDRI (R-052), a picture laid on the ground (R-053), its bright spot placed by a click (R-048), strength in lux (R-055), and the sky in what materials ask of lamps.
 
 ### 10. Huge scenes
 
@@ -554,6 +554,10 @@ Leaves as cut-outs and as real shapes; the far average with its spread and its c
 Ranks and the list of what a path is inside; shadows through glass; the bright patterns glass throws, for chosen lamps and things; splitting of colors; deep glass that is not black; clear film.
 
 *Passes if* the glass of water matches a reference; the old app's absorption keeps its color; a camera inside water starts right without a ray.
+
+**Built: glass in glass.** A glass of water with ice, as three things that reach into each other, looks as in Cycles, where each surface between two of them had to be made by hand (`tests/glass`): squares of 4 by 4 pixels differ by 0.03 of white at most, and by 0.06 where light goes round in the glass for more than 60 bounces. That holds from outside and from in the water, and for an empty glass. 20 stacks of plates let through what the formulas say. *Priority* on a material chooses which one counts. A path that is in more than four clear things at once forgets the lowest, and nobody is told yet. A mesh with several materials comes in one part for each, and a part has open sides, so it has no inside. And with a camera without perspective, or a near clip, what the rays begin in is asked at the camera itself for meshes and balls (our own shapes are asked ray by ray).
+
+**Still to come here:** color by depth; shadows through glass; bright patterns; splitting of colors; clear film. What it costs on a real card is not measured.
 
 ### 14. Smoke, fire and fog
 

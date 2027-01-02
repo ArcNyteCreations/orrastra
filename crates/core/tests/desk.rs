@@ -322,6 +322,10 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("add_point_light", args([])),
         ("add_sky", args([])),
         ("add_sky_picture", args([("path", "day.hdr".into())])),
+        ("add_flag", args([])),
+        ("add_net", args([])),
+        ("add_diffusion", args([])),
+        ("add_bounce_card", args([])),
         (
             "add_sun_light",
             args([("looks_at", [0.0, 1.0, 2.0].into()), ("looks_wide", 3.0.into())]),
@@ -341,6 +345,13 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             args([("parts", top()), ("tilt_x", 5.0.into()), ("new", TILT.into())]),
         ),
         ("remove_parts", args([("parts", top_of(TILT))])),
+        (
+            "bridge_faces",
+            args([(
+                "parts",
+                Value::List(["+x", "-x"].map(|side| part("Cube", &[side]).write()).to_vec().into()),
+            )]),
+        ),
         ("clear_location", args([])),
         ("clear_rotation", args([])),
         ("clear_scale", args([])),
@@ -487,6 +498,7 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
             "hang_cable",
             args([("objects", "Cube, Sphere".into()), ("kind", "chain".into())]),
         ),
+        ("create_window", args([("kind", "monitor".into())])),
         (
             "add_materials",
             args([

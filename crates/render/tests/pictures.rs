@@ -6,6 +6,7 @@ mod checks;
 #[path = "../../field/tests/dice/mod.rs"]
 mod dice;
 mod exact;
+mod glass;
 mod lamps;
 mod lens;
 mod moving;
@@ -19,9 +20,9 @@ use orrastra_geometry::{Dots, Formula, LightPicture, Picture, RowMath, ValueKind
 use orrastra_gpu::{Buffer, Card, Format, Image, Memory, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Bend, Finder, Follows, Form, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Looks, Material, Mixed, Mixture,
-    Object, Order, Pane, Part, Plainly, Point, Principled, Projection, Quality, Renderer, Rows, Saved, Shown, Sight,
-    Slot, Subject, Thing, ToScreen, Tracer, View,
+    Bend, Doors, Finder, Follows, Form, Front, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Looks, Material,
+    Mixed, Mixture, Object, Order, Pane, Part, Plainly, Point, Principled, Projection, Quality, Renderer, Rows, Saved,
+    Shown, Sight, Slide, Slot, Subject, Thing, ToScreen, Tracer, View,
 };
 
 use exact::Exact;

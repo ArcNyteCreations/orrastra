@@ -26,6 +26,25 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
+    /// The same boxes, without those that hold none of the things that are to be `kept`.
+    pub fn pruned(nodes: &[Node], kept: impl Fn(u32) -> bool) -> Vec<Node> {
+        let stays = |i: usize| nodes[i].thing != NONE && kept(nodes[i].thing);
+        // how many things that stay, and how many boxes, come before each
+        let mut before = Vec::with_capacity(nodes.len() + 1);
+        before.push(0);
+        (0..nodes.len()).for_each(|i| before.push(before[i] + u32::from(stays(i))));
+        let holds = |i: usize| before[i] < before[nodes[i].past as usize];
+        let mut place = Vec::with_capacity(nodes.len() + 1);
+        place.push(0);
+        (0..nodes.len()).for_each(|i| place.push(place[i] + u32::from(holds(i))));
+        let all = nodes.iter().enumerate().filter(|(i, _)| holds(*i));
+        all.map(|(_, node)| Node {
+            past: place[node.past as usize],
+            ..*node
+        })
+        .collect()
+    }
+
     /// Pages hold `most` things at the most. They change nothing about the order or the nodes.
     pub fn new(boxes: &[[V3; 2]], most: usize) -> Tree {
         let mut tree = Tree {

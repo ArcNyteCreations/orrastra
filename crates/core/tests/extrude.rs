@@ -458,6 +458,47 @@ fn the_face_inside_an_inset_stays_picked_when_the_click_was_where_the_rim_came_t
     );
 }
 
+/// The height is one of the world, the step follows the sizes of the part, and two faces it can't take are told in words.
+#[test]
+fn a_bridge_is_one_step_that_goes_along() {
+    // out of the top of a box of 2 m and into its side, round its edge
+    let mut edit = cube([2.0; 3], &["+z", "+x"]);
+    go(&mut edit, "bridge_faces", &[]).unwrap();
+    assert_eq!(size(&edit), [[-0.5; 3], [1.5, 0.5, 1.5]]);
+    let steps = |edit: &Edit| {
+        let all = edit.state.scene.nodes().iter();
+        all.filter(|(_, n)| *n.kind == *"bridge_faces")
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>()
+    };
+    let [step] = &steps(&edit)[..] else {
+        panic!("it is one step")
+    };
+    let box_ = edit
+        .state
+        .scene
+        .nodes()
+        .iter()
+        .find(|(_, n)| *n.kind == *"field_box")
+        .unwrap()
+        .0
+        .clone();
+    let all = [
+        ("node", Value::Text(box_)),
+        ("param", "size".into()),
+        ("value", [1.0, 0.6, 1.0].into()),
+    ];
+    go(&mut edit, "set_node_param", &all).unwrap();
+    assert_eq!(size(&edit), [[-0.5, -0.3, -0.5], [1.5, 0.3, 1.5]]);
+    assert_eq!(steps(&edit), std::slice::from_ref(step));
+
+    for (sides, why) in [(&["+z"][..], "Pick two"), (&["+x", "+y", "+z"], "Pick two")] {
+        let mut edit = cube([1.0; 3], sides);
+        let said = go(&mut edit, "bridge_faces", &[]).unwrap_err().to_string();
+        assert!(said.contains(why), "{said}");
+    }
+}
+
 #[test]
 fn dimensions_follow_a_side_that_is_pushed_or_pulled_as_a_whole() {
     let dimensions = |edit: &Edit| {

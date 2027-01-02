@@ -1,0 +1,55 @@
+[
+{"id": "status", "label": "Status", "title": "Status", "width": 1.0, "look": "modern", "items": [
+  ["window_list", {"rows": "Name | Robin\\nClass | Ranger\\nLevel | 7", "values": "text"}],
+  ["window_bar", {"label": "Health", "value": 84, "most": 120, "colour": "bad"}],
+  ["window_bar", {"label": "Mana", "value": 45, "most": 60}],
+  ["window_bar", {"label": "Experience", "value": 1340, "most": 2000, "colour": "gold", "show": "percent"}],
+  ["window_line", {"kind": "diamond"}],
+  ["window_columns", {"gap": 1.6}, [
+    ["window_list", {"rows": "Strength | 12\\nAgility | 17\\nStamina | 14"}],
+    ["window_list", {"rows": "Wisdom | 11\\nCharm | 9\\nLuck | 8"}]]]]},
+{"id": "level_up", "label": "Level Up", "title": "Level Up", "width": 0.75, "look": "modern", "items": [
+  ["window_icon", {"icon": "up", "colour": "gold", "ring": true, "size": 3.2}],
+  ["window_text", {"text": "Level [gold]{a:.0f}[/]", "a": 8, "size": 1.7, "across": "middle"}],
+  ["window_line", {"kind": "diamond"}],
+  ["window_list", {"rows": "Strength | 12 -> 14\\nAgility | 17 -> 20\\nHealth | 120 -> 150", "values": "good"}],
+  ["window_text", {"text": "3 points to spend", "colour": "dim", "across": "middle", "size": 0.9}]]},
+{"id": "skills", "label": "Skills", "title": "Skills", "width": 1.0, "look": "modern", "items": [
+  ["window_list", {"rows": ":flame: Fireball | Level 3\\n> Throws a ball of fire at one target.\\n:shield: Stone Skin | Level 2\\n> Takes the edge off every blow.\\n:eye: Keen Sight | Level 5\\n> Sees twice as far at night.", "values": "gold", "lines": 1.15}],
+  ["window_line", {}],
+  ["window_bar", {"label": "Next skill", "value": 65, "show": "percent"}]]},
+{"id": "quest", "label": "Quest", "title": "New Quest", "width": 0.95, "look": "modern", "items": [
+  ["window_text", {"text": "The bridge is out, and the market opens in two days. Find another way across."}],
+  ["window_list", {"rows": "# Goals\\n:check: Ask the miller | 1 / 1\\n:arrow: Gather rope | 2 / 5\\n:dot: Cross the river | 0 / 1", "values": "main"}],
+  ["window_line", {}],
+  ["window_list", {"rows": "# Reward\\n:coin: Coins | 50\\n:star: Experience | 300", "values": "gold"}]]},
+{"id": "item", "label": "Item", "title": "Item", "width": 0.8, "look": "modern", "items": [
+  ["window_columns", {"widths": "1 2.4", "up": "middle"}, [
+    ["window_icon", {"icon": "sword", "colour": "gold", "ring": true, "size": 3.6}],
+    ["window_text", {"text": "[b]Iron Sword[/]\\n[dim]One hand, common[/]", "size": 1.1}]]],
+  ["window_line", {}],
+  ["window_list", {"rows": "Damage | 14 - 19\\nSpeed | 1.2\\nWear | 80 / 100", "values": "gold"}],
+  ["window_text", {"text": "[i]Plain, sharp and well looked after.[/]", "colour": "dim", "size": 0.9}]]},
+{"id": "message", "label": "Message", "title": "Notice", "width": 0.9, "look": "modern", "items": [
+  ["window_columns", {"widths": "1 5", "up": "middle"}, [
+    ["window_icon", {"icon": "info", "size": 2}],
+    ["window_text", {"text": "You have a new message."}]]]]},
+{"id": "warning", "label": "Warning", "title": "Warning", "width": 0.9, "look": "warning", "items": [
+  ["window_icon", {"icon": "warning", "size": 3}],
+  ["window_text", {"text": "Something large is coming this way.", "size": 1.15, "across": "middle"}],
+  ["window_bar", {"label": "Time left", "value": 20, "most": 30, "decimals": 1}]]},
+{"id": "choice", "label": "Choice", "title": "Choose", "width": 0.75, "look": "modern", "items": [
+  ["window_text", {"text": "Accept the offer?", "size": 1.2, "across": "middle"}],
+  ["window_buttons", {"labels": "Yes | No", "picked": 1}]]},
+{"id": "monitor", "label": "Monitor", "title": "Monitor", "width": 1.4, "look": "amber", "items": [
+  ["window_columns", {"widths": "1.2 1", "gap": 0.6}, [
+    ["window_group", {"title": "Patient"}, [
+      ["window_graph", {"label": "Heart", "rough": 0.3, "grid": 2}],
+      ["window_graph", {"label": "Air", "signal": "breath", "rate": 14, "least": -0.1, "most": 1.1, "high": 1.6, "fill": true}],
+      ["window_graph", {"label": "Heat", "signal": "noise", "value": 36.8, "amount": 0.1, "rate": 20, "drift": 1.5, "span": 60, "least": 35, "most": 39, "marks": true, "low": 36, "top": 37.5, "show": true, "decimals": 1, "unit": "C", "high": 1.6}]]],
+    ["window_group", {"title": "Ward"}, [
+      ["window_drawing", {"drawing": "size 100 44\\nloop main 4 8 28 8 28 36 4 36\\nloop main 72 8 96 8 96 36 72 36\\nflow good 28 30 72 30\\nflow gold 72 14 28 14\\ntext text 8 22 0.8 Pump\\ntext text 76 22 0.8 Bed"}],
+      ["window_lamps", {"rows": "####.####.####\\n##!#.#o##.####", "shape": 0.7}],
+      ["window_log", {"rows": "Pump | 1.2 bar\\n+Filter | clean\\nBed 4 | empty\\n!Bed 7 | too warm\\nDoor | shut", "seen": 4, "before": 4, "size": 0.8}]]]]]]},
+{"id": "empty", "label": "Blank", "title": "Window", "width": 0.8, "look": "modern", "items": []}
+]

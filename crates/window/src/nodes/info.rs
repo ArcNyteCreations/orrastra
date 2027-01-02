@@ -9,6 +9,7 @@ use std::time::Duration;
 use anyhow::Result;
 use orrastra_core::{CardKind, Job, NodeCard, why_not};
 use orrastra_geometry::{Bench, Domain, First, Formula, Geometry, LightPicture, ValueKind};
+use orrastra_nodes::light::front::InFront;
 use orrastra_nodes::light::{Light, Shines};
 use orrastra_nodes::sky::Sky;
 use orrastra_nodes::{Data, Facts, Outcome, Results, Want, Wrong};
@@ -249,13 +250,23 @@ fn said_of_sky(sky: &Sky) -> String {
 }
 
 /// What a light gives.
-fn said(light: &Light) -> String {
+fn said(light: &Light, in_front: &InFront) -> String {
     let unit = if matches!(light.shape, Shines::Sun { .. }) {
         "W/m²"
     } else {
         "W"
     };
-    format!("A light of {} {unit}", (light.watts() * 1e3).round() / 1e3)
+    let round = |x: f64, by: f64| (x * by).round() / by;
+    let watts = light.with(in_front.profile.as_ref()).watts();
+    let mut said = format!("A light of {} {unit}", round(watts, 1e3));
+    if let Some(profile) = &in_front.profile {
+        said += &format!(". The lamp of its IES file gives {} lm", profile.lumens.round());
+    }
+    let stops = light.gel_takes();
+    if stops > 0.005 {
+        said += &format!(". Its gel takes {} stops", round(stops, 1e2));
+    }
+    said
 }
 
 fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Option<[V3; 2]>, units: &Units) -> Info {
@@ -269,7 +280,7 @@ fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Optio
             true => "A camera".into(),
             false => path.notes.join("\n"),
         }),
-        Data::Light(light) => brief(said(light)),
+        Data::Light(light) => brief(said(&light.0, &light.1)),
         Data::Sky(sky) => brief(said_of_sky(sky)),
         Data::Facts(facts) => {
             let much = made_of(facts);
