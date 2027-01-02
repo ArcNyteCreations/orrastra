@@ -236,6 +236,62 @@ fn a_cut_shows_what_is_inside() {
     assert_eq!(bare, [1.0, 0.0, 0.0]);
 }
 
+/// A bolt that stands in a hole has its paint, and the bottom of the hole beside it is bare. After a cut through both, each shows its
+/// layers from the side.
+#[test]
+fn what_stands_in_a_hole_keeps_its_layers() {
+    let seen = |node: &str, at: [f64; 2]| {
+        let nodes = [
+            ("block", "field_box", r#"{"size": [0.4, 0.4, 0.4]}"#),
+            ("coat", "field_uncut", "{}"),
+            (
+                "hole",
+                "field_box",
+                r#"{"size": [0.2, 0.2, 0.3], "center": [0, 0, 0.2]}"#,
+            ),
+            ("cut", "field_boolean", r#"{"mode": "subtract"}"#),
+            (
+                "bolt",
+                "field_box",
+                r#"{"size": [0.1, 0.1, 0.2], "center": [0, 0, 0.05]}"#,
+            ),
+            ("both", "field_boolean", r#"{"mode": "union"}"#),
+            ("top", "field_box", r#"{"size": [1, 1, 1], "center": [0, 0, 0.6]}"#),
+            ("again", "field_boolean", r#"{"mode": "subtract"}"#),
+        ];
+        let wires = [
+            "block.field coat.field",
+            "coat.field cut.a",
+            "hole.field cut.b",
+            "cut.field both.a",
+            "bolt.field both.b",
+            "both.field again.a",
+            "top.field again.b",
+        ];
+        let mut scene = wired(&nodes, &wires);
+        let (id, object) = scene.objects().iter().next().unwrap();
+        let (id, mut object) = (id.clone(), Object::clone(object));
+        object.set("node", node.into());
+        scene.set_object(&id, object);
+        scene.set_material("paint", Some(dull("paint", RED)));
+        let mut base = dull("plastic", BLUE);
+        base.add_layer("l1", "paint", 0.005);
+        // ten millimeters wide
+        let all = picture(&shown(&mut scene, base), [at[0], at[1], 1.0], 0.0025);
+        // it is darker in the hole
+        let red = all.iter().filter(|p| p[0] > 2.0 * p[2]).count() as f64 / all.len() as f64;
+        let blue = all.iter().filter(|p| p[2] > 2.0 * p[0]).count() as f64 / all.len() as f64;
+        [red, blue]
+    };
+    assert_eq!(seen("both", [0.0, 0.0]), [1.0, 0.0], "the bolt");
+    assert_eq!(seen("both", [0.15, 0.15]), [1.0, 0.0], "the top of the block");
+    assert_eq!(seen("both", [0.075, 0.0]), [0.0, 1.0], "the bottom of the hole");
+    for (at, what) in [(0.045, "the bolt"), (0.195, "the block")] {
+        let strip = seen("again", [at, 0.0]);
+        assert!(strip.iter().all(|part| (part - 0.5).abs() < 0.05), "{what}: {strip:?}");
+    }
+}
+
 /// Paint in stripes too fine to see is as much of the picture as of the surface, near and far, and never a third color or a half metal.
 #[test]
 fn shares_are_the_same_at_every_distance() {
