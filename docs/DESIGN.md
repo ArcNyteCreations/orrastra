@@ -698,7 +698,9 @@ kills the real program while it drags. `ORRASTRA_KILLS` sets how often.
   card still uses is safe: it goes when the work begun before that is done.
 - **Work for the card comes in slices.** The card does what it is given in order and can't be interrupted, so half a second of work for a cut or a node would freeze the
   picture though no thread waits. No single `send` may take longer than 4 ms on the reference card, whoever sends it; `Work::part` measures it, and long work gives way when the painter waits. Until the build has a real card, the
-  measuring run on the owner's PC checks this.
+  measuring run on the owner's PC checks this. One exception: a render in a program of its own takes 16 ms a work
+  (`Limits::alone`), since a work of the picture engine lasts as long as its longest path. In a full scene an RTX 4090 did 0.6 million paths a second with 4 ms and 3.9 with 16. The driver
+  lets the window in between, and a render that the window started stands still while a hand moves (`Finals::hand_moved`).
 - **Programs are made by jobs, never while drawing,** and kept in a cache on disk. Until one is ready the view shows a simpler picture.
 - **The card holds nothing that can't be made again** from the scene and from results on disk. So everything made with it belongs to
   the painter, made by one function that is given a card. Only the picture engine's thread keeps a hold of the `Card` too, and only while the painter lends it (*The picture engine*).

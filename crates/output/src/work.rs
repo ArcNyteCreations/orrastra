@@ -1354,7 +1354,7 @@ impl Work<'_> {
 fn open(name: &str, programs: &Path) -> Result<OnCard> {
     let card = Arc::new(Card::open_named(None, name)?);
     card.keep_programs(programs);
-    let mut tracer = Tracer::new(&card, Limits::default())?;
+    let mut tracer = Tracer::new(&card, Limits::alone())?;
     tracer.ready()?;
     card.save_programs();
     Ok(OnCard {

@@ -96,6 +96,8 @@ shared!(ObjectOnCard {
     color: [f32; 4],
     moves: u32,
     middle: V3,
+    first: u32,
+    last: u32,
 });
 
 shared!(PictureOnCard {

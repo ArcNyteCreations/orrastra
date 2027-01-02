@@ -150,6 +150,17 @@ impl Default for Limits {
     }
 }
 
+impl Limits {
+    /// For a program that only renders, and stops while a hand moves in a window. Works can be longer there, and in a full scene they have to:
+    /// one lasts as long as its longest path, and that alone took nearly all of 4 ms. An RTX 4090 did 5 times as much with 16.
+    pub fn alone() -> Limits {
+        Limits {
+            work: 16.0,
+            ..Limits::default()
+        }
+    }
+}
+
 /// What was done, all since the render began.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Done {

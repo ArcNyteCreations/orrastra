@@ -41,6 +41,7 @@ public struct Object
     public float4 color;
     public uint moves;           // as of a thing
     public float3 middle;        // of the subject: `rows` bring it to the world itself, and `back` starts here
+    public uint first, last;     // all its things lie between these two nodes, as `at` of a `Stand` counts them. None: `first` is NONE
 };
 
 // Whether materials here have formulas at all. Programs for pictures without any are made without what works them out, which is most of
