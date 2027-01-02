@@ -1811,6 +1811,7 @@ mod tests {
             &mut recipes,
             &mut plains,
             &mut pictures,
+            &mut Default::default(),
             &subject,
             [0.0; 3],
             64,

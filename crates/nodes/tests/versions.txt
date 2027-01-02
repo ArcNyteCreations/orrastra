@@ -86,7 +86,7 @@ field_to_mesh 9 3e0bbfb551caf2f7
 field_torus 2 ad8d43a7bf590ed8
 field_transform 2 5034b120c8a4398c
 field_wave 2 959a4adcf782e9b7
-file_geometry 1 9f9daf2f8edda820
+file_geometry 2 07c0a002e3be6ea4
 foreach_begin 1 b2a96eab90e41648
 foreach_end 1 bbd0443f4499bbc2
 function_input 1 b98d44f36a06d8b7
@@ -106,6 +106,7 @@ instance_set_transform 1 1e088302ba119058
 instance_split 1 07f9453df46a3e30
 instance_to_points 1 aeb5ea41bee8ac4c
 instance_transform 1 3887b72ccc0f0441
+kit_piece 2 bd314e45e86c1397
 light 3 c9817475ce05b7f4
 line 1 6c29e0e2c08f96cc
 linked_scene 1 e9ddda72fefec0f6
@@ -113,6 +114,7 @@ list_count 1 556c442baf246205
 list_filter 1 22e2dfae5d32b9e4
 list_make 1 13c1486ace78039b
 list_of 1 60582265a49bb61c
+loft 2 13dd59c7fd63bae9
 look_ao 1 6dcd11f1869a7dea
 look_bevel 1 62c33fe76c0e56dc
 look_bump 1 ef21e4aecd21f950

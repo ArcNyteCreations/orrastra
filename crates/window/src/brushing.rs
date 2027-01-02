@@ -1051,6 +1051,18 @@ impl Inside {
             }
             x += w + 4.0;
         }
+        // paint lies in layers, and the button for their panel at the bottom has no name
+        if self.look.brushes().kit() == Kit::Paint {
+            let w = ui.width("Layers", Face::Plain, t::BODY) + 20.0;
+            x += 16.0;
+            if x + w > view.right() - 12.0 {
+                (x, y) = (view.x + 12.0, y + 32.0);
+            }
+            let shown = self.is_on("toggle_layers").unwrap_or(false);
+            if ui.state_button(Id::of("brush row layers"), rect(x, y, w, 28.0), "Layers", shown) {
+                self.go(ui, "toggle_layers");
+            }
+        }
         self.brushing.row = y + 34.0 - view.y - top;
     }
 

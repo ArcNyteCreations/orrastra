@@ -264,7 +264,7 @@ const PIES: [(Pie, [&str; 8]); 6] = [
 ];
 
 /// What lies below the pie of details: these work on the faces or edges that are picked.
-const BELOW_DETAILS: [&str; 2] = ["line_inside_face", "hardware_along_edges"];
+const BELOW_DETAILS: [&str; 3] = ["show_kit", "line_inside_face", "hardware_along_edges"];
 
 /// What the menu of the view offers for what is picked and for the empty view, and that of the node editor.
 const ON_OBJECT: &[&[&str]] = &[
@@ -279,6 +279,7 @@ const ON_OBJECT: &[&[&str]] = &[
         "follow_here",
         "clear_parent",
     ],
+    &["keep_kit_piece"],
     &["hide", "frame_picked", "add_menu"],
 ];
 /// And first of all with faces of copies picked.

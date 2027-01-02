@@ -15,8 +15,8 @@ use orrastra_field::{Gauge, Shape, ShapeKind};
 use orrastra_gpu::{Card, Format, Image, Turns};
 use orrastra_render::trials::{self, look, upright};
 use orrastra_render::{
-    Cavity, Form, Given, Kind, Lamp, LampKind, Limits, Looks, MATCAPS, Material, Pane, Part, Plainly, Point,
-    Projection, Renderer, Seen, Shine, Subject, Thing, Tracer, View, Wanted,
+    Cavity, Crowd, CrowdPlaced, Form, Given, Kind, Lamp, LampKind, Limits, Looks, MATCAPS, Material, Pane, Part,
+    Plainly, Point, Projection, Renderer, Seen, Shine, Subject, Thing, Tracer, View, Wanted,
 };
 
 use exact::Exact;
@@ -58,6 +58,139 @@ const DAY: Lamp = Lamp::new(
     },
 );
 
+/// The same with all of its things but every third in crowds, each in a space of its own that is turned, scaled and elsewhere.
+fn crowded(subject: &Subject) -> Subject {
+    let (mut things, mut inside) = (vec![], [vec![], vec![]]);
+    for (i, thing) in subject.things.iter().enumerate() {
+        match i % 3 {
+            2 => things.push(*thing),
+            k => inside[k].push(*thing),
+        }
+    }
+    let materials: Vec<u32> = (0..subject.materials.len() as u32).rev().collect();
+    let last = materials.len() as u32 - 1;
+    let crowd = |(i, inside): (usize, Vec<Thing>)| {
+        let (size, (sin, cos)) = (0.3 + 2.0 * i as f64, (0.7 + i as f64).sin_cos());
+        let at = [40.0, -7.0 * i as f64, 3.0];
+        let turn = [
+            [cos, 0.0, sin],
+            [-sin * 0.6, 0.8, cos * 0.6],
+            [-sin * 0.8, -0.6, cos * 0.8],
+        ];
+        let place: [[f64; 4]; 3] = std::array::from_fn(|r| {
+            let [x, y, z] = turn[r].map(|x| x * size);
+            [x, y, z, at[r]]
+        });
+        let back: [[f64; 4]; 3] = std::array::from_fn(|r| {
+            let [x, y, z] = [0, 1, 2].map(|c| turn[c][r] / size);
+            [x, y, z, -(x * at[0] + y * at[1] + z * at[2])]
+        });
+        // the lowest numbers are the crowd's, and the rest its things'
+        let [id, object] = [|t: &Thing| t.id, |t: &Thing| t.object].map(|of| inside.iter().map(of).min().unwrap_or(0));
+        let thing = |thing: &Thing| Thing {
+            place: trials::within(&back, &thing.place),
+            material: last - thing.material,
+            id: thing.id - id,
+            object: thing.object - object,
+            ..*thing
+        };
+        let things = inside.iter().map(thing).collect();
+        CrowdPlaced {
+            crowd: Arc::new(Crowd {
+                forms: subject.forms.clone(),
+                things,
+            }),
+            place,
+            materials: materials.clone(),
+            id,
+            object,
+        }
+    };
+    Subject {
+        things,
+        crowds: inside.into_iter().enumerate().map(crowd).collect(),
+        ..subject.clone()
+    }
+}
+
+/// Meshes and shapes of several colors look the same in crowds as alone: from outside, looked through, and with what is picked marked. A
+/// crowd that moves as a whole, or has something move beside it, doesn't go to the card again.
+#[test]
+fn a_crowd_looks_like_its_things() {
+    let card = Arc::new(Card::open(None).unwrap());
+    let mut tracer = Tracer::new(&card, Limits::default()).unwrap();
+    let (mut subject, view) = trials::leaves(1200);
+    let ball = trials::ball(1.0, 24, true).unwrap();
+    subject.forms.push(Arc::new(ball));
+    let colors = [[0.9, 0.2, 0.1], [0.1, 0.7, 0.3], [0.2, 0.3, 0.9]];
+    subject.materials = colors.map(Material::plain).to_vec();
+    for (i, thing) in (0..).zip(&mut subject.things) {
+        (thing.form, thing.material, thing.id) = (u32::from(i % 2 == 0), i % 3, i);
+        if thing.form == 1 {
+            let at = thing.place.map(|row| row[3]);
+            let size = 0.1 + 0.1 * trials::some(i);
+            thing.place = upright(at, size);
+            thing.place[1][1] *= 0.5; // flat ones, whose facing is not simply turned
+        }
+    }
+    let (alone, mut in_crowds) = (Arc::new(subject.clone()), crowded(&subject));
+    let crowds = Arc::new(in_crowds.clone());
+    // the first crowd is picked, and some of what is alone
+    let is_picked = |id: u32| [true, false, id < 300][id as usize % 3];
+    let marked = |subject: &Subject| {
+        let mut marked = subject.clone();
+        marked.things.retain(|t| is_picked(t.id));
+        marked.crowds.truncate(1);
+        Some(Arc::new(marked))
+    };
+    let by_id = (0..1200).map(|i| Looks::tint([0, 1, 2].map(|k| trials::some(3 * i + k) as f32), is_picked(i), false));
+    let by_material = colors.map(|color| Looks::tint(color, false, false));
+    let looks = Looks {
+        tints: by_id.clone().collect(),
+        ..Looks::default()
+    };
+    for (name, looks) in [
+        ("solid", looks.clone()),
+        (
+            "x-ray",
+            Looks {
+                clear: Some(0.5),
+                ..looks.clone()
+            },
+        ),
+        (
+            "edges, colors of materials",
+            Looks {
+                tints: by_id.chain(by_material).collect(),
+                tones: 3,
+                wires: Some(0.8),
+                ..looks
+            },
+        ),
+    ] {
+        let [one, other] = [&alone, &crowds].map(|subject| {
+            let looks = Looks {
+                marked: (name != "x-ray").then(|| marked(subject)).flatten(),
+                ..looks.clone()
+            };
+            plain(&mut tracer, &card, subject, view, looks, false)
+        });
+        let pairs = one.as_chunks::<4>().0.iter().zip(other.as_chunks::<4>().0);
+        let off = pairs.filter(|(a, b)| (0..4).any(|k| a[k].abs_diff(b[k]) > 12)).count();
+        println!("{name}: {off} pixels differ");
+        assert!(off < 60, "{name}: {off} pixels differ");
+    }
+
+    in_crowds.crowds[0].place[2][3] += 1.0;
+    in_crowds.things[0].place[2][3] += 1.0;
+    let moved = Arc::new(in_crowds);
+    let (before, size) = (tracer.memory()[2], moved.things.len() as u64 * 72);
+    plain(&mut tracer, &card, &moved, view, Looks::default(), false);
+    let after = tracer.memory()[2];
+    assert!(after < before + 2 * size, "{before} bytes, then {after}");
+    assert_eq!(card.mistakes(), 0);
+}
+
 /// A block with a hole that is a little wider: four posts are left, with upright edges of nearly no thickness.
 fn knife_edges() -> (Subject, View) {
     let shape = trials::cut(trials::block([0.5; 3]), vec![trials::hole(0.506, 0.5)]);
@@ -80,7 +213,7 @@ fn every_pixel_sees_what_is_there() {
         .unwrap()
     });
     let size = [150, 100];
-    let mut panes = [0, 1].map(|_| Pane::new(&card, size).unwrap());
+    let mut panes = [0; 4].map(|_| Pane::new(&card, size).unwrap());
     let flat = |half: f64, (subject, mut view): (Subject, View)| {
         view.kind = Projection::Flat { half, before: 500.0 };
         view.clip[0] = -500.0;
@@ -97,17 +230,21 @@ fn every_pixel_sees_what_is_there() {
         ("slots, flat", flat(1.0, trials::slots(500))),
     ] {
         let subject = Arc::new(subject);
-        let [mut with_hardware, mut by_our_walk] = panes.each_mut().map(Some);
+        let in_crowds = Arc::new(crowded(&subject));
+        let mut panes = panes.iter_mut();
         let seen = tracers.each_mut().map(|tracer| {
-            let pane = with_hardware.take().or_else(|| by_our_walk.take()).unwrap();
-            tracer.see(pane, &subject, &view, None).unwrap();
-            tracer.seen(pane).unwrap()
+            [&subject, &in_crowds].map(|subject| {
+                let pane = panes.next().unwrap();
+                tracer.see(pane, subject, &view, None).unwrap();
+                tracer.seen(pane).unwrap()
+            })
         });
+        let seen = seen.as_flattened();
         let things = seen[0].iter().filter(|s| s.id != NOTHING).count();
         println!("{name}: {things} pixels see a thing");
         assert!(things > 300, "{name}: {things}");
         for seen in seen {
-            let given = given(&view, size, &seen);
+            let given = given(&view, size, seen);
             let wrong = Exact::of(&subject).wrong(&view, size, &given, middle);
             assert!(
                 wrong.is_empty(),

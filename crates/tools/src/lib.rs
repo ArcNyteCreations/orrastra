@@ -106,6 +106,8 @@ pub enum Follows {
     Wheel,
     /// Meters around the held places, by the mouse wheel too: each notch makes it a tenth larger or smaller.
     Reach,
+    /// How many times as large, by the mouse wheel: each notch makes it a tenth larger or smaller.
+    Larger,
 }
 
 impl Follows {
@@ -116,7 +118,7 @@ impl Follows {
 
     /// Whether the mouse wheel moves it, not the pointer.
     fn by_wheel(self) -> bool {
-        matches!(self, Follows::Wheel | Follows::Reach)
+        matches!(self, Follows::Wheel | Follows::Reach | Follows::Larger)
     }
 
     /// How many numbers the setting has.
@@ -531,6 +533,31 @@ static TOOLS: LazyLock<Vec<Arc<Tool>>> = LazyLock::new(|| {
             ],
             vec![],
         ),
+        Tool {
+            numbers: [
+                ("scale", Follows::Larger, 1.0, None),
+                ("turn", Follows::Around(2), 0.0, Some("R")),
+                ("lift", Follows::Out, 0.0, Some("O")),
+                ("bevel", Follows::Away, 0.0, Some("B")),
+            ]
+            .map(|(input, follows, from, key)| Number {
+                input,
+                follows,
+                from,
+                key,
+            })
+            .into(),
+            command: command("put_kit_piece").expect("it is in the list"),
+            always: vec![],
+            keys: vec![
+                ("C", "mode", &["as kept", "join", "cut"]),
+                ("F", "mirror", SWITCH),
+                ("H", "wrap", SWITCH),
+                ("Shift+B", "bevel_style", ROUND),
+            ],
+            keeps: vec!["scale", "mode", "wrap", "bevel", "bevel_style"],
+            ..hardware("cut_kit", "", &[])
+        },
         with_near("move", Follows::Place, 0.0),
         with_near("rotate", Follows::Turn, 0.0),
         with_near("scale", Follows::Times, 1.0),

@@ -77,6 +77,17 @@ pub(crate) trait Recipes {
         self.setting(node, name).and_then(Value::text).unwrap_or_default()
     }
 
+    /// Whether a kit piece only takes away.
+    fn piece_cuts(&self, node: &str) -> bool {
+        let joins = || self.wires_to(node).any(|w| **w.1 == *"joins");
+        self.kind(node) == "kit_piece"
+            && match self.word(node, "mode") {
+                "cut" => true,
+                "join" => false,
+                _ => !joins(),
+            }
+    }
+
     fn is_off(&self, node: &str) -> bool {
         let flags = self.node(node).and_then(|n| n.map("flags"));
         flags.and_then(|f| f.get("bypass")) == Some(&Value::Bool(true))
@@ -203,7 +214,7 @@ pub(crate) trait Recipes {
         if kind == "cut" && !self.puts_on(node) {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
-        if kind == "hardware" && ["hole", "vent"].contains(&self.word(node, "what")) {
+        if kind == "hardware" && ["hole", "vent"].contains(&self.word(node, "what")) || self.piece_cuts(node) {
             return self.bounds(self.first(node)?, deep + 1, left);
         }
         let tilts = |id| self.number(node, id) != 0.0;
@@ -229,6 +240,7 @@ pub(crate) trait Recipes {
                 Some((from, "cut")) => !self.puts_on(from),
                 Some((from, "extrude_faces")) => self.number(from, "distance") <= 0.0,
                 Some((from, "hardware")) => ["hole", "vent"].contains(&self.word(from, "what")),
+                Some((from, "kit_piece")) => self.piece_cuts(from),
                 Some((from, "field_boolean")) => self.word(from, "mode") == "subtract",
                 _ => false,
             };

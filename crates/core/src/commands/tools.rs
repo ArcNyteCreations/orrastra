@@ -387,6 +387,22 @@ fn cuts() -> impl Iterator<Item = Command> {
         ),
         (
             (
+                "tool_cut_kit",
+                "Kit Piece",
+                &[],
+                "insert plug library asset kitbash kitops meshmachine greeble",
+                "Click on a face: a part you kept goes there, joined or cut in. Hold the button and turn the wheel for another size. \
+                 Kit Pieces... has them all, to choose one",
+            ),
+            |l, _| {
+                hold(l, "cut_kit");
+                if l.kit.is_none() {
+                    l.boxed = Some("kit");
+                }
+            },
+        ),
+        (
+            (
                 "tool_cut_again",
                 "Cut Like Last Time",
                 &[],
