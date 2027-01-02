@@ -1603,6 +1603,7 @@ impl Inside {
             mixed: differs(i) || any && matches!(s.kind, Kind::Color(_)),
             off,
             edge: edges.get(i).copied().flatten(),
+            zero: s.at_zero(),
             // what is set whole can't slide along with others
             group: (!matches!(of, Of::Custom(..) | Of::Addon(_))).then(|| Id::of((of.id(), &*s.unit))),
             rungs: if *s.id == *"fstop" { &F_STOPS } else { &[] },
@@ -2456,7 +2457,8 @@ pub(crate) fn promoted(scene: &Scene, group: &Name) -> Vec<(Name, Setting)> {
 pub fn axis(s: &Setting, i: usize) -> String {
     // a pair is a place or a size on a face: people call those X and Y, whatever a script calls them
     if matches!(s.kind, Kind::Numbers(_)) && s.wide() == 2 {
-        return ["X", "Y"][i].into();
+        let of_a_box = *s.id == *"span";
+        return if of_a_box { ["Width", "Height"] } else { ["X", "Y"] }[i].into();
     }
     let channel = s.channel(i);
     channel.rsplit('.').next().unwrap_or_default().to_uppercase()

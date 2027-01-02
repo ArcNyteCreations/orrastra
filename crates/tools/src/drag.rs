@@ -675,9 +675,15 @@ impl Drag {
                     && let Kind::Choice(all) = &setting.kind
                 {
                     let now = self.value(setting);
-                    let at = all.iter().position(|c| Some(&**c) == now.text()).unwrap_or(0);
+                    // from M24 no wheel goes on to inches: these are chosen in the strip
+                    let sort = |c: &str| (c.starts_with('M'), c == "own");
+                    let all: Vec<&Name> = match now.text() {
+                        Some(now) if *setting.id == *"size" => all.iter().filter(|c| sort(c) == sort(now)).collect(),
+                        _ => all.iter().collect(),
+                    };
+                    let at = all.iter().position(|c| Some(&***c) == now.text()).unwrap_or(0);
                     let to = (at as f64 + whole).clamp(0.0, all.len() as f64 - 1.0) as usize;
-                    return self.take(Input::Set(setting.id.clone(), (&*all[to]).into()), camera);
+                    return self.take(Input::Set(setting.id.clone(), (&**all[to]).into()), camera);
                 }
                 let Some(i) = self.by_wheel() else {
                     return Told::default();

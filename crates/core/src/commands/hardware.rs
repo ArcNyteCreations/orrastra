@@ -80,12 +80,22 @@ pub(super) fn list() -> Vec<Command> {
             ),
         ]
         .into_iter()
+        .chain([super::face_lines::holes_too()])
         .chain(
             looks()
                 .into_iter()
-                .filter(|s| *s.id != *"places")
+                // a vent or a panel is drawn as large as it is to be, one by one
+                .filter(|s| {
+                    ![
+                        "places", "span", "high", "corner", "slots", "slot", "slant", "held", "bar",
+                    ]
+                    .contains(&&*s.id)
+                })
                 .map(|s| match &*s.id {
                     "what" => Setting {
+                        kind: Kind::Choice(["hole", "screw", "rivet"].map(Name::from).to_vec()),
+                        help: "hole: only the hole. screw and rivet: put in with their hole, and both go by Size"
+                            .into(),
                         default: "screw".into(),
                         ..s
                     },
@@ -101,18 +111,19 @@ pub(super) fn list() -> Vec<Command> {
             "hardware_along_edges",
             "Screws along Edges...",
             ("Object", 4),
-            "Put holes, screws or rivets just inside the edges of a face: round all of it when the face is picked, along those edges \
-             when edges are. A round edge gets a ring of them. All of them are one step",
+            "Put holes, screws or rivets just inside the edges of a face: round the outside of it when the face is picked, along those \
+             edges when edges are. A round edge gets a ring of them. All of them are one step",
             Run::Outside(|desk, state, args| {
                 let [inset, spacing] = ["inset", "spacing"].map(|name| args.number(name));
                 ensure!(inset > 0.0, "They have to lie inside of the edges");
                 ensure!(spacing > 0.0, "The spacing has to be above 0");
                 let (tell, args) = (desk.clone(), args.clone());
                 super::parts::look(desk, state, &args.clone(), "Screws along Edges", move |among| {
-                    let asks: Vec<_> = super::face_lines::along(among, inset)?
-                        .into_iter()
-                        .map(|(face, lines, plane)| ask(among, face, &lines, plane, spacing, &args))
-                        .collect::<Result<_>>()?;
+                    let asks: Vec<_> =
+                        super::face_lines::along(among, inset, args.0.get("holes") == Some(&true.into()))?
+                            .into_iter()
+                            .map(|(face, lines, plane)| ask(among, face, &lines, plane, spacing, &args))
+                            .collect::<Result<_>>()?;
                     asks.into_iter().for_each(|ask| tell.ask(ask));
                     Ok(())
                 })
