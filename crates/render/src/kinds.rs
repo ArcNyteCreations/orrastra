@@ -8,10 +8,10 @@ use orrastra_gpu::{Buffer, Memory};
 use crate::tracer::{Tracer, begun_beside, took};
 
 /// Bytes of a pixel's `Kinds` in shaders/paths.slang.
-pub(crate) const KINDS: u64 = 8 * 3 * 8;
+pub(crate) const KINDS: u64 = 10 * 3 * 8;
 
 /// The light of a pixel in parts that add up to all of it. Where there are two, the first came straight from what shines to the surface that
-/// is seen, and the second over others.
+/// is seen, and the second over others. So with smoke.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub struct Kinds {
@@ -25,6 +25,8 @@ pub struct Kinds {
     pub glowing: [f32; 3],
     /// Of the sky, seen itself.
     pub around: [f32; 3],
+    /// Scattered before any surface, by smoke or in something cloudy.
+    pub in_air: [[f32; 3]; 2],
 }
 
 /// Whose surfaces the samples of a pixel met first, and how much of white light those give back. What they are cut out of counts as not there.

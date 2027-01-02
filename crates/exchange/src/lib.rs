@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 
+pub use gltf::out::written;
 pub use place::{Place, V3};
 use place::{UPRIGHT, back, is_straight, larger, within};
 
@@ -101,8 +102,27 @@ pub struct Material {
     pub ior: f64,
     /// How much light goes through it, as through glass.
     pub clear: f64,
+    /// Without an inside: it bends nothing.
+    pub thin: bool,
+    /// How much of the light that is scattered comes out behind it, as of a leaf.
+    pub behind: f64,
+    /// How much it shines: 1 is as its IOR says.
+    pub specular: f64,
+    /// Linear.
+    pub specular_color: [f32; 3],
+    /// How far its shine is stretched, and which way: 1 is a full turn.
+    pub brushed: f64,
+    pub brushed_turn: f64,
     pub coat: f64,
     pub coat_roughness: f64,
+    /// Linear. Black is none.
+    pub sheen: [f32; 3],
+    pub sheen_roughness: f64,
+    /// How thick a film on it is, in nanometers. 0 is none.
+    pub film: f64,
+    pub film_ior: f64,
+    /// It gives its color whatever light falls on it.
+    pub unlit: bool,
     /// Linear. Black gives no light.
     pub glow: [f32; 3],
     pub glow_strength: f64,
@@ -120,6 +140,79 @@ pub struct Material {
     /// How far it stands out.
     pub height_picture: Option<Shown>,
     pub glow_picture: Option<Shown>,
+    /// How it is brushed: red and green are the way, from -1 at 0 to 1 at 1, and blue is how far.
+    pub brushed_picture: Option<Shown>,
+    /// All others.
+    pub pictures: Vec<Picture>,
+    /// What the file says of it and nobody gets to see, in words.
+    pub lost: Vec<String>,
+    /// That as the file says it, in JSON.
+    pub kept: Option<String>,
+}
+
+impl Default for Material {
+    fn default() -> Material {
+        Material {
+            name: "material".into(),
+            color: [1.0; 3],
+            opacity: 1.0,
+            see_through: SeeThrough::No,
+            metallic: 0.0,
+            roughness: 0.5,
+            ior: 1.5,
+            clear: 0.0,
+            thin: false,
+            behind: 0.0,
+            specular: 1.0,
+            specular_color: [1.0; 3],
+            brushed: 0.0,
+            brushed_turn: 0.0,
+            coat: 0.0,
+            coat_roughness: 0.0,
+            sheen: [0.0; 3],
+            sheen_roughness: 0.0,
+            film: 0.0,
+            film_ior: 1.33,
+            unlit: false,
+            glow: [0.0; 3],
+            glow_strength: 1.0,
+            bump: 1.0,
+            color_picture: None,
+            rough_picture: None,
+            upside_down: false,
+            metal_picture: None,
+            opacity_picture: None,
+            normal_picture: None,
+            height_picture: None,
+            glow_picture: None,
+            brushed_picture: None,
+            pictures: vec![],
+            lost: vec![],
+            kept: None,
+        }
+    }
+}
+
+/// A picture that gives one of a material's numbers: times `by`, and then `plus`. A color is multiplied with that of the material.
+pub struct Picture {
+    pub gives: Gives,
+    pub shown: Shown,
+    pub by: f64,
+    pub plus: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gives {
+    Clear,
+    Behind,
+    Specular,
+    SpecularColor,
+    Coat,
+    CoatRoughness,
+    Sheen,
+    SheenRoughness,
+    /// In nanometers.
+    Film,
 }
 
 /// What its opacity, and the alpha of its picture, mean.
@@ -141,6 +234,29 @@ pub struct Shown {
     pub outside: Outside,
     /// What of it counts.
     pub channel: Channel,
+    /// On the `uv` of its model as that comes out of here.
+    pub lies: Lies,
+    /// The same on texture coordinates as they are in the file, for who wants the material without the model.
+    pub lies_alone: Lies,
+}
+
+/// How a picture lies: where its dots are looked up. Texture coordinates are sized first, then turned, then moved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lies {
+    pub size: [f64; 2],
+    /// In radians, to the left.
+    pub turn: f64,
+    pub away: [f64; 2],
+}
+
+impl Default for Lies {
+    fn default() -> Lies {
+        Lies {
+            size: [1.0; 2],
+            turn: 0.0,
+            away: [0.0; 2],
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

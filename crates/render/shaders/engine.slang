@@ -102,11 +102,10 @@ void add_whole(uint2* to, float v)
 public Chance chance_at(Engine* e, uint2 pixel, uint sample) { return chance_of(uint2(int2(pixel) + e.view.begin), sample, e.seed); }
 
 // Which of `Kinds` light belongs to that no surface has done anything with: one of the two seen themselves. For all else see `Split`.
-public struct Of { public Split split; public uint seen; public bool straight; };
+public struct Of { public Split split; public uint seen; };
 
-// `straight`: from what shines to the first surface without another one between.
-public Of off_first(Split split, bool straight) { return { split, GLOWING, straight }; }
-public Of seen_itself(uint seen) { return { {}, seen, false }; }
+public Of off_first(Split split) { return { split, GLOWING }; }
+public Of seen_itself(uint seen) { return { {}, seen }; }
 
 // Adds light to a pixel, in whole numbers: they come out the same in any order. What is left below 1 counts as 1 as often as it is large,
 // by the path's own random number.
@@ -125,14 +124,14 @@ public void give(Engine* e, uint pixel, uint sample, uint bounce, uint sum, floa
     }
     if (!THERE_ARE_KINDS || uint64_t(e.pixels.kinds) == 0) return;
     Kinds* kinds = e.pixels.kinds + place_of(e, pixel);
-    uint beside = of.straight ? 0 : 1;
+    uint beside = of.split.again ? 1 : 0, rest = of.split.air ? IN_AIR : of.split.through ? PASSED_ON : SHINING;
     for (uint i = 0; i < 3; i++)
     {
         // in steps that `v` can lose without rounding, so the two are `v` again to the last bit
         float step = max(asfloat(asuint(v[i]) & 0x7f800000) / 8388608.0, 1.0);
         float scattered = of.split.known ? floor(v[i] / step * of.split.scattered[i]) * step : 0.0;
         if (scattered > 0.0) add_whole(&kinds.all[SCATTERED + beside][i], scattered);
-        if (v[i] > scattered) add_whole(&kinds.all[!of.split.known ? of.seen : (of.split.through ? PASSED_ON : SHINING) + beside][i], v[i] - scattered);
+        if (v[i] > scattered) add_whole(&kinds.all[!of.split.known ? of.seen : rest + beside][i], v[i] - scattered);
     }
 }
 

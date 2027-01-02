@@ -815,7 +815,7 @@ public Split split_of(Surface m, Spot spot, float3 to, float3 shares, float3 all
     Surface flat_ = m;
     flat_.metal = flat_.shine = flat_.glass_off = flat_.glass_through = flat_.pane = flat_.coat = flat_.behind = 0.0;
     float3 some = gives(flat_, spot, to, shares).light;
-    return { select(all > 0.0, some / max(all, 1.0e-30), 0.0), dot(spot.up, to) < 0.0, true };
+    return { select(all > 0.0, some / max(all, 1.0e-30), 0.0), dot(spot.up, to) < 0.0, true, false, false };
 }
 
 // The light it gives by itself toward the eye. The path counts it whole, which is right as long as no lamp that is asked is a thing: the first

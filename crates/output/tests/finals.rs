@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use orrastra_core::{
@@ -71,24 +71,43 @@ fn main() -> ExitCode {
     ];
     // the programs for the card are made once: on a processor that takes longer than all the rest
     let programs = tempfile::tempdir().unwrap();
-    for (name, test) in all {
-        let is_in = |all: &[String]| all.iter().any(|a| name.contains(&**a));
-        if is_in(&skip) || !only.is_empty() && !is_in(&only) {
-            continue;
+    let copy = |from: &Path, to: &Path| {
+        for file in fs::read_dir(from).unwrap().flatten() {
+            fs::copy(file.path(), to.join(file.file_name())).unwrap();
         }
+    };
+    let run = |&(name, test): &Test, keeps: bool| {
         let home = tempfile::tempdir().unwrap();
         let began = Instant::now();
         let local = home.path().join("local/programs");
         fs::create_dir_all(&local).unwrap();
-        let copy = |from: &Path, to: &Path| {
-            for file in fs::read_dir(from).unwrap().flatten() {
-                fs::copy(file.path(), to.join(file.file_name())).unwrap();
-            }
-        };
         copy(programs.path(), &local);
         test(home.path());
-        copy(&local, programs.path());
+        if keeps {
+            copy(&local, programs.path());
+        }
         println!("test {name} ... ok, {:.1} s", began.elapsed().as_secs_f32());
+    };
+    let is_in = |name: &str, all: &[String]| all.iter().any(|a| name.contains(&**a));
+    let all: Vec<Test> = all
+        .into_iter()
+        .filter(|(name, _)| !is_in(name, &skip) && (only.is_empty() || is_in(name, &only)))
+        .collect();
+    // The first one makes the programs. Then two at a time: each renders in processes of its own, which keep about half of the
+    // processor busy. A test that fails takes its thread with it, and `scope` fails the run.
+    if let Some((first, rest)) = all.split_first() {
+        run(first, true);
+        let rest = Mutex::new(rest.iter());
+        let next = || rest.lock().unwrap_or_else(PoisonError::into_inner).next();
+        std::thread::scope(|s| {
+            for _ in 0..2 {
+                s.spawn(|| {
+                    while let Some(test) = next() {
+                        run(test, false);
+                    }
+                });
+            }
+        });
     }
     ExitCode::SUCCESS
 }
@@ -545,8 +564,10 @@ fn passes(home: &Path) {
     let of = |pass: &str| lights(&file, &format!("ViewLayer.{pass}."));
     let picture = of("Combined");
     let mut sum = of("Emit");
-    for (to, more) in sum.iter_mut().zip(of("Env")) {
-        (0..3).for_each(|c| to[c] += more[c]);
+    for more in ["Env", "VolumeDir", "VolumeInd"] {
+        for (to, more) in sum.iter_mut().zip(of(more)) {
+            (0..3).for_each(|c| to[c] += more[c]);
+        }
     }
     for way in ["Diff", "Gloss", "Trans"] {
         let [direct, indirect, color] = ["Dir", "Ind", "Col"].map(|which| of(&format!("{way}{which}")));

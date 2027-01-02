@@ -4,11 +4,11 @@
 use anyhow::{Result, anyhow, ensure};
 use orrastra_field::outline::{LinePoint, along, side};
 use orrastra_nodes::Anchor;
-use orrastra_scene::{Kind, Map, Matrix, Name, Range, Rotation, Setting, Value, kind, turned};
+use orrastra_scene::{Kind, Map, Matrix, Name, Range, Rotation, Setting, Turn, V3, Value, kind, turned};
 
 use super::nodes::STEP;
 use super::steps::put_on;
-use super::{Args, Command, PICKED, Run, new, number, objects, plain, switch, three};
+use super::{Args, Command, PICKED, Run, maybe, new, number, objects, plain, switch, three};
 use crate::picks::{Among, Item};
 use crate::{Ask, Edit};
 
@@ -33,7 +33,10 @@ pub(super) fn list() -> Vec<Command> {
         inputs: [objects()]
             .into_iter()
             .chain([
-                three("location", "Location", "m", 10.0),
+                maybe(Setting {
+                    help: "In the world. Left out: in the middle of the side that the Z axis of Rotation comes out of".into(),
+                    ..three("location", "Location", "m", 10.0)
+                }),
                 three("rotation", "Rotation", "°", 180.0),
                 on,
                 super::mirrored::one_side(),
@@ -149,7 +152,11 @@ fn put(edit: &mut Edit, args: &Args) -> Result<()> {
         anyhow::bail!("{} has no shape", edit.label(&object));
     };
     let turn = turned(args.three("rotation"));
-    let mut at = args.three("location");
+    let mut at = match (args.0.get("location").and_then(Value::numbers), &on) {
+        (Some(at), _) => at,
+        (None, Some(on)) => edit.world(&object).point(on.at),
+        (None, None) => over(edit, &object, &shape, &turn),
+    };
     let span: [f64; 2] = args.0.get("span").and_then(Value::numbers).unwrap_or([0.1, 0.07]);
     if args.0.get("centered") == Some(&false.into()) {
         at = Matrix { turn, at }.point([0.5 * span[0], 0.5 * span[1], 0.0]);
@@ -169,7 +176,10 @@ fn put(edit: &mut Edit, args: &Args) -> Result<()> {
                 span.map(f64::abs).into()
             }
             "turn" => (side * args.number("turn")).into(),
-            "places" if side < 0.0 && !args.text("places").trim().is_empty() => mirrored(args.text("places"))?,
+            "places" if !args.text("places").trim().is_empty() => match (read(args.text("places"))?, side < 0.0) {
+                (_, false) => value.clone(),
+                (all, true) => written(all.into_iter().map(|[x, y]| [-x, y])),
+            },
             _ => value.clone(),
         };
         one.set(&setting.id, value);
@@ -185,12 +195,32 @@ fn put(edit: &mut Edit, args: &Args) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn mirrored(places: &str) -> Result<Value> {
+/// When nobody says where: in the middle of the side of the object that looks the way they do.
+fn over(edit: &Edit, object: &Name, shape: &Name, turn: &Turn) -> V3 {
+    let world = edit.world(object);
+    let Some((low, high)) = edit.state.scene.bounds(shape) else {
+        return world.at;
+    };
+    let out = turn.map(|row| row[2]);
+    let along = |p: V3| (0..3).map(|k| out[k] * p[k]).sum::<f64>();
+    let middle = world.point([0, 1, 2].map(|k| 0.5 * (low[k] + high[k])));
+    let corners = (0..8).map(|i| world.point([0, 1, 2].map(|k| if i >> k & 1 == 0 { low[k] } else { high[k] })));
+    let far = corners.map(along).fold(f64::MIN, f64::max) - along(middle);
+    [0, 1, 2].map(|k| middle[k] + far * out[k])
+}
+
+fn read(places: &str) -> Result<Vec<[f64; 2]>> {
     let all = Value::read(places)?;
-    let all = all.list().unwrap_or_default().iter().map(Value::numbers::<2>);
-    let all: Option<Vec<[f64; 2]>> = all.collect();
-    let all = all.ok_or_else(|| anyhow!("Places are a list of points: [[x, y], ...]"))?;
-    Ok(written(all.into_iter().map(|[x, y]| [-x, y])))
+    let all: Option<Vec<[f64; 2]>> = all.list().unwrap_or_default().iter().map(Value::numbers::<2>).collect();
+    all.ok_or_else(|| {
+        anyhow!(
+            "Places are a list of points on the face, two numbers each: [[x, y], ...]. Where the face is, Location says"
+        )
+    })
+}
+
+pub(super) fn mirrored(places: &str) -> Result<Value> {
+    Ok(written(read(places)?.into_iter().map(|[x, y]| [-x, y])))
 }
 
 fn written(places: impl Iterator<Item = [f64; 2]>) -> Value {

@@ -65,13 +65,15 @@ impl Clipboard {
 }
 
 /// Lets the person choose a file, with the system's own dialog. The answer comes as [`What::Chosen`].
-pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<What>) {
+pub fn ask_file(file: File, material: String, now: &State, window: &Window, to: EventLoopProxy<What>) {
     // scenes of the old app are opened too, and saved as ours beside themselves
     let (title, kinds): (&str, &[&str]) = match file {
         File::Open => ("Open", &["orrastra", "orrun"]),
         File::Bring => ("Bring In from Scene", &["orrastra", "orrun"]),
         File::Link => ("Link Scene", &["orrastra", "orrun"]),
         File::Model => ("Import Model", &orrastra_exchange::ENDINGS),
+        File::Material => ("Import Material", &orrastra_exchange::ENDINGS),
+        File::SendMaterial => ("Export Material", &["glb"]),
         File::Sky => (
             "Sky Picture",
             &["hdr", "exr", "png", "jpg", "jpeg", "tif", "tiff", "webp"],
@@ -101,7 +103,8 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
             "txt" => "Text",
             "zip" => "Add-on",
             "svg" => "Drawing",
-            _ if file == File::Model => "Model",
+            _ if matches!(file, File::Model | File::Material) => "Model",
+            "glb" if file == File::SendMaterial => "glTF",
             _ if matches!(file, File::Sky | File::SaveRender) => "Picture",
             _ => "Scene",
         };
@@ -124,6 +127,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
             | File::Bring
             | File::Link
             | File::Model
+            | File::Material
             | File::Sky
             | File::Older
             | File::Other
@@ -133,6 +137,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
             | File::Addon => dialog.pick_file(),
             File::Folder => dialog.pick_folder(),
             File::Save => save(name),
+            File::SendMaterial => dialog.set_file_name(format!("{material}.glb")).save_file(),
             File::Town => save("town".into()),
             File::Copy => save(format!("{name} copy")),
             File::Pack => save(format!("{name} packed")),

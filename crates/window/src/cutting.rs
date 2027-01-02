@@ -111,6 +111,17 @@ impl Start {
     }
 }
 
+impl Cutter {
+    /// The face of this step that the pointer was on last.
+    pub fn points_at(&self, step: Option<&Name>) -> Option<Anchor> {
+        let last = self
+            .last
+            .as_ref()
+            .filter(|last| step.is_some() && last.step() == step)?;
+        last.face.clone()
+    }
+}
+
 impl Asked {
     /// Not on the window's thread: it asks the shapes.
     fn start(&self, scene: &Scene) -> Found {

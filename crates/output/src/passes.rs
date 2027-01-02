@@ -51,7 +51,8 @@ impl Passes {
         to
     }
 
-    /// Blender's: the picture is (direct + indirect) * color for each way a surface gives light back, and what glows, and what is behind everything.
+    /// Blender's: the picture is (direct + indirect) * color for each way a surface gives light back, and what glows, what is
+    /// behind everything, and the light of smoke.
     fn lights(&self, to: &mut Vec<Channel>) {
         type Light = fn(&Kinds) -> &[[f32; 3]; 2];
         type Color = fn(&Shows) -> &[f32; 3];
@@ -90,6 +91,8 @@ impl Passes {
             };
             to.push(one("Emit", |l| &l.glowing));
             to.push(one("Env", |l| &l.around));
+            to.push(one("VolumeDir", |l| &l.in_air[0]));
+            to.push(one("VolumeInd", |l| &l.in_air[1]));
         }
     }
 

@@ -62,7 +62,10 @@ static const uint COUNTS = WAS_DIFFUSE - 1;
 // The same after a bounce of this kind, one of the four above or several. Counted as Cycles does: light that goes through counts there alone.
 public uint after(uint history, uint was)
 {
-    return (history & COUNTS) + ((was & WAS_THROUGH) != 0 ? THROUGH_ONE : (was & WAS_DIFFUSE) != 0 ? DIFFUSE_ONE : GLOSSY_ONE) | was;
+    uint one = (was & WAS_THROUGH) != 0 ? THROUGH_ONE : (was & WAS_DIFFUSE) != 0 ? DIFFUSE_ONE : GLOSSY_ONE;
+    // in thick smoke a path may take hundreds of turns, and a count stays at its last number
+    if ((history & 63 * one) == 63 * one) one = 0;
+    return (history & COUNTS) + one | was;
 }
 
 // What a ray met. `far` is as far as it was asked when it met nothing.
@@ -109,13 +112,14 @@ public struct Given
     public uint thing, material; // ids
 };
 
-// The light of a pixel once more, each part of it in one of these places. All of them together are its `sums`, to the last bit. 192 bytes.
+// The light of a pixel once more, each part of it in one of these places. All of them together are its `sums`, to the last bit. 240 bytes.
 public static const uint SCATTERED = 0;  // by the first surface. Here straight from what shines, and one further what came over other surfaces
 public static const uint SHINING = 2;    // off it as from a mirror
 public static const uint PASSED_ON = 4;  // through it
 public static const uint GLOWING = 6;    // seen itself
 public static const uint AROUND = 7;     // the sky, seen itself
-public struct Kinds { public uint2 all[8][3]; };
+public static const uint IN_AIR = 8;     // scattered before any surface, by smoke or in something cloudy. Two again
+public struct Kinds { public uint2 all[10][3]; };
 
 public struct Pixels
 {
@@ -132,19 +136,22 @@ public uint bounce_of(uint state) { return (state >> 18) & 63; }
 public uint sum_of(uint state) { return (state >> 24) & 7; }
 
 // What the first surface did with the light of a path: how much of red, green and blue it scattered, and that the rest went off it, or through.
+// Or it was scattered in the air before that.
 public struct Split
 {
     public float3 scattered;
     public bool through;
-    public bool known;           // else no surface has done anything yet
+    public bool known;           // else nothing has been done with it yet
+    public bool air;
+    public bool again;           // what shines is not met straight after that, but over more
 
     public uint packed()
     {
         uint3 u = uint3(round(saturate(scattered) * 511.0));
-        return u.x | (u.y << 9) | (u.z << 18) | (through ? 1u << 27 : 0) | (known ? 1u << 28 : 0);
+        return u.x | (u.y << 9) | (u.z << 18) | (through ? 1u << 27 : 0) | (known ? 1u << 28 : 0) | (air ? 1u << 29 : 0) | (again ? 1u << 30 : 0);
     }
 };
-public Split unpack_split(uint p) { return { float3(p & 511, (p >> 9) & 511, (p >> 18) & 511) / 511.0, (p & (1u << 27)) != 0, (p & (1u << 28)) != 0 }; }
+public Split unpack_split(uint p) { return { float3(p & 511, (p >> 9) & 511, (p >> 18) & 511) / 511.0, (p & (1u << 27)) != 0, (p & (1u << 28)) != 0, (p & (1u << 29)) != 0, (p & (1u << 30)) != 0 }; }
 
 // A way as two numbers: a ball pressed flat onto a square.
 public float2 pack_way(float3 w)
@@ -166,6 +173,11 @@ public uint pack_way16(float3 w)
 }
 public float3 unpack_way16(uint p) { return unpack_way(max(float2(int2(p << 16, p) >> 16) / 32767.0, -1.0)); }
 
+// The same for what faces nowhere, as smoke. No way is packed like this.
+public static const uint FACES_NOWHERE = 0x80008000u;
+public static const float3 NOWHERE = 0.0;
+public float3 facing_of(uint p) { return p == FACES_NOWHERE ? NOWHERE : unpack_way16(p); }
+
 // Two small numbers in halves. A width goes in as thousandths, so that a screw seen from near still has one.
 // (Slang's own f32tof16 asks for whole programs in 16 bits, which not every card has.)
 public uint pack_wide(float2 wide_grows)
@@ -183,6 +195,6 @@ void sizes()
     static_assert(sizeof(Path) == 112, "a path changed its size");
     static_assert(sizeof(ShadowRay) == 72, "a shadow ray changed its size");
     static_assert(sizeof(Sum) == 48, "a sum changed its size");
-    static_assert(sizeof(Kinds) == 192, "the kinds of light changed their size");
+    static_assert(sizeof(Kinds) == 240, "the kinds of light changed their size");
     static_assert(sizeof(Given) == 32, "what is given out changed its size");
 }

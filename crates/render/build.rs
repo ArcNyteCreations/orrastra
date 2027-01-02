@@ -15,12 +15,18 @@ pub fn main() {
             // Light in its parts, for a compositor: one for all such pictures, whatever else is in them. -O1 takes a fifth of the time, and the
             // card's driver goes over them again either way.
             (
-                &["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "PROBES", "KINDS", "-O1"],
+                &[
+                    "FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "PROBES", "SMOKES", "KINDS", "-O1",
+                ],
                 &paths[..2],
             ),
             (
                 &["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "KINDS", "-O1"],
                 &paths[2..],
+            ),
+            (
+                &["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "PROBES", "SMOKES"],
+                &paths[..2],
             ),
             (&["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "PROBES"], &paths[..2]),
             (&["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES"], &paths),

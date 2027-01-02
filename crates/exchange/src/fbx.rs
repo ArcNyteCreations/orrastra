@@ -14,8 +14,8 @@ use ufbx::{ErrorType, FileFormat, LoadOpts, MaterialMap, OpenFileCb, OpenFileTyp
 
 use crate::place::{NONE, Place, back, for_normals, stands, turned, unit, volume, within};
 use crate::{
-    Channel, Form, MOST_FRAMES, Material, Model, Names, Outside, Piece, SeeThrough, Shown, Size, Thing, in_folder,
-    stands_as,
+    Channel, Form, Lies, MOST_FRAMES, Material, Model, Names, Outside, Piece, SeeThrough, Shown, Size, Thing,
+    in_folder, stands_as,
 };
 
 /// A small file may take this much memory, a larger one so many times its size. What takes more was made to fill the memory.
@@ -606,6 +606,7 @@ fn material(path: &Path, scene: &SceneRoot, m: &ufbx::Material, known: &mut Name
         normal_picture,
         height_picture,
         glow_picture,
+        ..Material::default()
     }
 }
 
@@ -633,6 +634,8 @@ fn shown(path: &Path, scene: &SceneRoot, of: &ufbx::Texture, channel: Channel, l
             inside,
             outside,
             channel,
+            lies: Lies::default(),
+            lies_alone: Lies::default(),
         });
     }
     let file = lies(
@@ -648,6 +651,8 @@ fn shown(path: &Path, scene: &SceneRoot, of: &ufbx::Texture, channel: Channel, l
         inside: None,
         outside,
         channel,
+        lies: Lies::default(),
+        lies_alone: Lies::default(),
     })
 }
 

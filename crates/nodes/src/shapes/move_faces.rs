@@ -96,10 +96,9 @@ pub(super) fn moved(call: &Call) -> Result<Vec<Data>> {
     if all.is_empty() {
         return Ok(vec![Data::Field(of)]);
     }
-    // bevels count alone: put on again after the cuts they can end half way, where the new face has two halves
-    let bevels = Beneath::of(&of, &all, false, false);
-    let cuts = || Beneath::of(&of, &all, true, false).filter(|cuts| !cuts.loses(&all));
-    if let Some(beneath) = bevels.or_else(cuts)
+    // beneath the cuts too, or a post would stand where the face goes down past the floor of one. Else beneath the bevels alone
+    let cuts = Beneath::of(&of, &all, true, false).filter(|cuts| !cuts.loses(&all));
+    if let Some(beneath) = cuts.or_else(|| Beneath::of(&of, &all, false, false))
         && let Some(lower) = beneath.lower(&of, &all)
     {
         let made = made(call, beneath.base, &lower, beneath.seam);

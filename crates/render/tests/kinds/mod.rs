@@ -69,7 +69,7 @@ fn light_comes_in_parts_that_add_up_to_it() {
 
     let mut seen = [0; 7];
     for ((light, kinds), shows) in light.iter().zip(&kinds).zip(&shows) {
-        let parts: &[[f32; 3]; 8] = bytemuck::cast_ref(kinds);
+        let parts: &[[f32; 3]; 10] = bytemuck::cast_ref(kinds);
         for c in 0..3 {
             let sum = parts.iter().map(|p| f64::from(p[c])).sum::<f64>();
             assert!(
@@ -233,7 +233,7 @@ fn patterns_of_glass_are_in_the_parts_too() {
     let given = saved.given();
     let mut brightest = 0.0f32;
     for ((light, kinds), given) in light.iter().zip(&kinds).zip(&given) {
-        let parts: &[[f32; 3]; 8] = bytemuck::cast_ref(kinds);
+        let parts: &[[f32; 3]; 10] = bytemuck::cast_ref(kinds);
         let sum: f64 = parts.iter().map(|p| f64::from(p[1])).sum();
         assert!(
             (sum - f64::from(light[1])).abs() < 1e-6 * sum.max(1.0),
@@ -245,5 +245,49 @@ fn patterns_of_glass_are_in_the_parts_too() {
     }
     // the sun alone gives 3 * 0.6 at most there, and the glass bundles it
     assert!(brightest > 2.0, "{brightest}");
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// What smoke scatters is light of its own: it has nothing of the color of the wall behind.
+#[test]
+fn smoke_has_parts_of_its_own() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let seen = |smoke: f32, wall: f32| {
+        let places = [(0, upright([0.0, 0.0, -2.0], 1.0))];
+        let mut subject = trials::subject(&[block([4.0, 4.0, 0.5])], &places, sun([0.5, 0.0, 1.0], [3.0; 3], 0.5));
+        subject.materials = vec![Material::plain([wall; 3])];
+        subject.sky = [0.0; 3];
+        let mut one = smoke::cube([0.0; 3], 1.0, 2, 2.0, |_| 1.0);
+        one.color = [smoke; 3];
+        subject.smokes = vec![one];
+        let mut tracer = stage.tracer(SMALL);
+        tracer.kinds(true);
+        let view = look([0.03, 0.01, 5.0], [0.03, 0.0101, 0.0], 0.1);
+        let saved = sums(&mut began(tracer, &(subject, view), [32, 32], 64));
+        let (light, kinds) = (saved.light(all_of(&saved)), saved.kinds(all_of(&saved)).unwrap());
+        let mut all = [0.0; 10];
+        for (light, kinds) in light.iter().zip(&kinds) {
+            let parts: &[[f32; 3]; 10] = bytemuck::cast_ref(kinds);
+            let sum: f64 = parts.iter().map(|p| f64::from(p[1])).sum();
+            assert!(
+                (sum - f64::from(light[1])).abs() < 1e-6 * sum.max(1.0),
+                "{sum}, not {light:?}"
+            );
+            (0..10).for_each(|k| all[k] += parts[k][1] / 1024.0);
+        }
+        all
+    };
+    let [white, alone, dark] = [(0.9, 0.8), (0.9, 0.0), (0.0, 0.8)].map(|(smoke, wall)| seen(smoke, wall));
+    // the lamp's light in the smoke is the same with any wall, and only a white one sends it more
+    assert!(
+        alone[8] > 0.05 && (white[8] / alone[8] - 1.0).abs() < 0.05,
+        "{white:?} {alone:?}"
+    );
+    assert!(alone[9] > 0.01 && white[9] > 1.05 * alone[9], "{white:?} {alone:?}");
+    assert!(alone[..8].iter().all(|p| *p < 1e-3), "{alone:?}");
+    // white smoke before the wall hides as much of it as black smoke does
+    assert!(dark[8] + dark[9] == 0.0 && dark[0] > 0.01, "{dark:?}");
+    assert!((white[0] / dark[0] - 1.0).abs() < 0.1, "{white:?} {dark:?}");
     assert_eq!(stage.card.mistakes(), 0);
 }

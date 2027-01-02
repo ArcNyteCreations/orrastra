@@ -29,7 +29,7 @@ const DOTS: usize = 20_000;
 pub fn reach(data: &Data) -> Option<[V3; 2]> {
     let Data::Field(shape) = data else { return None };
     let gauge = Gauge::new(shape);
-    (!gauge.is_empty() && !gauge.is_endless()).then(|| gauge.size())
+    (!gauge.is_empty() && !gauge.is_endless()).then(|| gauge.told())
 }
 
 /// What is drawn of a result. Shapes that need a mesh get one that is fine enough for a card.

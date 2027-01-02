@@ -310,8 +310,11 @@ jobs:
           - part: render surfaces
             crates: -p orrastra-view --test like_cycles -- --skip nodes --skip pictures
             pack: shapes
-          - part: render view  # what the picture engine gets of the view, whole pictures of shapes, and strokes
-            crates: -p orrastra-view --test '[eps]*'
+          - part: render view  # whole pictures of shapes, and strokes
+            crates: -p orrastra-view --test '[ps]*'
+            pack: shapes
+          - part: render engine  # what the picture engine gets of the view: with the part above it neared 15 minutes
+            crates: -p orrastra-view --test 'e*'
             pack: shapes
           - part: window
             crates: -p orrastra-window --lib --test '[lw]*'
@@ -336,7 +339,7 @@ jobs:
           # from being two minutes). A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip kinds::'
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip kinds:: --skip smoke::'
           - part: render glass  # in two halves, each of six minutes; a new test lands in the first by itself
             crates: -p orrastra-render --test pictures
             later: '-- glass:: --skip patterns --skip glass::a_ --skip glass::c'
@@ -356,6 +359,10 @@ jobs:
           - part: render passes  # they have programs of their own
             crates: -p orrastra-render --test pictures
             later: '-- kinds::'
+            pack: render
+          - part: render smoke
+            crates: -p orrastra-render --test pictures
+            later: '-- smoke::'
             pack: render
           - part: render blur  # many pictures of single moments and through single pinholes, added up
             crates: -p orrastra-render --test pictures
@@ -494,7 +501,7 @@ jobs:
             pack: files
           - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip kinds::'
+            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip kinds:: --skip smoke::'
           - part: render glass
             crates: -p orrastra-render --test pictures
             later: '-- glass:: --skip patterns'
@@ -510,6 +517,10 @@ jobs:
           - part: render passes  # they have programs of their own
             crates: -p orrastra-render --test pictures
             later: '-- kinds::'
+            pack: render
+          - part: render smoke
+            crates: -p orrastra-render --test pictures
+            later: '-- smoke::'
             pack: render
           - part: render blur  # many pictures of single moments and through single pinholes, added up
             crates: -p orrastra-render --test pictures
