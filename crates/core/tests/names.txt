@@ -46,6 +46,16 @@ aim_camera.camera - ""
 aim_camera.eye m None
 aim_camera.fov ° None
 aim_camera.roll ° None
+aim_light
+aim_light.at m [0.0, 0.0, 0.0]
+aim_light.by - "shine"
+aim_light.caster m None
+aim_light.distance - None
+aim_light.keep - True
+aim_light.objects - None
+aim_light.out - [0.0, 0.0, 0.0]
+aim_light.times - None
+aim_light.toward - [0.0, 0.0, 0.0]
 align_nodes
 align_nodes.nodes - None
 align_nodes.where - "left"

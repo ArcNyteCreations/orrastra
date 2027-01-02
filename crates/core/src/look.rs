@@ -340,6 +340,14 @@ pub enum Aim {
     OtherSide,
     /// The work plane, which then faces the view.
     PlaneFacing,
+    /// Where the shine of the picked lights is then seen.
+    Shine,
+    /// A place the picked lights then face, straight out from it.
+    LightFace,
+    /// What is then to throw a shadow.
+    ShadowCaster,
+    /// Where that shadow falls.
+    Shadow,
 }
 
 /// What a command opens over the window.

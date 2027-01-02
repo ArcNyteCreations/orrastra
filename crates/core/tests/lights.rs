@@ -381,3 +381,139 @@ fn cards_in_a_row_stand_around_one_light() {
     }
     desk.close();
 }
+
+/// Numbers by chance between -1 and 1, the same on every run.
+fn chance(seed: &mut u64) -> [f64; 3] {
+    std::array::from_fn(|_| {
+        *seed = seed.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
+        (*seed >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+    })
+}
+
+fn long(v: [f64; 3]) -> f64 {
+    dot(v, v).sqrt()
+}
+
+/// A light placed by its shine is seen in the surface just where it was clicked, whatever way that faces and from wherever it is seen.
+/// One that faces a spot stands straight out from it, and one placed by a shadow stands behind what throws it. All look at the place.
+#[test]
+fn a_light_placed_by_a_click_does_what_was_clicked() {
+    let desk = Desk::open(|| {});
+    desk.run("add_light", [("kind", "area".into())]);
+    let mut seed = 7;
+    for n in 0..40 {
+        let at = chance(&mut seed).map(|x| x * 9.0);
+        let out = unit(chance(&mut seed)).unwrap();
+        let toward = unit(chance(&mut seed)).unwrap();
+        let toward = if dot(out, toward) < 0.0 {
+            toward.map(|x| -x)
+        } else {
+            toward
+        };
+        let caster: [f64; 3] = std::array::from_fn(|k| at[k] + out[k] * 0.5);
+        let by = ["shine", "face", "shadow"][n % 3];
+        desk.run(
+            "aim_light",
+            [
+                ("at", at.into()),
+                ("out", out.into()),
+                ("toward", toward.into()),
+                ("caster", caster.into()),
+                ("by", by.into()),
+            ],
+        );
+        let (_, place) = light(&now(&desk), 0.0);
+        let to = unit(minus(place.at, at)).unwrap();
+        let ahead = place.turn.map(|row| -row[2]);
+        assert!(dot(to.map(|x| -x), ahead) > 1.0 - 1e-6, "{by} {n} looks past the place");
+        match by {
+            // the way to the eye, mirrored at the surface, meets the light
+            "shine" => {
+                let twice = 2.0 * dot(out, toward);
+                let mirrored: [f64; 3] = std::array::from_fn(|k| out[k] * twice - toward[k]);
+                assert!(dot(mirrored, to) > 1.0 - 1e-6, "{n}: its shine is elsewhere");
+            }
+            "face" => assert!(dot(to, out) > 1.0 - 1e-6, "{n}: not straight out"),
+            _ => {
+                assert!(
+                    dot(to, out) > 1.0 - 1e-6,
+                    "{n}: not in line with what throws the shadow"
+                );
+                assert!(long(minus(place.at, at)) > 0.5, "{n}: before what throws the shadow");
+            }
+        }
+    }
+    desk.close();
+}
+
+/// Only the distance changes with another distance: the light falling on the place, and how large the light looks from there, stay.
+/// Others that are picked keep their places around it, and a sun can't throw a shadow from below the ground.
+#[test]
+fn a_light_taken_farther_looks_the_same_from_the_place() {
+    let desk = Desk::open(|| {});
+    desk.run("add_light", [("kind", "area".into())]);
+    let aim = |distance: Value, times: Value, keep: bool| {
+        desk.run(
+            "aim_light",
+            [
+                ("at", [0.0; 3].into()),
+                ("out", [0.0, 0.0, 1.0].into()),
+                ("by", "face".into()),
+                ("distance", distance),
+                ("times", times),
+                ("keep", keep.into()),
+            ],
+        );
+    };
+    aim(2.0.into(), Value::Null, true);
+    let (near, _) = light(&now(&desk), 0.0);
+    aim(Value::Null, 3.0.into(), true);
+    let (far, place) = light(&now(&desk), 0.0);
+    assert!((long(place.at) - 6.0).abs() < 1e-6);
+    let falls = |light: &Light, away: f64| light.watts() / (away * away);
+    assert!((falls(&far, 6.0) / falls(&near, 2.0) - 1.0).abs() < 1e-3);
+    let (Shines::Area { size: a, .. }, Shines::Area { size: b, .. }) = (near.shape, far.shape) else {
+        panic!("no area light");
+    };
+    assert!((b[0] / a[0] - 3.0).abs() < 1e-3);
+    // switched off, only the place changes
+    aim(Value::Null, 0.5.into(), false);
+    assert_eq!(light(&now(&desk), 0.0).0.watts(), far.watts());
+
+    let first = now(&desk).active.clone().unwrap();
+    desk.run("add_point_light", [("location", [3.0, 0.0, 3.0].into())]);
+    let second = now(&desk).active.clone().unwrap();
+    let all = Value::List([Value::Text(second.clone()), Value::Text(first.clone())].into());
+    desk.run("select", [("objects", all)]);
+    let apart = |state: &State| {
+        let mut places = places(&state.scene, Time { frame: 0.0, fps: 24.0 });
+        let [a, b] = [&first, &second].map(|id| places.frame(id).unwrap().at);
+        [long(a), long(b), long(minus(a, b))]
+    };
+    let was = apart(&now(&desk));
+    desk.run(
+        "aim_light",
+        [
+            ("at", [0.0; 3].into()),
+            ("out", [1.0, 0.0, 0.0].into()),
+            ("by", "face".into()),
+        ],
+    );
+    let is = apart(&now(&desk));
+    assert!(was.iter().zip(is).all(|(a, b)| (a - b).abs() < 1e-6), "{was:?} {is:?}");
+
+    desk.run("add_sun_light", []);
+    let sun = now(&desk).active.clone();
+    desk.run(
+        "aim_light",
+        [
+            ("at", [0.0; 3].into()),
+            ("out", [0.0, 0.0, 1.0].into()),
+            ("by", "shadow".into()),
+            ("caster", [0.0, 0.0, -1.0].into()),
+        ],
+    );
+    assert_eq!(now(&desk).active, sun);
+    assert!(desk.messages().iter().any(|m| m.text.contains("below the ground")));
+    desk.close();
+}
