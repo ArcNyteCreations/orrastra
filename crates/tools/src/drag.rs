@@ -691,7 +691,7 @@ impl Drag {
                 let step = self.setting(i).and_then(range).map_or(1.0, |r| r.step);
                 let was = self.numbers(i)[0];
                 let to = match self.tool.numbers[i].follows {
-                    Follows::Reach => three_digits(was * 1.1_f64.powf(whole)),
+                    Follows::Reach | Follows::Larger => three_digits(was * 1.1_f64.powf(whole)),
                     _ => was + whole * step,
                 };
                 self.moved[i].typed = [None; 3];
@@ -1115,7 +1115,7 @@ impl Drag {
         match self.follows() {
             Some(Follows::Turn | Follows::Around(_)) => snapping.turns,
             Some(Follows::Times) => snapping.sizes,
-            Some(Follows::Wheel | Follows::Reach) | None => false,
+            Some(Follows::Wheel | Follows::Reach | Follows::Larger) | None => false,
             Some(_) => snapping.moves,
         }
     }
@@ -1318,7 +1318,7 @@ impl Drag {
                 [2.0 * self.drawing.far_from(on), 0.0, 0.0]
             }
             Follows::Away | Follows::Apart => [long(by), 0.0, 0.0],
-            Follows::Wheel | Follows::Reach | Follows::Drawn { .. } | Follows::Side => return None,
+            Follows::Wheel | Follows::Reach | Follows::Larger | Follows::Drawn { .. } | Follows::Side => return None,
         })
     }
 
@@ -1438,7 +1438,9 @@ impl Drag {
                 let [x, y] = [0, 1].map(|i| to[i] - self.start[i]);
                 [x.hypot(y) * camera.half_at(at), 0.0, 0.0]
             }
-            Some(Follows::Wheel | Follows::Reach | Follows::Drawn { .. } | Follows::Side) | None => [0.0; 3],
+            Some(Follows::Wheel | Follows::Reach | Follows::Larger | Follows::Drawn { .. } | Follows::Side) | None => {
+                [0.0; 3]
+            }
         }
     }
 
@@ -1601,7 +1603,7 @@ impl Drag {
         }
         let one = |k: usize| {
             let x = match follows {
-                Follows::Wheel | Follows::Reach => come[k],
+                Follows::Wheel | Follows::Reach | Follows::Larger => come[k],
                 // a step that would leave nothing of a small outline is too coarse for it
                 Follows::Across if rounded(come[k], step) == 0.0 && come[k].abs() > 4.0 * self.pixel() => {
                     rounded(come[k], self.seen.least_step(self.hold.middle))

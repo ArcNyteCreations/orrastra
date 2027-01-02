@@ -5,7 +5,6 @@ use anyhow::Result;
 use orrastra_scene::{Map, Name, Node, Scene, Value};
 use orrastra_sculpt::Strokes;
 
-use super::changed;
 use crate::{Call, Data};
 
 /// Bytes that a stroke holds while it is played: some thousand tiles at most, however large the brush is.
@@ -27,8 +26,7 @@ pub(super) fn layer(call: &Call) -> Result<Vec<Data>> {
     if clay.is_empty() {
         return Ok(vec![Data::Field(below)]);
     }
-    let change = clay.faded(opacity).change(&seen);
-    Ok(vec![Data::Field(changed(call, below, change))])
+    Ok(vec![Data::Field(clay.shape(&seen, opacity, call.node))])
 }
 
 /// The scene as its file is to have it: with what the strokes left, as far as it was worked out. The scene itself does without, so

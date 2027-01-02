@@ -28,8 +28,10 @@ env:
 # What outside code builds to is saved once for each set of it, without our own crates, which every run builds anew. Saving
 # everything on top of what was there before once grew to 2 GB and minutes a run. So main starts from nothing when the outside
 # code changes. When we only ask for other parts of the same code (features in a Cargo.toml), main adds what is new and saves again:
-# without that every run built it anew, up to three minutes. A pull request takes the nearest there is, and saves only when it brings
-# outside code of its own, also when a test fails: GitHub keeps 10 GB in all and then throws out what was used longest ago.
+# without that every run built it anew, up to three minutes. Only main saves it, also when a test fails. GitHub keeps 10 GB in all
+# and then throws out what was used longest ago, and one run's share is some 7 GB: pull requests that saved their own threw out
+# main's within minutes, and every job then built all of it anew, six minutes more on Windows. A pull request takes the nearest
+# there is and builds what is missing, also on each push when it brings outside code of its own.
 jobs:
   # A pull request that changes nothing but docs builds nothing. Main always runs everything: a run there can stand for
   # several merges.
@@ -266,7 +268,7 @@ jobs:
           if-no-files-found: ignore
       - name: Leave only the outside code to save
         id: tidy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || !contains(steps.cache.outputs.cache-matched-key, needs.changes.outputs.outside)) }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         run: cargo clean --workspace --release
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -406,7 +408,7 @@ jobs:
           cargo test --locked --no-fail-fast ${{ matrix.crates }} ${{ matrix.later }}  # so one run says all that Windows does otherwise
       - name: Leave only the outside code to save
         id: tidy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || !contains(steps.cache.outputs.cache-matched-key, needs.changes.outputs.outside)) }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         run: cargo clean --workspace
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -539,7 +541,7 @@ jobs:
           wait $first
       - name: Leave only the outside code to save
         id: tidy
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || !contains(steps.cache.outputs.cache-matched-key, needs.changes.outputs.outside)) }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         run: cargo clean --workspace
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0

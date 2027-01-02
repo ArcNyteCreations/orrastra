@@ -89,6 +89,8 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("add_cube", args([])),
         ("paint_stroke", args([("stroke", stroke.as_str().into())])),
         ("sculpt_stroke", args([("stroke", stroke.as_str().into())])),
+        ("sculpt_mask_invert", args([])),
+        ("sculpt_mask_clear", args([])),
         ("sculpt_take_off", args([])),
         ("delete", args([])),
         ("select", args([("objects", "Cube".into())])),
@@ -761,6 +763,14 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ),
         ("put_hardware", args([("location", [0.0, 0.0, 50.0].into())])),
         ("move_on_face", args([("by", [0.0, 0.2, 0.0].into())])),
+        (
+            "put_kit_piece",
+            args([("location", [0.0, 0.0, 50.0].into()), ("piece", PIECE.into())]),
+        ),
+        (
+            "swap_kit_piece",
+            args([("piece", PIECE.into()), ("called", "Lid".into())]),
+        ),
         (
             "pattern",
             args([("nodes", HOLE.into()), ("count", 4.into()), ("new", ROW.into())]),
@@ -3041,8 +3051,9 @@ fn every_tool_can_be_found_on_screen() {
             );
         }
         for key in c.keys {
-            // over the nodes a key can mean the same thing for nodes, and that goes first
-            let both = |a: Where, b: Where| a == b || a == Where::Anywhere && b != Where::Nodes;
+            // over the nodes and in the render window a key can mean something for those, and that goes first
+            let own = [Where::Nodes, Where::Render];
+            let both = |a: Where, b: Where| a == b || a == Where::Anywhere && !own.contains(&b);
             let clash = keys
                 .iter()
                 .find(|(k, at, _)| k == key && (both(*at, c.at) || both(c.at, *at)));

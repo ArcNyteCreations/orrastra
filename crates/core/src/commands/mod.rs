@@ -27,6 +27,7 @@ mod help;
 mod hiding;
 mod history;
 mod keys;
+mod kit;
 mod layers;
 mod lights;
 mod lines;
@@ -62,6 +63,7 @@ mod select;
 mod separate;
 mod settings;
 pub(crate) mod simulations;
+mod slots;
 mod step_list;
 mod steps;
 mod tied;
@@ -145,6 +147,8 @@ pub enum Where {
     Anywhere,
     View,
     Nodes,
+    /// The render window.
+    Render,
 }
 
 /// What a command asked for in the view does with picked objects that are hidden.
@@ -720,6 +724,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         cut::list(),
         face_lines::list(),
         hardware::list(),
+        kit::list(),
         move_on_face::list(),
         pull::list(),
         extrude::list(),
@@ -735,6 +740,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         settings::list(),
         simulations::list(),
         renders::list(),
+        slots::list(),
         rulers::list(),
         checks::list(),
         scripts::list(),

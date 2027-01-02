@@ -893,6 +893,40 @@ fn holds<'a>(scene: &Scene, kinds: impl Iterator<Item = &'a Name>, id: &str) -> 
     false
 }
 
+/// Makes one node of these and of all that they are made of, which is the only one of its type. Each of `ends` is what an output is called,
+/// with the node and the output that it comes from.
+pub(super) fn into_asset(
+    edit: &mut Edit,
+    ends: &[(&str, Name, Name)],
+    id: &str,
+    name: &str,
+    node: &Name,
+) -> Result<()> {
+    let mut nodes: Vec<Name> = vec![];
+    let mut next: Vec<Name> = ends.iter().map(|(_, node, _)| node.clone()).collect();
+    while let Some(one) = next.pop() {
+        if !nodes.contains(&one) {
+            next.extend(edit.state.scene.wires_in(&one).map(|w| w.from.clone()));
+            nodes.push(one);
+        }
+    }
+    let group = edit.id()?;
+    make_group(edit, &group, name, &nodes)?;
+    let mut all = edit.group(&group)?;
+    let outputs = ends.iter().map(|(name, node, out)| socket_entry(node, out, name));
+    all.set("sockets", Value::List(outputs.collect()));
+    all.set("params", Value::List([].into()));
+    edit.put_group(&group, Some(all));
+    let asset = Saved {
+        id: &format!("{ASSET}{id}"),
+        version: 1,
+        name,
+        help: "",
+        came: Map::default(),
+    };
+    close(edit, &group, asset, node, None)
+}
+
 /// Puts one node of an asset in the place of a group. With `write`, what is in the group becomes this version of the asset.
 /// `old` says what the nodes are called in the asset, when it goes back to what it was.
 fn close(edit: &mut Edit, group: &Name, asset: Saved, node: &Name, old: Option<&HashMap<Name, Name>>) -> Result<()> {

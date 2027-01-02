@@ -9,6 +9,7 @@ use orrastra_scene::{Setting, Turn, V3, Value, back, flipped, lengths, minus, re
 use orrastra_strokes::{Brush, Dab, Stroke};
 
 use crate::grain::{Grain, noise};
+use crate::mask::{CLEARS, INVERTS};
 
 static SETTINGS: LazyLock<Vec<Setting>> = LazyLock::new(|| {
     let all = Value::read(include_str!("settings.json")).expect("it is JSON");
@@ -72,7 +73,8 @@ pub(crate) enum Does {
 impl Does {
     fn read(name: &str) -> Result<Does> {
         Ok(match name {
-            "" | "draw" => Does::Draw,
+            // those that mask never lay anything
+            "" | "draw" | INVERTS | CLEARS => Does::Draw,
             "inflate" => Does::Inflate,
             "clay" => Does::Clay,
             "flatten" => Does::Flatten,
