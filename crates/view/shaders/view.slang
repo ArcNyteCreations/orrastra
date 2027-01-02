@@ -3,6 +3,7 @@
 // lengths are millimeters from the eye.
 import table;
 import field;
+import masked;
 
 struct Thing
 {
@@ -13,7 +14,7 @@ struct Thing
     float4 turn[3], back[3];    // from the shape's space to the world and back, by rows; turn[0].w: the least that is left of
                                 // a length on the way back
 };
-static const uint PICKED = 1, ROUND = 2, ACTIVE = 4, HOVER = 8;
+static const uint PICKED = 1, ROUND = 2, ACTIVE = 4, HOVER = 8, MASKED = 16;
 
 float3 by(float4 m[3], float3 v) { return float3(dot(m[0].xyz, v), dot(m[1].xyz, v), dot(m[2].xyz, v)); }
 
@@ -37,6 +38,7 @@ struct View
     float share, hover_share;   // how much of `mean` this picture is, and its line around what a click would pick
     uint mean;                  // the light of all pictures of this view at rest, each with another `shift`; alpha: how much
     uint spare;                 // of a pixel that line covers. ALONE: there is only this one picture
+    Masked masked;              // in meters. Of the things that are MASKED
 };
 static const uint ALONE = 0xffffffff; // every smaller number can be an image, 0 as well
 // The rough picture has this much fewer pixels each way.
@@ -187,11 +189,12 @@ float4 lit(Thing* t, float3 normal, float3 own)
 }
 
 // The same on a shape that is seen along `way`, with what is to be seen of its surface.
-float4 surface(Thing* t, float3 normal, float3 way, bool front)
+float4 surface(Thing* t, float3 at, float3 normal, float3 way, bool front)
 {
     View* v = told.view;
     float3 own = own_color(t);
     if ((v.grid & 32) != 0) own = front ? float3(0.25, 0.42, 0.85) : float3(0.85, 0.2, 0.15);
+    if ((t.flags & MASKED) != 0) own = darker(&v.masked, v.masked.id, own, at / 1000.0, normal);
     if ((v.grid & 16) == 0) return lit(t, normal, own);
     // As a tunnel of lamps around the camera is mirrored in it: a kink breaks the lines, a bend that jumps gives them a corner.
     float3 away = reflect(way, normal);
@@ -231,7 +234,7 @@ Seen see<let BEVELS: int>(Corner c)
     float3 up = hit.normal;
     hit.normal = normalize(t.back[0].xyz * up.x + t.back[1].xyz * up.y + t.back[2].xyz * up.z);
     Seen s;
-    s.color = surface(t, hit.normal, r.way, true);
+    s.color = surface(t, r.from + r.way * hit.far, hit.normal, r.way, true);
     s.depth = depth(-dot(r.from + r.way * hit.far, told.view.back), t.flags);
     s.facing = abs(dot(hit.normal, r.way));
     return s;
@@ -348,7 +351,7 @@ Seen mesh_seen(MeshCorner c, bool front)
     normal = normalize(normal);
     // Without perspective the card's own depth is too near inside a triangle: it goes straight from corner to corner.
     Thing* t = told.things + c.thing;
-    return { surface(t, normal, -normalize(eye), front != c.mirrored), depth(-dot(c.from, v.back), t.flags), abs(dot(normal, normalize(eye))) };
+    return { surface(t, c.from, normal, -normalize(eye), front != c.mirrored), depth(-dot(c.from, v.back), t.flags), abs(dot(normal, normalize(eye))) };
 }
 
 [shader("fragment")]

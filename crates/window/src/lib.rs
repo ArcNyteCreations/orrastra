@@ -26,6 +26,7 @@ mod list;
 mod looping;
 mod many;
 mod many_marks;
+mod masking;
 mod material;
 mod measuring;
 mod memory;
@@ -275,6 +276,7 @@ struct Inside {
     brushing: brushing::Brushing,
     /// Looks for the edge that loops are cut across.
     loops: Option<looping::Looping>,
+    masking: masking::Masking,
     snaps: snapping::Snaps,
     measuring: measuring::Measuring,
     faults: faults::Faults,
@@ -734,6 +736,7 @@ impl Window {
                 bridging: None,
                 brushing: brushing::Brushing::default(),
                 loops: None,
+                masking: masking::Masking::default(),
                 snaps: snapping::Snaps::default(),
                 measuring: measuring::Measuring::default(),
                 faults: faults::Faults::default(),

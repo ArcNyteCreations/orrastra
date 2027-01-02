@@ -50,7 +50,7 @@ struct Laid {
 }
 
 /// The shape that the strokes of an object lie on, or will lie on. None while the view shows another one.
-fn below(part: &Part, node: &Name, goes_on: bool) -> Option<Arc<Shape>> {
+pub(crate) fn below(part: &Part, node: &Name, goes_on: bool) -> Option<Arc<Shape>> {
     let shape = part.shape.shape()?;
     if part.node != *node {
         return None;

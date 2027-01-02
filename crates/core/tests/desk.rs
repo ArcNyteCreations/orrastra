@@ -89,6 +89,8 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
         ("add_cube", args([])),
         ("paint_stroke", args([("stroke", stroke.as_str().into())])),
         ("sculpt_stroke", args([("stroke", stroke.as_str().into())])),
+        ("sculpt_mask_invert", args([])),
+        ("sculpt_mask_clear", args([])),
         ("sculpt_take_off", args([])),
         ("delete", args([])),
         ("select", args([("objects", "Cube".into())])),

@@ -3024,7 +3024,9 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "orrastra-field",
+ "orrastra-geometry",
  "orrastra-jobs",
+ "orrastra-paint",
  "orrastra-scene",
  "orrastra-store",
  "orrastra-strokes",
