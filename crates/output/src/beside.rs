@@ -166,6 +166,7 @@ mod tests {
             bounces: 3,
             seed: 1000 * frame as u32 + samples,
             time: None,
+            ..Default::default()
         };
         tracer.begin(&subject, false, &view, SIZE, quality, None).unwrap();
         while !tracer.is_finished() {
