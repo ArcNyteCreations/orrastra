@@ -159,14 +159,22 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     // The eye itself may be inside of something. That is a go of its own: what asks is long, and would be in the program twice
     bool places_eye = THERE_IS_GLASS && first && (p.sample_state & INSIDE) != 0 && (p.sum_links & EYE_PLACED) == 0;
     bool nothing_there = p.thing == NONE;
-    float3 lamps = L.met(lights, { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.near, p.far, nothing_there, a.time });
+    Of of = THERE_ARE_KINDS && bounce > 0 ? off_first(unpack_split(p.record), bounce == 1) : seen_itself(GLOWING);
+    // for passes what shines on the way and what is behind everything come one after the other
+    float3 lamps = L.met(lights, { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.near, p.far, nothing_there && !THERE_ARE_KINDS, a.time });
     if (nothing_there)
     {
         if (gives_out) { *given = {}; given.thing = NONE; given.material = NONE; }
-        give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * (from_sky(lights, a.way) + lamps));
+        if (THERE_ARE_KINDS)
+        {
+            give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * lamps, of);
+            lamps = L.met(lights, { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.far, p.far, true, a.time });
+            if (bounce == 0) of = seen_itself(AROUND);
+        }
+        give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * (from_sky(lights, a.way) + lamps), of);
         return false;
     }
-    if (any(lamps > 0.0) && !places_eye) give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * lamps);
+    if (any(lamps > 0.0) && !places_eye) give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * lamps, of);
     InterlockedAdd(e.counts.bounces, 1);
     float2 which = chance.two(turn, WHICH_LAMP);
     Spot spot = spot_of(s, a, { p.far, p.page, p.thing, p.box, p.step }, bounce, p.history, which.y);
@@ -199,11 +207,13 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     float3 light = p.through * given_on.light * lamp.light * (bounce + 1 >= e.bounces_most ? 1.0 : lamp.weight(given_on.chance));
     if (THERE_IS_GLASS && dot(spot.up, lamp.to) < 0.0) light *= sides.tint;
     float3 glow = p.through * glows(surface, spot);
-    if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow);
+    if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow, of);
     bool asks_lamp = any(light > 0.0);
+    Split split = unpack_split(p.record);
+    if (THERE_ARE_KINDS && bounce == 0 && asks_lamp) split = split_of(surface, spot, lamp.to, lamp.shares, given_on.light);
     if (asks_lamp && lamp.far == 0.0)
     {
-        give(e, p.pixel, sample, bounce, sum, light); // nothing can be in its way
+        give(e, p.pixel, sample, bounce, sum, light, off_first(split, bounce == 0)); // nothing can be in its way
         asks_lamp = false;
     }
     if (asks_lamp)
@@ -215,7 +225,7 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
         shadow.way = pack_way(lamp.to);
         shadow.far = lamp.far;
         shadow.light = light;
-        shadow.lamp = lamp.lamp;
+        shadow.lamp = THERE_ARE_KINDS ? split.packed() : lamp.lamp;
         shadow.wide = wide;
         shadow.time_wave = p.time_wave;
         shadow.history = p.history;
@@ -244,6 +254,12 @@ bool shade<L : ILamps>(Engine* e, inout Path p, out ShadowRay shadow, out bool e
     {
         way_there = goes_straight(p, spot);
         return asks_lamp;
+    }
+    if (THERE_ARE_KINDS && bounce == 0)
+    {
+        Split first_ = { 0.0, dot(spot.up, way.to) < 0.0, true };
+        if (way.chance < ONLY_WAY) first_ = split_of(surface, spot, way.to, 1.0, gives(surface, spot, way.to, 1.0).light);
+        p.record = first_.packed();
     }
     p.sample_state = sample | ((bounce + 1) << 18) | (asks || dot(spot.up, way.to) < 0.0 ? ASKS : 0);
     p.from = start_of(spot, way.to);
@@ -342,6 +358,86 @@ public void one_learn<W : IWalk>(Learns told, uint2 at)
     to[0] = (told.sample == 0 ? 0.0 : to[0]) + up;
     to[1] = (told.sample == 0 ? 0.0 : to[1]) + color;
 }
+
+#ifdef KINDS
+// What a pixel shows beside its light, over all its samples. 116 bytes.
+public struct Shows
+{
+    public float3 scattered, shining, passed_on;     // of white light, by the surfaces seen first
+    public uint samples, hits;                       // how many there were, and those that met something
+    // So many samples saw this object made of this material. What comes seventh in a pixel isn't counted.
+    public uint2 whose[SHOWS_MOST];
+    public uint many[SHOWS_MOST];
+};
+static const uint SHOWS_MOST = 6;
+
+public struct Tells
+{
+    public Engine* engine;
+    public Shows* all;
+    public uint first, sample, samples, spare;       // `all` begins with this row. So many samples from `sample` on
+};
+
+static const uint SHEETS_MOST = 64;  // that one sample looks through where they are cut out
+
+// The first surfaces of a picture that is finished, by the very same rays, one sample after the other: so nobody has to take turns, and who
+// counts when there are many in a pixel isn't left to chance.
+public void one_tell<W : IWalk>(Tells told, uint2 at)
+{
+    Engine* e = told.engine;
+    scene_there = &e.subject;
+    seen_by = &e.view;
+    uint to = at.y * e.pixels.size.x + at.x;
+    at.y += told.first;
+    if (any(at >= e.pixels.size)) return;
+    Subject* s = &e.subject;
+    uint place = at.y * e.pixels.size.x + at.x, until = min(told.sample + told.samples, e.pixels.samples[place]);
+    Shows shows = {};
+    if (told.sample > 0) shows = told.all[to];
+    shows.samples = until;
+    for (uint sample = told.sample; sample < until; sample++)
+    {
+        Chance chance = chance_at(e, at, sample);
+        float2 inside = chance.two(0, IN_PIXEL);
+        float time = time_of(e.shutter, &e.view, at, inside, chance.two(0, IN_SHUTTER).x), share;
+        Asked a = camera_ray(view_at(&e.view, time), at, inside, chance.two(0, IN_LENS), time, share);
+        a.asks = true;
+        for (uint passed = 0; passed < SHEETS_MOST; passed++)
+        {
+            Met met;
+            Stand stand;
+            bool done = W.meet(s, a, met, stand);
+            for (uint i = 0; i < GIVES_MOST && !done; i++) done = walk(s, a, met, stand, 512, 2 * MARCH_SOLIDS);
+            if (met.thing == NONE) break;
+            uint turn = turn_at(0, passed);
+            Spot spot = spot_of(&s.shapes, a, met, 0, passed, chance.two(turn, WHICH_LAMP).y);
+            Surface surface = surface_at<false>(&s.shapes, e.subject.materials, spot);
+            // By how much is open, and not by where a path would rather go: that hardly ends on what is dark
+            float open = dot(surface.open, 1.0 / 3.0);
+            if (chance.two(turn, WHICH_LAYER).x < open)
+            {
+                a.near = met.far + clear_after(spot, a.way);
+                continue;
+            }
+            float each = 1.0 / (1.0 - open);
+            shows.scattered += surface.color * each;
+            shows.shining += max(surface.shining - surface.beyond - surface.open, 0.0) * each;
+            shows.passed_on += surface.beyond * each;
+            shows.hits++;
+            uint2 whose = { s.shapes.things[met.thing].id, spot.material };
+            for (uint k = 0; k < SHOWS_MOST; k++)
+            {
+                if (shows.many[k] > 0 && any(shows.whose[k] != whose)) continue;
+                shows.whose[k] = whose;
+                shows.many[k]++;
+                break;
+            }
+            break;
+        }
+    }
+    told.all[to] = shows;
+}
+#endif
 
 // A first picture at once: what each pixel sees, by the light of the sky and the sun without shadows.
 public void one_glance<W : IWalk>(Told told, uint2 at)

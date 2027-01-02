@@ -67,7 +67,10 @@ pub fn in_a_job_at<T: Send + 'static>(
 /// [`Parts::subject`] in a job.
 pub fn subject(desk: &Desk, parts: &Parts, scene: &Scene, results: &Arc<Results>) -> (Subject, Vec<String>) {
     let (parts, scene, results) = (parts.clone(), scene.clone(), results.clone());
-    in_a_job(desk, move |bench| parts.subject(&scene, &results, None, bench))
+    in_a_job(desk, move |bench| {
+        let (subject, wrong, _) = parts.subject(&scene, &results, None, bench)?;
+        Ok((subject, wrong))
+    })
 }
 
 /// What the engine gets once the nodes that say how things look are worked out too.

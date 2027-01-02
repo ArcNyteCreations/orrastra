@@ -244,14 +244,15 @@ impl Parts {
         results: &Results,
         only: Option<&HashSet<Name>>,
         bench: &Bench,
-    ) -> Result<(Subject, Vec<String>)> {
+    ) -> Result<(Subject, Vec<String>, Vec<String>)> {
         let old = Coats::default();
         let others = self.all.iter().map(|part| &part.object);
         let others = others.filter(|id| only.is_some_and(|only| !only.contains(*id)));
         let hidden: HashSet<Name> = others.cloned().collect();
         let materials = Materials::new(Some(results), Coats::default(), &old, &Tells::Lit);
         let (subject, used, _) = self.gathered(scene, materials, &hidden, Gathered::default(), bench)?;
-        Ok((subject, used.wrong.into_iter().collect()))
+        let names = used.names();
+        Ok((subject, used.wrong.into_iter().collect(), names))
     }
 
     fn gathered<'a>(

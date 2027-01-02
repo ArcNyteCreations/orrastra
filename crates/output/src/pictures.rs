@@ -18,6 +18,7 @@ use orrastra_denoise::Grainy;
 use orrastra_render::{Given, Part};
 use orrastra_scene::Scene;
 
+use crate::passes::Passes;
 use crate::words::{About, BURNED, Burn, Level};
 
 /// Keeps the error of a write as it was: not every format hands it on, and a full drive is waited for.
@@ -65,6 +66,9 @@ pub struct Picture {
     pub layers: bool,
     /// For those.
     pub given: Vec<Given>,
+    /// Where each pixel lies in the world. For those too.
+    pub at: Vec<[f32; 3]>,
+    pub passes: Passes,
     /// What the file says about it, by name.
     pub about: About,
     /// Burned into it, but for an EXR.
@@ -331,7 +335,8 @@ impl Picture {
             };
             AnyChannel::new(name, samples)
         };
-        let layers = self.layers;
+        let passes = self.passes.channels();
+        let layers = self.layers || !passes.is_empty();
         let name = |of: &str| {
             if layers {
                 format!("ViewLayer.Combined.{of}")
@@ -344,7 +349,7 @@ impl Picture {
             let light = self.light.iter().map(|l| l[k]).collect();
             channels.push(channel(&name(of), light, 0.0, how.half));
         }
-        if layers {
+        if self.layers {
             // Blender's names, so that its compositor finds them. What lies behind everything is as far as it says there.
             const FAR: f32 = 1e10;
             let depth = |g: &Given| if g.depth > 0.0 { g.depth } else { FAR };
@@ -357,6 +362,15 @@ impl Picture {
             // 0 is nothing there, as in Blender
             let index = self.given.iter().map(|g| g.thing.wrapping_add(1) as f32).collect();
             channels.push(channel("ViewLayer.IndexOB.X", index, 0.0, false));
+            let index = self.given.iter().map(|g| g.material.wrapping_add(1) as f32).collect();
+            channels.push(channel("ViewLayer.IndexMA.X", index, 0.0, false));
+            for (k, of) in ["X", "Y", "Z"].into_iter().enumerate() {
+                let all = self.at.iter().map(|at| at[k]).collect();
+                channels.push(channel(&format!("ViewLayer.Position.{of}"), all, 0.0, false));
+            }
+        }
+        for pass in passes {
+            channels.push(channel(&pass.name, pass.all, 0.0, pass.half && how.half));
         }
         if !self.noisy.is_empty() {
             // Blender's names too: its Denoise node takes these three
@@ -403,10 +417,21 @@ impl Picture {
         let about = self
             .about
             .iter()
-            .map(|(name, text)| (Text::from(*name), AttributeValue::Text(text.as_str().into())));
+            .map(|(name, said)| (Text::from(*name), AttributeValue::Text(text(said))));
         image.attributes.other.extend(about);
+        let tells = self.passes.tells().into_iter();
+        let tells = tells.map(|(name, said)| {
+            let said = Text::from_slice_unchecked(said.as_bytes());
+            (Text::from(name.as_str()), AttributeValue::Text(said))
+        });
+        image.attributes.other.extend(tells);
         Ok(image.write().non_parallel().to_buffered(to)?)
     }
+}
+
+/// The format says nothing of letters beyond the 256 of Latin. Others read those as UTF-8.
+fn text(said: &str) -> Text {
+    Text::new_or_none(said).unwrap_or_else(|| Text::from_slice_unchecked(said.as_bytes()))
 }
 
 /// In a JPEG, what comes before a remark.
@@ -519,7 +544,9 @@ mod tests {
             light,
             layers: true,
             given: vec![given; 1200],
-            about: vec![("Scene", "Häll".into())],
+            at: vec![[1.0, 2.0, 3.0]; 1200],
+            passes: Passes::default(),
+            about: vec![("Scene", "Häll 場面".into())],
             words: vec![],
         }
     }
@@ -541,6 +568,7 @@ mod tests {
         (part.size, part.fill) = ([20, 8], true);
         part.light = vec![[9.0; 3]; 160];
         part.given.truncate(160);
+        part.at.truncate(160);
         part.given.iter_mut().for_each(|g| g.depth = 1.0);
         for there in [true, false] {
             let place = folder.path().join(format!("{there}.exr"));

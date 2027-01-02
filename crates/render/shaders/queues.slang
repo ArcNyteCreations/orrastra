@@ -60,6 +60,7 @@ void make(uint i : SV_DispatchThreadID)
         e.pixels.samples[place] = 0;
         for (uint k = 0; k < SUMS; k++)
             if (uint64_t(e.pixels.sums[k]) != 0) e.pixels.sums[k][place] = {};
+        if (uint64_t(e.pixels.kinds) != 0) e.pixels.kinds[place] = {};
     }
     Chance chance = chance_at(e, pixel, sample);
     float2 inside = chance.two(0, IN_PIXEL);

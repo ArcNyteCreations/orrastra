@@ -255,7 +255,7 @@ shared!(ShutterOnCard {
 
 shared!(Pixels {
     size: [u32; 2],
-    spare: [u32; 2],
+    kinds: u64,
     sums: [u64; SUMS],
     samples: u64,
     coarse: u64,

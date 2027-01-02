@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use crate::passes::Names;
 use anyhow::{Context, Result, anyhow, bail};
 use orrastra_core::{Desk, Final, Job, State, Urgency};
 use orrastra_nodes::camera::{self, Shot};
@@ -19,6 +20,7 @@ use orrastra_view::{Parts, Shutter, Surfaces};
 /// A frame that is worked out.
 pub struct Ready {
     pub subject: Subject,
+    pub names: Arc<Names>,
     /// Objects that could not be, and why, in words.
     pub wrong: Vec<String>,
     /// The camera at this frame with its name. None when it is seen from somewhere else.
@@ -188,11 +190,25 @@ fn work_out(
         in_job(desk, who, move |job| {
             let bench = bench_of.bench(job);
             let (parts, surfaces) = Parts::whole(&scene, version, at, &results, known, &old, &bench)?;
-            let (subject, wrong) = parts.subject(&scene, &results, only.as_deref(), &bench)?;
-            Ok((parts, surfaces, subject, wrong))
+            let all = parts.subject(&scene, &results, only.as_deref(), &bench)?;
+            Ok((parts, surfaces, all))
         })
     };
-    let (parts, surfaces, mut subject, more) = made(time, results.clone(), known, Parts::for_renders(), None)?;
+    let (parts, surfaces, (mut subject, more, materials)) =
+        made(time, results.clone(), known, Parts::for_renders(), None)?;
+    let label = |id: &Name| {
+        state
+            .scene
+            .objects()
+            .get(id)
+            .and_then(|o| o.label())
+            .unwrap_or(id)
+            .to_string()
+    };
+    let names = Arc::new(Names {
+        things: parts.all.iter().map(|part| label(&part.object)).collect(),
+        materials,
+    });
     if let Some((shutter, _)) = &shutter {
         let mut changing = parts.changing(&scene, shutter);
         let mut carried = parts.carried(&scene, &mut changing);
@@ -235,7 +251,7 @@ fn work_out(
                     Ok(Arc::new(carried.at(&then, step, open, &bench_of.bench(job))?))
                 })?;
             }
-            let (parts, _, subject, _) = made(at, then, surfaces.clone(), parts.clone(), Some(all_of.clone()))?;
+            let (parts, _, (subject, ..)) = made(at, then, surfaces.clone(), parts.clone(), Some(all_of.clone()))?;
             all.push((parts, subject));
         }
         parts.put_shapes(&mut subject, &all_of, &all);
@@ -254,6 +270,7 @@ fn work_out(
     wrong.extend(more);
     Ok(Ready {
         subject,
+        names,
         wrong,
         shot,
         shutter,

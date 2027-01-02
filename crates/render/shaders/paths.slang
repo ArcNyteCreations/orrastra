@@ -24,7 +24,7 @@ public struct Path
     public uint at; public float reached; // where a walk stopped that goes on in another work: see walk.slang
     public uint sum_links;       // which sum its light goes to; the links of the surface it left; EYE_PLACED
     public uint swatch;          // the one it waits for
-    public uint record;          // of learned directions
+    public uint record;          // of learned directions. In programs with KINDS its `Split`, packed
     public uint history;         // what it did on its way: see below
 };
 
@@ -71,7 +71,7 @@ public struct ShadowRay
     public float2 way;
     public float far;
     public float3 light;         // what arrives if nothing is in the way
-    public uint lamp;
+    public uint lamp;            // in programs with KINDS the `Split` of its light, packed
     public uint wide;
     public uint time_wave;
     public uint at; public float reached;
@@ -101,10 +101,18 @@ public struct Given
     public uint thing, material; // ids
 };
 
+// The light of a pixel once more, each part of it in one of these places. All of them together are its `sums`, to the last bit. 192 bytes.
+public static const uint SCATTERED = 0;  // by the first surface. Here straight from what shines, and one further what came over other surfaces
+public static const uint SHINING = 2;    // off it as from a mirror
+public static const uint PASSED_ON = 4;  // through it
+public static const uint GLOWING = 6;    // seen itself
+public static const uint AROUND = 7;     // the sky, seen itself
+public struct Kinds { public uint2 all[8][3]; };
+
 public struct Pixels
 {
     public uint2 size;
-    public uint spare[2];
+    public Kinds* kinds;         // 0 but for passes
     public Sum* sums[SUMS];      // 0 where nothing gives such light yet
     public uint* samples;        // finished ones
     public uint* coarse;         // hits that were too coarse, two pixels in one number
@@ -114,6 +122,21 @@ public struct Pixels
 public uint sample_of(uint state) { return state & 0x3ffff; }
 public uint bounce_of(uint state) { return (state >> 18) & 63; }
 public uint sum_of(uint state) { return (state >> 24) & 7; }
+
+// What the first surface did with the light of a path: how much of red, green and blue it scattered, and that the rest went off it, or through.
+public struct Split
+{
+    public float3 scattered;
+    public bool through;
+    public bool known;           // else no surface has done anything yet
+
+    public uint packed()
+    {
+        uint3 u = uint3(round(saturate(scattered) * 511.0));
+        return u.x | (u.y << 9) | (u.z << 18) | (through ? 1u << 27 : 0) | (known ? 1u << 28 : 0);
+    }
+};
+public Split unpack_split(uint p) { return { float3(p & 511, (p >> 9) & 511, (p >> 18) & 511) / 511.0, (p & (1u << 27)) != 0, (p & (1u << 28)) != 0 }; }
 
 // A way as two numbers: a ball pressed flat onto a square.
 public float2 pack_way(float3 w)
@@ -152,5 +175,6 @@ void sizes()
     static_assert(sizeof(Path) == 112, "a path changed its size");
     static_assert(sizeof(ShadowRay) == 72, "a shadow ray changed its size");
     static_assert(sizeof(Sum) == 48, "a sum changed its size");
+    static_assert(sizeof(Kinds) == 192, "the kinds of light changed their size");
     static_assert(sizeof(Given) == 32, "what is given out changed its size");
 }

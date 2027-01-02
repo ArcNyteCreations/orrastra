@@ -156,6 +156,18 @@ impl<'a> Materials<'a> {
         moved.map_or(&made.asks, |(.., asks)| asks).clone()
     }
 
+    /// What each of those is called that [`Materials::with`] gave a number.
+    pub fn names(&self) -> Vec<String> {
+        let many = self.made.iter().map(|made| made.numbers.len()).sum();
+        let mut all = vec![String::new(); many];
+        for made in &self.made {
+            made.numbers
+                .iter()
+                .for_each(|(.., number)| all[*number as usize].clone_from(&made.name));
+        }
+        all
+    }
+
     /// How it moves faces, if it does.
     pub fn moves(&mut self, scene: &Scene, object: Option<&Object>, said: Option<&str>) -> Option<Moves> {
         let at = self.known_as(scene, object, said);

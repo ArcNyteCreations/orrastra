@@ -24,3 +24,10 @@ void glance(uint2 at : SV_DispatchThreadID) { one_glance<OwnWalk>(told, at); }
 
 [shader("compute")] [numthreads(8, 8, 1)]
 void learn(uint2 at : SV_DispatchThreadID) { one_learn<OwnWalk>(learns, at); }
+
+#ifdef KINDS
+[[vk::push_constant]] Tells tells;
+
+[shader("compute")] [numthreads(8, 8, 1)]
+void tell(uint2 at : SV_DispatchThreadID) { one_tell<OwnWalk>(tells, at); }
+#endif

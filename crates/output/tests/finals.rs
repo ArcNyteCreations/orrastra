@@ -51,7 +51,7 @@ fn main() -> ExitCode {
         }
     }
     type Test = (&'static str, fn(&Path));
-    let all: [Test; 12] = [
+    let all: [Test; 13] = [
         ("cuts_and_takes", cameras),
         ("a_region_and_more_around", region),
         ("large_geometry_and_a_time_limit", large),
@@ -67,6 +67,7 @@ fn main() -> ExitCode {
         ("an_animation_is_steady_however_it_is_made", steady),
         ("its_grain_goes_and_stays_in_the_file", grain),
         ("what_moves_blurs", blurs),
+        ("a_compositor_gets_its_passes", passes),
     ];
     // the programs for the card are made once: on a processor that takes longer than all the rest
     let programs = tempfile::tempdir().unwrap();
@@ -520,6 +521,110 @@ fn grain(home: &Path) {
     };
     let (clean, raw) = (off(&clean), off(&raw));
     assert!(clean < raw * 0.85, "{clean} {raw}");
+}
+
+/// Blender's way of putting the passes together gives the picture, and a mask picked by an object's name covers that object.
+fn passes(home: &Path) {
+    let on = ["layers", "light_passes", "mattes"].map(|id| (id, true.into()));
+    // the passes keep their grain
+    let size = [
+        ("width", 96.into()),
+        ("height", 54.into()),
+        ("spp", 8.into()),
+        ("denoise", false.into()),
+    ];
+    let mut scene = scene(&[&on[..], &size].concat());
+    scene.set_material("glaze", Some(Material::new("Glaze", matter("plastic").unwrap())));
+    let mut ball = Object::clone(scene.objects().get("object ball").unwrap());
+    ball.set("material", "glaze".into());
+    scene.set_object("object ball", ball);
+    let finals = ask(home, "one", &scene, &[1], "one.exr", 300.0);
+    start(&finals).wait().unwrap();
+    wait(&finals, "one");
+    let file = home.join("one.exr");
+    let of = |pass: &str| lights(&file, &format!("ViewLayer.{pass}."));
+    let picture = of("Combined");
+    let mut sum = of("Emit");
+    for (to, more) in sum.iter_mut().zip(of("Env")) {
+        (0..3).for_each(|c| to[c] += more[c]);
+    }
+    for way in ["Diff", "Gloss", "Trans"] {
+        let [direct, indirect, color] = ["Dir", "Ind", "Col"].map(|which| of(&format!("{way}{which}")));
+        for (i, to) in sum.iter_mut().enumerate() {
+            (0..3).for_each(|c| to[c] += (direct[i][c] + indirect[i][c]) * color[i][c]);
+        }
+    }
+    for (sum, light) in sum.iter().zip(&picture) {
+        assert!(
+            (0..3).all(|c| (sum[c] - light[c]).abs() < 1e-4 * light[c].max(1.0)),
+            "{sum:?} {light:?}"
+        );
+    }
+
+    let read = exr::prelude::read_all_flat_layers_from_file(&file).unwrap();
+    let all = &read.layer_data[0].channel_data.list;
+    let channel = |name: &str| -> Vec<f32> {
+        let found = all.iter().find(|c| c.name == *format!("ViewLayer.{name}"));
+        let found = found.unwrap_or_else(|| panic!("no {name}"));
+        found.sample_data.values_as_f32().collect()
+    };
+    let says = |what: &str| -> Vec<String> {
+        let both = read.attributes.other.iter().chain(&read.layer_data[0].attributes.other);
+        let both =
+            both.filter(|(name, _)| name.to_string().starts_with("cryptomatte/") && name.to_string().ends_with(what));
+        both.map(|(_, said)| match said {
+            exr::prelude::AttributeValue::Text(text) => text.to_string(),
+            other => panic!("{other:?}"),
+        })
+        .collect()
+    };
+    let mask = |layer: &str, name: &str| -> Vec<f32> {
+        let named = format!("\"{name}\":\"");
+        let all = says("/manifest");
+        let list = all
+            .iter()
+            .find(|m| m.contains(&named))
+            .unwrap_or_else(|| panic!("{name}: {all:?}"));
+        let id = &list.split_once(&named).unwrap().1[..8];
+        let id = f32::from_bits(u32::from_str_radix(id, 16).unwrap());
+        let mut share = vec![0.0; picture.len()];
+        for pair in [
+            "00.r 00.g",
+            "00.b 00.a",
+            "01.r 01.g",
+            "01.b 01.a",
+            "02.r 02.g",
+            "02.b 02.a",
+        ] {
+            let (ids, much) = pair.split_once(' ').unwrap();
+            let both = channel(&format!("{layer}{ids}"))
+                .into_iter()
+                .zip(channel(&format!("{layer}{much}")));
+            let mine = share.iter_mut().zip(both).filter(|(_, (of, _))| *of == id);
+            mine.for_each(|(to, (_, much))| *to += much);
+        }
+        share
+    };
+    assert_eq!(says("/name").len(), 2);
+    let (ball, box_) = (mask("CryptoObject", "ball"), mask("CryptoObject", "box"));
+    assert!(ball == mask("CryptoMaterial", "Glaze"));
+    let (sky, number, height) = (of("Env"), channel("IndexOB.X"), channel("Position.Z"));
+    let mut soft = 0;
+    for i in 0..picture.len() {
+        let all = ball[i] + box_[i];
+        assert!(all <= 1.0 && (all < 1.0) == (sky[i] != [0.0; 3]), "{all} {:?}", sky[i]);
+        if ball[i] == 1.0 {
+            // all of it, so also what depth and the others were taken from
+            assert!(
+                number[i] != 0.0 && (0.25..1.35).contains(&height[i]),
+                "{} {}",
+                number[i],
+                height[i]
+            );
+        }
+        soft += u32::from(ball[i] > 0.0 && ball[i] < 1.0);
+    }
+    assert!(soft > 20 && ball.contains(&1.0) && box_.contains(&1.0), "{soft}");
 }
 
 /// An animation flickers much less when each frame goes by those beside it, and is no farther from the truth. However its frames come to be

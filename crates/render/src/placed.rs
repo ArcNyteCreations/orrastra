@@ -374,6 +374,7 @@ impl SubjectThere {
             middle,
             lamps: !lamps.are_plain(),
             has: Has {
+                kinds: false,
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject.has_pieces(),
                 hair: subject.has_strands(),

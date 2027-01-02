@@ -211,7 +211,11 @@ fn read_pieces(path: &PathBuf, head: &Head, entries: &[Entry]) -> Result<Kept> {
     let pixels = head.size.iter().map(|s| u64::from(*s)).product::<u64>();
     let mut entries = entries.iter();
     let mut parts = vec![];
-    for long in Saved::lengths(pixels) {
+    // with the kinds of light when there are pieces for it
+    let pieces = |lengths: &[u64]| lengths.iter().map(|l| l.div_ceil(PIECE as u64)).sum::<u64>();
+    let plain = Saved::lengths(pixels, false);
+    let kinds = pieces(&plain) < head.pieces;
+    for long in Saved::lengths(pixels, kinds) {
         let mut part = Vec::with_capacity(long as usize);
         while (part.len() as u64) < long {
             let entry = entries.next().context("a piece is missing")?;
@@ -240,7 +244,10 @@ mod tests {
     const SIZE: [u32; 2] = [300, 200];
 
     fn saved(turn: u8) -> Saved {
-        let mut parts: Vec<Vec<u8>> = Saved::lengths(60_000).map(|l| vec![0; l as usize]).into();
+        let mut parts: Vec<Vec<u8>> = Saved::lengths(60_000, true)
+            .into_iter()
+            .map(|l| vec![0; l as usize])
+            .collect();
         let mut x = u32::from(turn) + 1;
         for byte in parts[0].iter_mut().step_by(5) {
             x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);

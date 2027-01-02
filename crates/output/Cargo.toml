@@ -22,6 +22,7 @@ orrastra-render = { path = "../render" }
 orrastra-scene = { path = "../scene" }
 orrastra-view = { path = "../view" }
 png = "0.18"
+serde_json = "1"
 swash = "0.2"
 tiff = { version = "0.10", default-features = false, features = ["lzw", "deflate"] }
 zstd = { version = "0.13", default-features = false }
