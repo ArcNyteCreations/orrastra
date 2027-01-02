@@ -2794,6 +2794,7 @@ dependencies = [
  "exr",
  "fancy-regex",
  "getrandom 0.4.4",
+ "half",
  "icu_normalizer",
  "libc",
  "libm",
@@ -2808,10 +2809,12 @@ dependencies = [
  "orrastra-sculpt",
  "orrastra-store",
  "orrastra-strokes",
+ "png",
  "tempfile",
  "usvg",
  "windows-sys 0.61.2",
  "zip",
+ "zstd",
 ]
 
 [[package]]
@@ -2954,6 +2957,7 @@ dependencies = [
  "blake3",
  "bytemuck",
  "exr",
+ "half",
  "image",
  "orrastra-color",
  "orrastra-core",
@@ -3021,7 +3025,9 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "orrastra-field",
+ "orrastra-geometry",
  "orrastra-jobs",
+ "orrastra-paint",
  "orrastra-scene",
  "orrastra-store",
  "orrastra-strokes",
@@ -3112,6 +3118,8 @@ version = "0.0.1"
 dependencies = [
  "accesskit_consumer",
  "anyhow",
+ "bytemuck",
+ "half",
  "orrastra-color",
  "orrastra-core",
  "orrastra-exchange",
@@ -3124,6 +3132,7 @@ dependencies = [
  "orrastra-render",
  "orrastra-scene",
  "orrastra-sculpt",
+ "orrastra-slang",
  "orrastra-strokes",
  "orrastra-tools",
  "orrastra-ui",

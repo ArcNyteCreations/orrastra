@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use anyhow::{Result, ensure};
 use half::f16;
-use orrastra_scene::{Matrix, V3, Value, back};
+use orrastra_scene::{Matrix, V3, Value, back, minus};
 use orrastra_strokes::{Brush, Dab, Stroke};
 
 /// What a brush can paint, and how many numbers each has. A brush has them in its setting `paint`, and only those it changes.
@@ -46,7 +46,7 @@ pub(crate) struct Press {
 }
 
 /// A stroke and what it lays.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Laid {
     pub(crate) dabs: Vec<Press>,
     /// What it paints: which of [`CHANNELS`], and the numbers.
@@ -240,10 +240,18 @@ impl Laid {
     }
 
     /// How much of its paint lies at a place once all these dabs went over it, from 0 to 1. One that isn't to build up ends at its
-    /// strength, however slowly the hand went.
-    pub(crate) fn covers<'a>(&self, dabs: impl Iterator<Item = &'a Press>, at: V3, out: Option<V3>) -> f64 {
+    /// strength, however slowly the hand went. `wider`: each dab counts as so much wider.
+    pub(crate) fn covers<'a>(&self, dabs: impl Iterator<Item = &'a Press>, at: V3, out: Option<V3>, wider: f64) -> f64 {
         let (mut most, mut strong, mut thins) = (0f64, 0f64, 0.0);
         for press in dabs {
+            let at = if wider == 0.0 {
+                at
+            } else {
+                let way = minus(at, press.dab.at);
+                let far = way.iter().map(|x| x * x).sum::<f64>().sqrt();
+                let part = (1.0 - wider / far.max(1e-12)).max(0.0);
+                std::array::from_fn(|k| press.dab.at[k] + part * way[k])
+            };
             let mut much = press.dab.reaches(at);
             if much <= 0.0 {
                 continue;

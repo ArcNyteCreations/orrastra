@@ -405,6 +405,108 @@ fn a_small_brush_is_seen_while_it_draws() {
     until_meshed(&mut s, 1);
 }
 
+/// How bright the view is at some places.
+fn bright(s: &mut Stage, camera: &mut Camera, places: &[V3]) -> Vec<u32> {
+    let at: Vec<[f32; 2]> = places.iter().map(|p| at(s, *p)).collect();
+    let pixels = camera.take(s);
+    let wide = (s.size[0] * s.scale) as usize;
+    let pixel = |p: [f32; 2]| {
+        let [x, y] = p.map(|x| (x * s.scale) as usize);
+        pixels[4 * (y * wide + x)..][..3].iter().map(|c| u32::from(*c)).sum()
+    };
+    at.into_iter().map(pixel).collect()
+}
+
+/// Draws until some of these places are less than half as bright as they were, and the others about the same.
+#[track_caller]
+fn until_dark(s: &mut Stage, camera: &mut Camera, places: &[V3], was: &[u32], dark: &[bool]) {
+    let began = Instant::now();
+    loop {
+        let now = bright(s, camera, places);
+        let same = |((now, was), dark): ((&u32, &u32), &bool)| (10 * now < 7 * was) == *dark;
+        if now.iter().zip(was).zip(dark).all(same) {
+            return;
+        }
+        let waited = began.elapsed();
+        assert!(
+            waited < Duration::from_secs(60),
+            "{was:?} became {now:?}, dark is {dark:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn what_is_masked_by_hand_is_darker_and_holds_still() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    until_by_rays(&mut s, &mut camera);
+    let places = [[0.0, -0.01, 1.0], [0.0, -0.35, 1.0]];
+    let was = bright(&mut s, &mut camera, &places);
+    let [left, right, front, behind] = [[-0.2, 0.0], [0.2, 0.0], [0.0, -0.4], [0.0, 0.4]];
+    let [left, right, front, behind] = [left, right, front, behind].map(|[x, y]| at(&mut s, [x, y, 1.0]));
+
+    s.window.look().sculpts.take("Mask");
+    s.drag(left, right);
+    rest(&mut s, &[1]);
+    until_dark(&mut s, &mut camera, &places, &was, &[true, false]);
+    photo(&mut s, &mut camera, "masked");
+    assert!(
+        far(&mut s, &TOP).iter().all(|d| d.abs() < 1e-9),
+        "the mask changed the shape"
+    );
+
+    s.window.look().sculpts.take("Draw");
+    s.drag(front, behind);
+    rest(&mut s, &[2]);
+    let now = far(&mut s, &places);
+    assert!(now[0].abs() < 1e-9 && now[1] < -5e-3, "{now:?}");
+    photo(&mut s, &mut camera, "drawn-around-a-mask");
+
+    // the older drawing, which draws all where there is a shape with bevels, shows it too
+    let object = s.now().active.clone().unwrap();
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().len() == 2);
+    s.window.desk().run("move", [("by", [0.0, 50.0, 0.0].into())]);
+    let now = s.now();
+    let other = now.active.clone().unwrap();
+    let cube = now.scene.objects().get(&other).unwrap().node().unwrap().clone();
+    let edge = format!(
+        r#"[{{"object": "{other}", "kind": "edge", "of": [{{"shape": "{cube}", "face": "+x"}},
+            {{"shape": "{cube}", "face": "+z"}}]}}]"#
+    );
+    let parts = Value::read(&edge).unwrap();
+    s.window.desk().run("bevel", [("parts", parts), ("size", 0.1.into())]);
+    s.window.desk().run("select", [("objects", object.as_ref().into())]);
+    s.until(|n| n.active.as_ref() == Some(&object) && n.picked.len() == 1);
+    let began = Instant::now();
+    while s.step(vec![]).shown().unwrap().rendering.is_some() {
+        assert!(began.elapsed() < Duration::from_secs(60), "the engine still draws it");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    until_dark(&mut s, &mut camera, &places, &was, &[true, false]);
+    photo(&mut s, &mut camera, "masked-in-the-older-drawing");
+
+    s.window.look().sculpts.take("Mask");
+    s.key("Ctrl+I");
+    rest(&mut s, &[3]);
+    until_dark(&mut s, &mut camera, &places, &was, &[false, true]);
+    // Ctrl frees, and Shift does too: it would smooth the shape with other brushes
+    for key in ["Shift", "Ctrl"] {
+        s.hold(key);
+        s.drag(front, behind);
+        s.hold("");
+        rest(&mut s, &[4]);
+        until_dark(&mut s, &mut camera, &places, &was, &[false, false]);
+        s.key("Ctrl+Z");
+        rest(&mut s, &[3]);
+        until_dark(&mut s, &mut camera, &places, &was, &[false, true]);
+    }
+    s.key("Alt+M");
+    rest(&mut s, &[4]);
+    until_dark(&mut s, &mut camera, &places, &was, &[false, false]);
+}
+
 /// What has no mesh stays in sight when something comes that the engine doesn't draw, and comes back soon after the card was lost.
 #[test]
 fn nothing_goes_out_of_sight_for_want_of_a_mesh() {

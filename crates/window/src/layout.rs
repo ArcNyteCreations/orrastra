@@ -148,11 +148,12 @@ impl Side {
 fn least(editor: Editor) -> [f32; 2] {
     match editor {
         Editor::Objects | Editor::Settings | Editor::Steps | Editor::Layers => [260.0, 100.0],
+        Editor::Render => [320.0, 160.0],
         _ => [180.0, 100.0],
     }
 }
 
-const NAMES: [(Editor, &str); 9] = [
+const NAMES: [(Editor, &str); 10] = [
     (Editor::View, "view"),
     (Editor::Objects, "objects"),
     (Editor::Settings, "settings"),
@@ -162,6 +163,7 @@ const NAMES: [(Editor, &str); 9] = [
     (Editor::Python, "python"),
     (Editor::Addons, "addons"),
     (Editor::Ai, "ai"),
+    (Editor::Render, "render"),
 ];
 
 fn name_of<T: PartialEq>(all: &[(T, &'static str)], what: &T) -> &'static str {
@@ -626,6 +628,7 @@ impl Layout {
                 let (side, share) = match editor {
                     Editor::Steps | Editor::Layers => (Side::Top, 0.4),
                     Editor::Objects | Editor::Settings => (Side::Right, 0.25),
+                    Editor::Render => (Side::Right, 0.5),
                     _ => (Side::Bottom, 0.5),
                 };
                 room.area.put(beside.id, side, share, new);
@@ -794,17 +797,26 @@ impl Layout {
                 room.area.take(id);
             }
         }
+        Some(self.new_window(panel, spot))
+    }
+
+    fn new_window(&mut self, panel: Panel, spot: Spot) -> u32 {
         self.windows += 1;
-        let number = self.windows;
         self.beside.push(Beside {
-            number,
+            number: self.windows,
             spot,
             room: Room {
                 area: Area::One(panel),
                 full: None,
             },
         });
-        Some(number)
+        self.windows
+    }
+
+    /// Shows an editor in a new window of its own.
+    pub fn open(&mut self, editor: Editor, spot: Spot) -> u32 {
+        let panel = self.panel(editor, false);
+        self.new_window(panel, spot)
     }
 
     /// A window beside the main one goes: its panels go back to where they came from.

@@ -7,11 +7,13 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result};
 use orrastra_field::Shape;
 use orrastra_jobs::Job;
+use orrastra_paint::MASK;
 use orrastra_scene::{Name, STILL, Value};
 use orrastra_store::Sum;
 use orrastra_strokes::Stroke;
 
 use crate::clay::Clay;
+use crate::mask::{Mask, masks};
 use crate::{Below, old, play, saved};
 
 /// The strokes on a shape, as a node has them: a map of one text each, in the order they were laid. The old app had one text.
@@ -57,6 +59,15 @@ impl Strokes {
             .flatten()
             .collect();
         Sum::of(&all).to_string()
+    }
+
+    /// What the first so many mask, where what they left of the shape is known.
+    fn mask(&self, many: usize) -> Result<Mask> {
+        // most mask nothing, and to read one takes longer than to see that
+        let may = |(_, text): &&(Name, Name)| text.contains(MASK);
+        let all = self.each[..many].iter().filter(may).map(stroke);
+        all.filter(|stroke| stroke.as_ref().map_or(true, |s| masks(&s.brush)))
+            .try_fold(Mask::default(), |mask, stroke| mask.with(&stroke?))
     }
 
     /// Those up to the first so many.
@@ -224,7 +235,8 @@ pub fn clay(
             let first = strokes.each.first().filter(|_| strokes.old.is_empty());
             let world = first.map_or(Ok(STILL), |first| Ok::<_, anyhow::Error>(stroke(first)?.world))?;
             let below = Arc::new(Below::new(on, &world));
-            if let Some((clay, many)) = saved::read(job, tiles, &below, strokes)? {
+            if let Some((mut clay, many)) = saved::read(job, tiles, &below, strokes)? {
+                clay.mask = strokes.mask(many)?;
                 keep(node, &below, &strokes.first(many), &clay);
                 (below, clay, many)
             } else {

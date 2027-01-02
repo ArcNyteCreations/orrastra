@@ -170,11 +170,16 @@ impl Inside {
         true
     }
 
-    /// The hole, screw, vent or panel that a part is of. Its size is in its settings, so the hand takes it along as a whole.
+    /// The hole, screw, vent, panel or kit piece that a part is of. Its size is in its settings, so the hand takes it along as a whole.
     fn hardware_of(&self, part: &Anchor) -> Option<Name> {
-        let step = &part.handle.of.get(part.on)?.by;
-        let node = self.now.scene.nodes().get(step)?;
-        (*node.kind == *"hardware").then(|| step.clone())
+        self.put_there(&part.handle.of.get(part.on)?.by)
+    }
+
+    /// What was put on a face as a whole, by what made one of its faces. None for a cut: that is pulled by its faces.
+    pub(crate) fn put_there(&self, by: &str) -> Option<Name> {
+        let step = self.now.puts(by)?;
+        let node = self.now.scene.nodes().get(&step)?;
+        (*node.kind != *"cut").then_some(step)
     }
 
     /// The same for the steps that are picked, by a key.

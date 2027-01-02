@@ -9,7 +9,9 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 orrastra-field = { path = "../field" }
+orrastra-geometry = { path = "../geometry" }
 orrastra-jobs = { path = "../jobs" }
+orrastra-paint = { path = "../paint" }
 orrastra-scene = { path = "../scene" }
 orrastra-store = { path = "../store" }
 orrastra-strokes = { path = "../strokes" }
