@@ -40,7 +40,7 @@ pub enum SectionForm {
 const CHANNELS: usize = 5;
 /// So much goes from one section to the next: the control points of a curve of the fifth degree, which meets the one after it with the same
 /// slope and the same bend.
-type Way = [f64; 6];
+pub(crate) type Way = [f64; 6];
 
 /// How a place in the box around an outline, and how big that is, become a distance.
 #[derive(Debug)]
@@ -63,6 +63,10 @@ pub(crate) struct Floor {
     pub nearer: [f64; 6],
     /// The forms of both sections. One that goes on has the same number twice.
     pub forms: [usize; 2],
+    /// How fast the value changes with the place in this floor, at most.
+    pub slope: f64,
+    /// The same for how far its outline looks at its height, without `nearer`.
+    pub steep: f64,
 }
 
 /// A loft made ready to be measured.
@@ -75,8 +79,6 @@ pub(crate) struct Lofted {
     /// Nearer than this, and inside, the distance is told as exactly as it can be. Beyond, by what is the least for all heights.
     pub exact: f64,
     pub least: f64,
-    /// How fast the value changes with the place, at most.
-    pub slope: f64,
     /// How fast it grows outside of its box with the distance to that, at least.
     pub grows: f64,
     bounds: [P3; 2],
@@ -133,6 +135,8 @@ impl Lofted {
                 },
                 nearer: [1.0; 6],
                 forms,
+                slope: 1.0,
+                steep: 1.0,
             }
         });
         let floors: Vec<Floor> = floors.collect();
@@ -143,7 +147,6 @@ impl Lofted {
             far: used,
             exact: 0.0,
             least: 1.0,
-            slope: 1.0,
             grows: 1.0,
             bounds: [[0.0; 3]; 2],
         };
@@ -173,6 +176,12 @@ impl Lofted {
         let floor = &self.floors[if top { self.floors.len() - 1 } else { 0 }];
         let [x, y] = [0, 1].map(|c| floor.ways[c][if top { 5 } else { 0 }]);
         [x, y, z]
+    }
+
+    /// How fast the value changes at most in what is no farther than `d` from a height. Past the ends it is no faster than the distance.
+    pub fn slope(&self, z: f64, d: f64) -> f64 {
+        let near = self.floors.iter().filter(|f| f.z - d <= z && z <= f.z + f.tall + d);
+        near.map(|f| f.slope).fold(1.0, f64::max)
     }
 
     pub fn value(&self, p: P3) -> f64 {
@@ -251,9 +260,10 @@ impl Lofted {
     /// in it.
     fn find_bounds(&mut self) {
         let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        let (mut slope, mut grows) = (1f64, 1f64);
+        let (mut found, mut grows) = (vec![], 1f64);
         let round = self.forms.iter().all(|f| f.form == SectionForm::Circle);
         for floor in &self.floors {
+            let (mut slope, mut steep) = (1f64, 1f64);
             let [_, _, w, h, _] = &floor.ways;
             let even_forms = floor.forms.map(|i| {
                 let half = self.forms[i].half;
@@ -323,6 +333,7 @@ impl Lofted {
                 let nearer = [on, on + 5.0 / PIECES as f64].map(|on| a + (b - a) * (on - k as f64));
                 let bends = (b - a).abs() * 5.0 / floor.tall;
                 let deep = self.exact.max(w[1].min(h[1]));
+                steep = steep.max(most);
                 slope = slope.max(most * nearer[0].max(nearer[1]) + bends * deep);
                 if !(round && even_forms == [true; 2]) {
                     // beside an outline that is squeezed less than the distance is told, and past the circle the two ways are added square
@@ -337,10 +348,13 @@ impl Lofted {
                     grows = grows.min(least / (1.0 + least * least).sqrt());
                 }
             }
+            found.push((slope, steep));
         }
         let [bottom, top] = self.ends();
         self.bounds = [[low[0], low[1], bottom], [high[0], high[1], top]];
-        self.slope = slope;
+        for (floor, found) in self.floors.iter_mut().zip(found) {
+            (floor.slope, floor.steep) = found;
+        }
         self.grows = grows * self.least;
     }
 
@@ -467,7 +481,7 @@ fn farthest(points: &[LinePoint]) -> f64 {
 
 /// A smooth way through values at heights. Between two of them it never leaves the room between both: what is the same in two sections
 /// stays the same.
-fn flow(heights: &[f64], values: &[f64], square: [bool; 2]) -> Vec<Way> {
+pub(crate) fn flow(heights: &[f64], values: &[f64], square: [bool; 2]) -> Vec<Way> {
     let last = heights.len() - 1;
     let tall: Vec<f64> = heights.windows(2).map(|h| h[1] - h[0]).collect();
     let steep: Vec<f64> = (0..last).map(|i| (values[i + 1] - values[i]) / tall[i]).collect();
@@ -526,7 +540,7 @@ fn flow(heights: &[f64], values: &[f64], square: [bool; 2]) -> Vec<Way> {
 }
 
 /// The place on a way, from its control points.
-fn at(way: &Way, t: f64) -> f64 {
+pub(crate) fn at(way: &Way, t: f64) -> f64 {
     let u = 1.0 - t;
     let (t2, u2) = (t * t, u * u);
     u2 * u2 * (u * way[0] + 5.0 * t * way[1])
@@ -535,7 +549,7 @@ fn at(way: &Way, t: f64) -> f64 {
 }
 
 /// The control points of a piece of a way.
-fn part(way: &Way, [from, to]: P2) -> Way {
+pub(crate) fn part(way: &Way, [from, to]: P2) -> Way {
     let halves = |way: &Way, t: f64| {
         let (mut row, mut left, mut right) = (*way, *way, *way);
         for k in 0..6 {
@@ -550,7 +564,7 @@ fn part(way: &Way, [from, to]: P2) -> Way {
     halves(&left, from / to).1
 }
 
-fn range(way: &Way) -> P2 {
+pub(crate) fn range(way: &Way) -> P2 {
     [
         way.iter().copied().fold(f64::INFINITY, f64::min),
         way.iter().copied().fold(f64::NEG_INFINITY, f64::max),
@@ -558,6 +572,6 @@ fn range(way: &Way) -> P2 {
 }
 
 /// How fast it changes with the height, at most.
-fn steepest(way: &Way, tall: f64) -> f64 {
+pub(crate) fn steepest(way: &Way, tall: f64) -> f64 {
     way.windows(2).map(|two| (two[1] - two[0]).abs()).fold(0.0, f64::max) * 5.0 / tall
 }

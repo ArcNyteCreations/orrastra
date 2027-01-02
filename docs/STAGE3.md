@@ -677,6 +677,8 @@ How it is built is in [DESIGN.md](DESIGN.md), *Renders into files*. The old app'
 
 *Passes if* the Khronos sample materials match their reference pictures; an unknown material stays in the file as it came.
 
+*So far* (DESIGN.md, "Model files"): glTF comes in, with its model or without. Ten of Khronos' sample models rendered and laid beside their pictures, by eye and under another light: coat, sheen, shine, film, glass thin and thick, brushed metal by number and by picture, unlit. Known to differ: light through leaves has no color of its own. Color that deepens with thickness and rainbows wait for piece 13's second part. Next: sending one out as glTF with a list of what is lost, then MaterialX, then USD.
+
 ### 26. Plain geometry
 
 *A person can* see in the engine's picture everything stage 2's view draws that is not a recipe: meshes, dots, lines and curves, copies, and big geometry in levels.

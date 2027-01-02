@@ -51,7 +51,7 @@ public static const uint BOX = 0, CIRCLE = 1, SIDES = 2, DRAWN = 3, CONE = 4, TO
     SWEEP = 9, GYROID = 10, SCHWARZ_P = 11, CUBIC = 12, EDGE = 13, RIM = 14, SHEETS = 15, BEVEL = 16, LEANED = 17, FACET = 18, THREAD = 19,
     ARC = 20, LOFT = 21;
 public static const uint JOIN = 32, SHELL = 33, OFFSET = 34, KNURL = 35, RIPPLES = 36, BUMPS = 37, NOISE = 38, PICTURE = 39, TILES = 40;
-public static const uint MIRROR = 48, BEND = 49, TWIST = 50, TAPER = 51, WAVE = 52, CAGE = 53, CURVE = 54, BACK = 63;
+public static const uint MIRROR = 48, BEND = 49, TWIST = 50, TAPER = 51, WAVE = 52, CAGE = 53, CURVE = 54, FLOW = 55, BACK = 63;
 public static const uint BEGINS = 0, UNION = 1, SUBTRACT = 2, INTERSECT = 3, BETWEEN = 4, NEAREST = 5;
 public static const uint SHARP = 0, ROUND = 1, CHAMFER = 2, SMOOTH = 3, COLUMNS = 4, STAIRS = 5, PIPE = 6, ENGRAVE = 7, GROOVE = 8,
     TONGUE = 9, SUNK = 10, SUNK_V = 11, SUNK_ROUND = 12;
@@ -428,9 +428,12 @@ float sweep(Recipe* r, Step* s, float3 p)
     return d * w.head[0].z;
 }
 
+// So many times as fast as the distance is a jump.
+static const float STEEP = 8.0;
+
 // A solid that goes through outlines one over the other: src/loft.rs says what these do.
 struct Form { float kind, first, many, none; float2 half_, none2; };
-struct Floor { float z, by, mixes, none; float4 ways[6]; float4 more[6]; Form forms[2]; };
+struct Floor { float z, by, mixes, slope; float4 ways[6], more[6]; float tall, steep, none, none2; Form forms[2]; };
 
 // How far a place is from an outline whose box has this half.
 float around(Recipe* r, Form* form, float2 q, float2 half_)
@@ -440,7 +443,8 @@ float around(Recipe* r, Form* form, float2 q, float2 half_)
     return (form.kind == 0.0 ? length(own_) - 1.0 : drawn(own_, r.data + uint(form.first), uint(form.many))) * min(by.x, by.y);
 }
 
-float loft(Recipe* r, Step* s, float3 l)
+// `aside`: how far it looks from its sides at this height.
+float loft(Recipe* r, Step* s, float3 l, out float aside)
 {
     float4* head = r.data + uint(s.a);
     Floor* floors = (Floor*)(head + 2);
@@ -467,6 +471,7 @@ float loft(Recipe* r, Step* s, float3 l)
         side = i == 0 ? one : lerp(side, one, more.y);
     }
     if (out_ > circle) side = length(float2(max(side, 0.0), out_ - circle));
+    aside = side;
     float on = 5.0 * t, k = min(floor(on), 4.0), nearer = lerp(f.more[uint(k)].z, f.more[uint(k) + 1].z, on - k);
     side = min(side, head[0].z) * nearer + max(side - head[0].z, 0.0) * head[0].w;
     return corner(side, max(head[1].x - l.z, l.z - head[1].y));
@@ -927,7 +932,7 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
         case FACET: return facet(r, s, l);
         case BEVEL: if (ALL && THERE_ARE_PIECES) return bevel(r.data + uint(s.a), l, s.c); else return FAR;
         case LEANED: if (ALL && THERE_ARE_PIECES) return leaned(r, s, l); else return FAR;
-        case LOFT: if (ALL && THERE_ARE_PIECES) return loft(r, s, l); else return FAR;
+        case LOFT: if (ALL && THERE_ARE_PIECES) { float aside; return loft(r, s, l, aside); } else return FAR;
         default: return lattice(s, kind, l);
     }
 }
@@ -938,6 +943,19 @@ public float steep(Step* s)
     uint kind = kind_of(s);
     if (kind == BEVEL || kind == LEANED || kind == LOFT) return s.b;
     return kind == GYROID ? 1.1548 : kind == SCHWARZ_P ? 1.0826 : kind == EDGE || kind == RIM ? 1.41422 : 1.0;
+}
+
+// How fast it does within `d` of a place. Of a loft only the floors count that are that near, and past its ends it is no faster than the
+// distance: src/loft.rs.
+public float steep_near(Recipe* r, Step* s, float3 p, float d)
+{
+    if (!THERE_ARE_PIECES || kind_of(s) != LOFT) return steep(s);
+    float4* head = r.data + uint(s.a);
+    Floor* floors = (Floor*)(head + 2);
+    float z = own(s, p).z, most = 1.0;
+    for (uint i = 0; i < uint(head[0].x); i++)
+        if (max(floors[i].z - z, z - floors[i].z - floors[i].tall) <= d) most = max(most, floors[i].slope);
+    return most;
 }
 
 // The seams. ----------------------------------------------------------------------------------------------------------------------------
@@ -995,6 +1013,30 @@ public float seamed(uint seam, float r, uint steps, float a, float b, bool inner
 public struct Value { public float v, clear, grows, jump, after; };
 
 public Value plain(float v, float grows) { return { v, v / grows, grows, FAR, FAR }; }
+
+// Of one solid of a list. A loft is told much nearer than it looks where it is steep, so what is free there goes by how it looks; and a steep
+// floor counts only from where it begins. To all that goes by the value it is a jump.
+public Value of_solid(Recipe* r, Step* s, float3 p)
+{
+    if (!THERE_ARE_PIECES || kind_of(s) != LOFT) return plain(solid<true>(r, s, p), steep(s));
+    solids += uint(s.cost);
+    float3 l = own(s, p);
+    float aside, v = loft(r, s, l, aside), free = abs(aside);
+    float4* head = r.data + uint(s.a);
+    Floor* floors = (Floor*)(head + 2);
+    float grows = 1.0, jump = FAR;
+    for (uint i = 0; i < uint(head[0].x); i++)
+    {
+        Floor* f = floors + i;
+        float off = max(f.z - l.z, l.z - f.z - f.tall);
+        free = min(free, max(off, abs(aside) / f.steep));
+        if (f.slope > STEEP) jump = min(jump, max(off, 0.0)); else grows = max(grows, f.slope);
+    }
+    float end = max(head[1].x - l.z, l.z - head[1].y);
+    // outside it has to come to the sides, or to an end beyond them; inside to the nearer of the two
+    if (v > 0.0) free = aside > 0.0 ? max(free, end) : end; else free = min(free, -end);
+    return { v, v < 0.0 ? -free : free, grows, jump, jump < FAR ? -FAR : FAR };
+}
 
 public Value opposite(Value a) { return { -a.v, -a.clear, a.grows, a.jump, -FAR }; }
 
@@ -1149,6 +1191,115 @@ float3 caged(float4* data, float3 p)
     return q;
 }
 
+// What flows through sections: src/flow.rs says what these do.
+struct FlowFloor { float low, by, tall, least; float4 most, change, aside, ways[6]; float turns[8]; float4 sizes, turned; };
+struct Flowing { float2 from, middle, size; float turn; float3 longer; uint at; };
+
+Flowing flowing(float4* data, float height)
+{
+    FlowFloor* floors = (FlowFloor*)(data + 5);
+    uint at = 0, many = uint(data[4].x);
+    while (at + 1 < many && floors[at + 1].low <= height) at++;
+    FlowFloor* f = floors + at;
+    float t = saturate((height - f.low) * f.by), u = 1.0 - t;
+    float all_[5] = { u * u * u * u, 4.0 * t * u * u * u, 6.0 * t * t * u * u, 4.0 * t * t * t * u, t * t * t * t };
+    // the last two points of the curve hold its place and its slope
+    float4 a = 0.0, b = 0.0;
+    float2 turn = 0.0;
+    for (uint i = 0; i < 5; i++)
+    {
+        a += all_[i] * f.ways[i];
+        b += all_[i] * f.ways[i + 1];
+        turn += all_[i] * float2(f.turns[i], f.turns[i + 1]);
+    }
+    float4 way = lerp(a, b, t), slope = 5.0 * f.by * (b - a);
+    float turns = 31.4159265359 * f.by * abs(turn.y - turn.x), longer = 1.0 / min(way.z, way.w);
+    float sizes = max(abs(slope.z / way.z), abs(slope.w / way.w)), uneven = max(way.z / way.w, way.w / way.z);
+    return { data[4].yz, data[4].yz + way.xy, way.zw, lerp(turn.x, turn.y, t), longer * float3(1.0, length(slope.xy), sizes + turns * uneven), at };
+}
+
+// The largest a length can get that is `m` times as long across and goes `v` aside for each step along.
+float longest(float m, float v) { return 0.5 * (length(float2(m + 1.0, v)) + length(float2(m - 1.0, v))); }
+
+// The least and the most that distances get longer, for what is at most `d` from a place at this height that is `far` from the middle.
+// A floor counts only where it is that near.
+float2 flows(float4* data, float height, float far, float d)
+{
+    FlowFloor* floors = (FlowFloor*)(data + 5);
+    Flowing here = flowing(data, height);
+    float2 all_ = float2(FAR, 0.0), now = here.middle - here.from;
+    for (uint i = 0; i < uint(data[4].x); i++)
+    {
+        FlowFloor* f = floors + i;
+        float off = max(f.low - height, height - f.low - f.tall);
+        float2 ends;
+        if (i == here.at)
+        {
+            float goes = d * (1.0 + f.most.w);
+            float3 more = min(here.longer + d * f.change.xyz, max(f.most.xyz, here.longer));
+            float3 less = max(here.longer - d * f.change.xyz, min(float3(f.least, 0.0, 0.0), here.longer));
+            ends = float2(longest(less.x, less.y + less.z * max(far - goes, 0.0)), longest(more.x, more.y + more.z * (far + goes)));
+        }
+        else if (off <= d)
+        {
+            float aside = length(max(abs(f.aside.xy - now), abs(f.aside.zw - now)));
+            ends = float2(longest(f.least, 0.0), longest(f.most.x, f.most.y + f.most.z * (far + d + aside)));
+        }
+        else continue;
+        all_ = float2(min(all_.x, ends.x), max(all_.y, ends.y));
+    }
+    return all_;
+}
+
+// How far around a place as much is free as `whole` where it comes from. Each floor says for itself how near the surface can be in it: no
+// nearer than it begins, and than these allow. From here to any height of it the place comes from so far aside at most (`swing`), and from
+// there on it is only as much longer as things are across; or from where the floor begins on all of it counts.
+float flow_free(float4* data, float height, float far, float whole)
+{
+    FlowFloor* floors = (FlowFloor*)(data + 5);
+    Flowing here = flowing(data, height);
+    float2 now = here.middle - here.from, by = 1.0 / here.size;
+    float turn = 6.28318530718 * here.turn, most = whole / max(here.longer.x, 1.0), free = most;
+    for (int way = -1; way <= 1; way += 2)
+    {
+        float before = 0.0;
+        for (int i = int(here.at); i >= 0 && i < int(data[4].x); i += way)
+        {
+            FlowFloor* f = floors + i;
+            float off = max(max(f.low - height, height - f.low - f.tall), 0.0);
+            if (off >= free) break;
+            float aside = length(max(abs(f.aside.xy - now), abs(f.aside.zw - now)));
+            float2 sizes = max(abs(f.sizes.xz - by), abs(f.sizes.yw - by));
+            float turns = min(max(abs(f.turned.x - turn), abs(f.turned.y - turn)), 2.0);
+            float swing = (max(sizes.x, sizes.y) + turns * here.longer.x) * far + f.most.x * aside;
+            float begins = (whole - before) / longest(f.most.x, f.most.y + f.most.z * (far + most + aside));
+            free = min(free, max(off, max((whole - swing) / max(f.most.x, 1.0), begins)));
+            before = swing;
+        }
+    }
+    return free;
+}
+
+// How much longer distances get (x) around a place where the value is `v`, and how fast that can change. Two sections close together are as
+// a jump to all that goes by the value: `y` is how near one can be.
+float2 flow_grows(float4* data, float height, float far, float v, out float turns)
+{
+    FlowFloor* floors = (FlowFloor*)(data + 5);
+    Flowing here = flowing(data, height);
+    float2 all_ = float2(floors[here.at].most.x, FAR), now = here.middle - here.from;
+    turns = 0.0;
+    for (uint i = 0; i < uint(data[4].x); i++)
+    {
+        FlowFloor* f = floors + i;
+        float reach = far + 2.0 * v + length(max(abs(f.aside.xy - now), abs(f.aside.zw - now)));
+        float most = longest(f.most.x, f.most.y + f.most.z * reach);
+        if (most > STEEP * max(f.most.x, 1.0)) { all_.y = min(all_.y, max(max(f.low - height, height - f.low - f.tall), 0.0)); continue; }
+        all_.x = max(all_.x, most);
+        turns = max(turns, f.change.x + f.change.y + f.change.z * reach + f.most.z * (1.0 + f.most.w));
+    }
+    return all_;
+}
+
 // Where a place in the folded space comes from. `l` is in the space of the step.
 public float3 unfolded(Recipe* r, Step* s, float3 l)
 {
@@ -1182,6 +1333,16 @@ public float3 unfolded(Recipe* r, Step* s, float3 l)
         case WAVE: q[toward] -= s.b * turned(l[axis] / s.c + s.d * 0.15915494309).x; break;
         case CAGE: q = caged(r.data + uint(s.a), l); break;
         case CURVE: q = on_curve(r.data + uint(s.a), axis, l).q; break;
+        case FLOW:
+        {
+            if (!THERE_ARE_PIECES) break;
+            Flowing here = flowing(r.data + uint(s.a), l[axis]);
+            float2 p = float2(l[u], l[v]) - here.middle;
+            float2 turn = turned(here.turn);
+            q[u] = here.from.x + (turn.y * p.x + turn.x * p.y) / here.size.x;
+            q[v] = here.from.y + (turn.y * p.y - turn.x * p.x) / here.size.y;
+            break;
+        }
     }
     return q;
 }
@@ -1191,6 +1352,8 @@ public float off_fold(Recipe* r, Step* s, float3 l)
 {
     uint kind = kind_of(s), axis = axis_of(s);
     if (kind == CURVE) return on_curve(r.data + uint(s.a), axis, l).far;
+    if (THERE_ARE_PIECES && kind == FLOW)
+        return length(float2(l[(axis + 1) % 3], l[(axis + 2) % 3]) - flowing(r.data + uint(s.a), l[axis]).middle);
     return kind == BEND ? length(float2(l[axis], s.b - l[toward_of(s)])) : length(float2(l[(axis + 1) % 3], l[(axis + 2) % 3]));
 }
 
@@ -1213,6 +1376,11 @@ public float2 stretch(Recipe* r, Step* s, float3 l, float far, float d)
         case WAVE: return sheared(s.b * 6.28318530718 / s.c);
         case CAGE: return data[5].w;
         case CURVE: return 1.0 / max(1.0 - data[4].y * ends, 0.1);
+        case FLOW:
+        {
+            if (!THERE_ARE_PIECES) return 1.0;
+            return flows(data, l[axis_of(s)], far, d);
+        }
         default: return 1.0;
     }
 }
@@ -1320,16 +1488,28 @@ public Value out_of(Recipe* r, Step* s, float3 l, float3 q, Value a)
     // so far around a place as here, as long as nothing jumps, it is `free` and `jump` around where it comes from
     float2 around = float2(abs(a.clear), a.jump);
     for (int i = 0; i < 2; i++)
-        if (around[i] < FAR) around[i] /= kind == CAGE ? r.data[uint(s.a) + 6].w : stretch(r, s, l, off, around[i] / most).y;
+    {
+        if (around[i] >= FAR) continue;
+        if (THERE_ARE_PIECES && kind == FLOW) around[i] = flow_free(r.data + uint(s.a), l[axis_of(s)], off, around[i]);
+        else around[i] /= kind == CAGE ? r.data[uint(s.a) + 6].w : stretch(r, s, l, off, around[i] / most).y;
+    }
     float free = around.x, grows = a.grows * stretch(r, s, l, off, free).y / most;
     // what it was divided by changes as well: the farther from the surface, the more that does
     float turns = kind == BEND ? 1.0 / s.b : kind == TWIST ? 0.5 * s.b : kind == TAPER ? 3.5 * s.b : kind == CURVE ? r.data[uint(s.a) + 4].y : 0.0;
+    float2 flow = float2(1.0, FAR);
+    if (THERE_ARE_PIECES && kind == FLOW)
+    {
+        flow = flow_grows(r.data + uint(s.a), l[axis_of(s)], off, abs(v), turns);
+        grows = a.grows * flow.x / most;
+        turns /= most * most;
+    }
     grows += abs(a.v * turns);
     if (kind == CAGE) grows = a.grows * r.data[uint(s.a) + 6].w / most;
     grows = max(grows, 1.0);
     float2 jump = jump_of(r, s, l, q, most);
     free = min(free, v > 0.0 ? max(jump.x, jump.y / grows) : jump.x);
     jump = min(jump, float2(around.y, a.after / most));
+    if (flow.y < FAR) jump = float2(min(jump.x, flow.y), -FAR);
     // where it stretches without end the value drops to nothing far from the shape. Out there it is what is left to its box
     float far = around_all(r, s, l);
     if (far > 0.0) { v = max(v, far); free = max(free, far); jump.y = max(jump.y, far); }
@@ -1936,7 +2116,7 @@ public Value value(Recipe* r, uint first, uint many, float3 p, out uint owner)
                 two = plain(to_smooth(r, r.lists + first + k, steps, i, p, false, is_smooth && at_least, other), 1.0);
                 k += steps - 1;
             }
-            else two = plain(solid<true>(r, s, p), steep(s));
+            else two = of_solid(r, s, p);
             if (how == BEGINS)
             {
                 if (k + 1 > steps && up < ASIDE) { aside[up] = now; owners[up] = owner; }
@@ -2322,6 +2502,8 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
                 reach = 1.0;
                 continue;
             }
+            // where the value is small beside how far is surely free, the surface isn't near
+            v = max(v, free);
             // coming in steeply, the last half pixel is nearly a straight line: no need to creep along it
             jumps = free < 0.9 * v / now.grows;
             goes_on = !(v < close || (v < 5.0 * close && old - v > 0.3 * step));

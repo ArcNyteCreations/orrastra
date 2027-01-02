@@ -59,6 +59,7 @@ pub(crate) mod renders;
 mod rulers;
 mod scripts;
 mod sculpts;
+mod sections;
 mod select;
 mod separate;
 mod settings;
@@ -66,6 +67,7 @@ pub(crate) mod simulations;
 mod slots;
 mod step_list;
 mod steps;
+mod their_materials;
 mod tied;
 mod tools;
 mod towards;
@@ -93,6 +95,7 @@ pub(crate) use rulers::looked_at as rulers_on;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
 pub use sculpts::sculpted_by;
+pub use sections::{AXES, HasSections, sections_of};
 pub(crate) use select::pick_these;
 pub use select::{count_pattern, saved};
 pub(crate) use step_list::moved;
@@ -680,6 +683,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
         models::list(),
+        their_materials::list(),
         model_parts::list(),
         bevels::list(),
         bring::list(),
@@ -720,6 +724,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         nodes::list(),
         step_list::list(),
         steps::list(),
+        sections::list(),
         tied::list(),
         cut::list(),
         face_lines::list(),

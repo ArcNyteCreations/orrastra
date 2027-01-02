@@ -66,6 +66,7 @@ pub use shapes::move_faces::can_move;
 pub use shapes::outline::{drawn as drawn_outline, drawn_names};
 pub use shapes::pattern::ROW;
 pub use shapes::sculpt::with_tiles;
+pub use shapes::sections::{AddedSection, all_sections, read_sections, write_sections};
 pub use stepper::simulate;
 pub use upstream::{Given, Upstream};
 pub use values::{Curve, CurvePoint, Handle, Ramp, RampStop, tangents};

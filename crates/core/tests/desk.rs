@@ -494,6 +494,17 @@ fn some_of_each() -> Vec<(&'static str, Args)> {
                 ),
             ]),
         ),
+        (
+            "add_file_materials",
+            args([
+                ("path", "/tmp/fern.glb".into()),
+                (
+                    "materials",
+                    Value::read(r#"{"Fern": {"look": {"roughness": 0.9}, "lost": ["sparkle"]}}"#).unwrap(),
+                ),
+                ("objects", "Cube".into()),
+            ]),
+        ),
         ("object_from_nodes", args([("nodes", "Cube".into())])),
         ("add_energy_surface", args([("objects", "Cube".into())])),
         (
@@ -752,6 +763,8 @@ fn some_with_nodes() -> Vec<(&'static str, Args)> {
         ("create_zone", args([])),
         ("add_object", args([("type", "field_box".into())])),
         ("add_step", args([("type", "field_transform".into())])),
+        ("add_section", args([("size", [1.5; 3].into()), ("reach", 0.2.into())])),
+        ("remove_section", args([])),
         (
             "draw_cut",
             args([
@@ -3009,7 +3022,7 @@ fn every_tool_can_be_found_on_screen() {
             // Unload does once it knows the boxes, and a drop once it knows where things land, and Separate its pieces; and how every type of node is added, which are found as nodes. Scripts of
             // the old app say render_final: Render Animation. Rulers are drawn with the Measure tool, strokes with the Sculpt and the Paint
             // tool, whose brushes search finds by their names. What set_solid sets is in the box of Solid Options. Import Model ends with
-            // add_model, Import Materials of Models with add_materials, Separate Model into Its Objects with add_model_objects.
+            // add_model, Import Material from File with add_file_materials, Import Materials of Models with add_materials, Separate Model into Its Objects with add_model_objects.
             matches!(c.run, Run::Answer(_) | Run::Data(_))
                 || [
                     "keep_bakes",
@@ -3021,6 +3034,7 @@ fn every_tool_can_be_found_on_screen() {
                     "add_step",
                     "add_object",
                     "add_model",
+                    "add_file_materials",
                     "add_materials",
                     "add_model_objects",
                     "render_final",
