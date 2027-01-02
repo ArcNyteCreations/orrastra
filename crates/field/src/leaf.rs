@@ -470,14 +470,14 @@ impl Leaf {
         }
     }
 
-    /// How fast the value changes with the place, at most.
-    pub fn slope(&self) -> f64 {
+    /// How fast the value changes at most in what is no farther than `d` from a place.
+    pub fn slope(&self, p: P3, d: f64) -> f64 {
         match self {
             Leaf::Lattice(Pattern::Gyroid, ..) => 3f64.sqrt() / 1.5,
             Leaf::Lattice(Pattern::SchwarzP, ..) => 3f64.sqrt() / 1.6,
             Leaf::Edge(..) | Leaf::Rim { .. } => std::f64::consts::SQRT_2,
             Leaf::Bevel(bevel) => bevel.of.slope(),
-            Leaf::Loft(loft) => loft.slope,
+            Leaf::Loft(loft) => loft.slope(p[2], d),
             // round an edge that isn't square
             Leaf::Pulled(p) => p.lean.slope(),
             _ => 1.0,

@@ -152,7 +152,7 @@ The owner agreed on December 31, 2026 to these six. They were judged from pictur
 - **No tool is there only to keep a mesh tidy** (the owner, Jan 1 2027). Our solids have no holes to close, no doubled points and no polygons to arrange, so these are out: fill and grid fill, merge points and auto merge, dissolving to clean up, subdivide, poke and triangulate, support loops, and quads and UV seams by hand. Three others have a good aim and get a way of their own, which leaves what is round or smooth as it is:
   - *Bridge* is a true curve from one face to another, a step of its own that changes neither of the two. First between ends with the same outline, circles included, by exact bends in one plane. Ends that differ, or a twist on the way, wait for a solid that goes over from one outline to another.
   - *The knife* belongs to the cutter: an outline drawn on a face, true circles included, splits the face and leaves it flat, and what is inside can be pulled.
-  - *Loop cut* stays as it is until *Add a Section* takes its place: a ring that is moved and sized, and the shape flows smoothly through it. It needs the same solid as unlike bridges.
+  - *Loop cut* stays as it is until *Add a Section* takes its place: a ring that is moved and sized, and the shape flows smoothly through it. *Add a Section* is there (DESIGN.md, *Shapes*), on any part; Loop cut goes once the owner has tried both.
 - **Soft shapes** are the same cage with a switch, smoothed, with a crease on each edge, drawn as stage 3's curved sheets. Fields and smooth cages join and cut like any two solids.
 
 ### Placing
@@ -339,7 +339,7 @@ One pull request each. **One writer for each part of the code**; otherwise as ma
 
 Numbers are names, not the order. An empty last column means: nothing of stage 3 beyond what the pieces before it already needed. **Who writes a panel** is the piece that brings the settings, in a file of its own under `window/panels`.
 
-Lists that many pieces add to (commands, node types, `LATER` in `core/src/search.rs`, `names.txt`, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted.
+Lists that many pieces add to (commands, node types, `names.txt`, DECISIONS, WORDS, `about.toml`) have one entry a line, sorted.
 
 **Until the library (24) is there,** 3, 11 and 17 keep a person's cutters, kit pieces and brushes as files in their own folder, in the library's form, and 24 takes them over. 26 exports without UVs until 27 is merged, and says so.
 
@@ -367,7 +367,6 @@ Lists that many pieces add to (commands, node types, `LATER` in `core/src/search
 | A box in the view takes what is behind too | A switch, front only or through | 9 |
 | A seam acts wherever two surfaces are near | Where they meet, and held back where a wall is too thin. Acting by nearness stays as a choice for soft joins, and is what `Smooth` always does. A step of a scene saved before keeps it, so the scene looks as it did, and its strip offers the new way | 4 |
 | `crates/cutting`, a program of its own | Gone; its cases are `orrastra --trial --cuts` | 3 |
-| The list `LATER` of the search says "not here yet" | One line fewer for each tool | each |
 | Every node of a chain is a job of its own; old results are cleared all at once; the view goes through all objects twice a move | A thread goes on with the node it made ready; cleared in small portions or at rest; unchanged objects keep their parts | before 1b |
 | A scene holds the assets it uses | They can also be files of the library, linked or copied | 24 |
 
@@ -639,7 +638,7 @@ Flat cages. The first thing merged into it is one corner with the key for giving
 
 *Passes if* choices 1, 2 (that corner alone) and 6 do what they say, one test each; cuts, bevels, strokes, measures and pins on a box hang where they hung after it became an outline, a cage, and a box again; cuts and bevels after a cage measure what was typed; on chance cages with crossings, inside is what a slow count of windings says, in the picture, the cut and the weight (and the export, once 26 is there), and the crossing is red; every tool leaves a closed solid closed; on the 4090, the whole way with scene and nodes, a corner dragged in a cage with sharp edges stays within 25 ms in 99 of 100 pictures at 192 triangles, and at 768 within 25 in the middle and 33 in 99 of 100, turning the view too; a cage of 12,288 can still be pulled.
 
-**First part built:** a corner or an edge of a box or of a drawn outline goes alone with *G*, its faces fold and *F* turns the fold, a crossing is red, and *Back to a Box*. Points, edges and faces of a free shape are pulled alike. How it works: DESIGN.md, *Pulling*. **Then:** loop cut, by hand and in scripts. **In place of a knife:** the cutter draws any outline on a flat face or a round wall, and what is inside is a face that can be pulled (DESIGN.md, *The cutter*). **Left:** the curved bridge, and Add a Section (see *No tool is there only to keep a mesh tidy*); extrude and inset on a cage; only what is near the hand worked out anew; the speeds on the 4090; the old names for scripts.
+**First part built:** a corner or an edge of a box or of a drawn outline goes alone with *G*, its faces fold and *F* turns the fold, a crossing is red, and *Back to a Box*. Points, edges and faces of a free shape are pulled alike. How it works: DESIGN.md, *Pulling*. **Then:** loop cut and Add a Section, by hand and in scripts. **In place of a knife:** the cutter draws any outline on a flat face or a round wall, and what is inside is a face that can be pulled (DESIGN.md, *The cutter*). **Left:** extrude and inset on a cage; only what is near the hand worked out anew; the speeds on the 4090; the old names for scripts.
 
 ### 8. Origins, copies, order among objects
 

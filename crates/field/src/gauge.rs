@@ -406,6 +406,17 @@ impl Gauge {
         self.said
     }
 
+    /// For whoever says how large it is: what its steps say of copies goes by the balls around them, and is larger than what holds them.
+    pub fn told(&self) -> Box3 {
+        let ([low, high], [least, most]) = (self.said, self.hold);
+        [0, 1].map(|end| {
+            std::array::from_fn(|k| match end {
+                0 => low[k].max(least[k]),
+                _ => high[k].min(most[k]),
+            })
+        })
+    }
+
     /// [`Gauge::bounds`], larger where the surface is past it: a seam that bulges, or something bent and then made thicker. For
     /// whoever goes through all of the shape: what is outside is cut off.
     /// The first time it can take half a second for a large shape, so not on the window's thread.
@@ -1279,7 +1290,7 @@ impl<'a> Probe<'a> {
             Node::Nothing => NONE,
             Node::Leaf(id, leaf) => {
                 let v = leaf.value(p);
-                let d = d * leaf.slope();
+                let d = d * leaf.slope(p, d);
                 let who = Owner {
                     leaf: *id,
                     at: p,

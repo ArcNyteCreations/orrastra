@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! glTF 2.0, as one file (.glb) or as text with its numbers beside it (.gltf): in meters, Y up, triangles only.
 
+mod looks;
+
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -13,8 +15,8 @@ use serde_json::Value;
 use crate::place::{NONE, Place, UPRIGHT, V3, back, for_normals, placed, stands, turned, unit, volume, within};
 use crate::track::{How, Track};
 use crate::{
-    Channel, Form, MOST_FRAMES, Material, Model, Names, Outside, Piece, SeeThrough, Shown, Size, Thing, in_folder,
-    stands_as,
+    Channel, Form, Gives, Lies, MOST_FRAMES, Material, Model, Names, Outside, Picture, Piece, SeeThrough, Shown, Size,
+    Thing, in_folder, stands_as,
 };
 
 const MAGIC: [u8; 4] = *b"glTF";
@@ -96,7 +98,7 @@ struct Part {
     points: usize,
     corners: Option<usize>,
     normals: Option<usize>,
-    uv: Option<(usize, [[f64; 3]; 2])>,
+    uv: Option<(usize, looks::Flat)>,
     material: Option<usize>,
     /// Which joints, and how much each counts: four for each pair.
     joints: Vec<[usize; 2]>,
@@ -171,7 +173,7 @@ pub(crate) fn open(path: &Path, fps: f64) -> Result<Model> {
         let parts = parts.collect::<Result<_>>()?;
         file.meshes.push(parts);
     }
-    let materials = materials(path, &file.json, &mut left_out)?;
+    let materials = looks::materials(path, &file.json, &mut left_out)?;
     let (things, frames) = file.tree(&mut left_out)?;
     let first = file.places(&things, file.seconds(frames[0]));
     let model = Model {
@@ -342,83 +344,6 @@ fn plain(uri: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn materials(path: &Path, json: &Value, left: &mut Left) -> Result<Vec<Material>> {
-    let mut known = Names::default();
-    let names = pictures(json);
-    let mut shown = |of: Option<&Value>, channel: Channel| -> Result<Option<Shown>> {
-        let Some(texture) = of.and_then(|of| list(json, "textures").get(index(of, "index")?)) else {
-            return Ok(None);
-        };
-        let webp = extension(texture, "EXT_texture_webp").and_then(|t| index(t, "source"));
-        let Some(image) = webp.or(index(texture, "source")) else {
-            left.others.insert("pictures packed for a graphics card (KTX2)");
-            return Ok(None);
-        };
-        let of = list(json, "images").get(image);
-        let of = of.context("it is damaged: a picture is missing")?;
-        let uri = of
-            .get("uri")
-            .and_then(Value::as_str)
-            .filter(|uri| !uri.starts_with("data:"));
-        let Ok(file) = uri.map_or(Ok(path.into()), |uri| in_folder(path, &plain(uri))) else {
-            left.others.insert("pictures outside the folder of the model");
-            return Ok(None);
-        };
-        let sampler = index(texture, "sampler").and_then(|s| list(json, "samplers").get(s));
-        Ok(Some(Shown {
-            file,
-            inside: uri.is_none().then(|| names[image].clone()),
-            outside: match sampler.and_then(|s| whole(s, "wrapS")) {
-                Some(33071) => Outside::Hold,
-                Some(33648) => Outside::Mirror,
-                _ => Outside::Repeat,
-            },
-            channel,
-        }))
-    };
-    let mut all = vec![];
-    for m in list(json, "materials") {
-        let none = &Value::Null;
-        let surface = m.get("pbrMetallicRoughness").unwrap_or(none);
-        let more = |name: &str| extension(m, name).unwrap_or(none);
-        let coat = more("KHR_materials_clearcoat");
-        let glow = numbers(m, "emissiveFactor", [0.0; 3]);
-        let brighter = glow.into_iter().fold(1.0, f64::max); // what a color can't hold
-        let [r, g, b, opacity] = numbers(surface, "baseColorFactor", [1.0; 4]);
-        all.push(Material {
-            name: known.free(called(m).unwrap_or("material")),
-            color: [r, g, b].map(|x| x as f32),
-            opacity,
-            see_through: match m.get("alphaMode").and_then(Value::as_str) {
-                Some("BLEND") => SeeThrough::Mixed,
-                Some("MASK") => SeeThrough::Cut(number(m, "alphaCutoff", 0.5)),
-                _ => SeeThrough::No,
-            },
-            metallic: number(surface, "metallicFactor", 1.0),
-            roughness: number(surface, "roughnessFactor", 1.0),
-            // less than 1 is no glass there is: some write 0 for "mirrors everything"
-            ior: Some(number(more("KHR_materials_ior"), "ior", 1.5))
-                .filter(|x| *x >= 1.0)
-                .unwrap_or(1.5),
-            clear: number(more("KHR_materials_transmission"), "transmissionFactor", 0.0),
-            coat: number(coat, "clearcoatFactor", 0.0),
-            coat_roughness: number(coat, "clearcoatRoughnessFactor", 0.0),
-            glow: glow.map(|x| (x / brighter) as f32),
-            glow_strength: brighter * number(more("KHR_materials_emissive_strength"), "emissiveStrength", 1.0),
-            bump: m.get("normalTexture").map_or(1.0, |n| number(n, "scale", 1.0)),
-            color_picture: shown(surface.get("baseColorTexture"), Channel::All)?,
-            rough_picture: shown(surface.get("metallicRoughnessTexture"), Channel::Green)?,
-            upside_down: false,
-            metal_picture: shown(surface.get("metallicRoughnessTexture"), Channel::Blue)?,
-            opacity_picture: None,
-            normal_picture: shown(m.get("normalTexture"), Channel::All)?,
-            height_picture: None,
-            glow_picture: shown(m.get("emissiveTexture"), Channel::All)?,
-        });
-    }
-    Ok(all)
-}
-
 /// What of a file nobody gets to see.
 #[derive(Default)]
 struct Left {
@@ -440,6 +365,9 @@ impl Left {
             ),
         ];
         let used = list(json, "extensionsUsed");
+        if used.iter().any(|e| e == "KHR_materials_variants") {
+            self.others.insert("other materials it can wear instead (variants)");
+        }
         if used.iter().any(|e| e == "EXT_mesh_gpu_instancing") {
             self.others.insert("copies made on the card, of which one is shown");
         }
@@ -476,11 +404,7 @@ impl File {
             Some(i) => all.get(i).context("it is damaged: a material is missing")?,
             None => &Value::Null,
         };
-        let (set, flat, same) = flat_map(of_it);
-        if !same {
-            left.others
-                .insert("that pictures of a material lie in different ways: all lie as the first one");
-        }
+        let (set, flat) = looks::common_way(of_it);
         let joints = (0..).map_while(|i| {
             let [joints, weights] = ["JOINTS", "WEIGHTS"].map(|what| index(has, &format!("{what}_{i}")));
             Some([joints?, weights?])
@@ -1093,26 +1017,4 @@ fn joined(mode: u64, given: Vec<u32>, mirrored: bool) -> (Vec<u32>, Vec<u32>) {
         triangles.iter_mut().for_each(|t| t.swap(0, 2)); // or it would be inside out
     }
     (triangles.into_flattened(), vec![])
-}
-
-/// Which texture coordinates the pictures of a material go by, how they lie on them, and whether all lie in that way.
-fn flat_map(material: &Value) -> (u64, [[f64; 3]; 2], bool) {
-    let surface = material.get("pbrMetallicRoughness").unwrap_or(&Value::Null);
-    let pictures = [
-        surface.get("baseColorTexture"),
-        surface.get("metallicRoughnessTexture"),
-        material.get("normalTexture"),
-        material.get("emissiveTexture"),
-    ];
-    let way = |picture: &Value| {
-        let moved = extension(picture, "KHR_texture_transform").unwrap_or(&Value::Null);
-        let set = whole(moved, "texCoord").or(whole(picture, "texCoord")).unwrap_or(0);
-        let [x, y] = numbers(moved, "offset", [0.0; 2]);
-        let [wide, high] = numbers(moved, "scale", [1.0; 2]);
-        let (sin, cos) = number(moved, "rotation", 0.0).sin_cos();
-        (set, [[cos * wide, sin * high, x], [-sin * wide, cos * high, y]])
-    };
-    let mut ways = pictures.into_iter().flatten().map(way);
-    let (set, flat) = ways.next().unwrap_or_else(|| way(&Value::Null));
-    (set, flat, ways.all(|other| other == (set, flat)))
 }

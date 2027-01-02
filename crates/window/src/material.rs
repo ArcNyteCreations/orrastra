@@ -9,8 +9,8 @@ use anyhow::Result;
 use orrastra_core::{Job, State, Urgency};
 use orrastra_nodes::{Data, Measure, Results, Time, Want, Weight, at, never_a_shape, places, weight};
 use orrastra_scene::{
-    DISPLACEMENT, Kind, MODELS, Material, Name, Node, Object, SURFACE, Scene, Setting, Turn, Value, material_settings,
-    matter, object_settings,
+    DISPLACEMENT, FROM_FILE, Kind, MODELS, Material, Name, Node, Object, SURFACE, Scene, Setting, Turn, Value,
+    material_settings, matter, object_settings,
 };
 use orrastra_ui::{Face, Id, Item, Rect, Ui, theme as t};
 
@@ -450,6 +450,15 @@ impl Inside {
                         count(finishes, "finish").replace("finishs", "finishes"),
                         count(layers, "layer")
                     )),
+                }
+                let lost: Vec<&str> = material.not_shown().collect();
+                if !lost.is_empty() {
+                    let file = material.all().map(FROM_FILE).and_then(|of| of.text("file"));
+                    let file = file.map_or("Its file", |file| &**file);
+                    notes.push(format!(
+                        "{file} says more of it, which is kept and not shown: {}",
+                        lost.join("; ")
+                    ));
                 }
                 for note in notes {
                     lines.all.extend(

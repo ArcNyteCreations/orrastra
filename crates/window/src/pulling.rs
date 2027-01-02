@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use orrastra_core::{Args, Ask, Camera};
+use orrastra_core::{Args, Ask, Camera, Image};
 use orrastra_field::{HandleKind, face_axes};
 use orrastra_nodes::Anchor;
 use orrastra_scene::{Map, Name, Rotation, Turn, V3, Value, flipped, unit, way};
@@ -120,11 +120,20 @@ impl Inside {
         if let Some(step) = self.hardware_of(&grip.anchor) {
             // all that is picked of them goes along, the held one last
             let is_picked = self.now.parts.iter().any(|p| p.name() == grip.anchor.name());
-            let others = self.now.parts.iter().filter(|_| is_picked);
-            let mut steps: Vec<Name> = others.filter_map(|p| self.hardware_of(p)).collect();
-            steps.retain(|s| *s != step);
+            let others = self
+                .now
+                .parts
+                .iter()
+                .filter(|p| is_picked && p.name() != grip.anchor.name());
+            let (mut steps, mut held) = (vec![], vec![grip.anchor.clone()]);
+            for (other, part) in others.filter_map(|p| Some((self.hardware_of(p)?, p))) {
+                if other != step && !steps.contains(&other) {
+                    steps.push(other);
+                    held.push(part.clone());
+                }
+            }
             steps.push(step);
-            self.moves_on_face(ui, &steps, from);
+            self.moves_on_face(ui, &steps, &held, from);
             return true;
         }
         let Some(held) = Held::of(on, &grip, &camera) else {
@@ -185,20 +194,31 @@ impl Inside {
     /// The same for the steps that are picked, by a key.
     pub(crate) fn moves_picked_on_face(&mut self, ui: &mut Ui) {
         let steps: Vec<Name> = self.now.on_faces().cloned().collect();
-        self.moves_on_face(ui, &steps, None);
+        // by the image that was clicked or pointed at, when that is of the last one
+        let held = self.cutter.points_at(steps.last());
+        self.moves_on_face(ui, &steps, held.as_slice(), None);
     }
 
-    /// Begins to move these steps along the faces they stand on. The last one is held.
-    pub(crate) fn moves_on_face(&mut self, ui: &mut Ui, steps: &[Name], from: Option<[f32; 2]>) {
+    /// Begins to move these steps along the faces they stand on. The last one is held, by the first of `held_by`: that can be in an image
+    /// of it.
+    fn moves_on_face(&mut self, ui: &mut Ui, steps: &[Name], held_by: &[Anchor], from: Option<[f32; 2]>) {
         let held = steps.last().and_then(|step| {
             let object = self.now.object_of_step(step)?;
             let parts = self.parts.get();
             let place = part_of(&parts, &object)?.place;
             let (stands, _) = orrastra_nodes::stands_now(&self.now.scene, step, self.time())?;
-            let way = |i: usize| unit(place.way(std::array::from_fn(|k| stands.turn[k][i])));
+            let (at, mut turn) = (stands.at, flipped(&stands.turn));
+            let image = held_by
+                .first()
+                .map(|part| Image::of_part(&self.now.scene, self.time(), &object, part));
+            let at = image.as_ref().map_or(at, |image| image.point(at));
+            if let Some(image) = &image {
+                turn = turn.map(|way| image.way(way));
+            }
+            let way = |i: usize| unit(place.way(turn[i]));
             let axes = square(way(2)?, way(0)?)?;
             Some(Held {
-                at: place.point(stands.at),
+                at: place.point(at),
                 axes,
                 plane: Some(axes),
             })
@@ -210,6 +230,9 @@ impl Inside {
         };
         let mut given = Map::default();
         given.set("nodes", Value::List(steps.iter().cloned().map(Value::Text).collect()));
+        if !held_by.is_empty() {
+            given.set("parts", Value::List(held_by.iter().map(Anchor::write).collect()));
+        }
         let hold = Hold {
             given,
             snapping: self.look.handling.snapping,
@@ -242,6 +265,7 @@ impl Inside {
                 .plane
                 .map_or([LITTLE; 3], |p| [0, 1, 2].map(|i| LITTLE * (p[i][0] + p[i][1])))
                 .into(),
+            Follows::Times => [1.0 + LITTLE; 3].into(),
             _ => LITTLE.into(),
         };
         tries.set(first.input, far);

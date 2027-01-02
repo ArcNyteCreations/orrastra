@@ -530,7 +530,7 @@ fn matt() -> [(&'static str, Formula); 2] {
 }
 
 /// Numbers of a look, and what the Principled BSDF node calls them.
-const NUMBERS: [(&str, &str); 17] = [
+const NUMBERS: [(&str, &str); 19] = [
     ("metallic", "metallic"),
     ("roughness", "roughness"),
     ("ior", "ior"),
@@ -538,6 +538,7 @@ const NUMBERS: [(&str, &str); 17] = [
     ("subsurface_weight", "subsurface"),
     ("specular_ior_level", "specular"),
     ("anisotropic", "anisotropy"),
+    ("anisotropic_rotation", "anisotropy_rotation"),
     ("transmission_weight", "transmission"),
     ("coat_weight", "coat"),
     ("coat_roughness", "coat_roughness"),
@@ -548,6 +549,7 @@ const NUMBERS: [(&str, &str); 17] = [
     ("thin_film_ior", "film_ior"),
     ("alpha", "opacity"),
     ("subsurface_scale", "subsurface_scale"),
+    ("subsurface_anisotropy", "subsurface_anisotropy"),
 ];
 /// The same for its colors.
 const COLORS: [(&str, &str); 5] = [

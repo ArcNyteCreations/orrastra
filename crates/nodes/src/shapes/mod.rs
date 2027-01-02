@@ -27,6 +27,7 @@ mod path;
 pub(crate) mod pattern;
 mod plates;
 pub(crate) mod sculpt;
+pub(crate) mod sections;
 mod sizes;
 pub(crate) mod text;
 pub(crate) mod to_mesh;
@@ -94,7 +95,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     rows("curve_quad", meshes::four),
     rows("curve_shape", meshes::curve),
     NodeCode {
-        version: 9,
+        version: 10,
         ..quick("cut", cut::cut)
     },
     NodeCode {
@@ -103,7 +104,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     },
     quick("kit_piece", kit::piece),
     NodeCode {
-        version: 5,
+        version: 6,
         ..quick("extrude_faces", extrude::extrude)
     },
     NodeCode {
@@ -111,7 +112,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("bridge_faces", bridge::bridge)
     },
     NodeCode {
-        version: 5,
+        version: 6,
         ..quick("move_faces", move_faces::moved)
     },
     NodeCode {
@@ -152,6 +153,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         reads: &[Reads::Id, Reads::Not("shader")],
         ..quick("field_look", look)
     },
+    long("flow", sections::sections),
     quick("loft", loft::loft),
     quick("field_array", array),
     quick("field_boolean", boolean),

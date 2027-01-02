@@ -214,6 +214,11 @@ impl Inside {
         self.with_file("import_scene", path);
     }
 
+    pub fn import_material(&self, path: &Path) {
+        outside::trust(&path.to_string_lossy()); // the person chose it there
+        self.with_file("import_materials_of", path);
+    }
+
     /// A scene was chosen to bring something in from.
     pub fn bring_from(&mut self, ui: &mut Ui, path: &Path) {
         self.open_box(ui, Boxed::Bring(path.into()));
@@ -286,6 +291,7 @@ impl Inside {
             "link_scene" => self.file = Some(File::Link),
             "cut_like_file" => self.file = Some(File::Drawing),
             "import_scene" => self.file = Some(File::Model),
+            "import_materials_of" => self.file = Some(File::Material),
             "add_sky_picture" => self.file = Some(File::Sky),
             "make_town" => self.file = Some(File::Town),
             "find_files" => self.file = Some(File::Folder),

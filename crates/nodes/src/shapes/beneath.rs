@@ -266,6 +266,18 @@ fn beveled(shape: Arc<Shape>, by: &Arc<str>, all: &[&Bevel], faces: &[Moved]) ->
     put_on(shape, by, solids(made, by))
 }
 
+/// The place so far along a bevel.
+fn along(bevel: &Bevel, mut far: f64) -> P3 {
+    for two in bevel.stops.windows(2) {
+        let way = sub(two[1].at, two[0].at);
+        if far <= long(way) {
+            return add(two[0].at, scale(way, far / long(way).max(f64::MIN_POSITIVE)));
+        }
+        far -= long(way);
+    }
+    bevel.stops[bevel.stops.len() - 1].at
+}
+
 /// The edges where the two walls of a bevel meet now, at some of its places.
 fn find(twin: &Twin, bevel: &Bevel, faces: &[Moved]) -> Vec<Reached> {
     // the plane of a wall as it is now: how far a place is from it, and which way that grows
@@ -278,10 +290,9 @@ fn find(twin: &Twin, bevel: &Bevel, faces: &[Moved]) -> Vec<Reached> {
         (dot(way, sub(p, at.outside([0.0, 0.0, high]))), way)
     };
     let n = bevel.stops.len();
-    let mut places: Vec<P3> = match &bevel.stops[..] {
-        [a, b] => PARTS.map(|part| add(a.at, scale(sub(b.at, a.at), part))).into(),
-        all => PARTS.map(|part| all[(part * n as f64) as usize].at).into(),
-    };
+    // by its length, as stops crowd near its ends, where the edges beside it are as near
+    let all: f64 = bevel.stops.windows(2).map(|two| long(sub(two[1].at, two[0].at))).sum();
+    let mut places: Vec<P3> = PARTS.iter().map(|part| along(bevel, part * all)).collect();
     // and where it goes on up to a face
     for (end, [last, before]) in bevel.ends.iter().flatten().zip([[0, 1], [n - 1, n.saturating_sub(2)]]) {
         let (at, back) = (bevel.stops[last].at, bevel.stops[before].at);

@@ -926,6 +926,68 @@ fn loops_are_cut_and_slide_by_hand() {
     s.until(|n| n.scene.write() == cut);
 }
 
+/// Ctrl+Alt+R shows the ring round the part under the pointer. A click takes hold of it, and the hand or a number sizes, moves and turns it.
+/// Near a ring that is there it changes that one, and Delete takes it away.
+#[test]
+fn a_section_is_added_changed_and_taken_away_by_hand() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    s.window.desk().run("add_cylinder", []);
+    s.until(|n| n.picked.len() == 1);
+    close(&mut s);
+    close(&mut s); // the first can come before the cylinder is seen, and then the view goes on to it
+    let sections = |n: &State| -> Vec<orrastra_nodes::AddedSection> {
+        let all = n.scene.nodes().iter().filter_map(|(_, node)| node.setting("sections"));
+        all.flat_map(|text| orrastra_nodes::read_sections(text.text().unwrap()).unwrap())
+            .collect()
+    };
+    let looks = |s: &mut Stage, word: &str| {
+        let began = std::time::Instant::now();
+        while !s.says(word) {
+            s.step(vec![]);
+            assert!(began.elapsed().as_secs() < 30, "it never says {word}");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let on = at(&mut s, [0.17677669, -0.17677669, 0.6]);
+    s.go(on);
+    s.key("Ctrl+Alt+R");
+    looks(&mut s, "Click: take hold of this ring");
+    photo(&mut s, &mut camera, "section-seen");
+    s.click(on);
+    let out = at(&mut s, [0.35355339, -0.35355339, 0.6]);
+    s.go(out);
+    s.step(vec![]);
+    s.until(|n| sections(n).iter().any(|a| a.section.size[0] > 1.3));
+    photo(&mut s, &mut camera, "section-sized");
+    s.write("1.5");
+    s.step(vec![]);
+    s.key("Return");
+    s.until(|n| matches!(&sections(n)[..], [a] if a.section.size == [1.5; 2]));
+    let height = sections(&s.now())[0].section.at;
+
+    // the same one again, moved aside by 20 cm
+    let on = at(&mut s, [0.26516504, -0.26516504, 0.6]);
+    s.go(on);
+    s.key("Ctrl+Alt+R");
+    looks(&mut s, "Delete: take it away");
+    s.click(on);
+    s.key("G");
+    s.write("0.2");
+    s.step(vec![]);
+    s.key("Return");
+    s.until(|n| matches!(&sections(n)[..], [a] if a.section.moved == [0.2, 0.0] && a.section.size == [1.5; 2] && a.section.at == height));
+    photo(&mut s, &mut camera, "section-moved");
+
+    let on = at(&mut s, [0.46516504, -0.26516504, 0.6]);
+    s.go(on);
+    s.key("Ctrl+Alt+R");
+    looks(&mut s, "Delete: take it away");
+    s.key("Delete");
+    s.until(|n| sections(n).is_empty() && !n.picked.is_empty());
+    s.key("Escape");
+}
+
 /// A second press in the same place means what lies behind only for a click. A drag holds what the first one picked, whether that was
 /// long ago or a moment.
 #[test]
