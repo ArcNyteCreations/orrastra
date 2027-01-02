@@ -12,6 +12,7 @@ import shapes;
 import subject;
 import forms;
 import walk;
+import plain;
 import records;
 import material;
 import inside;
@@ -96,6 +97,7 @@ public struct Glassy { public uint2 inside; public float times; };
 // A shadow ray met something that lets light through: what is left of it goes on from there. False: nothing is.
 public bool goes_through(Subject* s, inout Asked a, Met met, uint bounce, uint history, inout float3 light, inout Glassy glassy)
 {
+    if (met.step == STOPS) { light = 0.0; return false; }
     Spot spot = spot_of(&s.shapes, a, met, bounce, history, pick_of(a, met));
     bool any_straight = THERE_IS_GLASS && s.materials.straight != 0;
     bool straight = any_straight && (s.materials.all[spot.material].flags & STRAIGHT_SHADOWS) != 0;

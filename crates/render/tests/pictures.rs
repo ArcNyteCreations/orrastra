@@ -19,13 +19,13 @@ use std::time::{Duration, Instant};
 
 use orrastra_color::{Check, Colors, Grade, Output, looks, views};
 use orrastra_field::{Bevels, Gauge, NetMaker, Operation, Pulled, Seam, Shape, ShapeKind, Twin};
-use orrastra_geometry::{Dots, Formula, LightPicture, Picture, RowMath, ValueKind, Wrap};
+use orrastra_geometry::{Compare, Dots, Formula, LightPicture, Math, Picture, RowMath, ValueKind, Wrap};
 use orrastra_gpu::{Buffer, Card, Format, Image, Memory, Turns};
 use orrastra_render::trials::{self, block, cut, hole, look, put, upright, within};
 use orrastra_render::{
-    Bend, Doors, Finder, Follows, Form, Front, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Looks, Material,
-    Mixed, Mixture, Object, Order, Pane, Part, Plainly, Point, Principled, Projection, Quality, Renderer, Rows, Saved,
-    Shown, Sight, Slide, Slot, Subject, Thing, ToScreen, Tracer, View, Wanted,
+    Bend, Column, Doors, Finder, Follows, Form, Front, Given, Heard, Kind, Lamp, LampKind, Limits, Look, Looks,
+    Material, Mixed, Mixture, Object, Order, Pane, Part, Plainly, Point, Principled, Projection, Quality, Renderer,
+    Rows, Saved, Shown, Sight, Slide, Slot, Subject, Thing, ToScreen, Tracer, View, Wanted,
 };
 
 use exact::Exact;
@@ -460,6 +460,90 @@ fn many_things_are_the_same_after_a_long_flight() {
         tracer.begin(&subject, i > 0, &from, size, quality(4), None).unwrap();
     }
     assert!(sums(&mut tracer) == whole);
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// Leaves cut out of a sheet by a formula. Where the formula is open or closed is known from a map, and rays go through without a stop: to the
+/// same light as without the map, which a second formula can't have, and both ways of asking rays see it alike.
+#[test]
+fn holes_known_beforehand_give_the_same_light() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let scene = |known: bool| {
+        let uv = || Formula::attribute("uv", ValueKind::Vector, [0.0; 3]);
+        let wave = |k: usize| ((uv().pick(k) * 5.0).math(Math::Fraction) - 0.5).math(Math::Absolute);
+        let mut alpha = (wave(0) - wave(1) * 0.6).is(Compare::Less, 0.16);
+        if !known {
+            let far = Formula::attribute("sh_dist", ValueKind::Number, [0.0; 3]);
+            alpha = alpha + far.is(Compare::Less, -1.0);
+        }
+        let mut leaf = Material::new(Look::Principled(Principled {
+            base_color: [0.3, 0.6, 0.1],
+            thin_wall: true,
+            subsurface_weight: 0.5,
+            ..Default::default()
+        }));
+        leaf.set(Slot::ALPHA, alpha);
+        leaf.reads_columns(&[Column {
+            name: "uv".into(),
+            size: 3,
+            is_way: false,
+        }]);
+        let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let points = corners.map(|[x, y]| Point::new([x - 0.5, y - 0.5, 0.0], None));
+        let squares = [[0, 1, 2], [0, 2, 3]];
+        let uvs = squares
+            .as_flattened()
+            .iter()
+            .map(|i| [corners[*i as usize][0], corners[*i as usize][1], 0.0]);
+        let sheet = Form::with_columns(Kind::Triangles, &points, &squares, &[uvs.collect()]);
+        let mut subject = trials::subject(
+            &[block([3000.0, 3000.0, 20.0])],
+            &[(0, upright([0.0; 3], 0.001))],
+            trials::NOON,
+        );
+        subject.sky = [0.4; 3];
+        subject.materials = vec![Material::plain([0.5; 3]), leaf];
+        subject.forms.push(Arc::new(sheet.unwrap().unwrap()));
+        let one = Thing {
+            form: subject.forms.len() as u32 - 1,
+            material: 1,
+            ..subject.things[0]
+        };
+        subject.things.iter_mut().for_each(|t| t.material = 0);
+        let high = |i: u32| upright([0.05 * f64::from(i), 0.0, 0.2 + 0.2 * f64::from(i)], 1.0);
+        subject.things.extend((0..4).map(|i| Thing {
+            id: i + 1,
+            place: high(i),
+            ..one
+        }));
+        (subject, look([0.9, -1.6, 1.5], [0.0, 0.0, 0.3], 0.5))
+    };
+    let size = [64, 48];
+    let mean = |tracer: &mut Tracer| {
+        let all = light(tracer);
+        // the means of 8 x 8 pixels
+        let tile = |t: usize| {
+            let at = move |i: usize| (t / 8 * 8 + i / 8) * 64 + t % 8 * 8 + i % 8;
+            (0..64).map(|i| all[at(i)][1]).sum::<f32>() / 64.0
+        };
+        (0..48).map(tile).collect::<Vec<f32>>()
+    };
+    let samples = 256;
+    let mut with = stage.began(SMALL, &scene(true), size, samples);
+    let (known, bounces) = (mean(&mut with), with.done().bounces);
+    let mut without = stage.began(SMALL, &scene(false), size, samples);
+    let (asked, more) = (mean(&mut without), without.done().bounces);
+    for (tile, (a, b)) in known.iter().zip(&asked).enumerate() {
+        assert!((a - b).abs() < 0.02 * b + 0.002, "{a} and not {b} in tile {tile}");
+    }
+    assert!(bounces * 10 < more * 9, "{bounces} places asked, {more} without a map");
+    let own = Limits {
+        own_walk: true,
+        ..SMALL
+    };
+    let by_own = sums(&mut stage.began(own, &scene(true), size, 4));
+    assert!(sums(&mut stage.began(SMALL, &scene(true), size, 4)) == by_own);
     assert_eq!(stage.card.mistakes(), 0);
 }
 

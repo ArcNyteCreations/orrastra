@@ -12,8 +12,10 @@ import subject;
 import forms;
 import plain;
 import walk;
+import holes;
 
 static const uint BOXES_MOST = 192;                  // that one ray looks into
+static const uint HOLES_MOST = 1024;                 // that it goes through
 static const uint SOLIDS_MOST = 2 * MARCH_SOLIDS;    // and may cost: `spent`
 
 public struct Hardware : IWalk
@@ -26,7 +28,8 @@ public struct Hardware : IWalk
         Shapes* s = &subject.shapes;
         uint thing = page << IN_PAGE | query.CommittedInstanceID(), triangle = query.CommittedPrimitiveIndex();
         if (met.page == page && met.thing == thing && met.box == triangle) return true;
-        Met now = { triangle_far(s, thing, triangle, a, query.CommittedRayT()), page, thing, triangle, 0 };
+        float3 part;
+        Met now = { triangle_far(s, thing, triangle, a, query.CommittedRayT(), part), page, thing, triangle, 0 };
         if (!ends_at(subject, a, now) && !is_nearer(now.far, thing, met)) return false;
         met = now;
         return true;
@@ -39,7 +42,9 @@ public struct Hardware : IWalk
         met = nothing(a.far);
         bool unsure = false;         // there may be something nearer than `met`, or in a shadow's way: a march did not end
         bool unseen = false;         // boxes of lines or dots were left
-        uint before = spent(), boxes = 0;
+        uint before = spent(), boxes = 0, holes = 0;
+        // what may have holes has to be asked about, and only then
+        bool asks = a.any || (THERE_ARE_FORMULAS && subject.materials.holes != 0);
         float3 by = over(a.way);
         // through every page that begins nearer than what was met, the nearest first
         float last = -1.0;
@@ -63,23 +68,36 @@ public struct Hardware : IWalk
             Asked own = within(p, a);
             RayQuery<RAY_FLAG_NONE> query;
             RayDesc ray = { own.from, a.near, own.way, looks_to(a, met) };
-            query.TraceRayInline(RaytracingAccelerationStructure(p.tree), a.any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_FORCE_OPAQUE, 0xff, ray);
+            uint how = (a.any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE) | (asks ? RAY_FLAG_NONE : RAY_FLAG_FORCE_OPAQUE);
+            query.TraceRayInline(RaytracingAccelerationStructure(p.tree), how, 0xff, ray);
             while (query.Proceed())
             {
                 uint own_number = query.CandidateInstanceID(), thing = page << IN_PAGE | own_number;
                 if (!is_there(s, thing, a.time)) continue;
-                if (boxes++ >= BOXES_MOST || spent() - before >= SOLIDS_MOST)
+                bool is_triangle = query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE;
+                uint number = is_triangle ? query.CandidatePrimitiveIndex() : 0, hole = UNSURE;
+                float far = 0.0;
+                if (is_triangle)
+                {
+                    float3 part;
+                    far = triangle_far(s, thing, number, a, query.CandidateTriangleRayT(), part);
+                    hole = hole_in(subject, thing, number, part);
+                    if (hole == OPEN && holes++ < HOLES_MOST) continue;
+                    if (hole != OPEN && !a.any) { query.CommitNonOpaqueTriangleHit(); continue; }
+                }
+                if (hole == OPEN || boxes++ >= BOXES_MOST || spent() - before >= SOLIDS_MOST)
                 {
                     query.Abort();
                     met = nothing(a.far);
                     return false;
                 }
-                if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+                if (is_triangle)
                 {
-                    uint number = query.CandidatePrimitiveIndex();
-                    float far = triangle_far(s, thing, number, a, query.CandidateTriangleRayT());
-                    if (is_nearer(far, thing, met)) met = { far, page, thing, number, 0 };
-                    continue;
+                    bool stops = hole == CLOSED;
+                    if (stops || is_nearer(far, thing, met)) met = { far, page, thing, number, stops ? STOPS : 0 };
+                    if (!stops) continue;
+                    query.Abort();
+                    return true;
                 }
                 if (triangle(subject, a, query, page, met)) unsure = false;
                 if (is_plain(p.things[own_number].form.kind))

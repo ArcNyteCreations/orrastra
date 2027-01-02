@@ -13,6 +13,7 @@ use orrastra_geometry::{Dots, LightPicture};
 use orrastra_gpu::{Buffer, Card, Memory, Turns};
 
 use crate::detail::Details;
+use crate::holes::Holes;
 use crate::lights::{Lamps, aims};
 use crate::material::{Beside, GlassShadow, Material, Packed, flags};
 use crate::pages::{CrowdThere, Crowds, FormThere, FormsThere, IN_PAGE, PagesThere, STILL, Standing};
@@ -181,6 +182,9 @@ impl SubjectThere {
         let by_list = subject.things.iter().filter(|t| !marched(t)).map(|t| t.material);
         let (ranks, clear) = ranks(&subject.materials, &by_list.collect());
         let (mut data, mut materials) = (vec![], Vec::with_capacity(packed.len()));
+        let holes = pictures
+            .holes
+            .ready(&subject.materials.iter().map(Material::cut).collect::<Vec<_>>());
         let all = packed.iter().chain(packed.iter().flat_map(|m| &m.parts));
         pictures.ready(card, turns, all.flat_map(|m| &m.beside))?;
         // the parts of mixed ones come after all that things can name
@@ -198,6 +202,10 @@ impl SubjectThere {
                 words: put(bytemuck::cast_slice(&m.words)),
                 open: put(bytemuck::cast_slice(&m.open)),
                 pictures: put(bytemuck::cast_slice(&own)),
+                holes: holes
+                    .get(i)
+                    .and_then(Option::as_ref)
+                    .map_or(NO_HOLES, |map| put(bytemuck::cast_slice(map))),
                 words_many: m.words.len() as u32,
                 open_many: m.open.len() as u32,
                 flags: m.flags,
@@ -213,6 +221,7 @@ impl SubjectThere {
             m.words += data;
             m.open += data;
             m.pictures += data;
+            m.holes = if m.holes == NO_HOLES { 0 } else { m.holes + data };
         }
         let is_there = |m: &u32| (*m as usize) < subject.materials.len();
         let named = subject.things.iter().map(|t| &t.material);
@@ -253,6 +262,7 @@ impl SubjectThere {
             objects: 0,
             clear: send(turns, bytemuck::cast_slice(&clear))?,
             straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0).into(),
+            holes: materials.iter().any(|m| m.holes != 0).into(),
         };
         let thrown = standing.thrown();
 
@@ -693,7 +703,11 @@ pub(crate) struct Pictures {
     /// By [`place_of`].
     skies: HashMap<usize, LightPictureThere>,
     smokes: Smokes,
+    holes: Holes,
 }
+
+/// For now, while a material's numbers are put together.
+const NO_HOLES: u64 = u64::MAX;
 
 /// Where a sky's picture is kept.
 fn place_of(sky: &Arc<LightPicture>) -> usize {

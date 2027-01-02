@@ -2,6 +2,7 @@
 //! Points, faces and curves as columns of blocks, and the formulas that run over them. Everything counts in 64 bits and goes
 //! block by block, so what it can hold is not bound by memory.
 
+mod between;
 mod bits;
 mod carry;
 mod coat;
@@ -37,6 +38,7 @@ use anyhow::Result;
 use orrastra_jobs::Job;
 use orrastra_store::{Block, Store};
 
+pub use between::{ANYTHING, Span};
 pub use bits::Bits;
 pub use coat::{Coat, Words};
 pub use column::{BLOCK, Column, ColumnKind, Cuts, Element};

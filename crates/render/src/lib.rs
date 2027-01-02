@@ -14,6 +14,7 @@ mod calm;
 mod camera;
 mod detail;
 mod fog;
+mod holes;
 pub mod judge;
 mod lights;
 mod masked;

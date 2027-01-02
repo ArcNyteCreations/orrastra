@@ -555,7 +555,11 @@ Leaves as cut-outs and as real shapes; the far average with its spread and its c
 
 **Built: no jerks on a long flight.** The card counts from a place near the eye, and every 48 to 64 m from another one. That took 0.6 s with 980,000 plants, as the processor laid out everything anew. Now the card moves it all along itself (DESIGN.md, *The picture engine*).
 
-**Still to come:** the river is too slow (53 ms a picture at 1920 x 1080 on an RTX 4090, the valley 16); plants in wind; the checks above.
+**Built: holes cost next to nothing.** Six tenths of the river's picture on an RTX 4090 were the leaflets cut out of its ferns (52 ms at 1920 x 1080, 20 with whole ferns). Now rays go through such holes without a stop (DESIGN.md). That wasn't measured again on a real card.
+
+**Put off until after stage 4**, as speed in the whole app is then looked at together: 60 pictures a second in the river and the valley. Measured on an RTX 4090 before the cure of the holes: valley 59 ms at 3840 x 2160 and 16 at 1920 x 1080, river 165 and 52; with one bounce in place of twelve the river takes 23.
+
+**Still to come:** plants in wind; maps of holes for alpha that comes from a picture, as bought plants have it; the samples of far trees and grass.
 
 ### 13. Glass and liquids
 
