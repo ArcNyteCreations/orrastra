@@ -29,10 +29,6 @@ pub(super) fn layer(call: &Call) -> Result<Vec<Data>> {
                 onto.add(orrastra_scene::Matrix::NONE, shape);
             }
         }
-        if onto.is_empty() {
-            // what was done stays when all of them are gone
-            onto = orrastra_sculpt::went_onto(call.node).unwrap_or_default();
-        }
     }
     let job = &call.bench.job;
     let (seen, clay) = orrastra_sculpt::clay(job, call.node, &below, &onto, &strokes, call.setting("tiles"))?;

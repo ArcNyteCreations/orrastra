@@ -20,7 +20,7 @@ use crate::carry::{Arrival, Carry, Loose, Ways, Went, carries};
 use crate::clay::{After, Clay, Ground, I3, P3, PAGE, Page, Slot, touching};
 use crate::grain::noise;
 use crate::mask::{Mask, masks};
-use crate::onto::over_all;
+use crate::onto::{as_fine_as_goes, over_all};
 use crate::reach::Reach;
 use crate::rules::{Does, POSE, Plane, Press, Rule, SOLID};
 use crate::settle;
@@ -32,7 +32,18 @@ const PORTION: usize = 32;
 const FARTHEST: usize = 20_000;
 const MOST: usize = 20_000;
 const TOO_FAR: &str = "This stroke goes too far for so small a brush: make the brush larger";
-const TOO_MUCH: &str = "This brush has too many cells at once: make it smaller, or its Detail less";
+
+/// A dab changes more tiles than that.
+#[derive(Debug)]
+pub(crate) struct TooMuch;
+
+impl std::error::Error for TooMuch {}
+
+impl std::fmt::Display for TooMuch {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("This brush has too many cells at once: make it smaller, or its Detail less")
+    }
+}
 
 /// The middle and the half sides of a box of tiles this large.
 fn middle(low: I3, high: I3, size: f64) -> [P3; 2] {
@@ -97,11 +108,15 @@ pub struct Sculpting {
 
 /// Lays a whole stroke on what others left.
 pub fn play(job: &Arc<Job>, below: &Arc<Below>, clay: &Clay, stroke: &Stroke) -> Result<Clay> {
-    let over_all = over_all(below, clay, stroke)?;
-    let stroke = over_all.as_ref().unwrap_or(stroke);
-    let mut sculpting = Sculpting::new(job, below, clay, stroke)?;
-    sculpting.lay(stroke, 0..stroke.points.len())?;
-    sculpting.clay()
+    let lay = |stroke: &Stroke| {
+        let mut sculpting = Sculpting::new(job, below, clay, stroke)?;
+        sculpting.lay(stroke, 0..stroke.points.len())?;
+        sculpting.clay()
+    };
+    match over_all(below, clay, stroke)? {
+        Some(whole) => as_fine_as_goes(whole, lay),
+        None => lay(stroke),
+    }
 }
 
 impl Sculpting {
@@ -319,7 +334,7 @@ impl Sculpting {
         let mut asked: HashMap<Slot, (bool, Option<f64>)> = asked.into_iter().flatten().collect();
         for slot in places {
             self.cover(*slot, reach, &mut asked, found)?;
-            ensure!(found.len() <= MOST, TOO_MUCH);
+            ensure!(found.len() <= MOST, TooMuch);
         }
         Ok(())
     }

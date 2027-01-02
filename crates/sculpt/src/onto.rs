@@ -10,6 +10,7 @@ use orrastra_strokes::{Brush, Point, Stroke};
 
 use crate::Below;
 use crate::clay::{Clay, Ground};
+use crate::sculpting::TooMuch;
 
 /// Its brush's `does`.
 pub(crate) const PROJECTS: &str = "project";
@@ -37,10 +38,30 @@ pub fn project_all(world: &Turn, distance: f64, sides: &str) -> Stroke {
     }
 }
 
+/// Cells from the middle of the object to its rim. Where finer ones are, or the surface bends, they are finer.
+const DETAIL: f64 = 100.0;
+
+/// Lays such a stroke, with coarser cells where the finer ones are too many.
+pub(crate) fn as_fine_as_goes(mut whole: Stroke, lay: impl Fn(&Stroke) -> Result<Clay>) -> Result<Clay> {
+    const LEAST: f64 = 10.0;
+    let mut detail = DETAIL;
+    loop {
+        match lay(&whole) {
+            Err(why) if why.is::<TooMuch>() => {
+                detail /= 2.0;
+                ensure!(
+                    detail >= LEAST,
+                    "This shape has too many small parts to go onto others all at once. Use the Project brush, one part after the other"
+                );
+                whole.brush.set("detail", detail.into())?;
+            }
+            done => return done,
+        }
+    }
+}
+
 /// Such a stroke as one dab around everything there is. None for any other.
 pub(crate) fn over_all(below: &Arc<Below>, clay: &Clay, stroke: &Stroke) -> Result<Option<Stroke>> {
-    /// Cells from the middle of the object to its rim. Where finer ones are, or the surface bends, they are finer.
-    const DETAIL: f64 = 100.0;
     if !projects(&stroke.brush) || !stroke.points.is_empty() {
         return Ok(None);
     }

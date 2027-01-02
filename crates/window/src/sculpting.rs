@@ -247,11 +247,12 @@ impl Inside {
         if !Strokes::read(strokes)?.project() {
             return Ok(Onto::default());
         }
-        let targets = orrastra_core::went_onto(&self.now.scene, node);
-        if targets.is_empty() {
-            // they were deleted, and what was done stays
-            return Ok(orrastra_sculpt::went_onto(node).unwrap_or_default());
+        if orrastra_core::onto_what_is_gone(&self.now.scene, node) {
+            // one was deleted, and only the step has the shape that it left
+            return orrastra_sculpt::went_onto(node)
+                .ok_or_else(|| anyhow!("What was sculpted here is still being worked out. Try again in a moment"));
         }
+        let targets = orrastra_core::went_onto(&self.now.scene, node);
         self.onto(parts, part, Some(node), &targets)
     }
 

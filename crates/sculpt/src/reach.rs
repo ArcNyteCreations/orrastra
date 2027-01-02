@@ -78,6 +78,24 @@ impl Reach {
         })
     }
 
+    /// Whether what Project goes onto is too far away in all of a tile where no strokes were, so that nothing changes there.
+    fn is_apart(&self, slot: Slot) -> bool {
+        let Some(onto) = self.onto().filter(|_| !self.now.any(slot.fine, [slot.at; 2])) else {
+            return false;
+        };
+        // no place is farther than this from the nearest of those looked at, and each of the two distances changes no quicker than one goes
+        let between = 3f64.sqrt() / 4.0 * slot.size();
+        let most = self.rule.distance * self.press.dab.radius * self.press.longest() + 2.0 * between;
+        let (mut here, mut there) = (self.now.ground.below.look(), onto.look());
+        (0..27).all(|i| {
+            let on = [i / 9, i / 3 % 3, i % 3].map(|x| f64::from(x) / 2.0);
+            // the last one still in the tile
+            let p = std::array::from_fn(|k| slot.low()[k] + on[k].min(0.999) * slot.size());
+            let far = here.distance(p, slot.fine, 0.0) - there.distance(p, slot.fine, 0.0);
+            far.abs() > most
+        })
+    }
+
     /// Whether a brush that moves things would bring an edge of the shape below into this tile, or too near it, or there is one of what
     /// Project goes onto. Between coarse corners nothing is left of an edge but how soft they are.
     pub fn meets_edge(&self, slot: Slot) -> bool {
@@ -140,7 +158,8 @@ impl Reach {
         } else {
             far
         };
-        if far.min(toward) <= half + near && far.max(toward) >= -half - near && self.passes(slot, half) {
+        let comes = far.min(toward) <= half + near && far.max(toward) >= -half - near;
+        if comes && self.passes(slot, half) && !self.is_apart(slot) {
             return (true, beside);
         }
         // what strokes left beside it may come in, where the shape below knows nothing of it

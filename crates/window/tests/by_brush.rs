@@ -599,6 +599,14 @@ fn project_goes_onto_what_else_is_picked() {
     let now = far(&mut s, &high);
     assert!(now[0] < -0.002 && now[2].abs() < 1e-3, "{now:?}");
     photo(&mut s, &mut camera, "projected-and-clay");
+
+    // the step has what it went onto, and another stroke takes nothing of it away
+    s.window.desk().run("delete", [("objects", Value::Text(other.clone()))]);
+    s.until(|n| n.scene.objects().get(&other).is_none());
+    s.drag(places[0], places[1]);
+    rest(&mut s, &[3]);
+    let now = far(&mut s, &high);
+    assert!(now[0] < -0.002 && now[2].abs() < 1e-3, "{now:?}");
 }
 
 /// What has no mesh stays in sight when something comes that the engine doesn't draw, and comes back soon after the card was lost.

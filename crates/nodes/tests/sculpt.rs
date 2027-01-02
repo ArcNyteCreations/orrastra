@@ -184,9 +184,9 @@ fn a_saved_sculpt_opens_as_it_was_and_plays_nothing() {
     assert!((now[4] - 0.51).abs() < 1e-9 && now[0] > 0.512, "{now:?}");
 }
 
-/// What Project did goes along with the shape that it goes onto, is saved, and stays when that shape is gone.
+/// What Project did goes along with the shape that it goes onto, and is saved.
 #[test]
-fn what_was_projected_is_saved_and_outlives_its_target() {
+fn what_was_projected_follows_and_is_saved() {
     let scene = |up: f64, is_there: bool| {
         let mut scene = Scene::new();
         node(&mut scene, "box", "field_box", []);
@@ -213,7 +213,6 @@ fn what_was_projected_is_saved_and_outlives_its_target() {
         .setting("tiles")
         .unwrap()
         .clone();
-    same(look(&works, &scene(0.0, false)), 0.53);
     drop(works);
 
     let opened = |up: f64, is_there: bool, tiles: &Value| {
@@ -226,7 +225,7 @@ fn what_was_projected_is_saved_and_outlives_its_target() {
         let works = Works::new(4, 1 << 30, &[]);
         high(&works.work(&scene, ["clay2"]), "clay2", [[0.0, 0.0]])[0]
     };
-    assert_eq!(opened(0.0, false, &tiles), was);
+    same(opened(0.0, false, &tiles), 0.5);
     assert_eq!(opened(0.03, true, &tiles), was);
     same(opened(0.02, true, &tiles), 0.52);
 }

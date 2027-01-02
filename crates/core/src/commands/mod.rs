@@ -97,7 +97,7 @@ pub use pull::{LoopLines, MOST_CUTS, loop_lines};
 pub(crate) use rulers::looked_at as rulers_on;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
-pub use sculpts::{is_masked, onto_now, projected_by, sculpted_by, went_onto};
+pub use sculpts::{is_masked, onto_now, onto_what_is_gone, projected_by, sculpted_by, went_onto};
 pub use sections::{AXES, HasSections, sections_of};
 pub(crate) use select::pick_these;
 pub use select::{count_pattern, saved};

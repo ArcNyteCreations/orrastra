@@ -12,7 +12,7 @@ use super::nodes::STEP;
 use super::objects::solid;
 use super::places::{self, factor};
 use super::steps::{put_on, shape_of};
-use super::tied::{goes_round, read_by};
+use super::tied::{goes_round, is_reader, read_by};
 use super::{Args, Command, Run, Where, find_object, maybe, new, number, one_of, plain, switch, text, three};
 use crate::tools::SCULPT;
 use crate::{Edit, Kit, State};
@@ -168,7 +168,7 @@ pub(super) fn list() -> Vec<Command> {
             "sculpt_project",
             "Project Onto Objects",
             ("Tools", 7),
-            "Take the whole surface of the active object, picked last, onto the other picked ones, where they are near. What is masked stays",
+            "Take the whole surface of the active object, picked last, onto the other picked ones, where they are near. What is masked stays. It follows when they move, and stays as it is when they are deleted",
             Run::Change(project),
         )
     };
@@ -275,11 +275,24 @@ pub fn went_onto(scene: &Scene, step: &str) -> Vec<Name> {
     wires.flat_map(|w| read_by(scene, &w.from)).collect()
 }
 
+/// Whether they go onto what no object shows any more: the shape of one that was deleted, as it stood then.
+pub fn onto_what_is_gone(scene: &Scene, step: &str) -> bool {
+    let mut wires = scene.wires_in(step).filter(|w| *w.into == *ONTO);
+    wires.any(|w| !is_reader(scene, &w.from))
+}
+
+/// Whether a node is only there for what strokes go onto.
+pub(super) fn is_onto(scene: &Scene, node: &str) -> bool {
+    let mut wires = scene.wires_out(node).peekable();
+    wires.peek().is_some() && wires.all(|w| *w.into == *ONTO)
+}
+
 /// The same as [`sculpted_by`] for a stroke that goes onto other objects. All strokes of a step go onto the same ones.
 pub fn projected_by(scene: &Scene, object: &str, world: &Turn, onto: &[Name]) -> Option<Name> {
     let node = sculpted_by(scene, object, world)?;
     let is_free = !scene.wires_in(&node).any(|w| *w.into == *ONTO);
-    (is_free || went_onto(scene, &node) == onto).then_some(node)
+    let same = || went_onto(scene, &node) == onto && !onto_what_is_gone(scene, &node);
+    (is_free || same()).then_some(node)
 }
 
 /// What is left between two skins that lie on each other is no part: less than this part of the smallest brush's radius.

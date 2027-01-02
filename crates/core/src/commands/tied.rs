@@ -11,6 +11,7 @@ use orrastra_scene::{Matrix, Name, Node, OF_OBJECTS, Scene, Value, Wire};
 
 use super::nodes::STEP;
 use super::objects::{copy_shape, delete_unused, hung_on, paint_goes_along, solid};
+use super::sculpts::is_onto;
 use super::{
     Args, Command, PICKED, Run, Unseen, Where, collection, find_object, maybe, new, objects, one_of, places, plain,
     text,
@@ -136,7 +137,7 @@ pub(super) fn untie(edit: &mut Edit, objects: &[Name]) -> Result<usize> {
     Ok(many)
 }
 
-fn is_reader(scene: &Scene, node: &str) -> bool {
+pub(super) fn is_reader(scene: &Scene, node: &str) -> bool {
     scene.nodes().get(node).is_some_and(|n| *n.kind == *OF_OBJECTS)
 }
 
@@ -610,7 +611,13 @@ pub(super) fn let_go(edit: &mut Edit, gone: impl Fn(&Name) -> bool) -> Result<()
         let Some(user) = users.first().cloned() else {
             continue; // it goes along, or nobody sees it
         };
-        if is_gone(word(scene, &reader, "object")) {
+        let other = Name::from(word(scene, &reader, "object"));
+        if is_gone(&other) && is_onto(scene, &reader) && solid(edit, &other).is_ok() {
+            // strokes go on from what they did there, so that stays as it stood
+            loosen(edit, &reader)?;
+            continue;
+        }
+        if is_gone(&other) {
             without.retain(|id| *id != user); // each is named once
             without.push(user.clone());
         }

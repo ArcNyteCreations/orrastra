@@ -1345,6 +1345,21 @@ fn all_of_a_shape_goes_onto_another() {
     }
 }
 
+/// Some sizes had twice as many cells each way as others, which were too many.
+#[test]
+fn a_block_of_any_size_goes_onto_another() {
+    for (size, more) in [(0.5, 0.04), (0.5, 0.3), (1.1, 0.07), (1.1, 0.3)] {
+        let (small, large) = (
+            block([size / 2.0; 2], size, 0.0),
+            block([size / 2.0; 2], size + more, 0.0),
+        );
+        let all = project_all(&STILL, 0.1, "both");
+        let gauge = projected(&small, &large, Matrix::NONE, vec![all]);
+        let wanted = if more < 0.1 { size + more } else { size };
+        same(high(&gauge, 0.1 * size, 0.05 * size), wanted, 3e-4);
+    }
+}
+
 /// A large brush over an edge beside small strokes went through coarse and fine tiles. Where they met there were steps, and teeth
 /// along the edge.
 #[test]

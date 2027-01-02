@@ -161,9 +161,7 @@ pub(crate) fn read(
     if !known && all.text("build").is_some_and(|build| **build == *BUILD) {
         return Ok(None);
     }
-    // where all that they went onto is gone, what was done stays
-    let other = |onto: String| all.text("onto").is_none_or(|was| **was != *onto);
-    if strokes.project() && onto_sum(below).is_some_and(other) {
+    if strokes.project() && onto_sum(below).as_deref() != all.text("onto").map(|was| &**was) {
         return Ok(None);
     }
     let texts = all.map("pages").into_iter().flat_map(Map::iter);
