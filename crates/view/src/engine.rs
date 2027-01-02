@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the picture engine gets of what the view shows.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Instant;
@@ -786,6 +786,8 @@ struct Drawable {
     forms: Vec<(usize, Arc<Form>)>,
     /// Its copies: of which of its things, and where that stands in it.
     copies: Vec<(usize, Matrix)>,
+    /// How many copies there are of each of its things. Counted once: a drag beside them asks for each picture.
+    used: BTreeMap<usize, u64>,
 }
 
 /// A geometry or a thing in one, however often it stands there.
@@ -1178,9 +1180,14 @@ impl Gathered {
                     Some(geometry) => columns::forms(geometry, levels.patches[0].middle, &key.2, bench)?,
                     None => whole(levels)?.into_iter().map(|form| (0, form)).collect(),
                 };
+                let (copies, mut used) = (copies(levels)?, BTreeMap::new());
+                for (thing, _) in &copies {
+                    *used.entry(*thing).or_default() += 1;
+                }
                 Arc::new(Drawable {
                     forms: forms.into_iter().map(|(part, form)| (part, Arc::new(form))).collect(),
-                    copies: copies(levels)?,
+                    copies,
+                    used,
                 })
             }
         };
@@ -1194,14 +1201,13 @@ impl Gathered {
         let materials = drawable.forms.iter().map(material).collect();
         self.geometries.all.insert(key, held);
         let mut things = vec![None; levels.things.len()];
-        let used: BTreeSet<usize> = drawable.copies.iter().map(|(thing, _)| *thing).collect();
-        for thing in used {
+        for &thing in drawable.used.keys() {
             let from = from.and_then(|geometry| geometry.things.get(thing));
             things[thing] = self.nest(&levels.things[thing], from, of, nests, bench)?;
         }
-        let copies = drawable.copies.iter().filter_map(|(thing, _)| things[*thing]);
-        let many = copies.fold(drawable.forms.len() as u64, |many, thing| {
-            many.saturating_add(nests.all[thing].many)
+        let copies = drawable.used.iter().filter_map(|(thing, copies)| Some((things[*thing]?, copies)));
+        let many = copies.fold(drawable.forms.len() as u64, |many, (thing, copies)| {
+            many.saturating_add(nests.all[thing].many.saturating_mul(*copies))
         });
         nests.all.push(Nest {
             drawable,
