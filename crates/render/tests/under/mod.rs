@@ -75,7 +75,7 @@ fn white_wax_loses_no_light() {
         ..quality(32)
     };
     let near = look([0.9, -2.2, 1.1], [0.0; 3], 0.25);
-    let mut check = |name: &str, view: &View, subject: &mut Subject, radius: [f32; 3], leans: f32| {
+    let mut check = |name: &str, view: &View, subject: &mut Subject, radius: [f32; 3], leans: f32, off: f64| {
         subject.sky = WHITE;
         subject.lamps.clear();
         let white = of(Principled {
@@ -91,31 +91,58 @@ fn white_wax_loses_no_light() {
         let is = mean(&light(&mut tracer));
         println!("{name}, {radius:?}, {leans}: {is:?}");
         for x in is {
-            assert!((x - 1.0).abs() < 0.01, "{name}, {radius:?}, {leans}: {is:?}");
+            assert!((x - 1.0).abs() < off, "{name}, {radius:?}, {leans}: {is:?}");
         }
     };
     for (k, (name, shape)) in shapes.iter().enumerate() {
         let (radius, leans) = [([0.3, 1.0, 3.0], 0.0), ([10.0, 30.0, 100.0], 0.7)][k % 2];
-        check(name, &near, &mut alone(shape, Material::plain(WHITE)), radius, leans);
+        check(
+            name,
+            &near,
+            &mut alone(shape, Material::plain(WHITE)),
+            radius,
+            leans,
+            0.01,
+        );
     }
     let mut triangles = alone(&shapes[0].1, Material::plain(WHITE));
     triangles.forms[0] = Arc::new(block_of_triangles([50.0, 40.0, 1.0]));
     triangles.things[0].place = upright([0.0; 3], 0.01);
-    check("triangles", &near, &mut triangles, [0.3, 2.0, 50.0], 0.0);
+    check("triangles", &near, &mut triangles, [0.3, 2.0, 50.0], 0.0, 0.01);
     // where it touches something white, or reaches into it, the light goes back in
     let (mut each_other, all_of_them) = in_each_other();
-    check("in each other", &all_of_them, &mut each_other, [2.0, 10.0, 50.0], 0.0);
-    let (floor, own) = Form::all_of(&block([500.0, 500.0, 10.0])).remove(0);
+    check(
+        "in each other",
+        &all_of_them,
+        &mut each_other,
+        [2.0, 10.0, 50.0],
+        0.0,
+        0.01,
+    );
+    let (floor, floors) = Form::all_of(&block([500.0, 500.0, 10.0])).remove(0);
+    let above = look([0.9, -2.2, 3.1], [0.0; 3], 0.25);
     let mut stands = alone(&shapes[2].1, Material::plain(WHITE));
     stands.forms.push(floor);
     stands.things.push(Thing {
         form: 1,
-        place: within(&upright([0.0, 0.0, -0.4], 0.01), &own[0]),
+        place: within(&upright([0.0, 0.0, -0.4], 0.01), &floors[0]),
         material: 1,
         ..stands.things[0]
     });
     stands.materials.push(Material::plain(WHITE));
-    check("on a floor", &near, &mut stands, [1.0, 10.0, 30.0], 0.0);
+    check("on a floor", &near, &mut stands, [1.0, 10.0, 30.0], 0.0, 0.01);
+    // also under water, which reaches into the floor; some light is still in the water when its bounces are used up
+    let (water, own) = Form::all_of(&block([400.0, 400.0, 100.0])).remove(0);
+    stands.forms.push(water);
+    stands.things[1].place = within(&upright([0.0, 0.0, -0.35], 0.01), &floors[0]);
+    stands.things.push(Thing {
+        form: 2,
+        place: within(&upright([0.0, 0.0, 0.65], 0.01), &own[0]),
+        material: 2,
+        ..stands.things[0]
+    });
+    stands.materials.push(super::glass::clear(1.33, WHITE));
+    check("under water", &above, &mut stands, [3.0, 10.0, 30.0], 0.0, 0.03);
     // but in a closed room it is only in there
     let mut room = alone(&shapes[0].1, Material::plain(WHITE));
     room.forms.push(Arc::new(block_of_triangles([5.0; 3])));
@@ -131,7 +158,7 @@ fn white_wax_loses_no_light() {
         emission_strength: 1.0,
         ..Default::default()
     }));
-    check("in a room", &near, &mut room, [1.0, 5.0, 30.0], 0.0);
+    check("in a room", &near, &mut room, [1.0, 5.0, 30.0], 0.0, 0.01);
     assert_eq!(stage.card.mistakes(), 0);
 }
 

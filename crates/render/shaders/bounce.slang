@@ -68,6 +68,7 @@ public Spot spot_of(Shapes* s, Asked a, Met met, uint bounce, uint history, floa
     spot.met = met;
     spot.material = material_of(s, met);
     spot.outside = 1.0;
+    spot.deep = false;
     return spot;
 }
 
@@ -246,9 +247,12 @@ bool shade<L : ILamps>(Engine* e, uint path, inout Path p, out ShadowRay shadow,
     if (THERE_IS_GLASS && (p.sum_links & CAME_OUT) != 0)
     {
         bool own = p.thing == e.unders[path].thing;
-        asks_touch = spot.inside && !any(p.inside != 0) && !own && (p.sum_links & TOUCHES) == 0;
-        touches = spot.inside && (own || (p.sum_links & TOUCHES) != 0);
-        p.sum_links = asks_touch ? p.sum_links | UNDER | ASKS_TOUCH : p.sum_links & ~(CAME_OUT | TOUCHES);
+        // water or glass may end inside of what touches: that is found behind it
+        bool is_clear = rank_of(&e.subject, p.thing, spot.material) != AIR;
+        asks_touch = spot.inside && !is_clear && !own && (p.sum_links & TOUCHES) == 0;
+        touches = spot.inside && !is_clear && (own || (p.sum_links & TOUCHES) != 0);
+        if (asks_touch) p.sum_links |= UNDER | ASKS_TOUCH;
+        else if (!is_clear) p.sum_links &= ~(CAME_OUT | TOUCHES);
     }
     if (any(lamps > 0.0) && !places_eye && !touches && !asks_touch) give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * lamps);
     InterlockedAdd(e.counts.bounces, 1);
