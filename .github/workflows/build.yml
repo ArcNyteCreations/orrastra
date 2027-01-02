@@ -339,10 +339,14 @@ jobs:
           # from being two minutes). A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under::'
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under:: --skip smoke::'
           - part: render glass
             crates: -p orrastra-render --test pictures
-            later: '-- glass:: --skip patterns'
+            later: '-- glass:: --skip patterns --skip glass_of_water --skip color_comes'
+            pack: render
+          - part: render water  # the two of those that take longest
+            crates: -p orrastra-render --test pictures
+            later: '-- glass_of_water color_comes'
             pack: render
           - part: render patterns  # the bright ones that glass throws
             crates: -p orrastra-render --test pictures
@@ -355,6 +359,10 @@ jobs:
           - part: render lamps
             crates: -p orrastra-render --test pictures
             later: '-- lamps::'
+            pack: render
+          - part: render smoke
+            crates: -p orrastra-render --test pictures
+            later: '-- smoke::'
             pack: render
           - part: render blur  # many pictures of single moments and through single pinholes, added up
             crates: -p orrastra-render --test pictures
@@ -484,10 +492,14 @@ jobs:
             crates: -p orrastra-output
           - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under::'
+            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under:: --skip smoke::'
           - part: render glass
             crates: -p orrastra-render --test pictures
-            later: '-- glass:: --skip patterns'
+            later: '-- glass:: --skip patterns --skip glass_of_water --skip color_comes'
+            pack: render
+          - part: render water  # the two of those that take longest
+            crates: -p orrastra-render --test pictures
+            later: '-- glass_of_water color_comes'
             pack: render
           - part: render patterns  # the bright ones that glass throws
             crates: -p orrastra-render --test pictures
@@ -500,6 +512,10 @@ jobs:
           - part: render lamps
             crates: -p orrastra-render --test pictures
             later: '-- lamps::'
+            pack: render
+          - part: render smoke
+            crates: -p orrastra-render --test pictures
+            later: '-- smoke::'
             pack: render
           - part: render blur  # many pictures of single moments and through single pinholes, added up
             crates: -p orrastra-render --test pictures

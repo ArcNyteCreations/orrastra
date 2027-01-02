@@ -168,7 +168,7 @@ pub(super) fn in_front(call: &Call) -> Result<InFront> {
         };
         // a picture that is not chosen yet is no pattern yet
         if of != "picture" || file.is_some() {
-            made.slide = Some(crate::sky::once(key.done(), drawn)?);
+            made.slide = Some(crate::sky::KNOWN.once(key.done(), drawn)?);
         }
     }
     if call.word("kind") != "sun"
@@ -189,7 +189,7 @@ pub(super) fn in_front(call: &Call) -> Result<InFront> {
             ))
         };
         made.profile = Some(Profile {
-            picture: crate::sky::once(key.done(), drawn)?,
+            picture: crate::sky::KNOWN.once(key.done(), drawn)?,
             lumens,
             counts: call.word("ies_strength") == "file",
         });

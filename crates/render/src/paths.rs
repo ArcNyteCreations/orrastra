@@ -111,6 +111,29 @@ shared!(SubjectOnCard {
     /// [`MaterialsOnCard`] and [`LightsOnCard`].
     materials: u64,
     lights: u64,
+    /// [`AirOnCard`], or 0 where there is no smoke.
+    air: u64,
+});
+
+shared!(AirOnCard {
+    /// [`crate::tree::Node`].
+    nodes: u64,
+    /// [`SmokeOnCard`].
+    all: u64,
+    nodes_many: u32,
+    spare: u32,
+});
+
+shared!(SmokeOnCard {
+    back: [V3; 3],
+    at: V3,
+    bricks: [u32; 3],
+    leans: f32,
+    color: V3,
+    thick: f32,
+    where_: u64,
+    most: u64,
+    corners: u64,
 });
 
 shared!(ShapesOnCard {

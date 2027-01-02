@@ -20,6 +20,7 @@ import probes;
 import light;
 import camera;
 import engine;
+import smoke;
 import under;
 
 public Asked asked(Path p)
@@ -70,6 +71,12 @@ public Spot spot_of(Shapes* s, Asked a, Met met, uint bounce, uint history, floa
     spot.outside = 1.0;
     spot.deep = false;
     return spot;
+}
+
+// Whether a ray meets a thing from inside. Not of one that is clear.
+bool is_inside(Subject* s, Asked a, Met met)
+{
+    return dot(touched(&s.shapes, a, met).up, a.way) > 0.0 && rank_of(s, met.thing, material_of(&s.shapes, met)) == AIR;
 }
 
 // For a ray without numbers of its own: from where it began and how far it came, so the same ray always gets the same.
@@ -200,6 +207,74 @@ public void goes_off(Subject* s, inout Path p, Spot spot, Sides sides, Way way, 
     p.history = after(p.history, way.was);
 }
 
+// A number that starts a row of others, for who takes as many as chance says.
+uint row_of(Chance chance, uint turn, uint what) { return asuint(chance.two(turn + IN_SMOKE, what).x) * 0x9e3779b1u ^ chance.sample ^ mix(chance.pixel.x | (chance.pixel.y << 16)); }
+
+// What a shadow ray needs, from a place that asked a lamp.
+ShadowRay to_lamp(Path p, uint sample, uint bounce, uint sum, bool asks, float3 from, Asks lamp, float3 light, uint wide)
+{
+    ShadowRay r = {};
+    r.pixel = p.pixel;
+    r.sample_sum = sample | (bounce << 18) | (sum << 24) | (asks ? ASKS : 0);
+    r.from = from;
+    r.way = pack_way(lamp.to);
+    r.far = lamp.far;
+    r.light = light;
+    r.lamp = lamp.lamp;
+    r.wide = wide;
+    r.time_wave = p.time_wave;
+    r.history = p.history;
+    r.at = START.at;
+    r.reached = START.reached;
+    return r;
+}
+
+// A path met smoke at the end of the ray `a`: it asks a lamp from there and goes on, as from a surface that faces nowhere. That is no bounce, or thick
+// white smoke would be black inside. True: `shadow` has to be followed.
+bool in_smoke<L : ILamps>(Engine* e, inout Path p, Asked a, uint by, Chance chance, uint turn, out ShadowRay shadow, out bool ends)
+{
+    Subject* s = &e.subject;
+    Smoke* smoke = s.air.all + by;
+    uint sample = sample_of(p.sample_state), bounce = bounce_of(p.sample_state), passed = p.history & PASSES, sum = bounce == 0 && passed == 0 ? DIRECT : BOUNCED;
+    float3 at = a.from + a.way * a.far;
+    p.through *= smoke.color;
+    uint wide = pack_wide(float2(a.wide + a.grows * a.far, a.grows));
+    shadow = {};
+    Asks lamp = L.ask(s.lights, at, NOWHERE, chance.two(turn + IN_SMOKE, WHICH_LAMP).x, chance.two(turn + IN_SMOKE, ON_LAMP), a.time);
+    float likely = scattered(smoke.leans, dot(a.way, lamp.to)), weight = lamp.weight(likely);
+    float3 light = p.through * lamp.light * lamp.shares.x * likely * weight;
+    if (any(light > 0.0) && lamp.far > 0.0) light *= left_by(s.air, at, lamp.to, lamp.far, row_of(chance, turn, IN_LENS));
+    if (s.materials.straight == 0) light *= left_of(s, p.inside, lamp.far);
+    bool asks_lamp = any(light > 0.0);
+    if (asks_lamp && lamp.far == 0.0)
+    {
+        give(e, p.pixel, sample, bounce, sum, light);
+        asks_lamp = false;
+    }
+    if (asks_lamp)
+    {
+        InterlockedAdd(e.counts.shadows, 1);
+        shadow = to_lamp(p, sample, bounce, sum, true, at, lamp, light, wide);
+        shadow.inside = p.inside;
+        shadow.times = 1.0 / max(weight, 1.0e-6);
+    }
+    float3 to = bent(a.way, smoke.leans, chance.two(turn + IN_SMOKE, WHICH_WAY));
+    p.from = at;
+    p.chance = scattered(smoke.leans, dot(a.way, to));
+    p.way = pack_way(to);
+    p.near = 0.0;
+    p.wide = wide;
+    p.left = FACES_NOWHERE;
+    p.history = after(p.history + 1, WAS_DIFFUSE);
+    p.sum_links = (p.sum_links & ~(SHADED | THREW | CAME_OUT)) | ASKED;
+    p.sample_state = sample | (bounce << 18) | ASKS;
+    found(p, nothing(ENDLESS));
+    float stays = min(max(p.through.x, max(p.through.y, p.through.z)), 1.0);
+    ends = passed + 1 >= PASSES_MOST || !(chance.two(turn + IN_SMOKE, WHICH_LAYER).x < stays);
+    if (!ends) p.through /= stays;
+    return asks_lamp;
+}
+
 // What a path does with what it met. After it `p` is the path to the next surface, unless it `ends`, and `way_there` is what `sent` needs. True: `shadow` has to be followed.
 bool shade<L : ILamps>(Engine* e, uint path, inout Path p, out ShadowRay shadow, out bool ends, out Little way_there)
 {
@@ -223,7 +298,20 @@ bool shade<L : ILamps>(Engine* e, uint path, inout Path p, out ShadowRay shadow,
     uint turn = turn_at(bounce, passed) + (leaves ? ON_LEAVING : 0);
     // The eye itself may be inside of something. That is a go of its own: what asks is long, and would be in the program twice
     bool places_eye = THERE_IS_GLASS && first && (p.sample_state & INSIDE) != 0 && (p.sum_links & EYE_PLACED) == 0;
-    if (THERE_IS_GLASS && !places_eye && !leaves && on_the_way(&e.subject, p, a, chance, turn))
+    // It came to what touches the wax it was in: what is on the way to that doesn't count
+    bool back = THERE_IS_GLASS && (p.sum_links & TOUCHES) != 0;
+    float3 through = p.through;
+    uint smoke = NONE;
+    // nor is there smoke inside of that, and whether it is a room around the wax instead is asked first
+    bool no_smoke = THERE_IS_SMOKE && (p.sum_links & CAME_OUT) != 0 && p.thing != NONE && is_inside(&e.subject, a, { p.far, p.page, p.thing, p.box, p.step });
+    if (THERE_IS_SMOKE && !places_eye && !leaves && !no_smoke)
+    {
+        // it may not get to what it met
+        Drift drift = drifts(e.subject.air, a, chance.two(turn + IN_SMOKE, IN_PIXEL).x, row_of(chance, turn, IN_SHUTTER));
+        a.far = drift.far;
+        smoke = drift.by;
+    }
+    if (THERE_IS_GLASS && !places_eye && !leaves && !back && on_the_way(&e.subject, p, a, chance, turn))
     {
         if (gives_out) { *given = {}; given.thing = NONE; given.material = NONE; }
         float most = max(p.through.x, max(p.through.y, p.through.z));
@@ -231,15 +319,21 @@ bool shade<L : ILamps>(Engine* e, uint path, inout Path p, out ShadowRay shadow,
         p.through /= min(most, 1.0);
         return false;
     }
-    bool nothing_there = p.thing == NONE, shaded = THERE_IS_GLASS && (p.sum_links & SHADED) != 0;
+    bool nothing_there = p.thing == NONE && smoke == NONE, shaded = THERE_IS_GLASS && (p.sum_links & SHADED) != 0;
     bool gathered = THERE_IS_GLASS && (p.sum_links & THREW) != 0;
-    float3 lamps = L.met(lights, { p.from, unpack_way16(p.left), a.way, p.chance, p.history, p.near, p.far, nothing_there, a.time, gathered });
+    float3 lamps = L.met(lights, { p.from, facing_of(p.left), a.way, p.chance, p.history, p.near, a.far, nothing_there, a.time, gathered });
     if (shaded || leaves) lamps = 0.0;
     if (nothing_there)
     {
         if (gives_out) { *given = {}; given.thing = NONE; given.material = NONE; }
         give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * (from_sky(lights, a.way) + lamps));
         return false;
+    }
+    if (smoke != NONE)
+    {
+        if (any(lamps > 0.0)) give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * lamps);
+        InterlockedAdd(e.counts.bounces, 1);
+        return in_smoke<L>(e, p, a, smoke, chance, turn, shadow, ends);
     }
     float2 which = chance.two(turn, WHICH_LAMP);
     Spot spot = spot_of(s, a, { p.far, p.page, p.thing, p.box, p.step }, bounce, p.history, which.y);
@@ -249,9 +343,13 @@ bool shade<L : ILamps>(Engine* e, uint path, inout Path p, out ShadowRay shadow,
         bool own = p.thing == e.unders[path].thing;
         // water or glass may end inside of what touches: that is found behind it
         bool is_clear = rank_of(&e.subject, p.thing, spot.material) != AIR;
-        asks_touch = spot.inside && !is_clear && !own && (p.sum_links & TOUCHES) == 0;
-        touches = spot.inside && !is_clear && (own || (p.sum_links & TOUCHES) != 0);
-        if (asks_touch) p.sum_links |= UNDER | ASKS_TOUCH;
+        asks_touch = spot.inside && !is_clear && !own && !back;
+        touches = spot.inside && !is_clear && (own || back);
+        if (asks_touch)
+        {
+            p.through = through;
+            p.sum_links |= UNDER | ASKS_TOUCH;
+        }
         else if (!is_clear) p.sum_links &= ~(CAME_OUT | TOUCHES);
     }
     if (any(lamps > 0.0) && !places_eye && !touches && !asks_touch) give(e, p.pixel, sample, bounce, bounce < 2 ? DIRECT : BOUNCED, p.through * lamps);
@@ -326,6 +424,7 @@ bool shade<L : ILamps>(Engine* e, uint path, inout Path p, out ShadowRay shadow,
     }
     float3 glow = p.through * glows(surface, spot);
     if (any(glow > 0.0)) give(e, p.pixel, sample, bounce, sum, glow);
+    if (THERE_IS_SMOKE && any(light > 0.0) && lamp.far > 0.0) light *= left_by(e.subject.air, spot.at, lamp.to, lamp.far, row_of(chance, turn, IN_LENS));
     bool asks_lamp = any(light > 0.0);
     if (asks_lamp && lamp.far == 0.0)
     {
@@ -335,18 +434,11 @@ bool shade<L : ILamps>(Engine* e, uint path, inout Path p, out ShadowRay shadow,
     if (asks_lamp)
     {
         InterlockedAdd(e.counts.shadows, 1);
-        shadow.pixel = p.pixel;
-        shadow.sample_sum = sample | (bounce << 18) | (sum << 24) | (asks || dot(spot.up, lamp.to) < 0.0 ? ASKS : 0);
-        shadow.from = start_of(spot, lamp.to);
-        shadow.way = pack_way(lamp.to);
-        shadow.far = lamp.far;
-        shadow.light = light;
-        shadow.lamp = lamp.lamp;
-        shadow.wide = wide;
-        shadow.time_wave = p.time_wave;
-        shadow.history = p.history;
-        shadow.at = START.at;
-        shadow.reached = START.reached;
+        uint2 in_ = shadow.inside;
+        float times = shadow.times;
+        shadow = to_lamp(p, sample, bounce, sum, asks || dot(spot.up, lamp.to) < 0.0, start_of(spot, lamp.to), lamp, light, wide);
+        shadow.inside = in_;
+        shadow.times = times;
     }
 
     float2 layer = chance.two(turn, WHICH_LAYER);

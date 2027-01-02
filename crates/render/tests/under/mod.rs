@@ -22,11 +22,11 @@ pub(super) fn of(look: Principled) -> Material {
     Material::new(Look::Principled(look))
 }
 
-fn mean(all: &[[f32; 3]]) -> [f64; 3] {
+pub(super) fn mean(all: &[[f32; 3]]) -> [f64; 3] {
     [0, 1, 2].map(|k| all.iter().map(|p| f64::from(p[k])).sum::<f64>() / all.len() as f64)
 }
 
-fn alone(shape: &Arc<Shape>, material: Material) -> Subject {
+pub(super) fn alone(shape: &Arc<Shape>, material: Material) -> Subject {
     let (form, own) = Form::all_of(shape).remove(0);
     Subject {
         forms: vec![form],
