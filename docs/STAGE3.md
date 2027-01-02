@@ -551,7 +551,11 @@ Leaves as cut-outs and as real shapes; the far average with its spread and its c
 
 **Built: the two woods.** *File > Forest* opens a river through a jungle or an open valley, 40 to 1,000 m across, or with twice as many plants, and with a camera in it. Everything in them is nodes, and every leaf is real triangles; the leaflets of ferns are cut out by a formula. 1,000 m of valley have 980,000 plants, and 1,960,000 at twice as many. `orrastra-picture woods.orrastra --flight --measure report.txt` flies through a scene in light and says how soon each picture came.
 
-**Still to come:** the trial on the owner's PC with every leaf, which says how much a far average has to save; plants in wind; the checks above. Tried and not good enough: of four far leaves one left, four times as large. Even at the same covering from every side, far tree tops came out up to 12 in 100 too bright. Probably one large leaf doesn't shade itself as four small ones shade each other; that isn't proven.
+**Every leaf stays.** On an RTX 4090 taking leaves away far off saved less than 1 ms of a picture, in both woods and at both sizes, so nothing stands in for a far plant: what the checks above compare is one and the same picture. Tried and not good enough besides: of four far leaves one left, four times as large. Even at the same covering from every side, far tree tops came out up to 12 in 100 too bright. Probably one large leaf doesn't shade itself as four small ones shade each other; that isn't proven.
+
+**Built: no jerks on a long flight.** The card counts from a place near the eye, and every 48 to 64 m from another one. That took 0.6 s with 980,000 plants, as the processor laid out everything anew. Now the card moves it all along itself (DESIGN.md, *The picture engine*).
+
+**Still to come:** the river is too slow (53 ms a picture at 1920 x 1080 on an RTX 4090, the valley 16); plants in wind; the checks above.
 
 ### 13. Glass and liquids
 
