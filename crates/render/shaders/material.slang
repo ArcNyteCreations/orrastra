@@ -720,6 +720,7 @@ public Surface emerges(Surface m)
 {
     m.open = m.glow = m.sheen = m.coat = m.metal = m.glass_off = m.glass_through = m.shine = m.pane = m.behind = m.flat_behind = 0.0;
     m.flat_ = 1.0;
+    m.hair = {};
     m.grain = grain_of(0.0, 1.0, 1.0);
     m.steps = {};
     for (uint k = 0; k < PARTS; k++) m.parts[k] = k == FLAT_PART ? 1.0 : 0.0;

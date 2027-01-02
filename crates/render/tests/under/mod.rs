@@ -356,3 +356,48 @@ fn the_same_light_however_its_way_is_cut() {
     }
     assert_eq!(stage.card.mistakes(), 0);
 }
+
+/// Light that went under the wax of a mixed material comes out as off wax, also where the place it comes to would answer as hair.
+#[test]
+fn half_wax_and_half_hair_is_as_bright_as_both() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let mut tracer = stage.tracer(SMALL);
+    let hair = Material {
+        lobe: orrastra_render::Lobe::HairChiang,
+        ..of(Principled {
+            base_color: [80.0; 3],
+            roughness: 0.3,
+            coat_roughness: 0.3,
+            ior: 1.55,
+            ..Default::default()
+        })
+    };
+    let white = of(wax(WHITE, [3.0; 3], 0.01));
+    let much = Formula::fixed(&[0.5; 3], ValueKind::Color);
+    let parts = [&hair, &white].map(|of| Mixed {
+        much: much.clone(),
+        of: of.clone(),
+    });
+    let mixture = Mixture {
+        parts: parts.into(),
+        ..Default::default()
+    };
+    let mixed = Material {
+        mixture: Some(mixture),
+        ..Material::plain(WHITE)
+    };
+    let near = look([0.9, -2.2, 1.1], [0.0; 3], 0.25);
+    let many = Quality {
+        bounces: 60,
+        ..quality(64)
+    };
+    let [hair, white, half] = [hair, white, mixed].map(|material| {
+        let mut subject = alone(&trials::round(50.0), material);
+        subject.sky = WHITE;
+        subject.lamps.clear();
+        tracer.begin(&subject, false, &near, [24, 24], many, None).unwrap();
+        mean(&light(&mut tracer))[1]
+    });
+    assert!((half - 0.5 * (hair + white)).abs() < 0.02, "{hair} {white} {half}");
+}
