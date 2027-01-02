@@ -50,7 +50,8 @@ The stage passes when (the plan, section 7), the owner trying it in the program:
 
 ### One clock
 
-- **Time in a run is counted in whole ticks,** 705,600,000 a second. All usual rates of pictures and of sound fall on whole ticks, so nothing drifts over a long film. The scene's frames a second become an exact fraction (24000/1001). Keys stay where they are, at frames.
+- **The same bytes twice holds for one card and one driver.** Every run writes down both. If a run goes on after either has changed, it starts from its last kept state as usual, and the run says from which frame on it was another card or driver. Everything before stays as it is. An approved run isn't made again for it.
+- **Time in a run is counted in whole ticks,** 705,600,000 a second. All usual rates of pictures and of sound fall on whole ticks, so nothing drifts over a long film. The scene's frames a second become an exact fraction (24000/1001). A rate typed as 23.976, 29.97 or 59.94 is read as the film rate it stands for, and the field shows the fraction; any other number becomes the nearest whole number of ticks a frame. Keys stay where they are, at frames.
 - **A frame is cut into passes, a pass into steps.** In a pass each family takes as many steps of its own as it needs; at its end they meet. How many follows from the things themselves (speed, size of a cell), for each island of things that touch, and is written into the run. It never follows from the PC, from free memory or from something far away.
 - **Animated things are asked at the moments of the steps,** not at frames, so a fast hand moves evenly and nothing is jumped over. A pose is therefore worked out at any time and never read from a neighbor frame.
 - **What can be worked out from place and time is not stepped at all:** wind in plants, rain, far water, clouds, snow and wetness of weather, the day of a person in a town, breathing, blinking, flicker. So any frame can be jumped to, and a world of any size costs what is in sight.
@@ -62,7 +63,7 @@ Stage 2 keeps a frame (what is seen) and a state (what is needed to go on). Four
 
 - **Events:** a touch, a break, a split, a birth, a light, a going out; the exact tick, place, both things, both materials, push and energy. An event's id comes from the two things and the order of their touching, never from a row number, so what hangs on it by hand survives a new run.
 - **Levels:** slow curves for each object or patch, at the steps: how hard it slides, burns, flows, and the force under a foot. 24 a second are not enough to hear a thing by.
-- **Pushes:** what each thing got from the other families. The final needs them (below).
+- **Pushes:** what each thing got from the other families. The final needs them (below). Each is written by its **place on the thing** (on the pattern, in the recipe, at rest in the body), never by point or row, because the final's cloth is finer and lies a little elsewhere.
 - **Which marks were met,** and by how much the others were missed.
 
 Sound, sparks, dust, traces and the view of a mark all read this one record. **Nothing is simulated twice for its sound.** Tiny events are merged in the solver, with their count and energy kept.
@@ -174,7 +175,7 @@ Six files each asked for something a person puts down in the scene to say what s
 What no later step can add, so it goes in with the piece that first needs it:
 
 - the frames a second as a fraction; a run's ticks
-- of a run: events, levels, pushes, the steps taken, which take, the rough run that a final follows, and which solver's version made it
+- of a run: events, levels, pushes, the steps taken, which take, the rough run that a final follows, which solver's version made it, and on which card and driver
 - a mark, as above, and for a found one what found it
 - a trace: what, on which thing and place, when, how much
 - of a broken thing: the list of what happened, each with its hit, its seed and its crack faces; the name of each shard, from its crack and not from a count
@@ -426,7 +427,7 @@ For the pieces that are being written now. Nothing has to be built for it, only 
 | S3 10, huge scenes | Pages whose things move; a page that holds limbs, plants or baked patches by distance; a moving body placed thousands of times with its own colors; ids as two numbers, whose and which |
 | S3 11, meshes | A mesh whose points come anew each frame, refitted and not rebuilt, with a field's facing and color on it; small cells of bent space around cuts, with a rim drawn both ways; cells turned inside out are kept; a ray's end that fits the size of the cells |
 | S3 12, forests | Waits for test 5 before its form is fixed. A limit on pieces for each plant, whatever its kind |
-| S3 14, smoke | Sparse tiles straight from a run, with speed (for blur), warmth, soot and water; many at once; clouds and fog through the same way |
+| S3 14, smoke | Sparse tiles straight from a run, with speed (for blur), warmth, soot and water; many at once; clouds and fog through the same way. The first part (pull request 259) has tiles and warmth; **speed is what is missing:** there the smoke stands still while the shutter is open |
 | S3 15, hair | Hairs whose points move each frame, hang on places of a moving skin and come from a few guides on the card; flat vanes with barbs |
 | S3 16, blur | Motion from a run, with shards that are born and go; the shutter reads places between frames |
 | S3 13, glass | A pane lets shadow rays through, or every lamp behind a window goes dark |
@@ -448,7 +449,7 @@ For the pieces that are being written now. Nothing has to be built for it, only 
 
 The joints everyone else builds on: ticks and the exact rate; passes and each family's own steps, by island; `Give`; events, levels, pushes; the worker's device, its share of the card and short works; the performance log's columns. With it the smallest member of two families, so the joints are tried for real: balls and a floating box.
 
-*Passes if* the old test of two zones holds with both on the card: killed at ten moments, the same bytes; a third thing far away changes no byte; a box a tenth as heavy as the water floats calmly; push and weight add up; a run of stage 4's last build still plays.
+*Passes if* the old test of two zones holds with both on the card: killed at ten moments, the same bytes on the same card and driver, and with another one it goes on and says so; a push lands on the same place of a thing cut twice as fine; a third thing far away changes no byte; a box a tenth as heavy as the water floats calmly; push and weight add up; a run of stage 4's last build still plays.
 
 ### 2. Touch
 
