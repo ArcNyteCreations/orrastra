@@ -3,10 +3,12 @@
 //! wants them, one piece at a time, so a large file is never in memory as a whole. Whatever the file used, what comes out is in
 //! meters with Z up. Knows no scene and no nodes.
 
+mod fbx;
 mod gltf;
 mod place;
 mod track;
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,12 +17,20 @@ use anyhow::{Context, Result, bail, ensure};
 pub use place::{Place, V3};
 
 /// What the names of files end in that [`Model::open`] reads, in small letters.
-pub const ENDINGS: [&str; 2] = ["glb", "gltf"];
+pub const ENDINGS: [&str; 4] = ["glb", "gltf", "fbx", "obj"];
+
+/// Longer movements are a mistake in the file.
+const MOST_FRAMES: f64 = 100_000.0;
 
 /// Whether a file is a model that can be read, by its name.
 pub fn is_model(path: &Path) -> bool {
     let ending = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
     ENDINGS.iter().any(|known| ending.eq_ignore_ascii_case(known))
+}
+
+fn is_gltf(path: &Path) -> bool {
+    let ending = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    ENDINGS[..2].iter().any(|known| ending.eq_ignore_ascii_case(known))
 }
 
 /// A model file that was opened.
@@ -35,7 +45,12 @@ pub struct Model {
     pub files: Vec<PathBuf>,
     /// The first and the last frame of what moves in it.
     pub frames: [f64; 2],
-    file: gltf::File,
+    file: File,
+}
+
+enum File {
+    Gltf(gltf::File),
+    Fbx(fbx::File),
 }
 
 pub struct Thing {
@@ -43,6 +58,8 @@ pub struct Thing {
     pub parent: Option<usize>,
     /// What it holds is elsewhere, or has another form, at another frame.
     pub moves: bool,
+    /// The file hides it, or has a finer form of it. Whoever names it gets it all the same.
+    pub spare: bool,
     /// What there is to read of it, without what hangs on it.
     pub size: Size,
 }
@@ -75,9 +92,15 @@ pub struct Material {
     pub bump: f64,
     /// What can be seen through is its alpha.
     pub color_picture: Option<Shown>,
-    /// Green is how rough it is, blue how much of a metal.
     pub rough_picture: Option<Shown>,
+    /// That one says how smooth it is.
+    pub upside_down: bool,
+    pub metal_picture: Option<Shown>,
+    /// Where it is another one than the alpha of the color.
+    pub opacity_picture: Option<Shown>,
     pub normal_picture: Option<Shown>,
+    /// How far it stands out.
+    pub height_picture: Option<Shown>,
     pub glow_picture: Option<Shown>,
 }
 
@@ -98,6 +121,17 @@ pub struct Shown {
     /// What it is called in there, when the file is the model itself.
     pub inside: Option<Arc<str>>,
     pub outside: Outside,
+    /// What of it counts.
+    pub channel: Channel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    All,
+    Red,
+    Green,
+    Blue,
+    Alpha,
 }
 
 /// What there is beside a picture.
@@ -108,27 +142,29 @@ pub enum Outside {
     Mirror,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Form {
-    Triangles,
-    /// Each curve has so many corners, one after the other. They are open.
+    #[default]
+    Faces,
+    /// They are open.
     Curves,
     Dots,
 }
 
-/// Points of one thing that are of one material.
+/// Points of one thing, and what is made of them.
+#[derive(Default)]
 pub struct Piece {
     /// Which of [`Model::things`].
     pub thing: usize,
-    /// Which of [`Model::materials`].
-    pub material: Option<usize>,
     pub form: Form,
     pub points: Vec<[f32; 3]>,
     /// The point of each corner. None for dots.
     pub corners: Vec<u32>,
-    /// How many corners each curve has.
-    pub curves: Vec<u32>,
-    /// One for each point, or none at all.
+    /// How many of them each face or curve has, one after the other. None when all are triangles.
+    pub many: Vec<u32>,
+    /// How many faces or curves, one after the other, are of which of [`Model::materials`].
+    pub materials: Vec<(usize, Option<usize>)>,
+    /// One for each corner of a face, or none at all.
     pub normals: Vec<[f32; 3]>,
     /// The same, counted upward from the lower edge of a picture.
     pub uv: Vec<[f32; 2]>,
@@ -143,14 +179,15 @@ impl Model {
             "{name} can't be read as a model. Those that can end in {}",
             ENDINGS.map(|e| format!(".{e}")).join(" or ")
         );
-        gltf::open(path, fps).with_context(|| format!("{name} can't be read"))
+        let open = if is_gltf(path) { gltf::open } else { fbx::open };
+        open(path, fps).with_context(|| format!("{name} can't be read"))
     }
 
     /// The things that these names stand for, with all that hangs on them. Between names there are commas or spaces, `*` stands for
-    /// any letters and `?` for one. All of them when nothing is named.
+    /// any letters and `?` for one. All that are not spare when nothing is named.
     pub fn chosen(&self, names: &str) -> Vec<bool> {
         if names.trim().is_empty() {
-            return vec![true; self.things.len()];
+            return self.things.iter().map(|t| !t.spare).collect();
         }
         let mut words = vec![];
         for part in names.split(',').map(str::trim) {
@@ -186,9 +223,27 @@ impl Model {
     /// Reads these things as they are at a frame of the file, each piece in turn. Before the first frame and after the last they
     /// stand still.
     pub fn read(&self, frame: f64, chosen: &[bool], mut each: impl FnMut(Piece) -> Result<()>) -> Result<()> {
-        self.file
-            .read(self, frame.clamp(self.frames[0], self.frames[1]), chosen, &mut each)
-            .with_context(|| format!("{} can't be read", self.name()))
+        let frame = frame.clamp(self.frames[0], self.frames[1]);
+        let read = match &self.file {
+            File::Gltf(file) => file.read(self, frame, chosen, &mut each),
+            File::Fbx(file) => file.read(self, frame, chosen, &mut each),
+        };
+        read.with_context(|| format!("{} can't be read", self.name()))
+    }
+
+    /// The bytes of memory that it keeps to be read quickly once more.
+    pub fn held(&self) -> u64 {
+        match &self.file {
+            File::Gltf(_) => 0,
+            File::Fbx(file) => file.held(),
+        }
+    }
+
+    /// Gives that memory back. It can still be read.
+    pub fn let_go(&self) {
+        if let File::Fbx(file) = &self.file {
+            file.let_go();
+        }
     }
 
     /// What the file is called.
@@ -224,13 +279,17 @@ fn fits(word: &str, name: &str) -> bool {
 
 /// The files that a model keeps its points in, besides itself. They need not be there.
 pub fn beside(path: &Path) -> Result<Vec<PathBuf>> {
-    gltf::beside(path)
+    match is_gltf(path) {
+        true => gltf::beside(path),
+        false => Ok(vec![]), // an OBJ can be read without its materials
+    }
 }
 
 /// A picture that lies in a model file, by its name, or the first one. As it was packed: PNG, JPEG or WebP.
 pub fn picture(path: &Path, name: &str) -> Result<Vec<u8>> {
     let file = path.file_name().unwrap_or_default().to_string_lossy();
-    gltf::picture(path, name).with_context(|| format!("No picture can be read from {file}"))
+    let picture = if is_gltf(path) { gltf::picture } else { fbx::picture };
+    picture(path, name).with_context(|| format!("No picture can be read from {file}"))
 }
 
 /// Where a file lies that a model names beside itself. Never outside its folder: what is in there would be read as points.
@@ -258,4 +317,26 @@ fn in_folder(model: &Path, name: &str) -> Result<PathBuf> {
         ensure!(there.starts_with(home), "{outside}");
     }
     Ok(at)
+}
+
+/// Gives names out, each only once.
+#[derive(Default)]
+struct Names {
+    known: HashSet<Arc<str>>,
+    /// The next number to try behind a name.
+    next: HashMap<Arc<str>, u32>,
+}
+
+impl Names {
+    /// The name, or one with a number behind it when it is taken.
+    fn free(&mut self, name: &str) -> Arc<str> {
+        let plain: Arc<str> = name.into();
+        let mut one = plain.clone();
+        while !self.known.insert(one.clone()) {
+            let next = self.next.entry(plain.clone()).or_insert(1);
+            one = format!("{plain}.{next:03}").into();
+            *next += 1;
+        }
+        one
+    }
 }
