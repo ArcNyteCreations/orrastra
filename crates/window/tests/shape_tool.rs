@@ -859,6 +859,73 @@ fn a_corner_goes_alone_by_its_key() {
     photo(&mut s, &mut camera, "corner-crosses");
 }
 
+/// E and I on a folded face: it goes out as a whole and stays picked, the rim stops before its lines cross, and the steps stay as they are.
+#[test]
+fn a_folded_face_is_extruded_and_inset_by_its_keys() {
+    let mut s = Stage::new();
+    let mut camera = Camera::new(&s);
+    plate(&mut s);
+    close(&mut s);
+    s.key("Tab");
+    s.until(|_| true);
+    let corner = at(&mut s, [0.5, -0.5, 1.0]);
+    s.go(corner);
+    lit(&mut s, "Point on Cube");
+    s.click(corner);
+    s.until(|n| n.parts.len() == 1);
+    s.key("G");
+    s.key("G");
+    s.key("Z");
+    s.write("0.15");
+    s.step(vec![]);
+    s.key("Return");
+    let points = |n: &State| -> usize {
+        let all = n.scene.nodes().iter().filter_map(|(_, node)| node.setting("cage"));
+        all.map(|cage| orrastra_nodes::read_cage(cage).unwrap().0.len()).sum()
+    };
+    s.until(|n| points(n) == 8);
+    let before = s.now().scene.write();
+    let many = s.now().scene.nodes().iter().count();
+    let top = at(&mut s, [-0.35, -0.35, 1.0]);
+    s.go(top);
+    lit(&mut s, "Face on Cube: +Z side of Free Shape");
+    s.click(top);
+    s.until(|n| n.parts.len() == 1 && n.parts[0].handle.of.len() == 1);
+    s.key("E");
+    let higher = at(&mut s, [-0.35, -0.35, 1.3]);
+    s.go(higher);
+    s.until(|n| points(n) == 12);
+    photo(&mut s, &mut camera, "folded-extrude");
+    s.key("Escape");
+    s.until(|n| n.scene.write() == before);
+    s.key("E");
+    s.write("0.2");
+    s.key("Return");
+    s.until(|n| points(n) == 12);
+
+    // the key has nothing to take before the face is lit where it is now
+    let began = std::time::Instant::now();
+    while s.find("Settings of Inset Faces").is_none() {
+        assert!(began.elapsed().as_secs() < 30);
+        s.key("I");
+        s.step(vec![]);
+    }
+    s.write("5");
+    let began = std::time::Instant::now();
+    while !s.says("The rim stops at") {
+        assert!(began.elapsed().as_secs() < 30);
+        s.step(vec![]);
+    }
+    s.key("Escape");
+    s.until(|n| points(n) == 12);
+    s.key("I");
+    s.write("0.1");
+    s.key("Return");
+    s.until(|n| points(n) == 20);
+    photo(&mut s, &mut camera, "folded-inset");
+    assert_eq!(s.now().scene.nodes().iter().count(), many, "no step came on top");
+}
+
 /// Ctrl+R shows the loops across the edge near the pointer, the wheel says how many, a click cuts them, and they slide along the edge
 /// with the hand or a number. Right-click leaves them in the middle, Escape takes them away.
 #[test]

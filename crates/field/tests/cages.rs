@@ -4,14 +4,14 @@
 #[allow(dead_code)]
 mod dice;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
 use dice::{Dice, block, shape};
 use orrastra_field::{
-    Belt, Cage, CageFace, CagePoint, Contour, Eye, Face, Gauge, Kinds, NetMaker, Operation, Parted, Pulled, Seam,
-    Shape, ShapeKind, Standing, Twin, add, cross, dot, long, scale, sub, unit,
+    Belt, Cage, CageFace, CagePoint, Contour, Eye, Face, Gauge, Kinds, NetMaker, Operation, Parted, Pulled, Raise,
+    Seam, Shape, ShapeKind, Standing, Twin, add, cross, dot, long, scale, sub, unit,
 };
 
 type P3 = [f64; 3];
@@ -331,4 +331,194 @@ fn pieces_of_a_face_go_as_one() {
     let one = made.rims(&with[0], on, on, &[]).unwrap();
     assert_eq!(one.all.len(), 1);
     assert!(one.all[0].points.len() > 10 && one.all[0].circle.is_none());
+}
+
+/// Faces that go out or in one after the other, with a rim and without, each leave just what a prism over the face adds or takes away,
+/// however the walls lean. What can't be made so is said, and changes nothing.
+#[test]
+fn faces_go_out_and_in_as_a_prism_would() {
+    let (mut made, mut stopped) = (0, 0);
+    for i in 0..1500 {
+        let mut dice = Dice(1000 + i);
+        // six planes that lean a little, and the corners where they meet
+        let planes: Vec<(P3, f64)> = (0..6)
+            .map(|k| {
+                let mut way = [0; 3].map(|_| if i % 2 == 0 { 0.0 } else { dice.roll(-0.3, 0.3) });
+                way[k / 2] = if k % 2 == 0 { 1.0 } else { -1.0 };
+                (unit(way), dice.roll(0.3, 0.6))
+            })
+            .collect();
+        let (mut points, faces) = Cage::block([1.0; 3], [0.0; 3]);
+        for (n, point) in points.iter_mut().enumerate() {
+            let [a, b, c] = [0, 1, 2].map(|k| planes[2 * k + usize::from(n >> k & 1 == 0)]);
+            let much = dot(a.0, cross(b.0, c.0));
+            let sum = add(
+                scale(cross(b.0, c.0), a.1),
+                add(scale(cross(c.0, a.0), b.1), scale(cross(a.0, b.0), c.1)),
+            );
+            point.at = scale(sum, 1.0 / much);
+        }
+        let mut was = Parted::new(points, faces);
+        for turn in 0..5 {
+            let face = dice.of(was.faces.len() as u32);
+            let old = &was.faces[face as usize];
+            let out = unit(old.normal(&was.points));
+            let around: Vec<P3> = old.around.iter().map(|p| was.points[*p as usize].at).collect();
+            let rim = if dice.of(2) == 0 { 0.0 } else { dice.roll(0.01, 0.1) };
+            let rim = rim.min(0.9 * was.room(&[face], true));
+            let far = dice.roll(-0.35, 0.35);
+            let how = Raise {
+                far,
+                inset: rim,
+                together: true,
+            };
+            let mut now = was.clone();
+            if now.raise(&[face], how).is_none() {
+                stopped += 1;
+                assert!(far < 0.0);
+                continue;
+            }
+            made += 1;
+            let here = format!("{i}, {turn}: {}, rim {rim}, far {far}", old.id);
+            let all: HashSet<[u32; 2]> = now.faces.iter().flat_map(|f| f.edges()).collect();
+            assert!(all.iter().all(|[a, b]| all.contains(&[*b, *a])), "{here}: a hole");
+            assert!(now.faces.iter().all(|f| f.flats.is_empty()), "{here}: folded");
+            // how often each goes round a place: where parts overlap, what is taken from one is still filled by the other
+            let [before, after] = [&was, &now].map(|one| triangles(&Cage::new(one.points.clone(), one.faces.clone())));
+            for _ in 0..100 {
+                let p = match dice.of(2) {
+                    0 => dice.place(0.9),
+                    _ => {
+                        let corner = around[dice.of(around.len() as u32) as usize];
+                        add(add(corner, scale(out, dice.roll(-0.4, 0.4))), dice.place(0.3))
+                    }
+                };
+                let high = dot(out, sub(p, around[0]));
+                // how often the outline goes round it, seen from over the face, and how far its lines are
+                let (mut turns, mut off) = (0.0, f64::INFINITY);
+                for (k, a) in around.iter().enumerate() {
+                    let flat = |q: P3| sub(sub(q, p), scale(out, dot(out, sub(q, p))));
+                    let (a, b) = (flat(*a), flat(around[(k + 1) % around.len()]));
+                    turns += dot(out, cross(a, b)).atan2(dot(a, b));
+                    let side = sub(b, a);
+                    let share = (-dot(a, side) / dot(side, side)).clamp(0.0, 1.0);
+                    off = off.min(long(add(a, scale(side, share))));
+                }
+                let is_over = turns > 3.0;
+                // a rim has sharp corners where the outline goes in, and not round ones
+                let is_corner = around.len() > 4 && rim > 0.0 && is_over && off > rim && off < 1.5 * rim;
+                let near = [off - rim, high, high - far].map(f64::abs);
+                if near.into_iter().fold(f64::INFINITY, f64::min) < 1e-5 || is_corner {
+                    continue;
+                }
+                let is_within = is_over && off > rim && high * far > 0.0 && high.abs() < far.abs();
+                let [then, v] = [&before, &after].map(|all| goes_round(all, p).round());
+                let asked = match (is_within, far > 0.0) {
+                    (true, true) => then + 1.0,
+                    (true, false) => (then - 1.0).max(0.0),
+                    _ => then,
+                };
+                assert!(v == asked, "{here}, at {p:?}: {v} times and not {asked}");
+            }
+            was = now;
+        }
+    }
+    assert!(made > 5000, "{made} made, {stopped} stopped");
+}
+
+/// What goes in on a shape that was worked on before: a strip beside a rim, the side of a knob, and a piece of a side through to the back.
+#[test]
+fn what_goes_in_ends_where_the_shape_does() {
+    let raise = |one: &mut Parted, id: &str, far: f64, inset: f64| {
+        let face = one.faces.iter().position(|f| *f.id == *id).unwrap() as u32;
+        let together = true;
+        one.raise_most(&[face], Raise { far, inset, together })
+    };
+    let block = || {
+        let (points, faces) = Cage::block([0.5, 0.4, 0.3], [0.0; 3]);
+        Parted::new(points, faces)
+    };
+    let find = |one: &Parted, is_it: &dyn Fn(P3) -> bool| -> Arc<str> {
+        let at = |p: &u32| one.points[*p as usize].at;
+        let all = |f: &&CageFace| f.id.starts_with("+x~") && f.around.iter().map(at).all(is_it);
+        one.faces.iter().find(all).unwrap().id.clone()
+    };
+    // the corner that the strip left is none of the side below it any more, and a rim there has room
+    let mut one = block();
+    raise(&mut one, "+x", 0.0, 0.05);
+    let strip = find(&one, &|p| p[2] < -0.2);
+    assert_eq!(raise(&mut one, &strip, -0.1, 0.0), Some(1.0));
+    let side = one.faces.iter().position(|f| *f.id == *"-z").unwrap();
+    assert_eq!(one.faces[side].around.len(), 4);
+    assert!(one.room(&[side as u32], true) > 0.3);
+    // a knob 0.2 high goes until nothing is left of it
+    let mut one = block();
+    raise(&mut one, "+x", 0.3, 0.2);
+    let top = find(&one, &|p| p[0] > 0.49 && (p[2] - 0.1).abs() < 1e-9);
+    let share = raise(&mut one, &top, -0.25, 0.0).unwrap();
+    assert!((share - 0.8).abs() < 1e-3, "{share}");
+    // loops all around leave a piece at the back that is just as large
+    let mut one = block();
+    for edge in [[0, 2], [0, 4]] {
+        let belt = Belt::of(&one.faces, edge).unwrap();
+        one.loops(&belt, &vec![vec![0.3, 0.7]; belt.edges.len()]);
+    }
+    let middle = find(&one, &|p| p[0] > 0.49 && p[1].abs() < 0.2 && p[2].abs() < 0.2);
+    let share = raise(&mut one, &middle, -1.5, 0.0).unwrap();
+    assert!((share - 1.0 / 1.5).abs() < 1e-3, "{share}");
+}
+
+/// Faces of a cage of chance, folded and crossing ones too, and several that meet: each goes as far out as was said and the surface stays
+/// closed. A rim is as wide as was said along every side.
+#[test]
+fn faces_that_meet_go_equally_far() {
+    let mut dice = Dice(11);
+    let mut made = 0;
+    for i in 0..400 {
+        let cage = if i % 2 == 0 {
+            let (points, faces) = Cage::block([0.5, 0.4, 0.3], [0.0; 3]);
+            Cage::new(points, faces)
+        } else {
+            dice.cage([0.5, 0.4, 0.3], [0.0; 3])
+        };
+        let many = 1 + dice.of(3);
+        let picked: Vec<u32> = (0..6).filter(|f| (f + i / 2) % 6 < many).collect();
+        let (far, together) = (dice.roll(0.02, 0.3), dice.of(3) > 0);
+        let inset = if dice.of(2) == 0 { 0.0 } else { dice.roll(0.01, 0.4) };
+        let was = Parted::new(cage.points.clone(), cage.faces.clone());
+        let room = was.room(&picked, together);
+        let mut now = was.clone();
+        let how = Raise { far, inset, together };
+        if now.raise(&picked, how).is_none() {
+            assert!(i % 2 == 1, "{i}: a box has no face that can't go");
+            continue;
+        }
+        made += 1;
+        let all: Vec<[u32; 2]> = now.faces.iter().flat_map(|f| f.edges()).collect();
+        assert!(all.iter().all(|[a, b]| all.contains(&[*b, *a])), "{i} has a hole");
+        assert!(now.points.iter().flat_map(|p| p.at).all(f64::is_finite));
+        if i % 2 == 1 {
+            continue;
+        }
+        let rim = inset.min(room);
+        let at = |p: &u32| now.points[*p as usize].at;
+        for f in &picked {
+            let (old, new) = (&was.faces[*f as usize], &now.faces[*f as usize]);
+            let (out, on) = (unit(old.normal(&was.points)), was.points[old.around[0] as usize].at);
+            let high = |p: &u32| dot(out, sub(at(p), on));
+            assert!(new.around.iter().all(|p| (high(p) - far).abs() < 1e-9), "{i}");
+            for [a, b] in old.edges() {
+                let other = |g: &u32| was.faces[*g as usize].edges().any(|e| e == [b, a]);
+                let is_inner = together && picked.iter().any(other);
+                let [a, b] = [a, b].map(|p| was.points[p as usize].at);
+                let into = unit(cross(out, sub(b, a)));
+                let within = new.around.iter().map(|p| dot(into, sub(at(p), a)));
+                let least = within.fold(f64::INFINITY, f64::min);
+                // over an edge between two of them they grow into the corner
+                let asked = if is_inner { -far } else { rim };
+                assert!((least - asked).abs() < 1e-9, "{i}: {least} and not {asked}");
+            }
+        }
+    }
+    assert!(made > 300, "{made}");
 }

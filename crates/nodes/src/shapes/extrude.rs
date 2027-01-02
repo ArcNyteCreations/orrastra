@@ -68,9 +68,15 @@ pub(super) fn extrude(call: &Call) -> Result<Vec<Data>> {
 /// that, or something would be lost.
 fn beneath(call: &Call, of: &Arc<Shape>, picked: &[Anchor], many: usize, far: f64) -> Option<Arc<Shape>> {
     let all = planes(of, picked, far, [0.0; 2], Hinge::Middle);
-    let beneath = Beneath::of(of, &all, far < 0.0, far < 0.0)?;
-    let sides = all.iter().flat_map(|face| &face.rims.all).flat_map(|rim| &rim.sides);
-    if all.len() < many || sides.into_iter().any(|side| side.leans.abs() > SQUARE) || beneath.loses(&all) {
+    let leans = |is_hole: bool| {
+        let rims = all.iter().flat_map(|face| &face.rims.all);
+        let mut sides = rims.filter(|rim| rim.is_hole == is_hole).flat_map(|rim| &rim.sides);
+        sides.any(|side| side.leans.abs() > SQUARE)
+    };
+    let beneath = Beneath::of(of, &all, far < 0.0 || leans(true), far < 0.0)?;
+    // a bevel is not found again beside a wall that leans, as what comes out stands straight. A pocket that leans goes on only beneath
+    let stays = leans(false) && (!leans(true) || beneath.has_bevels());
+    if all.len() < many || stays || beneath.loses(&all) {
         return None;
     }
     let lower = beneath.lower(of, &all)?;

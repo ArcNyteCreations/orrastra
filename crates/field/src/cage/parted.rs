@@ -14,6 +14,18 @@ pub struct Parted {
     pub faces: Vec<CageFace>,
     /// Each new face, and the one it was a part of.
     pub came: Vec<(Arc<str>, Arc<str>)>,
+    /// The walls that came up around faces that were pulled out.
+    pub walls: Vec<RaisedWall>,
+}
+
+/// A wall between a face that was pulled out or pushed in, and the one that was beside it before.
+#[derive(Clone, Debug)]
+pub struct RaisedWall {
+    pub of: Arc<str>,
+    pub beside: Arc<str>,
+    pub wall: Arc<str>,
+    /// It is one plane with the one beside it.
+    pub level: bool,
 }
 
 impl Parted {
@@ -22,11 +34,27 @@ impl Parted {
             points,
             faces,
             came: vec![],
+            walls: vec![],
         }
     }
 
+    /// The names that can stand now for one of the faces that say together where a part is: of `sides` the one at `i`.
+    pub fn instead(&self, sides: &[&str], i: usize) -> Vec<Arc<str>> {
+        let side = sides[i];
+        let walls = || self.walls.iter().filter(|w| *w.beside == *side);
+        // where a face met another, a wall meets it now
+        let met: Vec<_> = walls().filter(|w| sides.contains(&&*w.of)).collect();
+        if !met.is_empty() {
+            return met.iter().map(|w| w.wall.clone()).collect();
+        }
+        let more = walls().filter(|w| w.level && sides.len() > 1);
+        let pieces = self.came.iter().filter(|(_, of)| **of == *side);
+        let all = pieces.map(|(new, _)| new).chain(more.map(|w| &w.wall)).cloned();
+        std::iter::once(side.into()).chain(all).collect()
+    }
+
     /// A new point, with an id that none has.
-    fn point(&mut self, at: [f64; 3], next: &mut u64) -> u32 {
+    pub(super) fn point(&mut self, at: [f64; 3], next: &mut u64) -> u32 {
         self.points.push(CagePoint {
             id: next.to_string().into(),
             at,
@@ -36,13 +64,13 @@ impl Parted {
     }
 
     /// The number after the highest one that a point has for its id.
-    fn next_id(&self) -> u64 {
+    pub(super) fn next_id(&self) -> u64 {
         let all = self.points.iter().filter_map(|p| p.id.parse::<u64>().ok());
         all.max().map_or(0, |most| most.saturating_add(1))
     }
 
     /// Points put on an edge are in all faces along it, and in their flat pieces.
-    fn on_edges(&mut self, new: &HashMap<[u32; 2], Vec<u32>>) {
+    pub(super) fn on_edges(&mut self, new: &HashMap<[u32; 2], Vec<u32>>) {
         let with = |around: &[u32]| -> Vec<u32> {
             let mut all = vec![];
             for (i, a) in around.iter().enumerate() {
@@ -88,13 +116,14 @@ impl Parted {
 }
 
 /// The names that faces have.
-struct Names {
+#[derive(Clone)]
+pub(super) struct Names {
     all: HashSet<Arc<str>>,
     next: HashMap<Arc<str>, u32>,
 }
 
 impl Names {
-    fn of(faces: &[CageFace]) -> Names {
+    pub(super) fn of(faces: &[CageFace]) -> Names {
         Names {
             all: faces.iter().map(|f| f.id.clone()).collect(),
             next: HashMap::new(),
@@ -102,7 +131,7 @@ impl Names {
     }
 
     /// One for a piece of this face: `+x~1` of `+x`, and of that one `+x~2`.
-    fn after(&mut self, id: &str) -> Arc<str> {
+    pub(super) fn after(&mut self, id: &str) -> Arc<str> {
         let first: Arc<str> = id.split('~').next().unwrap_or(id).into();
         let next = self.next.entry(first.clone()).or_insert(1);
         loop {

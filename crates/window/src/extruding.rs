@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use orrastra_core::command;
+use orrastra_core::{command, folded_room};
 use orrastra_nodes::{Anchor, can_bridge, can_move, face_room};
 use orrastra_scene::{Map, Value};
 use orrastra_tools::{Drag, Hold, tool};
@@ -153,6 +153,12 @@ impl Inside {
         let Some(run) = &self.drag else { return };
         let own = all.into_iter().filter(|p| p.object.as_ref() == Some(&last.object));
         let (own, place) = (own.collect::<Vec<_>>(), on.place);
+        if !MOVES.contains(&id)
+            && let Some(wide) = folded_room(&self.now, &own, true)
+        {
+            self.face_room = FaceRoom::Known(run.drag.number(), (wide, None));
+            return;
+        }
         if let Some(shape) = on.shape.shape().cloned() {
             let number = run.drag.number();
             let size = place.turn.iter().map(|row| row[0] * row[0]).sum::<f64>().sqrt();

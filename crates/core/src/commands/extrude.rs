@@ -11,6 +11,7 @@ use orrastra_scene::{Kind, Map, Name, Range, Setting, V3, Value, back, flipped, 
 use super::mirrored::{Under, one_side};
 use super::move_faces::MOVE;
 use super::nodes::STEP;
+use super::pull::{Asked, raise};
 use super::steps::put_on;
 use super::{Args, Command, Run, Where, find_object, maybe, new, plain, switch, text};
 use crate::Edit;
@@ -70,7 +71,7 @@ pub(super) fn list() -> Vec<Command> {
             ..tool(
                 "extrude",
                 "Extrude Faces",
-                "Pull the picked faces out into a block, or push them in for a pocket, and through for a hole. It stays a step",
+                "Pull the picked faces out into a block, or push them in for a pocket, and through for a hole. It stays a step; a free shape gets new points and faces",
                 "push pull region block pocket hole boss",
                 extrude,
             )
@@ -92,7 +93,7 @@ pub(super) fn list() -> Vec<Command> {
             ..tool(
                 "inset_faces",
                 "Inset Faces",
-                "Leave a rim around the picked faces and push in what is inside it, or pull it out. It stays a step",
+                "Leave a rim around the picked faces and push in what is inside it, or pull it out. It stays a step; a free shape gets new points and faces",
                 "border rim frame panel recess outset offset",
                 inset,
             )
@@ -101,26 +102,57 @@ pub(super) fn list() -> Vec<Command> {
 }
 
 fn extrude(edit: &mut Edit, args: &Args) -> Result<()> {
-    makes(edit, args, number(args, "distance"), number(args, "inset"))
+    makes(edit, args, number(args, "distance"), number(args, "inset"), false)
 }
 
 fn inset(edit: &mut Edit, args: &Args) -> Result<()> {
     let side = if args.is("outset") { -1.0 } else { 1.0 };
-    makes(edit, args, number(args, "depth"), side * number(args, "width"))
+    makes(edit, args, number(args, "depth"), side * number(args, "width"), true)
 }
 
 fn number(args: &Args, id: &str) -> f64 {
     args.0.get(id).and_then(Value::number).unwrap_or_default()
 }
 
-fn makes(edit: &mut Edit, args: &Args, distance: f64, inset: f64) -> Result<()> {
-    let on = picked(edit, args)?;
+fn makes(edit: &mut Edit, args: &Args, distance: f64, inset: f64, rim: bool) -> Result<()> {
+    let mut on = picked(edit, args)?;
+    let (together, one_side) = (args.is("together"), args.is("one_side"));
+    // a free shape gets new points and faces, and what comes of that is as free
+    let asked = Asked {
+        distance,
+        inset,
+        together,
+        one_side,
+        rim,
+    };
+    let (mut freed, mut done): (Vec<Anchor>, Vec<Name>) = (vec![], vec![]);
+    if distance != 0.0 || inset != 0.0 {
+        let all = std::mem::take(&mut on);
+        for (object, faces) in all {
+            let steps = || faces.iter().map(|f| Name::from(&*f.handle.of[0].by));
+            if steps().any(|step| done.contains(&step)) {
+                continue; // it is the same shape as that of another picked object
+            }
+            match raise(edit, &object, &faces, asked)? {
+                Some(now) => {
+                    done.extend(steps());
+                    freed.extend(now.into_iter().map(|part| Anchor {
+                        object: Some(object.clone()),
+                        ..part
+                    }));
+                }
+                None => drop(on.insert(object, faces)),
+            }
+        }
+    }
     // nothing for nothing: a drag that is given up, or comes back to where it began, leaves no step
-    if distance == 0.0 {
+    if distance == 0.0 || on.is_empty() {
+        if !freed.is_empty() {
+            edit.state.parts = freed.into();
+        }
         return Ok(());
     }
-    let together = args.is("together");
-    one_step(edit, on, EXTRUDE, args.is("one_side"), |edit, object, faces, _| {
+    one_step(edit, on, EXTRUDE, one_side, |edit, object, faces, _| {
         let even = "a rim would not be as wide everywhere";
         let size = size(edit, object, faces, (inset != 0.0).then_some(even))?;
         let (distance, inset) = (neat(distance / size), neat(inset / size));
@@ -133,7 +165,10 @@ fn makes(edit: &mut Edit, args: &Args, distance: f64, inset: f64) -> Result<()> 
         let side = if distance > 0.0 { "+z" } else { "-z" };
         let end = |(i, face)| end(i, face, side, distance, [0.0; 2]);
         Ok((settings, (0..).zip(faces).filter_map(end).collect()))
-    })
+    })?;
+    freed.extend(edit.state.parts.iter().cloned());
+    edit.state.parts = freed.into();
+    Ok(())
 }
 
 /// The faces that are given or picked, by their objects.

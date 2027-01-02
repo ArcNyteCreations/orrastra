@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! New edges on the faces of a free shape. What hung on a face that has several pieces now hangs on the piece it lies on.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -83,15 +82,15 @@ pub(super) fn list() -> Vec<Command> {
 }
 
 /// Where the own axes of a free shape are in the shape it is part of, as far as a part of it says.
-struct Lies {
+pub(super) struct Lies {
     /// To the shape from there.
-    there: Matrix,
+    pub there: Matrix,
     /// To the world from there, without the place.
-    world: [V3; 3],
+    pub world: [V3; 3],
 }
 
 impl Lies {
-    fn of(edit: &Edit, object: &Name, step: &Name, part: &Anchor) -> Result<Lies> {
+    pub fn of(edit: &Edit, object: &Name, step: &Name, part: &Anchor) -> Result<Lies> {
         let turn = match part.axes {
             Some(axes) => flipped(&axes),
             None => turned(
@@ -290,11 +289,7 @@ fn edge_of(cut: &Cut, [a, b]: [u32; 2]) -> Option<Anchor> {
 
 /// Everything that names a face of this step goes by the piece it lies on now. Steps that take several faces or edges take all pieces.
 pub(super) fn moves_over(edit: &mut Edit, step: &Name, made: &Parted, there: &Matrix) {
-    let mut pieces: HashMap<&str, Vec<&str>> = HashMap::new();
-    for (new, of) in &made.came {
-        pieces.entry(of).or_insert_with(|| vec![of]).push(new);
-    }
-    if pieces.is_empty() {
+    if made.came.is_empty() && made.walls.is_empty() {
         return;
     }
     let inward = there.back();
@@ -304,14 +299,22 @@ pub(super) fn moves_over(edit: &mut Edit, step: &Name, made: &Parted, there: &Ma
             .is_some_and(|m| m.get("of").is_some() && m.get("kind").is_some());
         let part = Anchor::read(was).ok().filter(|_| is_part)?;
         let own = |f: &Face| *f.by == **step;
-        if !part
+        let sides: Vec<&str> = part
             .handle
             .of
             .iter()
-            .any(|f| own(f) && pieces.contains_key(f.side.as_str()))
+            .filter(|f| own(f))
+            .map(|f| f.side.as_str())
+            .collect();
+        let mut pieces = (0..sides.len()).map(|i| made.instead(&sides, i)).collect::<Vec<_>>();
+        if pieces
+            .iter()
+            .zip(&sides)
+            .all(|(now, was)| now.len() == 1 && *now[0] == **was)
         {
             return None;
         }
+        pieces.reverse();
         // what another solid says the place of is known by where it was
         let is_own = own(&part.handle.of[part.on]);
         let near = if is_own {
@@ -321,8 +324,8 @@ pub(super) fn moves_over(edit: &mut Edit, step: &Name, made: &Parted, there: &Ma
         };
         let mut ways: Vec<Vec<String>> = vec![vec![]];
         for face in &part.handle.of {
-            let all = pieces.get(face.side.as_str()).filter(|_| own(face));
-            let all = all.map_or_else(|| vec![face.side.as_str()], Clone::clone);
+            let all = if own(face) { pieces.pop() } else { None };
+            let all = all.unwrap_or_else(|| vec![face.side.as_str().into()]);
             ways = ways
                 .iter()
                 .flat_map(|way| all.iter().map(|side| [&way[..], &[side.to_string()]].concat()))

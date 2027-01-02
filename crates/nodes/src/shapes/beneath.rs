@@ -82,6 +82,10 @@ impl<'a> Beneath<'a> {
         Some(Beneath { base, seam, steps })
     }
 
+    pub fn has_bevels(&self) -> bool {
+        self.steps.iter().any(|step| matches!(step, Step::Bevels(..)))
+    }
+
     /// The faces in the shape as it was before the steps. None when one isn't there, or was larger.
     pub fn lower(&self, of: &Arc<Shape>, faces: &[Moved]) -> Option<Vec<Moved>> {
         let lower = faces.iter().map(|face| {

@@ -104,7 +104,7 @@ pub(crate) const CODES: &[NodeCode] = &[
     },
     quick("kit_piece", kit::piece),
     NodeCode {
-        version: 6,
+        version: 7,
         ..quick("extrude_faces", extrude::extrude)
     },
     NodeCode {
@@ -112,7 +112,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         ..quick("bridge_faces", bridge::bridge)
     },
     NodeCode {
-        version: 6,
+        version: 7,
         ..quick("move_faces", move_faces::moved)
     },
     NodeCode {

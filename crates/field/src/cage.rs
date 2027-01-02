@@ -7,6 +7,7 @@
 //! pieces with the open on one side stay.
 
 mod parted;
+mod raised;
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -16,7 +17,8 @@ use crate::V3;
 use crate::tree::Tree;
 use crate::vec3::{add, cross, dot, long, scale, sub};
 
-pub use parted::{Belt, Parted};
+pub use parted::{Belt, Parted, RaisedWall};
+pub use raised::Raise;
 
 type P3 = [f64; 3];
 

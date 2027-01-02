@@ -425,6 +425,7 @@ fn a_strip_beside_a_loop_moves_alone() {
             }
         };
         edit.state.parts = taken.iter().map(strip).collect();
+        let before = edit.state.clone();
         go(&mut edit, id, &[(by.0, by.1.into())]).unwrap();
         let gauge = Gauge::new(&shape(&edit));
         let mut probe = gauge.probe();
@@ -434,6 +435,16 @@ fn a_strip_beside_a_loop_moves_alone() {
                 (there - z).abs() < 1e-5,
                 "{id} {by:?} of {taken:?}: at {x} it is {there} high, not {z}"
             );
+        }
+        // farther in than the cube is high, it goes through and comes out nowhere
+        if id == "offset_faces" {
+            edit.state = before;
+            go(&mut edit, "extrude", &[("distance", (-1.5).into())]).unwrap();
+            let gauge = Gauge::new(&shape(&edit));
+            for z in [0.4, -0.4, -0.7] {
+                let v = gauge.probe().value([taken[0], 0.0, z]);
+                assert!(v > 0.05, "through {taken:?}, at {z}: {v}");
+            }
         }
     }
 }
@@ -535,5 +546,198 @@ fn a_side_that_is_extruded_twice_stays_as_wide() {
         let mut wide: [f64; 3] = std::array::from_fn(|i| high[i] - low[i]);
         wide.sort_by(f64::total_cmp);
         assert_eq!(wide, [1.0, 1.0, 2.0], "{side}");
+    }
+}
+
+/// The points and faces of the only free shape.
+fn cage(edit: &Edit) -> (Vec<orrastra_field::CagePoint>, Vec<orrastra_field::CageFace>) {
+    let all = edit.state.scene.nodes();
+    let node = all
+        .iter()
+        .find(|(_, n)| *n.kind == *"cage")
+        .expect("it is a free shape")
+        .1;
+    orrastra_nodes::read_cage(node.setting("cage").unwrap()).unwrap()
+}
+
+/// A corner of the upper face goes so far, and the face is picked again.
+fn freed(edit: &mut Edit, by: [f64; 3]) {
+    let parts = edit.state.parts.clone();
+    let of = ["+x", "+y", "+z"].map(|side| Face {
+        side: side.into(),
+        ..parts[0].handle.of[0].clone()
+    });
+    let corner = Anchor {
+        handle: orrastra_field::Handle {
+            kind: orrastra_field::HandleKind::Point,
+            of: of.into(),
+        },
+        rest: [0.5; 3],
+        at: [0.5; 3],
+        out: None,
+        ..parts[0].clone()
+    };
+    let all = [
+        ("parts", Value::List([corner.write()].into())),
+        ("by", by.into()),
+        ("alone", true.into()),
+    ];
+    go(edit, "pull", &all).unwrap();
+    edit.state.parts = parts;
+}
+
+fn steps(edit: &Edit) -> usize {
+    edit.state.scene.nodes().iter().count()
+}
+
+/// Of a free shape its own points and faces change, so the next corner of what came out can be pulled. Lengths are those of the world, also
+/// seen in a mirror and where the part is stretched.
+#[test]
+fn a_folded_face_goes_as_a_whole() {
+    for scale in [[1.0; 3], [2.0; 3], [-1.0, 1.0, 1.0], [1.0, 1.0, 3.0]] {
+        let start = || {
+            let mut edit = cube(scale, &["+z"]);
+            freed(&mut edit, [0.0, 0.0, 0.2]);
+            edit
+        };
+        let long = |v: [f64; 3]| {
+            let v: [f64; 3] = std::array::from_fn(|k| v[k] * scale[k]);
+            v.iter().map(|x| x * x).sum::<f64>().sqrt()
+        };
+        let mut edit = start();
+        let many = steps(&edit);
+        let (was, faces) = cage(&edit);
+        let top = |faces: &[orrastra_field::CageFace]| faces.iter().find(|f| *f.id == *"+z").unwrap().clone();
+        assert_eq!(top(&faces).flats.len(), 2);
+        go(&mut edit, "extrude", &[("distance", 0.3.into())]).unwrap();
+        let (now, after) = cage(&edit);
+        assert_eq!((now.len(), after.len(), steps(&edit)), (12, 10, many));
+        assert_eq!(top(&after).flats.len(), 2);
+        for (a, b) in top(&faces).around.iter().zip(&top(&after).around) {
+            let (a, b) = (was[*a as usize].at, now[*b as usize].at);
+            assert!(
+                (long(std::array::from_fn(|k| b[k] - a[k])) - 0.3).abs() < 1e-9,
+                "{scale:?}"
+            );
+        }
+        // the picked face is where it says, and goes on from there
+        let part = edit.state.parts[0].clone();
+        assert!(part.object.is_some());
+        let twin = Twin::new(&shape(&edit));
+        let orrastra_field::Standing::Here(there) = twin.shows(&part.handle, part.on, part.rest) else {
+            panic!("the face is lost")
+        };
+        assert!((0..3).all(|k| (there.at[k] - part.at[k]).abs() < 1e-9));
+        go(
+            &mut edit,
+            "inset_faces",
+            &[("width", 0.1.into()), ("depth", 0.0.into())],
+        )
+        .unwrap();
+        let (now, after) = cage(&edit);
+        assert_eq!((now.len(), after.len()), (16, 14));
+        // a rim alone changes nothing of the form, but for a little where it goes over the fold
+        let before = Gauge::new(&shape(&edit)).size();
+        go(&mut edit, "extrude", &[("distance", (-0.1).into())]).unwrap();
+        let after = Gauge::new(&shape(&edit)).size();
+        assert!(
+            (0..3).all(|k| (before[1][k] - after[1][k]).abs() < 1e-6),
+            "the rim stays"
+        );
+        // the point inside it is one to pull now
+        let mut edit = start();
+        go(
+            &mut edit,
+            "inset_faces",
+            &[("width", 5.0.into()), ("depth", 0.1.into())],
+        )
+        .unwrap();
+        let (now, _) = cage(&edit);
+        assert!(now.iter().flat_map(|p| p.at).all(|x| x.abs() < 2.0), "the rim stops");
+    }
+}
+
+/// On a folded face a pocket goes along, and a bevel around it stays at the edge of what came out.
+#[test]
+fn what_hangs_on_a_folded_face_goes_along() {
+    let mut edit = cube([1.0; 3], &["+z"]);
+    let face = edit.state.parts[0].clone();
+    let cut = [
+        (
+            "objects",
+            Value::List([Value::Text(face.object.clone().unwrap())].into()),
+        ),
+        ("location", [0.0, 0.0, 0.5].into()),
+        ("on", Value::List([face.write()].into())),
+        ("size", [0.2, 0.2].into()),
+        ("depth", 0.1.into()),
+        ("bevel", 0.0.into()),
+    ];
+    go(&mut edit, "draw_cut", &cut).unwrap();
+    let mut edge = face.clone();
+    edge.handle.kind = orrastra_field::HandleKind::Edge;
+    let other = Face {
+        side: "-x".into(),
+        ..face.handle.of[0].clone()
+    };
+    edge.handle.of.push(other);
+    edge.handle.of.sort();
+    (edge.rest, edge.at, edge.out) = ([-0.5, 0.0, 0.5], [-0.5, 0.0, 0.5], None);
+    let edges = Value::List([edge.write()].into());
+    go(&mut edit, "bevel", &[("parts", edges), ("size", 0.05.into())]).unwrap();
+    edit.state.parts = vec![face].into();
+    freed(&mut edit, [0.0, 0.0, 0.04]);
+    go(&mut edit, "extrude", &[("distance", 0.3.into())]).unwrap();
+    let gauge = Gauge::new(&shape(&edit));
+    let mut probe = gauge.probe();
+    let mut high = |x: f64, y: f64| 3.0 - probe.crossings([x, y, 3.0], [0.0, 0.0, -1.0], 4.0, 1e-6)[0];
+    assert!((high(0.01, 0.0) - 0.7).abs() < 0.03, "the pocket: {}", high(0.01, 0.0));
+    assert!((high(0.2, -0.2) - 0.8).abs() < 0.03, "the face: {}", high(0.2, -0.2));
+    // the corner that came out is taken off
+    let end = -0.5 - 0.3 * 0.02;
+    assert!(high(end + 0.01, 0.0) < 0.795, "the bevel: {}", high(end + 0.01, 0.0));
+}
+
+/// A flat face of a free shape gives points too. Where something is cut into it, or it comes out on the other side, a step does it as on
+/// any shape.
+#[test]
+fn a_flat_face_of_a_free_shape_gives_points_where_it_is_bare() {
+    let start = || {
+        let mut edit = cube([1.0; 3], &["+z"]);
+        let side = edit.state.parts[0].clone();
+        freed(&mut edit, [0.0, 0.1, 0.0]);
+        edit.state.parts = vec![side].into();
+        edit
+    };
+    let wide = |depth: f64| [("width", 0.2.into()), ("depth", depth.into())];
+    let mut edit = start();
+    let many = steps(&edit);
+    go(&mut edit, "inset_faces", &wide(-0.1)).unwrap();
+    assert_eq!((steps(&edit), cage(&edit).0.len()), (many, 16));
+    let mut edit = start();
+    go(&mut edit, "inset_faces", &wide(-3.0)).unwrap();
+    assert_eq!(steps(&edit), many + 1);
+    let gauge = Gauge::new(&shape(&edit));
+    assert!(gauge.probe().value([0.0; 3]) > 0.1, "it is a hole");
+    // in with all of it: no wall of no thickness stays, and where the walls are flat no new points come
+    for (corner, more) in [([0.0, 0.1, 0.0], 1), ([0.0, 0.0, 0.1], 0)] {
+        let mut edit = cube([1.0; 3], &["+z"]);
+        let mut side = edit.state.parts[0].clone();
+        freed(&mut edit, corner);
+        if more == 0 {
+            // the one below is flat, and the walls beside it are as well
+            side.handle.of[0].side = "-z".into();
+            (side.rest, side.at, side.out) = ([0.0, 0.0, -0.5], [0.0, 0.0, -0.5], Some([0.0, 0.0, -1.0]));
+        }
+        edit.state.parts = vec![side].into();
+        go(&mut edit, "extrude", &[("distance", (-0.25).into())]).unwrap();
+        assert_eq!((steps(&edit), cage(&edit).0.len()), (many + more, 8));
+        let gauge = Gauge::new(&shape(&edit));
+        let mut probe = gauge.probe();
+        let up = if more == 0 { -1.0 } else { 1.0 };
+        for (x, y) in [(-0.49, -0.49), (0.0, 0.0), (0.49, 0.49), (0.0, 0.499)] {
+            let met = probe.crossings([x, y, 3.0 * up], [0.0, 0.0, -up], 5.0, 1e-6)[0];
+            assert!((met - 2.75).abs() < 1e-5, "at {x} {y}: {met}");
+        }
     }
 }

@@ -35,7 +35,7 @@ use anyhow::{Result, ensure};
 
 pub use apart::{changed, moved_onto};
 pub use bevel::{Bevel, BevelEnd, BevelStop, Corner, Wall};
-pub use cage::{Belt, Cage, CageFace, CagePoint, Parted, off_line};
+pub use cage::{Belt, Cage, CageFace, CagePoint, Parted, Raise, RaisedWall, off_line};
 pub use deform::{Deform, Heights};
 pub use flow::{FlowSection, ring};
 pub use gauge::{Face, Found, Gauge, Gone, Owner, Probe, Which};
