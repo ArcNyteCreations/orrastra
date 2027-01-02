@@ -1,30 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the picture engine gets of what the view shows.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use orrastra_color::Colors;
 use orrastra_field::{Gauge, Shape};
 use orrastra_geometry::{Bench, CELLS, Dots, Geometry, LightPicture, Picture};
 use orrastra_gpu::Card;
 use orrastra_levels::{Levels, MeshKind};
+use orrastra_nodes::fog::{fog_of, fogs};
 use orrastra_nodes::light::front::{InFront, has_pictures};
 use orrastra_nodes::light::{Light, Shines, light_of, lights};
 use orrastra_nodes::sky::{Sky, skies, sky_of};
 use orrastra_nodes::smoke::{smoke_of, smokes};
 use orrastra_nodes::{Data, Results, Time, Want};
 use orrastra_render::{
-    Crowd, CrowdPlaced, Doors, Form, Front, Kind, Lamp, LampKind, Object, Point, Projection, Quality, Rows, Slide,
-    Smoke, Strands, Subject, Thing, View,
+    Crowd, CrowdPlaced, Doors, Fog, Form, Front, Kind, Lamp, LampKind, Large, Object, Point, Projection, Quality, Rows,
+    Slide, Smoke, Strands, Subject, Thing, View,
 };
 use orrastra_scene::{Matrix, Name, STILL, Scene, across, dot, unit};
 
 use crate::coats::Coats;
 use crate::columns::{self, Known};
+use crate::deep::Deep;
 use crate::laid::{Laid, NotLaid, is_too_much};
 use crate::materials::{Asks, Materials};
 use crate::meet::copy_place;
@@ -171,9 +173,6 @@ impl Subjects {
         let (mut all, mut wrong): (Vec<(Left, Arc<Subject>)>, Vec<String>) = (vec![], vec![]);
         for (hidden, tells) in views {
             let plain = *tells == Tells::Plain;
-            if plain && parts.is_for_viewer(hidden) {
-                continue;
-            }
             let before = plain.then(|| (geometries.clone(), coats.clone()));
             let gathered = Gathered {
                 room: Some(if plain {
@@ -256,6 +255,22 @@ impl Parts {
         let materials = Materials::new(Some(results), Coats::default(), &old, &Tells::Lit);
         let (subject, used, _) = self.gathered(scene, materials, &hidden, Gathered::default(), bench)?;
         Ok((subject, used.wrong.into_iter().collect()))
+    }
+
+    /// The same for one plain view of it all, by someone who can wait: what smooth surfaces need is made here. For jobs only.
+    pub fn plain_subject(&self, scene: &Scene, bench: &Bench) -> Result<Subject> {
+        let mut surfaces = Surfaces::default();
+        while surfaces.lacks_tiles(self) {
+            surfaces = surfaces.with_tiles(self, bench)?;
+        }
+        let all = Gathered {
+            room: Some([THINGS, PLAIN_CORNERS]),
+            laid: Some(surfaces.laid.clone()),
+            ..Gathered::default()
+        };
+        let old = Coats::default();
+        let materials = Materials::new(None, Coats::default(), &old, &Tells::Plain);
+        Ok(self.gathered(scene, materials, &HashSet::new(), all, bench)?.0)
     }
 
     fn gathered<'a>(
@@ -364,6 +379,7 @@ impl Parts {
             forms: all.forms,
             things: all.things,
             crowds: all.crowds,
+            larges: all.larges,
             objects,
             materials: std::mem::take(&mut materials.all),
             strands: match scene.render_setting("curve_shape").text() {
@@ -375,7 +391,7 @@ impl Parts {
         };
         self.lamps(scene, hidden, &mut materials, &mut subject);
         self.skies(scene, hidden, &mut materials, &mut subject);
-        subject.smokes = self.smokes(scene, hidden, &mut materials);
+        self.smokes(scene, hidden, &mut materials, &mut subject);
         Ok((subject, materials, all.geometries))
     }
 
@@ -383,17 +399,6 @@ impl Parts {
     pub(crate) fn placed(&self, object: &Name) -> Option<(u32, Rows)> {
         let id = *self.places.get(object)?;
         Some((id, standing(&self.all[id as usize].place)))
-    }
-
-    /// Whether a plain view is better left to `Viewer`: shapes with bevels are seen, with no sculpt over them, which take the engine seven times as
-    /// long, and it has them all by their recipes. Where it has only a mesh of one, such as a block with a tilted top, that is too rough for a small bevel.
-    fn is_for_viewer(&self, hidden: &HashSet<Name>) -> bool {
-        let has = |(form, _): &(Arc<Form>, _)| matches!(&form.kind, Kind::Recipe(written) if written.is_slow());
-        let seen = self.all.iter().filter(|part| !hidden.contains(&part.object));
-        let mut beveled = seen
-            .filter(|part| part.shape.drawn().recipes.iter().any(has))
-            .peekable();
-        beveled.peek().is_some() && beveled.all(|part| !part.shape.is_meshed())
     }
 
     /// The lights of a scene, and for one that has none and no sky the sun that everything stands in. Having one that is hidden is having
@@ -453,23 +458,34 @@ impl Parts {
         }
     }
 
-    fn smokes(&self, scene: &Scene, hidden: &HashSet<Name>, materials: &mut Materials) -> Vec<Smoke> {
-        let mut all = vec![];
+    fn smokes(&self, scene: &Scene, hidden: &HashSet<Name>, materials: &mut Materials, to: &mut Subject) {
         for empty in self.empties.iter().filter(|e| !hidden.contains(&e.object)) {
             let object = scene.objects().get(&empty.object);
-            let Some(node) = object.and_then(|object| smoke_of(scene, object)) else {
+            let node = object.and_then(|object| {
+                let smoke = smoke_of(scene, object).map(|node| (node, "smoke"));
+                smoke.or_else(|| Some((fog_of(scene, object)?, "fog")))
+            });
+            let Some((node, out)) = node else {
                 continue;
             };
             if scene.nodes().get(node).is_some_and(|node| node.muted()) {
                 continue;
             }
-            match materials.given(node, "smoke") {
-                Ok(Some(Data::Smoke(smoke))) => all.push(Smoke {
+            match materials.given(node, out) {
+                Ok(Some(Data::Smoke(smoke))) => to.smokes.push(Smoke {
                     place: of_cells(&empty.frame, smoke.bricks.bricks()),
                     bricks: smoke.bricks.clone(),
                     thick: smoke.density as f32,
                     color: smoke.color.map(|x| x as f32),
                     leans: smoke.anisotropy as f32,
+                    bright: smoke.bright as f32,
+                }),
+                Ok(Some(Data::Fog(fog))) => to.fogs.push(Fog {
+                    thick: fog.density as f32,
+                    color: fog.color.map(|x| x as f32),
+                    leans: fog.anisotropy as f32,
+                    level: empty.frame.at[2],
+                    fades: fog.height,
                 }),
                 Err(why) => {
                     let name = object.and_then(|o| o.label()).map_or("Smoke", |name| name);
@@ -478,7 +494,6 @@ impl Parts {
                 _ => {}
             }
         }
-        all
     }
 
     /// What has to be worked out to know how the materials look, beside [`Parts::all_wanted`]. Only the picture engine asks for it.
@@ -494,13 +509,19 @@ impl Parts {
         );
         let skies = skies(scene).filter_map(|id| sky_of(scene, scene.objects().get(id)?));
         let smokes = smokes(scene).filter_map(|id| smoke_of(scene, scene.objects().get(id)?));
+        let fogs = fogs(scene).filter_map(|id| fog_of(scene, scene.objects().get(id)?));
+        let on_top = used.values().flat_map(|m| m.layers_of());
+        let on_top: Vec<_> = on_top
+            .filter_map(|id| Some((Some(scene.materials().full(id)?.0), &**scene.materials().get(id)?)))
+            .collect();
+        used.extend(on_top);
         let feeds = used.values().flat_map(|m| m.feeds()).map(|(_, node, _)| node);
         let paint = crate::parts::seen(scene, time, self.renders).filter_map(|(_, object)| object.paint());
         let outputs = scene.output_shaders().map(|node| &**node);
         let lights = lights(scene).filter_map(|id| light_of(scene, scene.objects().get(id)?));
         let lights = lights.filter(|id| scene.nodes().get(id).is_some_and(|node| has_pictures(scene, node)));
         let nodes = feeds.chain(outputs);
-        let nodes = nodes.chain(paint.chain(skies).chain(smokes).chain(lights).map(|p| &**p));
+        let nodes = nodes.chain(paint.chain(skies).chain(smokes).chain(fogs).chain(lights).map(|p| &**p));
         let nodes = nodes.filter_map(|node| Some(scene.nodes().full(node)?.0));
         let nodes: BTreeSet<&Name> = nodes.collect();
         let want = |node: &Name| Want {
@@ -716,6 +737,7 @@ struct Gathered {
     forms: Vec<Arc<Form>>,
     things: Vec<Thing>,
     crowds: Vec<CrowdPlaced>,
+    larges: Vec<Large>,
     recipes: HashMap<*const Bodies, u32>,
     /// Where in `forms` those of geometries are.
     known: HashMap<*const Form, u32>,
@@ -754,6 +776,8 @@ struct Geometries {
     laid: HashMap<(usize, bool), LaidShape>,
     /// By where what is in them lies.
     crowds: HashMap<Vec<usize>, (Inside, Arc<Crowd>)>,
+    /// Those that the engine gets as levels of detail, by the levels.
+    larges: HashMap<usize, (Arc<Levels>, Arc<Deep>)>,
 }
 
 /// What a crowd was made of.
@@ -780,6 +804,8 @@ struct Drawable {
     forms: Vec<(usize, Arc<Form>)>,
     /// Its copies: of which of its things, and where that stands in it.
     copies: Vec<(usize, Matrix)>,
+    /// How many copies there are of each of its things. Counted once: a drag beside them asks for each picture.
+    used: BTreeMap<usize, u64>,
 }
 
 /// A geometry or a thing in one, however often it stands there.
@@ -832,8 +858,12 @@ const SAME: Rows = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 
 /// what is far away can only be plainer once the engine picks levels of detail (piece 10).
 const THINGS: u64 = 4 << 20;
 const CORNERS: u64 = 64 << 20;
-/// The same of corners for a plain view. With more, `Viewer` draws it, which takes levels of detail; that goes once the engine takes them too.
-const PLAIN_CORNERS: u64 = 1 << 18;
+/// The same of corners for a plain view. A geometry with more than `LARGE`, or with so many things, comes as levels of detail, and so do all
+/// for which no room is left. Each costs every ray a look: with more than `LARGES` the old `Viewer` draws the view.
+const PLAIN_CORNERS: u64 = 1 << 22;
+const LARGE: u64 = 1 << 18;
+const LARGE_THINGS: u64 = 1 << 19;
+const LARGES: usize = 1 << 9;
 
 /// There is no room for all of a scene.
 #[derive(Debug)]
@@ -843,7 +873,7 @@ impl std::error::Error for TooLarge {}
 
 impl std::fmt::Display for TooLarge {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("This scene is too large for a rendered view. Hide a part of it, or go on in Solid")
+        f.write_str("This scene is too large to draw like this. Hide a part of it, or go on in Solid")
     }
 }
 
@@ -1020,11 +1050,19 @@ impl Gathered {
         if place.back().is_none() {
             return Ok(());
         }
+        let deep = (self.laid.is_some() && !levels.patches.is_empty()).then(|| self.deep(levels));
+        let left = self.room.map_or(u64::MAX, |[_, corners]| corners.min(LARGE));
+        if let Some(deep) = deep.as_ref().filter(|deep| deep.corners() > left) {
+            return self.large(deep, place, id, of);
+        }
         let mut nests = Nests::default();
         let Some(whole) = self.nest(levels, from, of, &mut nests, bench)? else {
             return Ok(());
         };
         let many = nests.all[whole].many;
+        if let Some(deep) = deep.as_ref().filter(|_| many > LARGE_THINGS) {
+            return self.large(deep, place, id, of);
+        }
         self.takes(0, many)?;
         let mut drawn = nests.all.iter().flat_map(|nest| &nest.drawable.forms);
         if self.is_crowd(many) && !drawn.any(|(_, form)| form.kind.is_thickened()) {
@@ -1048,6 +1086,28 @@ impl Gathered {
                 object: id,
             };
             self.things.push(thing);
+        });
+        Ok(())
+    }
+
+    /// The levels of a geometry for the engine, the same as before.
+    fn deep(&mut self, levels: &Arc<Levels>) -> Arc<Deep> {
+        let key = Arc::as_ptr(levels).addr();
+        let known = self.geometries.larges.get(&key).or_else(|| self.old.larges.get(&key));
+        let deep = known.map_or_else(|| Arc::new(Deep::new(levels)), |(_, deep)| deep.clone());
+        self.geometries.larges.insert(key, (levels.clone(), deep.clone()));
+        deep
+    }
+
+    /// Has the engine take as much of a geometry as the eye needs. Its levels know nothing of what single faces are made of.
+    fn large(&mut self, deep: &Arc<Deep>, place: &Matrix, id: u32, of: &mut MadeOf) -> Result<()> {
+        ensure!(self.larges.len() < LARGES, TooLarge);
+        self.larges.push(Large {
+            detail: deep.clone(),
+            place: rows(place, &SAME),
+            material: (of.materials).with(of.scene, of.object, of.said, &[], false),
+            id,
+            object: id,
         });
         Ok(())
     }
@@ -1138,9 +1198,14 @@ impl Gathered {
                     Some(geometry) => columns::forms(geometry, levels.patches[0].middle, &key.2, bench)?,
                     None => whole(levels)?.into_iter().map(|form| (0, form)).collect(),
                 };
+                let (copies, mut used) = (copies(levels)?, BTreeMap::new());
+                for (thing, _) in &copies {
+                    *used.entry(*thing).or_default() += 1;
+                }
                 Arc::new(Drawable {
                     forms: forms.into_iter().map(|(part, form)| (part, Arc::new(form))).collect(),
-                    copies: copies(levels)?,
+                    copies,
+                    used,
                 })
             }
         };
@@ -1154,14 +1219,16 @@ impl Gathered {
         let materials = drawable.forms.iter().map(material).collect();
         self.geometries.all.insert(key, held);
         let mut things = vec![None; levels.things.len()];
-        let used: BTreeSet<usize> = drawable.copies.iter().map(|(thing, _)| *thing).collect();
-        for thing in used {
+        for &thing in drawable.used.keys() {
             let from = from.and_then(|geometry| geometry.things.get(thing));
             things[thing] = self.nest(&levels.things[thing], from, of, nests, bench)?;
         }
-        let copies = drawable.copies.iter().filter_map(|(thing, _)| things[*thing]);
-        let many = copies.fold(drawable.forms.len() as u64, |many, thing| {
-            many.saturating_add(nests.all[thing].many)
+        let copies = drawable
+            .used
+            .iter()
+            .filter_map(|(thing, copies)| Some((things[*thing]?, copies)));
+        let many = copies.fold(drawable.forms.len() as u64, |many, (thing, copies)| {
+            many.saturating_add(nests.all[thing].many.saturating_mul(*copies))
         });
         nests.all.push(Nest {
             drawable,

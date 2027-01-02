@@ -17,6 +17,7 @@ use orrastra_render::trials::look;
 use orrastra_render::{Lamp, LampKind, Limits, Material, Quality, Subject, Tracer};
 use orrastra_view::{Parts, Surfaces};
 
+mod flight;
 mod materials;
 mod measure;
 mod reference;
@@ -29,6 +30,7 @@ Makes a picture of a scene, without a window. Without a scene it is a storage ha
   orrastra-picture [scene.orrastra] [options] --reference picture.exr     so long that others can be held to it (orrastra-judge)
   orrastra-picture --measure report.txt     how fast this PC's card is
   orrastra-picture --materials --measure report.txt     what costly materials cost on it
+  orrastra-picture [scene.orrastra] --flight --measure report.txt     how soon pictures come on a flight from --from to --to
   orrastra-picture --window                 the picture in a window, getting cleaner. Drag to turn, wheel to go nearer,
                                             V: next view, E and D: brighter, darker, F: false color, C: clipping, H: HDR on or off, right click: what is there
   orrastra-picture --window --measure report.txt --minutes 60     and whether the window keeps its pace meanwhile
@@ -63,6 +65,7 @@ struct Asked {
     limits: Limits,
     quick: bool,
     window: bool,
+    flight: bool,
     materials: bool,
     minutes: f32,
     longest: Option<f32>,
@@ -73,6 +76,7 @@ fn main() -> ExitCode {
         None => Ok(()),
         Some(asked) if asked.window => window::run(asked),
         Some(asked) => match &asked.measure {
+            Some(to) if asked.flight => flight::measure(&asked, to),
             Some(to) if asked.materials => materials::measure(&asked, to),
             Some(to) => measure::measure(&asked, to),
             None => match &asked.reference {
@@ -115,6 +119,7 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
         limits: Limits::default(),
         quick: false,
         window: false,
+        flight: false,
         materials: false,
         minutes: 1.0,
         longest: None,
@@ -147,6 +152,7 @@ fn read(mut words: impl Iterator<Item = String>) -> Result<Option<Asked>> {
             "--reference" => a.reference = Some(next()?.into()),
             "--own-walk" => a.limits.own_walk = true,
             "--longest" => a.longest = Some(next()?.parse().with_context(wrong)?),
+            "--flight" => a.flight = true,
             "--window" => a.window = true,
             "--materials" => a.materials = true,
             "--minutes" => a.minutes = next()?.parse().with_context(wrong)?,

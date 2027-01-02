@@ -2,13 +2,19 @@
 //! The window without a window: hands and keys go in, pictures come out.
 #![allow(dead_code)] // each file of tests uses a part of it
 
+#[path = "../../../gpu/tests/lent/mod.rs"]
+mod lent;
+
+#[allow(unused_imports)] // not each makes pictures
+pub use lent::card;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
 use orrastra_core::{Desk, State};
-use orrastra_gpu::{Card, Format, Image, Turns};
+use orrastra_gpu::{Format, Image, Turns};
 use orrastra_ui::accesskit::{Node, TreeUpdate};
 use orrastra_ui::{Button, Event, Input, Letters, Rect, Stroke, Under, rect};
 use orrastra_window::{Pen, Picture, Window};
@@ -278,7 +284,7 @@ impl Stage {
 
 /// Draws what a stage shows and saves it, to look at.
 pub struct Camera {
-    card: Arc<Card>,
+    card: lent::Lent,
     turns: Turns,
     pen: Pen,
     /// When the last picture taken wants to be drawn again.
@@ -287,7 +293,10 @@ pub struct Camera {
 
 impl Camera {
     pub fn new(stage: &Stage) -> Camera {
-        let card = Arc::new(Card::open(None).unwrap());
+        Camera::on(card(), stage)
+    }
+
+    fn on(card: lent::Lent, stage: &Stage) -> Camera {
         Camera {
             turns: Turns::new(&card).unwrap(),
             pen: Pen::new(&card, stage.letters.clone(), stage.window.desk()).unwrap(),
@@ -323,7 +332,13 @@ impl Camera {
     /// The picture as it is once everything in it is drawn: shapes come over several pictures, and pixels in strips.
     pub fn whole(&mut self, picture: &Picture, size: [f32; 2]) -> Vec<u8> {
         let canvas = Image::new(&self.card, size.map(|s| s as u32), Format::Color).unwrap();
-        for _ in 0..2000 {
+        // A software driver takes long for some programs, and for many pictures of a large view: time counts from the last program on.
+        let (mut made, mut since) = (0, Instant::now());
+        while since.elapsed() < 2 * PATIENCE {
+            let [now, _] = self.card.programs();
+            if now > made {
+                (made, since) = (now, Instant::now());
+            }
             let mut work = self.turns.begin(Duration::MAX).unwrap().unwrap();
             let again = self.pen.draw(&mut work, &canvas, picture).unwrap();
             work.send().unwrap();
@@ -344,7 +359,7 @@ impl Camera {
         self.card.lose();
         assert!(self.turns.finish().is_err());
         let checker = self.card.checker();
-        *self = Camera::new(stage);
+        *self = Camera::on(lent::new_card(), stage);
         assert_eq!(checker.mistakes(), 0);
     }
 

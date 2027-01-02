@@ -8,6 +8,7 @@ mod gltf;
 pub mod mtlx;
 mod place;
 mod track;
+pub mod usd;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -103,6 +104,10 @@ pub struct Material {
     pub ior: f64,
     /// How much light goes through it, as through glass.
     pub clear: f64,
+    /// The color that is left of white light after so many meters of it. 0: it has no color of its own inside.
+    pub inside: ([f32; 3], f64),
+    /// How much it splits light into its colors, as glTF counts it: 20 through its Abbe number.
+    pub splits: f64,
     /// Without an inside: it bends nothing.
     pub thin: bool,
     /// How much of the light that is scattered comes out behind it, as of a leaf.
@@ -162,6 +167,8 @@ impl Default for Material {
             roughness: 0.5,
             ior: 1.5,
             clear: 0.0,
+            inside: ([1.0; 3], 0.0),
+            splits: 0.0,
             thin: false,
             behind: 0.0,
             specular: 1.0,
@@ -479,10 +486,19 @@ pub fn beside(path: &Path) -> Result<Vec<PathBuf>> {
     }
 }
 
+/// Whether pictures can lie in a file of this name.
+pub fn has_pictures(path: &Path) -> bool {
+    is_model(path) || usd::is_usd(path)
+}
+
 /// A picture that lies in a model file, by its name, or the first one. As it was packed: PNG, JPEG or WebP.
 pub fn picture(path: &Path, name: &str) -> Result<Vec<u8>> {
     let file = path.file_name().unwrap_or_default().to_string_lossy();
-    let picture = if is_gltf(path) { gltf::picture } else { fbx::picture };
+    let picture = match () {
+        () if usd::is_usd(path) => usd::picture,
+        () if is_gltf(path) => gltf::picture,
+        () => fbx::picture,
+    };
     picture(path, name).with_context(|| format!("No picture can be read from {file}"))
 }
 

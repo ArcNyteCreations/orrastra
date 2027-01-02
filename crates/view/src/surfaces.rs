@@ -333,11 +333,10 @@ impl Surface {
         }
     }
 
-    /// For a view that only the picture engine draws. None for what it has no steps for, or not such that a ray is quick in them.
+    /// For a view that only the picture engine draws. None for what it has no steps for.
     pub(crate) fn bare(shape: &Arc<Shape>) -> Option<Arc<Surface>> {
         let made = Surface::nothing(shape, ROUGH);
-        let (all, left) = Written::all(&made.gauge);
-        if made.gauge.is_endless() || !left.is_empty() || all.iter().any(|(written, _)| written.is_slow()) {
+        if made.gauge.is_endless() || !Written::all(&made.gauge).1.is_empty() {
             return None;
         }
         let ends = made.gauge.tight();

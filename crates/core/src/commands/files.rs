@@ -8,7 +8,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use orrastra_scene::one_file::{self, Without};
 use orrastra_scene::{Kind, Map, Name, Object, Range, Scene, Setting, Value, data, outside};
 
-use super::{Args, Command, Run, Where, bring, maybe, plain, switch, text};
+use super::{Args, Command, Run, Where, bring, maybe, one_of, plain, switch, text};
 use crate::desk::{Put, Save};
 use crate::{Desk, Edit, State, Urgency};
 
@@ -103,6 +103,34 @@ pub(super) fn list() -> Vec<Command> {
                     };
                     d.jobs()
                         .start("open", "Building the hall", Urgency::Hand, |_| Ok(crate::hall()), put);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            words: "practice demo test jungle river valley trees plants grass woods",
+            inputs: vec![
+                one_of(
+                    "woods",
+                    "Woods",
+                    "A river with trees up to its banks, or meadows with trees up the slopes",
+                    &["River", "Valley"],
+                ),
+                Setting {
+                    help: "Meters from one side to the other. Twice as many have four times the plants".into(),
+                    ..count("across", "Across", [40.0, 1000.0], 200)
+                },
+                switch("thick", "Thick", "Twice as many plants"),
+            ],
+            long: true,
+            ..plain(
+                "open_forest",
+                "Forest...",
+                ("File", 0),
+                "Open made-up woods with a camera in them, to try how Orrastra does with many plants",
+                outside(|d, s, a| {
+                    let (desk, over) = (d.clone(), s.version);
+                    desk.put(Put::new(forest(a)), over);
                     Ok(())
                 }),
             )
@@ -668,6 +696,15 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
     ]
+}
+
+/// The woods that were asked for.
+pub(crate) fn forest(args: &Args) -> Scene {
+    let woods = match args.text("woods") {
+        "Valley" => crate::Woods::Valley,
+        _ => crate::Woods::River,
+    };
+    crate::forest(woods, args.number("across"), if args.is("thick") { 2.0 } else { 1.0 })
 }
 
 fn count(id: &str, name: &str, [min, max]: [f64; 2], usual: i64) -> Setting {

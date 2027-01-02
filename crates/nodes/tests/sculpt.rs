@@ -184,6 +184,52 @@ fn a_saved_sculpt_opens_as_it_was_and_plays_nothing() {
     assert!((now[4] - 0.51).abs() < 1e-9 && now[0] > 0.512, "{now:?}");
 }
 
+/// What Project did goes along with the shape that it goes onto, and is saved.
+#[test]
+fn what_was_projected_follows_and_is_saved() {
+    let scene = |up: f64, is_there: bool| {
+        let mut scene = Scene::new();
+        node(&mut scene, "box", "field_box", []);
+        let all = Value::Map([("one".into(), stroke("Project", 0.0))].into_iter().collect::<Map>());
+        node(&mut scene, "clay", "sculpt_layer", [("strokes", all)]);
+        wire(&mut scene, "box.field", "clay.field");
+        if is_there {
+            node(&mut scene, "other", "field_box", [("center", [0.0, 0.0, up].into())]);
+            wire(&mut scene, "other.field", "clay.onto");
+        }
+        scene
+    };
+    let look = |works: &Works, scene: &Scene| high(&works.work(scene, ["clay"]), "clay", [[0.0, 0.0]])[0];
+    let same = |is: f64, should: f64| assert!((is - should).abs() < 2e-4, "{is}, not {should}");
+    let works = Works::new(4, 1 << 30, &[]);
+    same(look(&works, &scene(0.02, true)), 0.52);
+    let whole = scene(0.03, true);
+    let was = look(&works, &whole);
+    same(was, 0.53);
+    let tiles = with_tiles(&whole)
+        .nodes()
+        .get("clay")
+        .unwrap()
+        .setting("tiles")
+        .unwrap()
+        .clone();
+    drop(works);
+
+    let opened = |up: f64, is_there: bool, tiles: &Value| {
+        // another id, as what is kept of the one above is still there
+        let text = scene(up, is_there).write().replace("clay", "clay2");
+        let mut scene = Scene::read(&text).unwrap();
+        let mut clay = orrastra_scene::Node::clone(scene.nodes().get("clay2").unwrap());
+        clay.set("tiles", tiles.clone());
+        scene.set_node("clay2", clay);
+        let works = Works::new(4, 1 << 30, &[]);
+        high(&works.work(&scene, ["clay2"]), "clay2", [[0.0, 0.0]])[0]
+    };
+    same(opened(0.0, false, &tiles), 0.5);
+    assert_eq!(opened(0.03, true, &tiles), was);
+    same(opened(0.02, true, &tiles), 0.52);
+}
+
 /// A stroke that goes on past a box meets nothing there. When a second box is joined, it does.
 #[test]
 fn a_saved_sculpt_goes_by_the_shape_it_lies_on() {

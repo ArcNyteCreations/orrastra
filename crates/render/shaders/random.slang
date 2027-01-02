@@ -16,6 +16,7 @@ public static const uint WHICH_LAMP = 3;     // x: which lamp. y: which part of 
 public static const uint ON_LAMP = 4;        // where on it
 public static const uint WHICH_WAY = 5;      // where a path goes on
 public static const uint WHICH_LAYER = 6;    // x: which part of a material it takes. y: whether it goes on at all
+public static const uint ON_THE_RAY = 7;      // where fog is looked for
 public static const uint ROUNDING = 7;       // how light is rounded to whole numbers
 public static const uint FOR_BOUNCES = 8;    // so many for each bounce
 
@@ -74,5 +75,9 @@ public uint turn_at(uint bounce, uint passed) { return bounce + 64 * passed; }
 
 // And so does the stretch before it. No path gets to a turn as high as this.
 public static const uint ON_THE_WAY = 1u << 17, IN_SMOKE = 1u << 18;
+
+// Where a path comes out from under a surface, and each turn it takes there, up to 4096 of them.
+public static const uint ON_LEAVING = 1u << 20;
+public uint turn_under(uint bounce, uint turn) { return (1u << 19) + 4096 * bounce + turn; }
 
 public Chance chance_of(uint2 pixel, uint sample, uint seed) { return { pixel, sample, seed }; }

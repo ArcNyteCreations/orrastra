@@ -89,6 +89,7 @@ const SPOT: u32 = 2;
 const AREA: u32 = 3;
 const DISK: u32 = 4;
 const SKY: u32 = 5;
+const FIRE: u32 = 6;
 
 const ALONE: u32 = 1;
 const NO_SHADOW: u32 = 2;
@@ -252,6 +253,45 @@ impl Lamp {
     }
 }
 
+/// A lamp as the card has it, and where its light can get to.
+pub(crate) type Lit = (LampOnCard, Shine);
+
+/// Smoke that glows, a brick or a part of one: its first corner, its sides, which `part` it is as shaders/lamps.slang reads it, how each meter of it
+/// glows on the whole, what the numbers at `glow` are multiplied by, and where the card has those.
+pub(crate) fn fire(at: V, sides: [V; 3], part: u32, mean: V3, bright: f32, glow: u64) -> Option<Lit> {
+    let large = dot(sides[0], cross(sides[1], sides[2])).abs();
+    let strong = mean.iter().map(|x| f64::from(*x)).sum::<f64>() / 3.0 * large;
+    let [x, y, z] = sides.map(single);
+    let lamp = LampOnCard {
+        kind: FIRE,
+        at: single(at),
+        x,
+        y,
+        half_x: z[0],
+        half_y: z[1],
+        edge: z[2],
+        light: [bright; 3],
+        number: part,
+        flags: SEEN,
+        shares: [1.0; 3],
+        picture: glow,
+        ..Default::default()
+    };
+    let end = |k: usize, far: bool| {
+        at[k]
+            + sides
+                .iter()
+                .map(|s| if far { s[k].max(0.0) } else { s[k].min(0.0) })
+                .sum::<f64>()
+    };
+    let around = [
+        std::array::from_fn(|k| end(k, false)),
+        std::array::from_fn(|k| end(k, true)),
+    ];
+    let fits = around.as_flattened().iter().all(|x| x.abs() < f64::from(FARTHEST));
+    (fits && strong > 0.0 && strong.is_finite()).then(|| (lamp, Shine::all_around(around, strong)))
+}
+
 /// A picture of a sky, and where the card has what it is told of it.
 pub(crate) type SkyThere = (Arc<LightPicture>, u64);
 
@@ -290,8 +330,8 @@ pub(crate) struct Lamps {
 }
 
 impl Lamps {
-    /// `moves`: what [`crate::Moves`] says of them.
-    pub fn new(lamps: &[Lamp], moves: &[(u32, Vec<Lamp>)], middle: V, skies: &[SkyThere]) -> Lamps {
+    /// `moves`: what [`crate::Moves`] says of them. `fires`: smoke that glows.
+    pub fn new(lamps: &[Lamp], moves: &[(u32, Vec<Lamp>)], middle: V, skies: &[SkyThere], fires: Vec<Lit>) -> Lamps {
         let order = |lamp: &Lamp| match lamp.kind {
             LampKind::Sun { .. } => 0,
             LampKind::Sky { .. } => 1,
@@ -312,6 +352,7 @@ impl Lamps {
                 })
             })
             .collect();
+        made.extend(fires.into_iter().map(|(lamp, shine)| (lamp, shine, vec![])));
         let strong = |l: &LampOnCard| l.light.iter().sum::<f32>() * l.half_x * (2.0 - l.half_x);
         let suns = made.iter().filter(|(l, ..)| l.kind == SUN).count();
         made[..suns].sort_by(|(a, ..), (b, ..)| strong(b).total_cmp(&strong(a)));
@@ -322,16 +363,19 @@ impl Lamps {
         let (mut all, mut moments, mut fronts) = (vec![], vec![], vec![]);
         for ((mut lamp, _, mut own), trail) in made.into_iter().zip(tree.trails) {
             lamp.trail = trail;
-            let of = &lamps[lamp.number as usize..][..1];
-            let moved = moves.iter().find(|(of, _)| *of == lamp.number && !own.is_empty());
-            let at_each = moved.map_or(of, |(_, all)| all);
-            let hangs = |l: &Lamp| (l.front.as_ref()?).on_card(&l.kind, middle, skies, moved.is_some());
-            if let Some(hung) = at_each.iter().map(hangs).collect::<Option<Vec<_>>>() {
-                for (l, number) in own.iter_mut().zip(fronts.len() as u64 + 1..) {
-                    (l.flags, l.front) = (l.flags | COVERED, number);
+            // the number of a fire is none of a lamp, and nothing stands in front of it
+            if lamp.kind != FIRE {
+                let of = &lamps[lamp.number as usize..][..1];
+                let moved = moves.iter().find(|(of, _)| *of == lamp.number && !own.is_empty());
+                let at_each = moved.map_or(of, |(_, all)| all);
+                let hangs = |l: &Lamp| (l.front.as_ref()?).on_card(&l.kind, middle, skies, moved.is_some());
+                if let Some(hung) = at_each.iter().map(hangs).collect::<Option<Vec<_>>>() {
+                    for (l, number) in own.iter_mut().zip(fronts.len() as u64 + 1..) {
+                        (l.flags, l.front) = (l.flags | COVERED, number);
+                    }
+                    (lamp.flags, lamp.front) = (lamp.flags | COVERED, fronts.len() as u64 + 1);
+                    fronts.extend(hung);
                 }
-                (lamp.flags, lamp.front) = (lamp.flags | COVERED, fronts.len() as u64 + 1);
-                fronts.extend(hung);
             }
             if !own.is_empty() {
                 lamp.moves = (shines.len() + 1 + moments.len()) as u32;

@@ -12,9 +12,10 @@ use orrastra_field::V3;
 use orrastra_geometry::{Dots, LightPicture};
 use orrastra_gpu::{Buffer, Card, Memory, Turns};
 
+use crate::detail::Details;
 use crate::lights::{Lamps, aims};
 use crate::material::{Beside, GlassShadow, Material, Packed, flags};
-use crate::pages::{CrowdThere, Crowds, FormsThere, IN_PAGE, PagesThere, Standing};
+use crate::pages::{CrowdThere, Crowds, FormThere, FormsThere, IN_PAGE, PagesThere, STILL, Standing};
 use crate::paths::{
     ClearOnCard, LightPictureOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page, PictureOnCard,
     ShapesOnCard, SubjectOnCard,
@@ -39,14 +40,28 @@ pub(crate) struct SubjectThere {
     pub middle: [f64; 3],
     pub bytes: u64,
     pub has: Has,
+    /// It has bevels and nothing else that is for the programs with pieces.
+    pub only_bevels: bool,
     /// Whether it needs the program for all kinds of lamp, and not only the one for a lone sun.
     pub lamps: bool,
     /// Where chosen lamps send their light: the address, and how many.
     pub aims: (u64, u32),
-    /// What is clear among triangles and balls, and whether it can be around the eye.
-    clear: Vec<(Thing, Arc<Form>, u32)>,
     /// How thick lines and dots may get before their boxes are too small. None without any.
     wires: Option<Wires>,
+    /// The state of [`Details`] it was made of. None without large geometries.
+    details: Option<u64>,
+    kept: Arc<Kept>,
+    _pages_at: Buffer,
+    _larges: Vec<Option<Arc<CrowdThere>>>,
+}
+
+/// What of it stays when large geometries get finer.
+struct Kept {
+    /// All pages but theirs, and where the numbers of their materials are.
+    pages: Vec<Page>,
+    made_of: u64,
+    /// What is clear among triangles and balls, with its rank, and may be around the eye.
+    clear: Vec<(Thing, Arc<Form>, u32)>,
     _held: Vec<Buffer>,
     _forms: FormsThere,
     _pages: PagesThere,
@@ -73,13 +88,40 @@ impl SubjectThere {
                 _ => false,
             }
         };
-        let mut ranks: Vec<u32> = self.clear.iter().filter(holds).map(|(_, _, rank)| *rank).collect();
+        let mut ranks: Vec<u32> = self.kept.clear.iter().filter(holds).map(|(_, _, rank)| *rank).collect();
         ranks.sort_by(|a, b| b.cmp(a));
         ranks.resize(4, 0);
         [ranks[0] | ranks[1] << 16, ranks[2] | ranks[3] << 16]
     }
 
-    /// `recipes`, `plains`, `pictures` and `crowds` have what is already on the card. `most` is how many things a page holds, and `wires` how thick lines may get.
+    /// Whether it has what there is of large geometries.
+    pub fn is_newest(&self, details: Option<&Details>) -> bool {
+        self.details.is_none() || self.details == details.map(Details::number)
+    }
+
+    /// The same with what there is now of large geometries.
+    pub fn newer(
+        &self,
+        card: &Arc<Card>,
+        turns: &mut Turns,
+        details: &Details,
+        subject: &Subject,
+    ) -> Result<SubjectThere> {
+        let (larges, number) = details.there(&subject.larges)?;
+        let (pages_at, pages_many) = self.kept.pages_at(card, turns, subject, &larges, self.middle)?;
+        let mut told = self.told;
+        (told.shapes.pages, told.shapes.pages_many) = (pages_at.address(), pages_many);
+        Ok(SubjectThere {
+            told,
+            details: Some(number),
+            kept: self.kept.clone(),
+            _pages_at: pages_at,
+            _larges: larges,
+            ..*self
+        })
+    }
+
+    /// `recipes`, `plains`, `pictures`, `crowds` and `details` have what is already on the card. `most` is how many things a page holds, and `wires` how thick lines may get.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         card: &Arc<Card>,
@@ -88,6 +130,7 @@ impl SubjectThere {
         plains: &mut Plains,
         pictures: &mut Pictures,
         crowds: &mut Crowds,
+        details: Option<&Details>,
         subject: &Subject,
         middle: [f64; 3],
         most: usize,
@@ -160,6 +203,7 @@ impl SubjectThere {
         ensure!(
             named
                 .chain(subject.crowds.iter().flat_map(|c| &c.materials))
+                .chain(subject.larges.iter().map(|l| &l.material))
                 .all(is_there),
             "a thing without a material"
         );
@@ -169,14 +213,20 @@ impl SubjectThere {
             subject.objects.get(thing.object as usize).is_some_and(|o| o.throws)
                 && (material.glass_shadow == GlassShadow::Caustic || material.clear().is_none())
         };
-        let mut standing = Standing::new(&subject.forms, &forms, middle, wires);
+        let thick = |around| wires.most(around);
+        let mut standing = Standing::new(&forms.all, middle, &thick);
         for (number, thing) in (0..).zip(&subject.things) {
-            standing.add(thing, ways.thing(number).unwrap_or((0, &[])), throws(thing))?;
+            standing.add(thing, ways.thing(number).unwrap_or(STILL), throws(thing))?;
         }
         // whatever object a thing names, there is one
         let of_things = standing.things.iter().map(|t| t.object);
         let of_crowds = subject.crowds.iter().map(|c| c.object);
-        let many = of_things.chain(of_crowds).max().map_or(1, |most| most as usize + 1);
+        let of_larges = subject.larges.iter().map(|l| l.object);
+        let many = of_things
+            .chain(of_crowds)
+            .chain(of_larges)
+            .max()
+            .map_or(1, |most| most as usize + 1);
         ensure!(
             many <= subject.objects.len().max(1),
             "a thing of an object that isn't there"
@@ -184,7 +234,12 @@ impl SubjectThere {
         // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
         // one before it sees that no ray is left to ask for it.
         let skies = pictures.skies(card, turns, &subject.light_pictures)?;
-        let mut lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies);
+        let mut smokes_held = vec![];
+        let (air, fires) =
+            pictures
+                .smokes
+                .ready(card, turns, (&subject.smokes, &subject.fogs), middle, &mut smokes_held)?;
+        let mut lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies, fires);
         if !lamps.fronts.is_empty() {
             lamps.hang(send(turns, bytemuck::cast_slice(&lamps.fronts))?);
         }
@@ -211,11 +266,6 @@ impl SubjectThere {
         };
         let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
 
-        let mut smokes_held = vec![];
-        let air = pictures
-            .smokes
-            .ready(card, turns, &subject.smokes, middle, &mut smokes_held)?;
-
         // as `is_solid` in shaders/records.slang
         let open = flags::OPEN_SHADOWS | flags::HIDDEN_BACK_SHADOWS | flags::STRAIGHT_SHADOWS;
         let is_solid = |material: u32| materials[material as usize].flags & open == 0;
@@ -223,8 +273,9 @@ impl SubjectThere {
         let crowds = crowds.ready(card, turns, &subject.crowds, plain, there, most, &is_solid)?;
         let pages_there = PagesThere::new(card, turns, standing, most, &is_solid, &|m| ranks[m as usize] > 0)?;
         let all = subject.objects.iter().copied().chain([Object::default()]);
-        // crowds are not in `reach`: a ray that asks for one goes through everything
-        let crowded: HashSet<u32> = subject.crowds.iter().map(|c| c.object).collect();
+        // crowds and large geometries are not in `reach`: a ray that asks for one goes through everything
+        let crowds_of = subject.crowds.iter().map(|c| c.object);
+        let crowded: HashSet<u32> = crowds_of.chain(subject.larges.iter().map(|l| l.object)).collect();
         let object = |(number, o): (u32, Object)| {
             let reach = if crowded.contains(&number) {
                 Some([0, NONE])
@@ -252,48 +303,22 @@ impl SubjectThere {
         };
         let clear_nodes: Vec<Node> = pages_there.clear.iter().copied().chain([nothing]).collect();
         let clear_nodes_at = send(turns, bytemuck::cast_slice(&clear_nodes))?;
-        let made_of: Vec<u32> = subject.crowds.iter().flat_map(|c| &c.materials).copied().collect();
+        let of_crowds = subject.crowds.iter().flat_map(|c| &c.materials);
+        let made_of: Vec<u32> = of_crowds
+            .chain(subject.larges.iter().map(|l| &l.material))
+            .copied()
+            .collect();
         let mut made_of_at = send(turns, bytemuck::cast_slice(&made_of))?;
         let mut pages = pages_there.all.clone();
         for (of, there) in subject.crowds.iter().zip(&crowds) {
-            pages.extend(there.in_place(of, middle, made_of_at));
+            pages.extend(there.in_place(&of.place, [of.id, of.object], middle, made_of_at));
             made_of_at += 4 * of.materials.len() as u64;
         }
         let ways_at = send(turns, bytemuck::cast_slice(&ways.all))?;
-        ensure!(pages.len() < PAGES, "it is too much at once: {} pages", pages.len());
-        let pages_many = pages.len() as u32;
-        pages.push(Page::zeroed());
-        let pages_at = send(turns, bytemuck::cast_slice(&pages))?;
-
-        Ok(SubjectThere {
-            told: SubjectOnCard {
-                shapes: ShapesOnCard {
-                    clear_nodes: clear_nodes_at,
-                    clear_many,
-                    spare: 0,
-                    pages: pages_at,
-                    pages_many,
-                    ways: ways_at,
-                    strands: subject.strands.on_card(),
-                    ..Default::default()
-                },
-                materials: materials_at,
-                lights: lights_at,
-                air,
-            },
-            middle,
-            lamps: !lamps.are_plain() || aims_many > 0,
-            aims: (aims_at, aims_many),
-            has: Has {
-                asks: packed.iter().map(asks).max().unwrap_or_default(),
-                pieces: subject.has_pieces(),
-                hair: subject.has_strands(),
-                glass: clear.len() > 1 || aims_many > 0,
-                straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0),
-                moves: !subject.moves.is_empty(),
-                crowds: !subject.crowds.is_empty(),
-                smoke: air != 0,
-            },
+        let bytes = held.iter().map(Buffer::bytes).sum::<u64>() + forms.bytes() + pages_there.bytes();
+        let kept = Kept {
+            pages,
+            made_of: made_of_at,
             clear: {
                 let all = subject.things.iter().map(|t| {
                     let form = &subject.forms[t.form as usize];
@@ -304,8 +329,6 @@ impl SubjectThere {
                 })
                 .collect()
             },
-            bytes: held.iter().map(Buffer::bytes).sum::<u64>() + forms.bytes() + pages_there.bytes(),
-            wires: subject.forms.iter().any(|f| f.kind.is_thickened()).then_some(wires),
             _held: held,
             _forms: forms,
             _pages: pages_there,
@@ -325,6 +348,54 @@ impl SubjectThere {
                 .cloned()
                 .chain(smokes_held)
                 .collect(),
+        };
+        let (larges, number) = match details {
+            Some(details) if !subject.larges.is_empty() => {
+                let (larges, number) = details.there(&subject.larges)?;
+                (larges, Some(number))
+            }
+            _ => (vec![], None),
+        };
+        let (pages_at, pages_many) = kept.pages_at(card, turns, subject, &larges, middle)?;
+        let deep = subject.materials.iter().any(Material::goes_under);
+        Ok(SubjectThere {
+            told: SubjectOnCard {
+                shapes: ShapesOnCard {
+                    clear_nodes: clear_nodes_at,
+                    clear_many,
+                    spare: 0,
+                    pages: pages_at.address(),
+                    pages_many,
+                    ways: ways_at,
+                    strands: subject.strands.on_card(),
+                    ..Default::default()
+                },
+                materials: materials_at,
+                lights: lights_at,
+                air,
+            },
+            middle,
+            lamps: !lamps.are_plain() || aims_many > 0,
+            aims: (aims_at, aims_many),
+            only_bevels: subject.has_only_bevels(),
+            has: Has {
+                asks: packed.iter().map(asks).max().unwrap_or_default(),
+                pieces: subject.has_pieces(),
+                hair: subject.has_strands(),
+                glass: clear.len() > 1 || aims_many > 0 || deep,
+                deep,
+                straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0),
+                moves: !subject.moves.is_empty(),
+                turned: !(subject.crowds.is_empty() && subject.larges.is_empty()),
+                bevels: false, // what follows light has no programs for them alone
+                smoke: air != 0,
+            },
+            bytes,
+            wires: subject.forms.iter().any(|f| f.kind.is_thickened()).then_some(wires),
+            details: number,
+            kept: Arc::new(kept),
+            _pages_at: pages_at,
+            _larges: larges,
         })
     }
 }
@@ -359,6 +430,30 @@ fn ranks(all: &[Material], by_list: &HashSet<u32>) -> (Vec<u32>, Vec<ClearOnCard
         });
     }
     (ranks, known)
+}
+
+impl Kept {
+    /// All pages on the card, and how many there are, with those of large geometries, counted from `middle`.
+    fn pages_at(
+        &self,
+        card: &Arc<Card>,
+        turns: &mut Turns,
+        subject: &Subject,
+        larges: &[Option<Arc<CrowdThere>>],
+        middle: [f64; 3],
+    ) -> Result<(Buffer, u32)> {
+        let mut pages = self.pages.clone();
+        for (i, (of, there)) in subject.larges.iter().zip(larges).enumerate() {
+            if let Some(there) = there {
+                let made_of = self.made_of + 4 * i as u64;
+                pages.extend(there.in_place(&of.place, [of.id, of.object], middle, made_of));
+            }
+        }
+        ensure!(pages.len() < PAGES, "it is too much at once: {} pages", pages.len());
+        let many = pages.len() as u32;
+        pages.push(Page::zeroed());
+        Ok((sent(card, turns, bytemuck::cast_slice(&pages))?, many))
+    }
 }
 
 /// Where all that moves is while the shutter is open, as the card reads it: `placing_at` in shaders/shapes.slang.
@@ -428,14 +523,15 @@ pub(crate) fn counted_from(place: &Rows, middle: [f64; 3]) -> [[f32; 4]; 3] {
 }
 
 /// The box around a thing at all of these places.
-pub(crate) fn box_of_all(places: &[Rows], middle: [f64; 3], form: &Form, wires: &Wires) -> [V3; 2] {
+pub(crate) fn box_of_all(
+    places: &[Rows],
+    middle: [f64; 3],
+    form: &FormThere,
+    thick: &dyn Fn([V3; 2]) -> f32,
+) -> [V3; 2] {
     let boxes = places.iter().map(|place| {
         let (around, _) = box_of(place, middle, form.low, form.high);
-        let thick = if form.kind.is_thickened() {
-            wires.most(around)
-        } else {
-            0.0
-        };
+        let thick = if form.is_thickened { thick(around) } else { 0.0 };
         [around[0].map(|x| x - thick), around[1].map(|x| x + thick)]
     });
     let both = |a: [V3; 2], b: [V3; 2]| {

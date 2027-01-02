@@ -39,11 +39,16 @@ public struct Recipe
 
 // Whether any shape has steps that read many pieces, one after the other, or bevels. Even where no ray meets one, that code keeps numbers of
 // every ray waiting (on an RTX 4080 a hall without pieces was drawn 22 % slower, on an RTX 4090 one without bevels 6 %), so programs come with
-// and without it.
+// and without it. Those with pieces know bevels too.
 #ifdef PIECES
-public static const bool THERE_ARE_PIECES = true;
+public static const bool THERE_ARE_PIECES = true, THERE_ARE_BEVELS = true;
 #else
 public static const bool THERE_ARE_PIECES = false;
+#ifdef BEVELS
+public static const bool THERE_ARE_BEVELS = true;
+#else
+public static const bool THERE_ARE_BEVELS = false;
+#endif
 #endif
 
 // The kinds of step: `Kind` in src/written.rs.
@@ -930,8 +935,8 @@ public float solid<let ALL : bool>(Recipe* r, Step* s, float3 p)
         case EDGE: return edge(r, s, l);
         case RIM: return rim(s, l);
         case FACET: return facet(r, s, l);
-        case BEVEL: if (ALL && THERE_ARE_PIECES) return bevel(r.data + uint(s.a), l, s.c); else return FAR;
-        case LEANED: if (ALL && THERE_ARE_PIECES) return leaned(r, s, l); else return FAR;
+        case BEVEL: if (THERE_ARE_BEVELS) return bevel(r.data + uint(s.a), l, s.c); else return FAR;
+        case LEANED: if (THERE_ARE_BEVELS) return leaned(r, s, l); else return FAR;
         case LOFT: if (ALL && THERE_ARE_PIECES) { float aside; return loft(r, s, l, aside); } else return FAR;
         default: return lattice(s, kind, l);
     }
@@ -2301,7 +2306,7 @@ public float3 facing(Recipe* r, float3 p, float3 way)
     if (c.many == 0) return -way;
     uint64_t picks = 0, sides = 0;
     float3 all_ = 0.0;
-    if (THERE_ARE_PIECES) to_sides = 2.0 * APART;
+    if (THERE_ARE_BEVELS) to_sides = 2.0 * APART;
     near_step = NUMBER;
     kept_many = 0;
     for (uint i = 0; i <= AROUND; i++)
@@ -2313,10 +2318,10 @@ public float3 facing(Recipe* r, float3 p, float3 way)
         if ((c.many & SIMPLE) != 0) v = beside_it<1, 1>(r, c.first, c.many & ~SIMPLE, at, i == 0, picks, sides);
         else v = beside_it<ASIDE, FOLDS>(r, c.first, c.many, at, i == 0, picks, sides);
         if (THERE_ARE_PIECES && is_smooth && any(near_up != 0.0)) return near_up;
-        if (THERE_ARE_PIECES && i == 0) { goes_by_one = true; to_sides += 2.0 * abs(v); } // a ray ends a little before what it meets
+        if (THERE_ARE_BEVELS && i == 0) { goes_by_one = true; to_sides += 2.0 * abs(v); } // a ray ends a little before what it meets
         all_ += beside * v;
     }
-    if (THERE_ARE_PIECES) { to_sides = 0.0; goes_by_one = false; }
+    if (THERE_ARE_BEVELS) { to_sides = 0.0; goes_by_one = false; }
     return upward(all_, way);
 }
 
@@ -2351,6 +2356,22 @@ public float off_it(Recipe* r, float3 p)
     if (THERE_ARE_PIECES) { along = 0.0; to_jump = FAR; at_least = false; }
     uint owner;
     return value(r, c.first, c.many, p, owner).v;
+}
+
+// How far around a place inside there surely is no surface. 0: nobody knows, or it is not inside.
+public float free_inside(Recipe* r, float3 p)
+{
+    if (any(p < r.low) || any(p > r.low + r.size * float3(r.count))) return 0.0;
+    Place c = place_at(r, p);
+    float3 off = p - c.corner - 0.5 * c.size;
+    if (c.many == 0) return max(-c.clear - length(off), 0.0);
+    near_step = NUMBER;
+    if (THERE_ARE_PIECES) { along = 0.0; to_jump = FAR; at_least = false; }
+    uint owner;
+    Value now = value(r, c.first, c.many, p, owner);
+    // what a cell says holds only inside it
+    float3 left = 0.5 * c.size - abs(off);
+    return now.v < 0.0 ? clamp(min(left.x, min(left.y, left.z)), 0.0, max(-now.clear, 0.0)) : 0.0;
 }
 
 static const float LEAP = 0.05;
@@ -2561,7 +2582,9 @@ public Marched march(Recipe* r, float3 from, float3 way, float begin, float most
             v = begun_v;
             first = home;
             many = home_many;
-            free = max(free, 1.0e-3);
+            // no surface is as near as the value says, and what is thinner than this may be missed: else a ray crawls along a cut's
+            // open end, checking at each look
+            free = max(free, max(1.0e-3, 0.3 * close));
         }
         free = max(free, 2.0e-4);
         old = v;

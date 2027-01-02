@@ -29,11 +29,14 @@ float2 place_of(LightPicture* p, float3 way)
     return saturate(float2(0.5 - atan2(way.y, way.x) / ROUND, 0.5 + 0.5 * l));
 }
 
+// Three numbers of 9 bits over an exponent of 5.
+public float3 light_in(uint d) { return float3(d & 511, (d >> 9) & 511, (d >> 18) & 511) * asfloat(((d >> 27) + 103) << 23); }
+
 float3 dot_of(LightPicture* p, int x, int y)
 {
     int2 size = int2(p.size);
-    uint at = uint(clamp(y, 0, size.y - 1)) * p.size.x + uint(x < 0 ? x + size.x : x >= size.x ? x - size.x : x), d = p.dots[at];
-    return float3(d & 511, (d >> 9) & 511, (d >> 18) & 511) * asfloat(((d >> 27) + 103) << 23);
+    uint at = uint(clamp(y, 0, size.y - 1)) * p.size.x + uint(x < 0 ? x + size.x : x >= size.x ? x - size.x : x);
+    return light_in(p.dots[at]);
 }
 
 // Of 1 for its unit.

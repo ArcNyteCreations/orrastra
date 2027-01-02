@@ -109,6 +109,8 @@ struct Placing {
     spot: Spot,
     /// When the button was let go of.
     since: Option<f64>,
+    /// With nothing picked, the object that was clicked: its origin goes along with the hand from then on.
+    clicked: Option<Name>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -422,6 +424,7 @@ impl Inside {
                 drag,
                 spot: spot.clone(),
                 since: None,
+                clicked: None,
             });
         }
         // a plane that follows the hand can't go by where edges cross it
@@ -433,17 +436,17 @@ impl Inside {
         };
         let to: Vec<Target> = Target::ALL.iter().filter(|t| exact(t)).map(|t| t.0).collect();
         // an origin that is being put comes under the pointer itself, and can't be what it is put on
-        let puts = what == Placed::Origin && self.snaps.placing.is_some();
-        let put: HashSet<Name> = match self.now.picked.is_empty() {
-            _ if !puts => HashSet::new(),
-            true => self.snaps.shown.iter().filter_map(|l| l.object.clone()).collect(),
-            false => self.now.picked.iter().cloned().collect(),
+        let puts = self.snaps.placing.as_ref().filter(|_| what == Placed::Origin);
+        let put: HashSet<Name> = match puts {
+            None => HashSet::new(),
+            Some(placing) if self.now.picked.is_empty() => placing.clicked.iter().cloned().collect(),
+            Some(_) => self.now.picked.iter().cloned().collect(),
         };
         let seeks = Seeks {
             to: Targets::of(&to),
             from: None,
             held: Arc::new(put),
-            among: if puts { Among::Shapes } else { Among::Others },
+            among: if puts.is_some() { Among::Shapes } else { Among::Others },
         };
         let (mut landing, fresh) = self.seek(spot.clone(), seeks);
         if what == Placed::Cursor {
@@ -467,6 +470,9 @@ impl Inside {
         // what stands there after that would be under the pointer itself
         let waits = matches!(what, Placed::OtherSide | Placed::New(_) | Placed::Follow);
         if fresh && !waits || !holds {
+            if self.now.picked.is_empty() && placing.clicked.is_none() {
+                placing.clicked = landing.as_ref().and_then(|l| l.object.clone());
+            }
             self.put(&placing, landing, &spot);
         }
         if holds {
@@ -568,7 +574,7 @@ impl Inside {
         };
         let mut args = Args::default();
         if self.now.picked.is_empty() {
-            let Some(object) = landing.object.clone() else { return };
+            let Some(object) = placing.clicked.clone() else { return };
             args.0.set("objects", Value::List([Value::Text(object)].into()));
         }
         args.0.set("at", landing.at.map(neat).into());

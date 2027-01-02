@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use orrastra_core::Look;
 use orrastra_field::Gauge;
 use orrastra_scene::{Node, V3, Value};
-use orrastra_ui::{Button, Event, Rect, rect};
+use orrastra_ui::{Button, Cursor, Event, Rect, rect};
 use stage::{Camera, Stage};
 
 fn view(s: &Stage) -> Rect {
@@ -34,7 +34,12 @@ fn camera(l: &mut Look) -> orrastra_core::Camera {
 
 /// A cube of 1 m on the ground, as big as the view, and the Sculpt tool in the hand.
 fn cube() -> Stage {
+    cube_in([1440.0, 810.0])
+}
+
+fn cube_in(size: [f32; 2]) -> Stage {
     let mut s = Stage::new();
+    s.size = size;
     s.window.desk().run("add_cube", []);
     s.until(|n| n.picked.len() == 1);
     s.go(view(&s).middle());
@@ -428,17 +433,15 @@ fn until_dark(s: &mut Stage, camera: &mut Camera, places: &[V3], was: &[u32], da
             return;
         }
         let waited = began.elapsed();
-        assert!(
-            waited < Duration::from_secs(60),
-            "{was:?} became {now:?}, dark is {dark:?}"
-        );
+        assert!(waited < stage::PATIENCE, "{was:?} became {now:?}, dark is {dark:?}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
 
 #[test]
 fn what_is_masked_by_hand_is_darker_and_holds_still() {
-    let mut s = cube();
+    // without a card one picture of a sculpted shape takes up to 20 seconds in the whole window
+    let mut s = cube_in([960.0, 540.0]);
     let mut camera = Camera::new(&s);
     until_by_rays(&mut s, &mut camera);
     let places = [[0.0, -0.01, 1.0], [0.0, -0.35, 1.0]];
@@ -463,30 +466,6 @@ fn what_is_masked_by_hand_is_darker_and_holds_still() {
     assert!(now[0].abs() < 1e-9 && now[1] < -5e-3, "{now:?}");
     photo(&mut s, &mut camera, "drawn-around-a-mask");
 
-    // the older drawing, which draws all where there is a shape with bevels, shows it too
-    let object = s.now().active.clone().unwrap();
-    s.window.desk().run("add_cube", []);
-    s.until(|n| n.scene.objects().len() == 2);
-    s.window.desk().run("move", [("by", [0.0, 50.0, 0.0].into())]);
-    let now = s.now();
-    let other = now.active.clone().unwrap();
-    let cube = now.scene.objects().get(&other).unwrap().node().unwrap().clone();
-    let edge = format!(
-        r#"[{{"object": "{other}", "kind": "edge", "of": [{{"shape": "{cube}", "face": "+x"}},
-            {{"shape": "{cube}", "face": "+z"}}]}}]"#
-    );
-    let parts = Value::read(&edge).unwrap();
-    s.window.desk().run("bevel", [("parts", parts), ("size", 0.1.into())]);
-    s.window.desk().run("select", [("objects", object.as_ref().into())]);
-    s.until(|n| n.active.as_ref() == Some(&object) && n.picked.len() == 1);
-    let began = Instant::now();
-    while s.step(vec![]).shown().unwrap().rendering.is_some() {
-        assert!(began.elapsed() < Duration::from_secs(60), "the engine still draws it");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    until_dark(&mut s, &mut camera, &places, &was, &[true, false]);
-    photo(&mut s, &mut camera, "masked-in-the-older-drawing");
-
     s.window.look().sculpts.take("Mask");
     s.key("Ctrl+I");
     rest(&mut s, &[3]);
@@ -505,6 +484,108 @@ fn what_is_masked_by_hand_is_darker_and_holds_still() {
     s.key("Alt+M");
     rest(&mut s, &[4]);
     until_dark(&mut s, &mut camera, &places, &was, &[false, false]);
+}
+
+/// What the mask leaves free goes with the arrows and with G, as an object does, and the cube itself stays.
+#[test]
+fn what_is_not_masked_is_moved_by_hand() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    let [left, right] = [[-0.2, 0.0, 1.0], [0.2, 0.0, 1.0]].map(|p| at(&mut s, p));
+    s.window.look().sculpts.take("Mask");
+    s.drag(left, right);
+    rest(&mut s, &[1]);
+    s.key("Ctrl+I");
+    rest(&mut s, &[2]);
+    s.window.look().sculpts.take("Transform");
+    // the arrows come when the middle of what is free is known: along that of Z, in points as long on any screen
+    let (began, top) = (Instant::now(), [0.0, 0.0, 1.0]);
+    let long = 120.0 / f64::from(view(&s).h) * s.window.look().view().camera.half_at(top);
+    let arrow = at(&mut s, [0.0, 0.0, 1.0 + long]);
+    s.go(arrow);
+    while s.window.ui_of(s.at).asks.cursor != Cursor::Grab {
+        s.step(vec![]);
+        assert!(began.elapsed() < Duration::from_secs(60), "no arrow comes");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    photo(&mut s, &mut camera, "a-part-with-its-arrows");
+    s.press();
+    let zero = at(&mut s, top);
+    s.go([arrow[0], arrow[1] - 9.0]);
+    s.go([arrow[0], 2.0 * arrow[1] - zero[1]]);
+    s.release();
+    rest(&mut s, &[3]);
+    let [up, still] = far(&mut s, &[top, [0.0, -0.4, 1.0]])[..] else {
+        panic!()
+    };
+    assert!(up < -0.02 && still.abs() < 1e-3, "{up} {still}");
+    s.key("Ctrl+Z");
+    rest(&mut s, &[2]);
+
+    for key in ["G", "Z"] {
+        s.key(key);
+    }
+    s.write("0.1");
+    s.key("Return");
+    s.step(vec![]);
+    rest(&mut s, &[3]);
+    let now = far(&mut s, &[[0.0, 0.0, 1.1], [0.0, -0.4, 1.0]]);
+    assert!(now.iter().all(|d| d.abs() < 3e-3), "{now:?}");
+    photo(&mut s, &mut camera, "a-part-moved");
+    // what is kept is the fine one
+    let last = sculpts(&s)[0].setting("strokes").unwrap().write_short();
+    assert!(last.contains("transform") && !last.contains("rough"), "{last}");
+}
+
+/// Project takes the top of a cube onto a block that stands a little higher, and lies over it. What was done stays when that block is
+/// hidden, and other brushes go on from there.
+#[test]
+fn project_goes_onto_what_else_is_picked() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    let now = s.now();
+    let cube = now.active.clone().unwrap();
+    let places = [[-0.25, 0.0, 1.0], [0.25, 0.0, 1.0]].map(|p| at(&mut s, p));
+    s.window.look().sculpts.take("Project");
+    let began = Instant::now();
+    s.drag(places[0], places[1]);
+    while !{ s.window.desk().notice() }.is_some_and(|n| n.text.contains("nothing to go onto")) {
+        s.step(vec![]);
+        assert!(began.elapsed() < Duration::from_secs(60), "it says nothing");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.scene.objects().iter().count() == 2 && n.active.as_ref() != Some(&cube));
+    let other = s.now().active.clone().unwrap();
+    s.window.desk().run("move", [("by", [0.3, 0.0, 0.03].into())]);
+    let names = Value::List([&other, &cube].map(|id| Value::Text(id.clone())).into());
+    s.window.desk().run("select", [("objects", names)]);
+    s.until(|n| n.picked.len() == 2 && n.active.as_ref() == Some(&cube));
+    s.drag(places[0], places[1]);
+    rest(&mut s, &[1]);
+    photo(&mut s, &mut camera, "projected");
+    s.window.desk().run("hide", [("objects", Value::Text(other.clone()))]);
+    s.until(|n| !n.picked.contains(&other));
+    photo(&mut s, &mut camera, "projected-alone");
+    let high = [[0.0, 0.0, 1.03], [-0.3, 0.0, 1.0], [0.0, 0.3, 1.0]];
+    let now = far(&mut s, &high);
+    assert!(now.iter().all(|d| d.abs() < 1e-3), "{now:?}");
+
+    s.window.look().sculpts.take("Clay");
+    s.drag(places[0], places[1]);
+    rest(&mut s, &[2]);
+    let now = far(&mut s, &high);
+    assert!(now[0] < -0.002 && now[2].abs() < 1e-3, "{now:?}");
+    photo(&mut s, &mut camera, "projected-and-clay");
+
+    // the step has what it went onto, and another stroke takes nothing of it away
+    s.window.desk().run("delete", [("objects", Value::Text(other.clone()))]);
+    s.until(|n| n.scene.objects().get(&other).is_none());
+    s.drag(places[0], places[1]);
+    rest(&mut s, &[3]);
+    let now = far(&mut s, &high);
+    assert!(now[0] < -0.002 && now[2].abs() < 1e-3, "{now:?}");
 }
 
 /// What has no mesh stays in sight when something comes that the engine doesn't draw, and comes back soon after the card was lost.

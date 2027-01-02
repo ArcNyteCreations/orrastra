@@ -31,6 +31,8 @@ wrong way costs a reader more than no name at all.
 | sky, `nodes::sky::Sky` | All that is endlessly far around a scene: its light, its sun and what is seen behind everything. Blender says World | `Subject::sky`, the one color a path gets that meets nothing |
 | smoke, `nodes::smoke::Smoke` | An object that fills its place with something that light goes through, more or less of it: smoke, steam, haze. Blender says Volume | `geometry::Smoke`, its numbers; the sum of light `SMOKE` in the engine |
 | brick, `geometry::Brick` | 8 x 8 x 8 cells of smoke, with how thick it is at their corners | A block of data, `store::Block` |
+| fire, `geometry::Fire` | Smoke that glows; in the code a cube of its cells that the engine takes for one lamp | A glowing surface, `Emission` |
+| fog, `nodes::fog::Fog` | What lies over the whole scene, without bricks or an end | Smoke, which fills the place of its object |
 | view transform, `color::View` | How light becomes color on a screen, by name: Standard, AgX. On screen and in files it is "View", as in Blender's Color Management | `render::View` and the 3D view: where the eye is |
 | key, `scene::Key` | The value a setting has at a frame, and how it goes on from there | `nodes::Key`, which stands for a result |
 | `scene::Channel` | The keys of one channel (see setting), with what changes the curve they make | A socket; a color of a picture |
@@ -77,6 +79,10 @@ wrong way costs a reader more than no name at all.
 | dab, `strokes::Dab` | One touch of the brush: where, how big, how strong, turned which way | |
 | touch, `strokes::Touch` | The place of the surface under a place of the view | `scene::Touched` |
 | layer of paint, `nodes::Layers` | Paint, a picture or a rule over the look of an object. Shows where its mask lets it | A layer of a material (`scene::Material`), which is matter with a thickness; the finals' layers |
+| layer, `scene::Layer` | Matter with a thickness that lies on a material: paint, primer, varnish, oil | A layer of paint, which is a look over an object; a coat, the clear one that a look itself has |
+| finish, `scene::Finish` | How the surface of a material was worked, such as brushed. It weighs nothing | A layer |
+| on top, `scene::OnTop` | The two lists of what lies on a material, its layers and its finishes | |
+| worn | How deep the surface of a material is worn away or scratched, in meters, through its layers from the top | |
 | paint of an object, `scene::Object::paint` | The topmost of the layers that lie over its material, named by its node | The material, which is what it is made of |
 | mask | Where a layer of paint shows, 0 to 1. A value like any other. In sculpting: how much a place is kept from the brushes, 0 to 1. Both are painted with the same strokes (`orrastra_paint::Laid`) | |
 | channel of paint, `nodes::CHANNELS` | One thing a layer can paint, such as roughness | A setting's channel; a color of a picture |
@@ -291,6 +297,7 @@ wrong way costs a reader more than no name at all.
 | `window::Hand`, `Walk`, `Reach` | What a hand is doing to the views; going through the scene; what a ray from the mouse found |
 | `core::Pulse`, `Clocks`, `Speeds`, `Trial` | Measuring the window: the longest stop, the three clocks, their worst values, the speed trial |
 | `core::hall()` | The made-up test scene, the Storage Hall |
+| `core::forest()`, `Woods` | The made-up woods of *File > Forest*; which of them |
 | `core::WindowMeter` | Where the performance log hears what the window did |
 | `jobs::Jobs`, `Job`, `Urgency` | The workers; one piece of long work; how much someone waits for it |
 | `store::Store` | Where blocks are kept: in memory, and on disk when there are too many |
@@ -334,6 +341,7 @@ wrong way costs a reader more than no name at all.
 | `render::Subject`, `Form`, `Kind`, `Thing` | What a picture shows, in plain numbers; one shape in a space of its own; what sort of shape, with what that sort needs; a form in its place |
 | in `render/shaders`: `Met`, `Touched`, `Spot`, `Surface` | Which thing a ray met and how far; the place there and how it faces; that place as a material is asked about it; the material there, read once |
 | `render::Crowd`, `CrowdPlaced`, page | Many things that stay as they are to each other, ready on the card once; one in its place, with what its things are made of. Things lie on the card in pages, each with a tree of its own | A page of preferences or of a script |
+| `render::Large`, `Detail`, `Branch` | A geometry too large to be on the card at its finest; whoever gives its levels of detail; one of those: a mesh that stands for all in it (`levels::Patch` in the engine's words) |
 | `render::Material`, `Look`, `Principled`, `OpenPbr` | What a thing is made of, as the engine knows it; how it takes light, in Blender's model or in OpenPBR's |
 | `render::Lamp`, `LampKind` | Something that only gives light, as the engine knows it; a sun, a point, a spot or an area, as in Blender, or a sky with a picture. Its `shares` say how much of it counts for what scatters, shines and lets light through |
 | `geometry::LightPicture` | The light from everywhere as a picture, with how likely each part of it is asked for |

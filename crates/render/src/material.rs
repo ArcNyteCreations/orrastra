@@ -109,7 +109,11 @@ pub struct Principled {
     pub thin_wall: bool,
     pub diffuse_roughness: f32,
     pub subsurface_weight: f32,
-    /// Only of a thin wall by now: the light that goes on behind it, from -1, none, to 1, all.
+    /// How far light of each color goes under the surface, on the mean, before it is scattered: this times the scale, which is in meters.
+    pub subsurface_radius: V3,
+    pub subsurface_scale: f32,
+    /// Where the light under the surface goes when it is scattered: 1 on ahead, 0 to all sides, -1 back. Of a thin wall how much goes on
+    /// behind it, from -1, none, to 1, all.
     pub subsurface_anisotropy: f32,
     /// 0.5 leaves the reflection as the IOR says.
     pub specular_ior_level: f32,
@@ -154,6 +158,8 @@ impl Default for Principled {
             thin_wall: false,
             diffuse_roughness: 0.0,
             subsurface_weight: 0.0,
+            subsurface_radius: [1.0, 0.2, 0.1],
+            subsurface_scale: 0.05,
             subsurface_anisotropy: 0.0,
             specular_ior_level: 0.5,
             specular_tint: [1.0; 3],
@@ -207,6 +213,9 @@ pub struct OpenPbr {
     pub transmission_dispersion_abbe_number: f32,
     pub subsurface_weight: f32,
     pub subsurface_color: V3,
+    /// In meters, how far light goes under the surface before it is scattered; and how much of that each color gets.
+    pub subsurface_radius: f32,
+    pub subsurface_radius_scale: V3,
     /// See [`Principled::subsurface_anisotropy`].
     pub subsurface_scatter_anisotropy: f32,
     pub coat_weight: f32,
@@ -250,6 +259,8 @@ impl Default for OpenPbr {
             transmission_dispersion_abbe_number: 20.0,
             subsurface_weight: 0.0,
             subsurface_color: [0.8; 3],
+            subsurface_radius: 1.0,
+            subsurface_radius_scale: [1.0, 0.5, 0.25],
             subsurface_scatter_anisotropy: 0.0,
             coat_weight: 0.0,
             coat_color: [1.0; 3],
@@ -405,6 +416,9 @@ slots! {
     NORMAL = 55;
     /// The same of the coat.
     COAT_NORMAL = 58;
+    /// Three: how far light goes under the surface, times the scale in meters.
+    SUBSURFACE_RADIUS = 61;
+    SUBSURFACE_SCALE = 64;
 }
 
 pub(crate) const LOOK_SLOTS: usize = 81;
@@ -554,7 +568,7 @@ impl Material {
         };
         if mixture.parts.len() > Mixture::PARTS_MOST {
             return Err(format!(
-                "This material is mixed of {} surfaces. The picture engine takes {} at most: put some of them into one Principled BSDF",
+                "This material is mixed of {} surfaces. The picture engine takes {} at most: put some of them into one Principled BSDF, or take a layer off",
                 mixture.parts.len(),
                 Mixture::PARTS_MOST
             ));
@@ -584,7 +598,14 @@ impl Material {
         Ok(self.with_flags_of_sides(constants.packed(all, open, flags, parts, cost)))
     }
 
-    fn one_worded(&self) -> Result<Packed, String> {
+    /// What the look itself says from a place in the list on, without what formulas give there.
+    pub fn plain_numbers(&self, at: Slot, many: usize) -> Vec<f32> {
+        let from = usize::from(at.0);
+        self.numbers().0[from..from + many].to_vec()
+    }
+
+    /// The numbers of the look, which model it is in, and whether it is thin.
+    fn numbers(&self) -> (Vec<f32>, u32, bool) {
         let mut values = vec![0.0; LOOK_SLOTS];
         let mut put = |at: Slot, what: &[f32]| values[at.0 as usize..at.0 as usize + what.len()].copy_from_slice(what);
         let (model, thin) = match &self.look {
@@ -602,6 +623,8 @@ impl Material {
                 put(Slot::TRANSMISSION, &[p.transmission_weight]);
                 put(Slot::SUBSURFACE, &[p.subsurface_weight]);
                 put(Slot::SUBSURFACE_ANISOTROPY, &[p.subsurface_anisotropy]);
+                put(Slot::SUBSURFACE_RADIUS, &p.subsurface_radius);
+                put(Slot::SUBSURFACE_SCALE, &[p.subsurface_scale]);
                 put(Slot::COAT, &[p.coat_weight]);
                 put(Slot::COAT_TINT, &p.coat_tint);
                 put(Slot::COAT_ROUGHNESS, &[p.coat_roughness]);
@@ -629,6 +652,8 @@ impl Material {
                 put(Slot::SUBSURFACE, &[p.subsurface_weight]);
                 put(Slot::SUBSURFACE_COLOR, &p.subsurface_color);
                 put(Slot::SUBSURFACE_ANISOTROPY, &[p.subsurface_scatter_anisotropy]);
+                put(Slot::SUBSURFACE_RADIUS, &p.subsurface_radius_scale);
+                put(Slot::SUBSURFACE_SCALE, &[p.subsurface_radius]);
                 put(Slot::COAT, &[p.coat_weight]);
                 put(Slot::COAT_TINT, &p.coat_color);
                 put(Slot::COAT_ROUGHNESS, &[p.coat_roughness]);
@@ -648,6 +673,11 @@ impl Material {
                 (flags::OPEN_PBR, p.geometry_thin_walled)
             }
         };
+        (values, model, thin)
+    }
+
+    fn one_worded(&self) -> Result<Packed, String> {
+        let (values, model, thin) = self.numbers();
         let sets = |slot: Slot| self.given.iter().any(|(s, _)| *s == slot);
         let value = |slot: Slot| values[slot.0 as usize];
         let clear = thin && (value(Slot::TRANSMISSION) > 0.0 || sets(Slot::TRANSMISSION));
@@ -740,6 +770,30 @@ fn splits(ior: f32, scale: f32, abbe: f32) -> f32 {
 }
 
 impl Material {
+    /// Whether light goes on under its surface, somewhere at least.
+    pub(crate) fn goes_under(&self) -> bool {
+        if let Some(mixture) = &self.mixture {
+            return mixture.parts.iter().any(|p| p.of.goes_under());
+        }
+        let gives = |slot: Slot| self.given.iter().any(|(s, _)| *s == slot);
+        let (thin, weight, radius, scale) = match &self.look {
+            Look::Principled(p) => (
+                p.thin_wall,
+                p.subsurface_weight,
+                p.subsurface_radius,
+                p.subsurface_scale,
+            ),
+            Look::OpenPbr(p) => (
+                p.geometry_thin_walled,
+                p.subsurface_weight,
+                p.subsurface_radius_scale,
+                p.subsurface_radius,
+            ),
+        };
+        let far = radius.iter().any(|r| *r > 0.0) || (0..3).any(|k| gives(Slot::SUBSURFACE_RADIUS.part(k)));
+        !thin && (weight > 0.0 || gives(Slot::SUBSURFACE)) && far && (scale > 0.0 || gives(Slot::SUBSURFACE_SCALE))
+    }
+
     /// Of a clear one that has an inside, else `None`. It is what the material says itself, without what formulas change from place to place.
     pub(crate) fn clear(&self) -> Option<Clear> {
         if let Some(mixture) = &self.mixture {

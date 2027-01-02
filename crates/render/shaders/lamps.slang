@@ -6,6 +6,8 @@ module lamps;
 import records;
 import shapes;
 import sky;
+import cost;
+import smoke;
 
 // One entry a line, as in src/lights/mod.rs.
 static const uint SUN = 0;
@@ -14,6 +16,7 @@ static const uint SPOT = 2;
 static const uint AREA = 3;
 static const uint DISK = 4;
 static const uint SKY = 5;
+public static const uint FIRE = 6;
 
 // One flag a line, as in src/lights/mod.rs.
 public static const uint ALONE = 1;      // only who asks it gets its light, but for mirrors and clear things: what it gives depends on the kind of surface, or it has no shadow
@@ -42,17 +45,17 @@ static const uint TURNED_ROUND = 2;          // light where its picture is dark
 
 public struct Lamp
 {
-    public float3 at; public uint kind;      // its middle; for a sun the way to it; for a sky its own x, and x and y are its y and z
+    public float3 at; public uint kind;      // its middle; for a sun the way to it; for a sky its own x, and x and y are its y and z; for a fire its first corner, and x, y and (half_x, half_y, edge) are its sides
     public float3 x; public float half_x;    // half of how wide it is, or its radius; for a sun 1 less the cosine of half the angle it is wide. x: of a spot the way it shines
     public float3 y; public float half_y;
     public float3 light; public float edge;  // how bright its surface is. edge: of a spot, where its cone ends, as 1 less a cosine; of a sheet the slant that its light gets to, as a tangent
     public float soft;                       // how quickly a spot gets bright inside of its cone
     public uint trail;                       // the way to it down the tree
-    public uint number;                      // its place in Subject::lamps
+    public uint number;                      // its place in Subject::lamps. Of a fire which part of its brick it is: 3 bits each for the first cell along x, y and z, then how many it is long
     public uint flags;
     public float3 shares;                    // of its light, for what scatters it, for what shines and for what lets it through
     public uint moves;                       // where among all lamps it stands once more for each moment that it is known at. 0: it stands still. Of the first of those how many they are; of one that was worked out, how far it is to the next, as a float
-    public LightPicture* picture;            // of a sky
+    public LightPicture* picture;            // of a sky. Of a fire how it glows at the corners of its cells, each as `light_in` reads it
     public Front* front;                     // with COVERED
 };
 
@@ -397,6 +400,98 @@ public float3 through(OneLamp l, float3 at, float3 to, float far)
     return f.long_ > 0.0 && by_door(f, q, w, far) ? 0.0 : light;
 }
 
+#ifdef SMOKES
+// A brick of smoke that glows, or a part of one: every place in it gives light to all sides, and a way through it gathers that of all places on it. Who asks takes a
+// place in the brick by chance, and with that a way. How likely that way is follows from how much of the brick lies on it. In it or right
+// beside it, half of the time any way will do: a short way through a corner would hardly ever be taken, and then count for far too much.
+struct Glows
+{
+    float3 from, way;            // the ray, with the part from 0 to 1
+    float2 part;                 // of the ray that is in there
+    int3 first;                  // cell of the brick
+    int cells;
+    float chance;                // that a place by chance lies this way, for each unit of angle
+    uint* corners;
+
+    bool none() { return !(part.x < part.y); }
+    bool beside() { return all(abs(from - 0.5) < 1.0); }
+
+    float3 corner(int i) { return light_in(corners[i]); }
+
+    float3 at(float far)
+    {
+        float3 p = (from + way * far) * float(cells);
+        int3 c = clamp(int3(floor(p)), 0, cells - 1);
+        float3 t = saturate(p - float3(c));
+        c += first;
+        int i = c.x + CORNERS * (c.y + CORNERS * c.z);
+        static const int Y = CORNERS, Z = CORNERS * CORNERS;
+        worked++;
+        float3 low = lerp(lerp(corner(i), corner(i + 1), t.x), lerp(corner(i + Y), corner(i + Y + 1), t.x), t.y);
+        float3 high = lerp(lerp(corner(i + Z), corner(i + Z + 1), t.x), lerp(corner(i + Z + Y), corner(i + Z + Y + 1), t.x), t.y);
+        return lerp(low, high, t.z);
+    }
+};
+
+Glows glows_along(OneLamp l, float3 at, float3 to)
+{
+    float3 a = l.x, b = l.y, c = { l.half_x, l.half_y, l.edge }, bc = cross(b, c), ca = cross(c, a), ab = cross(a, b), from = at - l.at;
+    float large = dot(a, bc);
+    Glows g;
+    g.from = float3(dot(bc, from), dot(ca, from), dot(ab, from)) / large;
+    g.way = float3(dot(bc, to), dot(ca, to), dot(ab, to)) / large;
+    g.part = part_in(0.0, 1.0, g.from, g.way, 0.0, ENDLESS);
+    float n = g.part.x, f = g.part.y;
+    g.chance = (f - n) * (f * f + f * n + n * n) / (3.0 * abs(large));
+    if (g.beside()) g.chance = 0.5 * g.chance + 0.5 / (4.0 * PI);
+    g.first = { int(l.number & 7), int((l.number >> 3) & 7), int((l.number >> 6) & 7) };
+    g.cells = int(l.number >> 9);
+    g.corners = (uint*)l.picture;
+    return g;
+}
+
+Sent ask_fire(OneLamp l, float3 at, float2 u)
+{
+    Dice dice = { asuint(u.x) * 0x9e3779b1u ^ asuint(u.y) };
+    float3 c = { l.half_x, l.half_y, l.edge }, way = l.at + l.x * u.x + l.y * u.y + c * dice.next() - at;
+    Sent s = {};
+    float d = length(way);
+    if (!(d > 0.0)) return s;
+    s.to = way / d;
+    Glows g = glows_along(l, at, s.to);
+    if (g.beside() && dice.next() < 0.5)
+    {
+        s.to = around(float3(0, 0, 1), u, 2.0 * u.x);
+        g = glows_along(l, at, s.to);
+    }
+    if (g.none() || !(g.chance > 0.0)) return s;
+    // of all that glows on this way one place stands for the rest. What is before it takes its share
+    s.far = lerp(g.part.x, g.part.y, dice.next());
+    s.light = l.light * g.at(s.far) * (g.part.y - g.part.x);
+    s.chance = g.chance;
+    s.far *= BEFORE;
+    return s;
+}
+
+// All light of a fire on this stretch of a ray, with how likely it is to be asked this way from where the ray began.
+public Sent through_fire(OneLamp l, float3 at, float3 to, float near, float far)
+{
+    Sent s = {};
+    s.to = to;
+    Glows g = glows_along(l, at, to);
+    float2 part = { max(g.part.x, near), min(g.part.y, far) };
+    if (!(part.x < part.y)) return s;
+    // a place by chance in every two cells
+    uint many = clamp(uint(ceil((part.y - part.x) * length(g.way) * (0.5 * float(g.cells)))), 1u, uint(CELLS));
+    Dice dice = { asuint(to.x) ^ asuint(to.y) * 0x9e3779b1u ^ asuint(at.x + at.y) * 0x85ebca6bu ^ l.trail ^ l.number };
+    float each = (part.y - part.x) / float(many);
+    for (uint i = 0; i < many; i++) s.light += g.at(part.x + (float(i) + dice.next()) * each);
+    s.light *= l.light * each;
+    s.chance = g.chance;
+    return s;
+}
+#endif
+
 public Sent ask_one(OneLamp l, float3 at, float2 u)
 {
     switch (l.kind)
@@ -405,6 +500,9 @@ public Sent ask_one(OneLamp l, float3 at, float2 u)
         case SKY: return ask_sky(l, u);
         case AREA:
         case DISK: return ask_sheet(l, at, u);
+#ifdef SMOKES
+        case FIRE: return ask_fire(l, at, u);
+#endif
         default: return ask_ball(l, at, u);
     }
 }

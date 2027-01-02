@@ -11,6 +11,7 @@
 // third degree. So a brick costs the same at most however thick it is, and no step has a length that anyone has to choose.
 module smoke;
 import cost;
+import fog;
 import paths;
 import shapes;
 import records;
@@ -23,8 +24,8 @@ public static const bool THERE_IS_SMOKE = true;
 public static const bool THERE_IS_SMOKE = false;
 #endif
 
-static const int CELLS = 8;          // along each side of a brick
-static const int CORNERS = 9;
+public static const int CELLS = 8;          // along each side of a brick
+public static const int CORNERS = 9;
 static const float FEW = 12.0;       // looks in a brick up to which they are taken by chance
 static const float ALL_GONE = 40.0;  // behind so much smoke nothing of a light is left
 
@@ -45,14 +46,17 @@ public struct Smoke
 public struct Drift
 {
     public float far;            // as far as it comes
-    public uint by;              // whose smoke it met there; NONE: none
+    public uint by;              // whose smoke it met there, or which fog with FOG; NONE: none
+    public float weight;         // what the path counts for from there
 };
 
+public static const uint FOG = 1u << 30;
+
 // Numbers for as many looks as it takes, from one that a path has for this.
-struct Dice
+public struct Dice
 {
-    uint state;
-    [mutating] float next() { state = state * 747796405u + 2891336453u; return min(float(mix(state)) * 2.3283064e-10, 0.99999994); }
+    public uint state;
+    [mutating] public float next() { state = state * 747796405u + 2891336453u; return min(float(mix(state)) * 2.3283064e-10, 0.99999994); }
 };
 
 // A ray in the cells of a smoke, and its walk from brick to brick, or in one from cell to cell.
@@ -93,7 +97,7 @@ Line line_in(Smoke* s, float3 from, float3 way)
 }
 
 // The part of a ray that is in a box.
-float2 part_in(float3 low, float3 high, float3 from, float3 way, float near, float far)
+public float2 part_in(float3 low, float3 high, float3 from, float3 way, float near, float far)
 {
     float3 over = 1.0 / select(abs(way) < 1.0e-20, float3(1.0e-20), way), a = (low - from) * over, b = (high - from) * over;
     float3 first = min(a, b), last = max(a, b);
@@ -207,13 +211,18 @@ public struct Air
     public Node* nodes;
     public Smoke* all;           // in the order of the tree
     public uint nodes_many;      // 0: no smoke
-    public uint spare;
+    public uint fogs_many;
+    public Fog* fogs;
+
+    public float3 color(uint by) { return (by & FOG) != 0 ? fogs[by & ~FOG].color : all[by].color; }
+    public float leans(uint by) { return (by & FOG) != 0 ? fogs[by & ~FOG].leans : all[by].leans; }
 };
 
 // How far a path comes before smoke scatters or takes its light, if it does. `u`: a number of the path, and `more` for all others that it takes.
-public Drift drifts(Air* air, Asked a, float u, uint more)
+// `often` and `bright`: see fog.slang.
+public Drift drifts(Air* air, Asked a, float u, uint more, bool often, Bright bright)
 {
-    Drift d = { a.far, NONE };
+    Drift d = { a.far, NONE, 1.0 };
     Dice dice = { more };
     bool first = true;
     for (uint n = 0; n < air.nodes_many;)
@@ -227,7 +236,14 @@ public Drift drifts(Air* air, Asked a, float u, uint more)
         float much = -log(1.0 - (first ? u : dice.next())), light = 1.0;
         first = false;
         float far = through(air.all + node.thing, a.from, a.way, part.x, part.y, much, true, light, dice);
-        if (far < part.y) d = { far, node.thing };
+        if (far < part.y) d = { far, node.thing, 1.0 };
+    }
+    // the first fog comes last: only then is known that nothing else ends the way before it, and it may be met elsewhere and more often than it is there
+    for (uint i = air.fogs_many; i > 0; i--)
+    {
+        float weight, far = met_in(air.fogs + (i - 1), a, d.far, often && i == 1, { bright.at, i == 1 ? bright.wide : 0.0 }, { dice.next(), dice.next() }, dice.next(), weight);
+        if (i == 1) d.weight = weight;
+        if (far < d.far) { d.far = far; d.by = FOG | (i - 1); }
     }
     return d;
 }
@@ -237,6 +253,7 @@ public float left_by(Air* air, float3 from, float3 way, float far, uint more)
 {
     Dice dice = { more };
     float light = 1.0;
+    for (uint i = 0; i < air.fogs_many; i++) { worked++; light *= exp(-air.fogs[i].much(from, way, far)); }
     for (uint n = 0; n < air.nodes_many && light > 0.0;)
     {
         worked++;

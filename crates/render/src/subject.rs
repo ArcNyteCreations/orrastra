@@ -13,6 +13,8 @@ use std::sync::Arc;
 use orrastra_field::{Gauge, Shape, Spot, V3, Written};
 use orrastra_geometry::LightPicture;
 
+use crate::detail::Detail;
+use crate::fog::Fog;
 use crate::lights::Lamp;
 use crate::material::Material;
 use crate::plain::Plain;
@@ -130,6 +132,30 @@ impl PartialEq for CrowdPlaced {
     }
 }
 
+/// A geometry that is too large to be on the card at its finest, in its place. Only plain views draw it.
+#[derive(Clone)]
+pub struct Large {
+    pub detail: Arc<dyn Detail>,
+    pub place: Rows,
+    pub material: u32,
+    pub id: u32,
+    pub object: u32,
+}
+
+impl PartialEq for Large {
+    /// By where the geometry is kept.
+    fn eq(&self, o: &Large) -> bool {
+        std::ptr::addr_eq(Arc::as_ptr(&self.detail), Arc::as_ptr(&o.detail))
+            && (self.place, self.material, self.id, self.object) == (o.place, o.material, o.id, o.object)
+    }
+}
+
+impl std::fmt::Debug for Large {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("Large").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
 /// What the formulas of a material can ask of an object: see [`crate::KNOWN`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Object {
@@ -166,6 +192,7 @@ pub struct Subject {
     pub forms: Vec<Arc<Form>>,
     pub things: Vec<Thing>,
     pub crowds: Vec<CrowdPlaced>,
+    pub larges: Vec<Large>,
     /// Those that aren't here are as [`Object::default`] says.
     pub objects: Vec<Object>,
     pub materials: Vec<Material>,
@@ -175,6 +202,7 @@ pub struct Subject {
     /// Light that comes from everywhere alike.
     pub sky: V3,
     pub smokes: Vec<Smoke>,
+    pub fogs: Vec<Fog>,
     /// What of it moves while the shutter is open.
     pub moves: Moves,
     pub strands: Strands,
@@ -207,15 +235,22 @@ impl Subject {
     /// Some of its shapes are of many pieces, or have bevels.
     pub(crate) fn has_pieces(&self) -> bool {
         let has = |f: &Arc<Form>| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces());
-        self.forms.iter().any(has)
+        self.forms.iter().any(has) || self.crowds.iter().any(|c| c.crowd.forms.iter().any(has))
+    }
+
+    /// None of them is of many pieces, but some have bevels.
+    pub(crate) fn has_only_bevels(&self) -> bool {
+        let many = |f: &Arc<Form>| matches!(&f.kind, Kind::Recipe(written) if written.has_many_pieces());
+        self.has_pieces() && !self.forms.iter().any(many)
     }
 
     pub(crate) fn has_strands(&self) -> bool {
         self.forms.iter().any(|f| matches!(f.kind, Kind::Strands(_)))
     }
 
+    /// Or light that goes under a surface: the programs are the same.
     pub(crate) fn has_glass(&self) -> bool {
-        self.materials.iter().any(|m| m.clear().is_some())
+        self.materials.iter().any(|m| m.clear().is_some() || m.goes_under())
     }
 }
 
@@ -246,7 +281,7 @@ impl Subject {
         let forms = |(a, b): (&Arc<Form>, &Arc<Form>)| Arc::ptr_eq(a, b);
         self.forms.len() == other.forms.len()
             && self.forms.iter().zip(&other.forms).all(forms)
-            && (!lit || (&self.lamps, self.sky) == (&other.lamps, other.sky))
+            && (!lit || (&self.lamps, self.sky, &self.fogs) == (&other.lamps, other.sky, &other.fogs))
             && (!lit
                 || self.light_pictures.len() == other.light_pictures.len()
                     && self
@@ -259,6 +294,7 @@ impl Subject {
                     && self.smokes.iter().zip(&other.smokes).all(|(a, b)| a.same(b)))
             && self.things == other.things
             && self.crowds == other.crowds
+            && self.larges == other.larges
             && self.objects == other.objects
             && self.materials == other.materials
             && self.moves == other.moves

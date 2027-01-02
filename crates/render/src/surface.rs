@@ -843,7 +843,7 @@ impl Surface {
             o.shine_f0 = shine_f0;
             left = scaled(left, 1.0 - largest(times(all, off)).min(1.0));
         }
-        // what is scattered below. Until piece 17 walks under the surface it comes out where it went in
+        // what is scattered below, if it comes out where it went in. Paths that go on under it are only on the card: shaders/under.slang
         let grain = share(Slot::DIFFUSE_ROUGHNESS);
         let scattered = scaled(times(under_color, left), under);
         let mut flat = scaled(times(base, left), 1.0 - under);
@@ -1660,6 +1660,8 @@ mod tests {
                     thin_wall: self.number() < 0.3,
                     diffuse_roughness: self.share(),
                     subsurface_weight: self.share(),
+                    subsurface_radius: self.color(),
+                    subsurface_scale: self.share(),
                     subsurface_anisotropy: self.between(-1.0, 1.0),
                     specular_ior_level: self.share(),
                     specular_tint: self.color(),
@@ -1703,6 +1705,8 @@ mod tests {
                 transmission_color: self.color(),
                 subsurface_weight: self.share(),
                 subsurface_color: self.color(),
+                subsurface_radius: self.share(),
+                subsurface_radius_scale: self.color(),
                 subsurface_scatter_anisotropy: self.between(-1.0, 1.0),
                 coat_weight: self.share(),
                 coat_color: self.color(),
@@ -1823,6 +1827,7 @@ mod tests {
             &mut plains,
             &mut pictures,
             &mut Default::default(),
+            None,
             &subject,
             [0.0; 3],
             64,

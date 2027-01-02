@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use orrastra_core::{Args, Ask, Brushes, Camera, Desk, Job, Kit, PAINT, SCULPT, Urgency, chance};
+use orrastra_core::{Args, Ask, Brushes, Camera, Desk, Job, Kit, PAINT, SCULPT, Urgency, chance, onto_now};
 use orrastra_field::{Gauge, Probe, Shape};
-use orrastra_scene::{Kind, Map, Matrix, Name, Setting, V3, Value, dot, minus, unit};
-use orrastra_sculpt::{masks, pulls, sculpt_settings};
+use orrastra_scene::{Kind, Map, Matrix, Name, Setting, V3, Value, dot, lengths, minus, unit};
+use orrastra_sculpt::{masks, projects, pulls, sculpt_settings};
 use orrastra_strokes::{
     Brush, Eye, Laying, Sample, Stroke, Surface, Symmetry, Touch as Place, brush_settings, has_size,
 };
@@ -75,11 +75,17 @@ struct Asked {
     at: [f32; 2],
     /// The radius of the brush, in points or in meters.
     wide: Result<f64, f64>,
+    /// What Project goes onto, and how far that may be away, as a part of the radius.
+    onto: Option<(Vec<Name>, f64)>,
 }
 
 impl Asked {
     fn same(&self, o: &Asked) -> bool {
-        self.at == o.at && self.sight == o.sight && self.wide == o.wide && self.parts.of == o.parts.of
+        self.at == o.at
+            && self.sight == o.sight
+            && self.wide == o.wide
+            && self.onto == o.onto
+            && self.parts.of == o.parts.of
     }
 }
 
@@ -103,6 +109,8 @@ struct Under {
     at: V3,
     out: V3,
     pixel: f64,
+    /// What Project goes onto is too far from here.
+    misses: bool,
 }
 
 /// Where a stroke can begin without waiting.
@@ -366,7 +374,9 @@ impl Asked {
     /// Not on the window's thread: it asks the shapes.
     fn look(&self, ready: &Ready) -> Option<Under> {
         let [from, way] = self.sight.camera.ray(seen_at(self.sight.view, self.at));
-        let hits = self.parts.hits(from, way, [0.0; 2], |p| p.selectable);
+        // what Project goes onto often lies over what it works on
+        let is_onto = |p: &Part| self.onto.as_ref().is_some_and(|(all, _)| all.contains(&p.object));
+        let hits = self.parts.hits(from, way, [0.0; 2], |p| p.selectable && !is_onto(p));
         let (far, part) = hits.first()?;
         let plain = || {
             let at = std::array::from_fn(|k| from[k] + way[k] * far);
@@ -375,6 +385,7 @@ impl Asked {
                 at,
                 out: way.map(|x| -x),
                 pixel: self.sight.pixel(at),
+                misses: false,
             }
         };
         let Some(shape) = part.shape.shape() else {
@@ -401,11 +412,28 @@ impl Asked {
         let Some(found) = seen.under(self.at.map(f64::from)) else {
             return Some(plain());
         };
+        let at = part.place.point(found.at);
+        let radius = self.wide.map_or_else(|meters| meters, |points| points * found.pixel);
         Some(Under {
             object: part.object.clone(),
-            at: part.place.point(found.at),
+            at,
             out: out_in_world(part, found.out),
             pixel: found.pixel,
+            misses: self.misses(at, radius),
+        })
+    }
+
+    /// Whether what Project goes onto is nowhere near enough.
+    fn misses(&self, at: V3, radius: f64) -> bool {
+        let Some((onto, most)) = &self.onto else { return false };
+        !onto.iter().any(|id| {
+            let other = part_of(&self.parts, id).and_then(|part| Some((part, part.shape.shape()?)));
+            // one that isn't shown says nothing
+            other.is_none_or(|(part, shape)| {
+                let long = lengths(&part.place.turn).into_iter().fold(0.0, f64::max);
+                let far = Gauge::new(shape).probe().value(part.back.point(at)).abs();
+                far * long <= most * radius
+            })
         })
     }
 }
@@ -431,6 +459,14 @@ impl Inside {
             return self.brushing.stroke.is_some();
         }
         if self.turns_brush(ui, view) {
+            return true;
+        }
+        if self.carries_part() {
+            // the arrows and rings have the mouse, see `gizmo`
+            if ui.key("Escape") {
+                self.look.tool = None;
+                ui.again(0.0);
+            }
             return true;
         }
         let Some(mouse) = ui.mouse() else { return true };
@@ -466,6 +502,7 @@ impl Inside {
             },
             at: mouse,
             wide: wide(&self.brush_now(other)),
+            onto: self.onto_far(other),
         };
         let sight = asked.sight;
         if let Some((of, answer)) = &self.brushing.finds {
@@ -558,6 +595,14 @@ impl Inside {
         }
     }
 
+    /// What the brush in the hand goes onto, when it is one that does, and how far that may be away.
+    fn onto_far(&self, other: bool) -> Option<(Vec<Name>, f64)> {
+        let brush = self.look.brushes().brush(other);
+        let object = self.now.active.as_ref().filter(|_| projects(&brush))?;
+        let far = brush.get("distance").number().unwrap_or(1.0);
+        Some((onto_now(&self.now, object), far))
+    }
+
     fn finds(&self, asked: &Asked) -> Receiver<Option<Under>> {
         let (asked, ready) = (asked.clone(), self.brushing.ready.clone());
         self.work_out(move |_| Ok(asked.look(&ready)))
@@ -636,7 +681,7 @@ impl Inside {
             return;
         }
         let asked = match self.look.brushes().kit() {
-            Kit::Sculpt => self.sculpts(&object, &part),
+            Kit::Sculpt => self.sculpts(parts, &part, &self.look.brushes().brush(other)),
             Kit::Paint => self.paints(&object, &part, &self.look.brushes().brush(other)),
         };
         let lays = match asked {
@@ -738,7 +783,7 @@ impl Inside {
             return;
         }
         // what is wrong with it is said when the hand presses
-        let Ok(Some(lays)) = self.sculpts(&object, &part) else {
+        let Ok(Some(lays)) = self.sculpts(&asked.parts, &part, &brush) else {
             return;
         };
         let (at, on, place) = (under.at, shape.clone(), part.place);
@@ -998,7 +1043,8 @@ impl Inside {
         let radius = wide(&brush).map_or_else(|meters| meters, |points| points * under.pixel);
         let camera = &self.look.view().camera;
         let core = 0.5 * (1.0 + brush.number("hardness"));
-        ring(ui, camera, view, under.at, under.out, radius, color);
+        let rim = if under.misses { t::ERROR } else { color };
+        ring(ui, camera, view, under.at, under.out, radius, rim);
         ring(ui, camera, view, under.at, under.out, core * radius, color.thin(0.5));
         let parts = self.parts.get();
         let Some(part) = part_of(&parts, &under.object) else {
@@ -1060,7 +1106,7 @@ impl Inside {
 
     /// The settings of the brush in the hand.
     pub(crate) fn brush_strip(&self) -> Option<Strip> {
-        if !self.brushes() {
+        if !self.brushes() || self.carries_part() {
             return None;
         }
         let brushes = self.look.brushes();
@@ -1082,7 +1128,7 @@ impl Inside {
         match brushes.kit() {
             Kit::Sculpt => {
                 // what only some brushes have, they say themselves
-                let own = ["height", "pinch", "plane_offset", "auto_smooth"];
+                let own = ["height", "pinch", "plane_offset", "auto_smooth", "distance", "sides"];
                 let has = |id: &str| brush.get(id) != Value::Null;
                 let pulled = pulls(&brush);
                 show(&|id| {
@@ -1137,6 +1183,13 @@ impl Inside {
             return None;
         }
         let name = self.look.brushes().name().to_string();
+        if self.carries_part() {
+            let keys = match self.masked() {
+                Some(_) => "Arrows, rings or G, R, S: move, turn, size what is not masked   Escape: put it away",
+                None => "Mask with the Mask brush what is to stay. The rest can then be moved, turned and sized",
+            };
+            return Some([name, keys.into()]);
+        }
         Some(if self.brushing.turns.is_some() {
             [
                 name,

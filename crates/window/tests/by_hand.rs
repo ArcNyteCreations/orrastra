@@ -157,6 +157,42 @@ fn a_lens_shows_the_angle_its_length_makes() {
     assert!(!s.find("Field of View").unwrap().0.is_disabled());
 }
 
+/// A bump that counts in another unit than the scene says so where the material is looked at.
+#[test]
+fn a_bump_far_too_large_is_told() {
+    let mut s = stage();
+    s.size = [1440.0, 2300.0];
+    cube(&mut s);
+    s.click_on("New Material");
+    s.until(|n| n.scene.materials().len() == 1);
+    s.window.desk().run("add_node", [("type", "look_bump".into())]);
+    let bump = |n: &orrastra_core::State| {
+        let mut all = n.scene.nodes().iter().filter(|(_, n)| *n.kind == *"look_bump");
+        all.next().map(|(id, _)| Value::Text(id.clone()))
+    };
+    s.until(|n| bump(n).is_some());
+    let node = bump(&s.now()).unwrap();
+    let material = Value::Text(s.now().scene.materials().iter().next().unwrap().0.clone());
+    let feed = [
+        ("material", material),
+        ("param", "normal".into()),
+        ("node", node.clone()),
+    ];
+    s.window.desk().run("feed_material", feed);
+    s.until(|n| (n.scene.materials().iter()).any(|(_, m)| m.fed("normal").is_some()));
+    assert!(!read(&s).contains("far too large"));
+    let far = [("node", node), ("param", "distance".into()), ("value", 40.0.into())];
+    s.window.desk().run("set_node_param", far);
+    s.until(|n| n.undo.as_deref().is_some_and(|u| u.contains("Distance")));
+    s.step(vec![]);
+    // its panel again, not that of the new node
+    s.window.desk().run("select", [("objects", "Cube".into())]);
+    s.until(|_| true);
+    s.step(vec![]);
+    Camera::new(&s).save(&mut s, "bump-far-off");
+    assert!(read(&s).contains("far too large"), "{}", read(&s));
+}
+
 #[test]
 fn a_material_is_found_by_the_filter() {
     let mut s = stage();
@@ -166,6 +202,53 @@ fn a_material_is_found_by_the_filter() {
     Camera::new(&s).save(&mut s, "filter-material");
     filter(&mut s, "location");
     assert!(s.find("Material").is_none(), "{}", read(&s));
+}
+
+/// Primer and paint are laid on by hand, stand as they lie, the topmost first, and change places and go by their buttons.
+#[test]
+fn layers_are_laid_on_by_hand() {
+    let mut s = stage();
+    cube(&mut s);
+    s.window.desk().run("new_material", [("stuff", "steel".into())]);
+    s.until(|n| n.scene.materials().len() == 1);
+    let side = s.place("Filter settings");
+    s.go([side[0], side[1] + 300.0]);
+    let scroll_to = |s: &mut Stage, what: &str| {
+        for _ in 0..60 {
+            if s.find(what).is_none() {
+                s.step(vec![Event::Wheel([0.0, -3.0])]);
+            }
+        }
+    };
+    scroll_to(&mut s, "Layers and Finishes");
+    Camera::new(&s).save(&mut s, "layers-closed");
+    s.click_on("Layers and Finishes");
+    s.go([side[0], side[1] + 300.0]);
+    scroll_to(&mut s, "Add Layer");
+    let layers = |s: &Stage| -> Vec<String> {
+        let now = s.now();
+        let (_, steel) = now.scene.material_of(now.scene.objects().get(&now.picked[0]).unwrap());
+        let of = steel.layers_of().map(|id| now.scene.materials().get(id).unwrap());
+        of.map(|m| m.label().unwrap().to_string()).collect()
+    };
+    for (new, many) in [("New Primer", 1), ("New Paint", 2)] {
+        s.click_on("Add Layer");
+        s.step(vec![]);
+        s.click_on(new);
+        s.until(|n| n.scene.materials().len() == many + 1);
+    }
+    assert_eq!(layers(&s), ["Primer", "Paint"]);
+    s.click_on("Add Finish");
+    s.step(vec![]);
+    s.click_on("Brushed");
+    s.until(|_| true);
+    Camera::new(&s).save(&mut s, "layers");
+    s.click_on("Farther in"); // that of the topmost
+    s.until(|_| true);
+    assert_eq!(layers(&s), ["Paint", "Primer"]);
+    s.click_on("Take it off");
+    s.until(|_| true);
+    assert_eq!(layers(&s), ["Paint"]);
 }
 
 /// The strip of a new thing closed after the first number, so its size could be typed but not its height.

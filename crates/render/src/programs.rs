@@ -17,17 +17,21 @@ pub(crate) struct Has {
     pub asks: Asks,
     /// Some of its shapes are of many pieces, or have bevels (`PIECES` in recipe.slang).
     pub pieces: bool,
-    /// Some of them are clear and have an inside. Those programs have formulas and pieces too. Only bounces ask what a path is in.
+    /// Of those it has only bevels. Only plain views ask, which have programs for that (`BEVELS`).
+    pub bevels: bool,
+    /// Some of them are clear and have an inside, or light goes under their surface. Those programs have formulas and pieces too. Only bounces ask what a path is in.
     pub glass: bool,
+    /// Light goes under the surface of some. Then those for glass are taken: nothing else asks for more code in a bounce.
+    pub deep: bool,
     /// Light goes straight through some of those, so shadow rays ask it too.
     pub straight: bool,
     /// Hair, fur or tubes. Those programs have formulas and pieces too, and with glass or probes they are those for what moves.
     pub hair: bool,
     /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
     pub moves: bool,
-    /// It has crowds, which only plain views have (`TURNED` in shapes.slang). The programs for that have those for pieces in them.
-    pub crowds: bool,
-    /// There is smoke. The programs for that have everything in them, and only bounces ask about it.
+    /// It has pages with a space of their own, for crowds and large geometries, which only plain views have (`TURNED` in shapes.slang).
+    pub turned: bool,
+    /// There is smoke or fog. The programs for that have everything in them, and only bounces ask about it.
     pub smoke: bool,
 }
 
@@ -72,6 +76,11 @@ impl Has {
             smoke: false,
             ..self
         }
+    }
+
+    /// Which of the two programs follows light under a surface: the second is for shapes of many pieces and what moves.
+    fn deep_in(self) -> usize {
+        usize::from(self.pieces || self.moves)
     }
 
     /// What sends light out of chosen lamps: there is a program for plain glass and one for all else.
@@ -140,8 +149,16 @@ fn slow(has: Has) -> Code {
     }
 }
 
+fn deep(all: bool) -> Code {
+    if all {
+        orrastra_gpu::code!("deep_moves_pieces")
+    } else {
+        orrastra_gpu::code!("deep")
+    }
+}
+
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 13]);
+pub(crate) struct Each<T>([OnceLock<T>; 15]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -159,7 +176,8 @@ impl<T> Each<T> {
 
     fn of(&self, has: Has) -> &OnceLock<T> {
         &self.0[match has.more() {
-            _ if has.crowds => 11 + usize::from(has.hair),
+            _ if has.turned => 11 + if has.hair { 2 } else { usize::from(has.pieces) },
+            None if has.bevels => 14,
             None => has.asks as usize + 3 * usize::from(has.pieces),
             Some(more) => 6 + more as usize,
         }]
@@ -197,6 +215,8 @@ pub(crate) struct Rest {
     throws: Each<Compute>,
     /// What follows shadow rays, and slow rays.
     beside: Each<[Compute; 2]>,
+    /// What takes paths further that are under a surface: for shapes of few pieces that stand still, and for all.
+    deep: [OnceLock<Compute>; 2],
 }
 
 impl First {
@@ -234,7 +254,11 @@ impl Rest {
             ..Has::default()
         };
         let plain = Has::default();
-        let mut all = vec![(by(card, own, plain), "bounce_lamps")];
+        let mut all = vec![
+            (by(card, own, plain), "bounce_lamps"),
+            (deep(false), "deep"),
+            (deep(true), "deep"),
+        ];
         for has in [
             has(Asks::Formulas, false),
             has(Asks::Formulas, true), // paint on what has bevels or was sculpted
@@ -306,7 +330,18 @@ impl Rest {
             bounce: [Each::new(bounce), Each::default()],
             throws: Each::default(),
             beside: Each::new([shadows, slow]),
+            deep: Default::default(),
         })
+    }
+
+    /// Made only once light goes under a surface.
+    pub fn deep(&self, card: &Arc<Card>, has: Has) -> Result<&Compute> {
+        let place = &self.deep[has.deep_in()];
+        if let Some(made) = place.get() {
+            return Ok(made);
+        }
+        let made = Compute::new(card, deep(has.deep_in() == 1), "deep")?;
+        Ok(place.get_or_init(|| made))
     }
 
     /// Made only once a lamp is chosen for that.
@@ -325,18 +360,21 @@ impl Rest {
         self.bounces(has, lamps).of(has).get().is_some()
             && self.beside.of(has.plainer()).get().is_some()
             && (!throws || self.throws.of(has.thrown()).get().is_some())
+            && (!has.deep || self.deep[has.deep_in()].get().is_some())
     }
 
     /// Makes what is missing of that, side by side.
     pub fn makes(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool, throws: bool) -> Result<()> {
         std::thread::scope(|s| {
             let sent = throws.then(|| s.spawn(move || self.throws(card, own, has).map(drop)));
+            let under = has.deep.then(|| s.spawn(move || self.deep(card, has).map(drop)));
             let followed = self.follow(card, own, has, lamps).map(drop);
-            let sent = sent.map(|sent| {
-                sent.join()
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!("making a program broke")))
-            });
-            followed.and(sent.unwrap_or(Ok(())))
+            [sent, under].into_iter().flatten().fold(followed, |all, one| {
+                all.and(
+                    one.join()
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("making a program broke"))),
+                )
+            })
         })
     }
 

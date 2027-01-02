@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A town of linked districts, as File > Town makes it: it is drawn, and one tree of one district can be changed in the town alone.
+//! And the woods of File > Forest.
 
 mod stage;
 
-use std::sync::Arc;
-
-use orrastra_core::{Camera, Desk, write_town};
-use orrastra_gpu::{Card, Turns};
+use orrastra_core::{Camera, Desk, Woods, forest, write_town};
+use orrastra_gpu::Turns;
 use orrastra_scene::{Node, Wire, open};
 use orrastra_view::{Parts, Viewer};
-use stage::{in_a_job, made, pixels, seen};
+use stage::{in_a_job, made, pixels, seen, with_looks};
 
 #[test]
 fn one_tree_of_a_linked_district_can_go() {
@@ -28,7 +27,7 @@ fn one_tree_of_a_linked_district_can_go() {
     assert_eq!(town.objects().len(), 2);
 
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let mut turns = Turns::new(&card).unwrap();
     let mut viewer = Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap();
     let before = made(&desk, &town, &Parts::default()).0;
@@ -83,4 +82,25 @@ fn one_tree_of_a_linked_district_can_go() {
         "{near} pixels of the tree and {far} others changed"
     );
     assert_eq!(card.mistakes(), 0);
+}
+
+/// Every node in them works, and twice as thick is about twice as many.
+#[test]
+fn woods_grow() {
+    let desk = Desk::open(|| {});
+    for woods in [Woods::River, Woods::Valley] {
+        let many = [1.0, 2.0].map(|thick| {
+            let scene = forest(woods, 60.0, thick);
+            let parts = made(&desk, &scene, &Parts::default()).0;
+            let (subject, wrong, results) = with_looks(&desk, &scene, &parts);
+            assert!(
+                wrong.is_empty() && results.wrong.is_empty(),
+                "{wrong:?} {:?}",
+                results.wrong
+            );
+            subject.things.len()
+        });
+        assert!(many[0] > 1000 && many[1] > many[0] * 3 / 2, "{woods:?}: {many:?}");
+    }
+    desk.close();
 }

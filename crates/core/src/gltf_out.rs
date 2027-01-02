@@ -19,6 +19,9 @@ pub(crate) struct Gltf {
     numbers: HashMap<&'static str, Formula>,
     thin: bool,
     unlit: bool,
+    /// The color that is left after so many meters.
+    inside: ([f32; 3], f64),
+    splits: f64,
     kept: Option<String>,
 }
 
@@ -150,6 +153,31 @@ impl Gltf {
             numbers.insert("normal", Formula::join([x, y, z.max(0.0)]) * 0.5 + 0.5);
         }
 
+        let (mut inside, mut splits) = (([1.0; 3], 0.0), 0.0);
+        if !surface.thin && !dark("transmission_weight") && !unlit {
+            let depth = flat(&it("transmission_depth")).map_or(0.0, |all| f64::from(all[0]));
+            let color = flat(&numbers["color"]).filter(|c| c.len() == 3);
+            let all = flat(&numbers["clear"]).is_some_and(|all| all[0] > 0.89);
+            match color {
+                Some(color) if all && depth > 0.0 => {
+                    inside = ([color[0], color[1], color[2]], depth);
+                    numbers.insert("color", Formula::fixed(&[1.0; 3], ValueKind::Color));
+                }
+                _ if !dark("transmission_depth") => {
+                    lost.push("that its glass deepens its color with thickness".into());
+                }
+                _ => {}
+            }
+            if !dark("transmission_depth") && !dark("transmission_scatter") {
+                lost.push("the milk in its glass".into());
+            }
+            let abbe = it("transmission_dispersion_abbe_number").max(1.0);
+            match flat(&(it("transmission_dispersion_scale") * 20.0 / abbe)) {
+                Some(all) => splits = f64::from(all[0].max(0.0)),
+                None => lost.push("the rainbows of its glass, which differ from place to place".into()),
+            }
+        }
+
         let coated = !dark("coat_weight");
         let clear = !dark("transmission_weight");
         for (is, what) in [
@@ -244,6 +272,8 @@ impl Gltf {
                 numbers,
                 thin: surface.thin,
                 unlit,
+                inside,
+                splits,
                 kept: kept.flatten(),
             }),
         }
@@ -374,6 +404,8 @@ impl Files for Gltf {
             roughness: one("roughness"),
             ior: one("ior"),
             clear: one("clear"),
+            inside: self.inside,
+            splits: self.splits,
             thin: self.thin,
             behind: one("behind"),
             specular: one("specular"),
@@ -426,8 +458,8 @@ fn goes_on(kept: &Map, lost: &mut Vec<String>) -> Option<String> {
         }
     }
     let mut out = Map::default();
-    if kept.get("mtlx").is_some() || kept.get("inputs").is_some() {
-        lost.push("what its MaterialX file said and is not shown here".into());
+    if kept.get("mtlx").or(kept.get("usd")).is_some() || kept.get("inputs").is_some() {
+        lost.push("what its file said and is not shown here".into());
         return None;
     }
     if let Some(all) = kept.map("extensions") {

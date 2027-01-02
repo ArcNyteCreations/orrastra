@@ -253,7 +253,10 @@ pub(crate) const CODES: &[NodeCode] = &[
             number("temperature", 293.15),
         ])
     }),
-    quick("look_lobe", lobe),
+    NodeCode {
+        version: 2,
+        ..quick("look_lobe", lobe)
+    },
     quick("look_mix", |call| {
         let [a, b] = ["a", "b"].map(|id| shader(call, id));
         if call.word("mode") == "add" {
@@ -678,6 +681,7 @@ fn lobe(call: &Call) -> Result<Vec<Data>> {
             ("subsurface_weight", one()),
             ("subsurface_radius", call.color("radius")),
             ("subsurface_scale", call.value("scale")),
+            ("subsurface_anisotropy", call.value("anisotropy")),
             ("specular_ior_level", 0.0.into()),
             ("ior", call.value("ior")),
         ]),
@@ -779,6 +783,11 @@ fn beside(f: &Formula, way: &Formula, far: &Formula) -> Formula {
 
 /// Blender's Filter Width, in pixels.
 const FILTER: f64 = 0.1;
+
+/// So far out of the surface, in meters, as a way in the world.
+pub fn along_normal(far: &Formula) -> Formula {
+    (normal() * far).named(ValueKind::Vector)
+}
 
 /// Which way the surface faces once it is moved by this.
 fn bent_by(by: &Formula) -> Formula {

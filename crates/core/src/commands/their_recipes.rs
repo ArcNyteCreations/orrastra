@@ -6,7 +6,8 @@ use std::path::Path;
 
 use anyhow::{Result, anyhow, ensure};
 use orrastra_exchange::mtlx::{From, Input, Recipe, Recipes};
-use orrastra_nodes::in_light;
+use orrastra_exchange::usd;
+use orrastra_nodes::{in_light, is_for_the_eye};
 use orrastra_scene::{DISPLACEMENT, FROM_FILE, Map, Material, NORMAL, Name, Value, material_setting, matter, outside};
 
 use super::their_materials::near;
@@ -19,7 +20,18 @@ const NITS: f64 = 1000.0;
 const KEPT: usize = 256 << 10;
 /// How many steps a file may be deep: each is a call in a call here.
 const DEEPEST: usize = 400;
-const UV: [&str; 8] = ["uv", "st", "UVMap", "UV0", "map1", "UVSet0", "TEXCOORD_0", "uv0"];
+const UV: [&str; 10] = [
+    "uv",
+    "st",
+    "UVMap",
+    "UV0",
+    "map1",
+    "UVSet0",
+    "TEXCOORD_0",
+    "uv0",
+    "UVW",
+    "st0",
+];
 
 /// A number, a color or a vector: as it is, or by a node of ours.
 #[derive(Clone, Debug)]
@@ -79,6 +91,18 @@ struct Turns<'a> {
     deep: usize,
 }
 
+/// Whether the numbers of a shader can be shown by what they mean, and not by a guess.
+pub(super) fn known(shader: &str) -> bool {
+    [
+        "open_pbr_surface",
+        "standard_surface",
+        "gltf_pbr",
+        "UsdPreviewSurface",
+        "surface_unlit",
+    ]
+    .contains(&shader)
+}
+
 /// What a file says of a material, for [`made`].
 pub(super) fn described(all: &Recipes, of: &Recipe, file: &Path) -> (Name, Value) {
     let mut turns = Turns {
@@ -131,8 +155,9 @@ pub(super) fn described(all: &Recipes, of: &Recipe, file: &Path) -> (Name, Value
     let mut seen = std::collections::HashSet::new();
     lost.retain(|l| seen.insert(l.clone()));
     let mut kept = made.kept;
-    if !understood && all.text.len() <= KEPT {
-        kept.set("mtlx", all.text.as_str().into());
+    if !understood && !of.text.is_empty() && of.text.len() <= KEPT {
+        let kind = if usd::is_usd(file) { "usd" } else { "mtlx" };
+        kept.set(kind, (*of.text).into());
     }
     if !kept.is_empty() {
         out.set("kept", Value::Map(kept));
@@ -290,7 +315,7 @@ impl Turns<'_> {
                 Fixed(all) => {
                     let wide = ["value_vector_math", "value_mix", "value_mapping", "value_switch"].contains(&kind);
                     let wide = wide && !["factor", "switch"].contains(into)
-                        || kind == "value_rotate_vector" && *into == "centre";
+                        || kind == "value_rotate_vector" && *into != "angle";
                     let value: Value = match wide {
                         true => three(all).into(),
                         false => all.first().copied().unwrap_or(0.0).into(),
@@ -461,7 +486,9 @@ impl Turns<'_> {
         if file.is_empty() {
             return None;
         }
-        let Some(path) = picture_path(self.folder, file) else {
+        // a picture in a package has no place of its own
+        let packed = usd::in_package(file);
+        let Some(path) = picture_path(self.folder, packed.map_or(file, |(package, _)| package)) else {
             self.lost.push(format!(
                 "its picture {}: the file says no place beside it",
                 outside::file_name(file)
@@ -471,13 +498,25 @@ impl Turns<'_> {
         let space = node
             .input("sourceColorSpace")
             .map(|_| self.text(node, "sourceColorSpace"));
-        let space = space
-            .filter(|s| !["auto", ""].contains(&&**s))
-            .unwrap_or_else(|| input.space.clone());
-        let space = space.trim();
-        // one with several outputs says by its color space alone what it holds
+        let mut space = match space.as_deref() {
+            Some("auto") if input.space.is_empty() => {
+                // one of many tiles speaks for all
+                let first = outside::tiles(&path).into_iter().next();
+                let at = first.map_or_else(|| path.clone().into(), |(_, tile)| tile);
+                let is_color = is_for_the_eye(&at, packed.map_or("", |(_, name)| name));
+                if is_color.unwrap_or(true) { "sRGB" } else { "raw" }.into()
+            }
+            None | Some("auto" | "") => input.space.clone(),
+            Some(said) => said.to_owned(),
+        };
+        space = space.trim().to_owned();
+        let space = space.as_str();
+        // one with several outputs says by its color space alone what it holds, and that of USD does always
         let has_color = node.kind == "gltf_colorimage" || !["", "lin_rec709", "raw", "none"].contains(&space);
-        let is_color = node.gives.starts_with("color") || node.gives == "multioutput" && has_color;
+        let is_color = match &*node.kind {
+            "UsdUVTexture" => has_color,
+            _ => node.gives.starts_with("color") || node.gives == "multioutput" && has_color,
+        };
         let holds = if is_color { self.holds(space) } else { "data" };
         let wraps = wraps.map(|name| self.text(node, name));
         if !wraps[1].is_empty() && wraps[0] != wraps[1] {
@@ -486,7 +525,7 @@ impl Turns<'_> {
         let outside = match &*wraps[0] {
             "clamp" => "hold the edge",
             "mirror" => "mirror",
-            "constant" | "black" => "nothing outside",
+            "constant" | "black" | "useMetadata" => "nothing outside",
             _ => "repeat",
         };
         let mut set = vec![
@@ -495,6 +534,9 @@ impl Turns<'_> {
             ("outside", outside.into()),
             ("alpha", "channel packed".into()),
         ];
+        if let Some((_, name)) = packed {
+            set.push(("inside", name.into()));
+        }
         match &*self.text(node, "filtertype") {
             "closest" => set.push(("smooth", false.into())),
             "cubic" => set.push(("cubic", true.into())),
@@ -775,13 +817,19 @@ impl Turns<'_> {
                 Some((self.mixed(&b, &a, &first), self.mixed(&no, &yes, &first)))
             }
             "switch" => {
-                let which = self.or(n, "which", &[0.0]).number();
-                let Some(which) = which else {
-                    self.lost
-                        .push("a switch that turns from place to place: its first way counts".into());
-                    return Some(both(self, "in1"));
-                };
-                Some(both(self, &format!("in{}", which.max(0.0) as usize + 1)))
+                let which = self.or(n, "which", &[0.0]);
+                if let Some(which) = which.number() {
+                    return Some(both(self, &format!("in{}", which.clamp(0.0, 99.0) as usize + 1)));
+                }
+                let (mut all, mut through) = both(self, "in1");
+                let last = (2..=10).rev().find(|k| n.input(&format!("in{k}")).is_some());
+                for k in 2..=last.unwrap_or(1) {
+                    let (next, seen) = both(self, &format!("in{k}"));
+                    let before = self.math("less_than", &[&which, &one(f64::from(k) - 1.0)]);
+                    all = self.mixed(&next, &all, &before);
+                    through = self.mixed(&seen, &through, &before);
+                }
+                Some((all, through))
             }
             "ramplr" | "ramptb" | "splitlr" | "splittb" | "ramp4" => {
                 let at = uv(self);
@@ -990,6 +1038,16 @@ impl Turns<'_> {
                 let (at, turn) = (self.or(n, "in", &[0.0; 2]), self.or(n, "amount", &[0.0]));
                 open(self.turned(&at, &turn))
             }
+            "rotate3d" => {
+                let (at, turn) = (self.or(n, "in", &[0.0; 3]), self.or(n, "amount", &[0.0]));
+                let axis = self.or(n, "axis", &[0.0, 1.0, 0.0]);
+                if turn.is(0.0) {
+                    return open(at);
+                }
+                let turn = self.times(&turn, &one(-1.0));
+                let wires = [("vector", &at), ("axis", &axis), ("angle", &turn)];
+                open(Node(self.add("value_rotate_vector", &[], &wires), "value", 3))
+            }
             "texcoord" => open(self.uv()),
             "position" => match &*self.text(n, "space") {
                 "world" => {
@@ -1142,7 +1200,7 @@ impl Turns<'_> {
                 From::Node(..) => (true, String::new()),
             };
             if let From::Node(at, _) = input.from
-                && ["normal", "tangent", "bitangent"].contains(&&*self.of.nodes[at].kind)
+                && ["normal", "tangent", "bitangent"].contains(&&*self.plain(at).kind)
             {
                 continue; // as it is anyway
             }
@@ -1167,11 +1225,20 @@ impl Turns<'_> {
         }
     }
 
+    /// The node that says it, where one only makes it one long again.
+    fn plain(&self, at: usize) -> &Shader {
+        let node = &self.of.nodes[at];
+        match node.input("in").map(|i| &i.from) {
+            Some(From::Node(from, _)) if node.kind == "normalize" => &self.of.nodes[*from],
+            _ => node,
+        }
+    }
+
     fn faces(&mut self, shader: &Shader, made: &mut Shown, name: &str) {
         let Some(From::Node(at, _)) = shader.input(name).map(|i| &i.from) else {
             return;
         };
-        let plain = ["normal", "tangent"].contains(&&*self.of.nodes[*at].kind);
+        let plain = ["normal", "tangent"].contains(&&*self.plain(*at).kind);
         if plain {
             return;
         }
@@ -1199,8 +1266,12 @@ impl Turns<'_> {
                 same("specular_roughness_anisotropy", none),
                 same("transmission_weight", none),
                 same("transmission_color", white),
+                same("transmission_dispersion_scale", none),
+                same("transmission_dispersion_abbe_number", &[20.0]),
                 same("subsurface_weight", none),
                 same("subsurface_color", gray),
+                same("subsurface_radius", one),
+                same("subsurface_radius_scale", &[1.0, 0.5, 0.25]),
                 same("subsurface_scatter_anisotropy", none),
                 same("fuzz_weight", none),
                 same("fuzz_color", white),
@@ -1225,6 +1296,36 @@ impl Turns<'_> {
         let thin = self.text(shader, "geometry_thin_walled") == "true";
         made.look.set("geometry_thin_walled", thin.into());
         self.faces(shader, made, "geometry_normal");
+        self.deep(shader, made);
+        self.spread(shader, "subsurface_weight", "subsurface_radius", thin);
+        self.not_shown(
+            shader,
+            made,
+            &[
+                ("geometry_coat_normal", 0.0, "the bumps of its coat alone"),
+                ("geometry_tangent", 0.0, "which way it is brushed"),
+                ("geometry_coat_tangent", 0.0, "which way its coat is brushed"),
+            ],
+        );
+    }
+
+    /// The color of its glass that comes from the way through it. The engine follows light there by fixed numbers.
+    fn deep(&mut self, shader: &Shader, made: &mut Shown) {
+        let none: &[f64] = &[0.0];
+        let depth = self.or(shader, "transmission_depth", none);
+        if depth.is(0.0) {
+            return;
+        }
+        let color = self.or(shader, "transmission_color", &[1.0; 3]);
+        let scatter = self.or(shader, "transmission_scatter", none);
+        let leans = self.or(shader, "transmission_scatter_anisotropy", none);
+        let all = [&depth, &color, &scatter, &leans];
+        if all.iter().all(|x| matches!(x, Fixed(_))) {
+            made.put("transmission_depth", depth);
+            made.put("transmission_scatter", scatter);
+            made.put("transmission_scatter_anisotropy", leans);
+            return;
+        }
         self.not_shown(
             shader,
             made,
@@ -1235,24 +1336,16 @@ impl Turns<'_> {
                     "that its glass deepens its color with thickness",
                 ),
                 ("transmission_scatter", 0.0, "the milk in its glass"),
-                ("transmission_scatter_anisotropy", 0.0, ""),
-                ("transmission_dispersion_scale", 0.0, "the rainbows of its glass"),
-                ("transmission_dispersion_abbe_number", 20.0, ""),
-                ("subsurface_radius", 1.0, ""),
-                ("subsurface_radius_scale", -1.0, ""),
-                ("geometry_coat_normal", 0.0, "the bumps of its coat alone"),
-                ("geometry_tangent", 0.0, "which way it is brushed"),
-                ("geometry_coat_tangent", 0.0, "which way its coat is brushed"),
             ],
         );
-        self.under(shader, made, "subsurface_weight", thin);
     }
 
-    fn under(&mut self, shader: &Shader, made: &mut Shown, name: &str, thin: bool) {
-        let _ = made;
-        let much = self.get(shader, name);
-        if !thin && much.is_some_and(|m| !m.is(0.0)) {
-            self.lost.push("light that goes under its surface".into());
+    /// Light under its surface goes as far as a length says, and many files don't say what they count that in.
+    fn spread(&mut self, shader: &Shader, much: &str, length: &str, thin: bool) {
+        let is_there = self.get(shader, much).is_some_and(|m| !m.is(0.0));
+        if !thin && is_there && shader.input(length).is_none_or(|i| i.unit.is_empty()) {
+            self.lost
+                .push("in which unit its file says how far light goes under its surface: it is taken as meters".into());
         }
     }
 
@@ -1273,6 +1366,8 @@ impl Turns<'_> {
                 ("transmission_color", "transmission_color", white),
                 ("subsurface", "subsurface_weight", none),
                 ("subsurface_color", "subsurface_color", white),
+                ("subsurface_radius", "subsurface_radius_scale", white),
+                ("subsurface_scale", "subsurface_radius", &[1.0]),
                 ("subsurface_anisotropy", "subsurface_scatter_anisotropy", none),
                 ("sheen", "fuzz_weight", none),
                 ("sheen_color", "fuzz_color", white),
@@ -1338,8 +1433,14 @@ impl Turns<'_> {
         let thin = self.text(shader, "thin_walled") == "true";
         made.look.set("geometry_thin_walled", thin.into());
         self.faces(shader, made, "normal");
-        let clear = self.or(shader, "transmission", none);
-        let clear = !clear.is(0.0);
+        self.deep(shader, made);
+        self.spread(shader, "subsurface", "subsurface_scale", thin);
+        // there it is an Abbe number, and 0 is none
+        let splits = self.or(shader, "transmission_dispersion", none);
+        if !splits.is(0.0) {
+            made.put("transmission_dispersion_scale", one(1.0));
+            made.put("transmission_dispersion_abbe_number", splits);
+        }
         self.not_shown(
             shader,
             made,
@@ -1355,26 +1456,8 @@ impl Turns<'_> {
                 ("coat_normal", 0.0, "the bumps of its coat alone"),
                 ("tangent", 0.0, ""),
                 ("transmission_extra_roughness", 0.0, "that its glass is rougher inside"),
-                ("subsurface_radius", 1.0, ""),
-                ("subsurface_scale", 1.0, ""),
             ],
         );
-        if clear {
-            self.not_shown(
-                shader,
-                made,
-                &[
-                    (
-                        "transmission_depth",
-                        0.0,
-                        "that its glass deepens its color with thickness",
-                    ),
-                    ("transmission_scatter", 0.0, "the milk in its glass"),
-                    ("transmission_dispersion", 0.0, "the rainbows of its glass"),
-                ],
-            );
-        }
-        self.under(shader, made, "subsurface", thin);
     }
 
     fn gltf(&mut self, shader: &Shader, made: &mut Shown) {
@@ -1421,25 +1504,33 @@ impl Turns<'_> {
         made.put("alpha", alpha);
         let thick = self.or(shader, "thickness", none);
         made.look.set("thin_wall", thick.is(0.0).into());
-        let clear = !self.or(shader, "transmission", none).is(0.0);
+        let clear = self.or(shader, "transmission", none);
+        let much = clear.number().is_some_and(|x| x > 0.89);
+        let clear = !thick.is(0.0) && !clear.is(0.0);
+        // as it is with a file of glTF
+        let (color, base) = (
+            self.or(shader, "attenuation_color", white),
+            self.or(shader, "base_color", white),
+        );
+        let far = self.or(shader, "attenuation_distance", none);
+        let fixed = [&far, &color, &base].iter().all(|x| matches!(x, Fixed(_)));
+        let deep = clear && much && fixed && !far.is(0.0) && !color.is(1.0);
+        if deep {
+            let color = self.times(&base, &color);
+            made.put("base_color", color);
+            made.put("transmission_depth", far);
+        }
+        if clear {
+            let splits = self.or(shader, "dispersion", none);
+            made.put("transmission_dispersion_scale", splits);
+        }
         let coated = matches!(shader.input("clearcoat_normal").map(|i| &i.from), Some(From::Node(..)));
         self.faces(shader, made, "normal");
         self.not_shown(
             shader,
             made,
             &[
-                (
-                    "attenuation_color",
-                    1.0,
-                    if clear {
-                        "that its glass deepens its color with thickness"
-                    } else {
-                        ""
-                    },
-                ),
-                ("attenuation_distance", 0.0, ""),
                 ("anisotropy_strength", 0.0, "that it is brushed"),
-                ("dispersion", 0.0, "the rainbows of its glass"),
                 (
                     "clearcoat_normal",
                     1.0,
@@ -1448,6 +1539,20 @@ impl Turns<'_> {
                 ("occlusion", 1.0, ""),
             ],
         );
+        if clear && !deep {
+            self.not_shown(
+                shader,
+                made,
+                &[
+                    (
+                        "attenuation_color",
+                        1.0,
+                        "that its glass deepens its color with thickness",
+                    ),
+                    ("attenuation_distance", 0.0, ""),
+                ],
+            );
+        }
     }
 
     fn preview(&mut self, shader: &Shader, made: &mut Shown) {
@@ -1496,7 +1601,23 @@ impl Turns<'_> {
         };
         made.put("alpha", alpha);
         // from -1 to 1, and not from 0 to 1 as a picture has it
-        if let Some(way @ Node(..)) = self.get(shader, "normal") {
+        // the usual way to write one: as it is in the picture, stretched from -1 to 1
+        let plain = match shader.input("normal").map(|i| &i.from) {
+            Some(From::Node(at, out)) if ["rgb", ""].contains(&&**out) => {
+                let node = &self.of.nodes[*at];
+                let is = |me: &mut Self, name: &str, x| me.get(node, name).is_some_and(|g| g.is(x));
+                (node.kind == "UsdUVTexture" && is(self, "scale", 2.0) && is(self, "bias", -1.0)).then_some(node)
+            }
+            _ => None,
+        };
+        let plain = plain.and_then(|node| {
+            let at = self.get(node, "st");
+            self.picture(node, at, ["wrapS", "wrapT"], "")
+        });
+        if let Some((color, _)) = plain {
+            let at = self.add("look_normal_map", &[], &[("colour", &color)]);
+            made.feeds.push((NORMAL.into(), at, "normal"));
+        } else if let Some(way @ Node(..)) = self.get(shader, "normal") {
             let from = shader.input("normal").map(|i| &i.from);
             let ready = matches!(from, Some(From::Node(at, _)) if self.of.nodes[*at].kind.ends_with("normalmap"));
             let normal = match ready {
@@ -1602,6 +1723,8 @@ impl Turns<'_> {
     }
 
     fn moved(&mut self, far: Gives, by: Gives, made: &mut Shown) {
+        // a length that says no unit has that of the file
+        let by = self.times(&by, &one(self.of.meters));
         let set = [("middle", 0.0.into())];
         let at = self.add("look_displace", &set, &[("height", &far), ("scale", &by)]);
         made.feeds.push((DISPLACEMENT.into(), at, "move"));
@@ -1658,7 +1781,7 @@ fn worked_out(how: &str, all: &[&Gives]) -> Option<Vec<f64>> {
     made.iter().all(|x| x.is_finite()).then_some(made)
 }
 
-/// Where a picture lies that the file names: from its own folder, or beside it by its name when the file says where it was on another
+/// Where a picture lies that the file names: from its own folder, or beside it by its name when the file says a place on another
 /// computer. None for a place on a server, which a file may not have asked.
 fn picture_path(folder: &Path, said: &str) -> Option<String> {
     let said = said.trim().replace('\\', "/");
@@ -1672,7 +1795,11 @@ fn picture_path(folder: &Path, said: &str) -> Option<String> {
     }
     let full = outside::is_full(&said) || said.starts_with('/') || outside::server(&said).is_some();
     let first = if full { folder.join(name) } else { folder.join(&said) };
-    let mut all = vec![first.clone()];
+    let mut all = vec![];
+    if full && outside::server(&said).is_none() {
+        all.push(Path::new(&said).to_path_buf()); // it may be on this one after all
+    }
+    all.push(first.clone());
     all.extend(["textures", "Textures", "maps", "images"].map(|known| folder.join(known).join(name)));
     all.push(folder.join(name));
     let is_there = |at: &Path| at.is_file() || !outside::tiles(&at.to_string_lossy()).is_empty();

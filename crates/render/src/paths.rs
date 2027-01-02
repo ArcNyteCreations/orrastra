@@ -17,6 +17,8 @@ pub(crate) use shared;
 /// Bytes of a path, of a waiting shadow ray, and of what is held for each pixel.
 pub(crate) const PATH: u64 = 112;
 pub(crate) const SHADOW_RAY: u64 = 100;
+/// What a path needs more under a surface.
+pub(crate) const UNDER: u64 = 68;
 pub(crate) const SUM: u64 = 48;
 pub(crate) const GIVEN: u64 = 32;
 
@@ -111,7 +113,7 @@ shared!(SubjectOnCard {
     /// [`MaterialsOnCard`] and [`LightsOnCard`].
     materials: u64,
     lights: u64,
-    /// [`AirOnCard`], or 0 where there is no smoke.
+    /// [`AirOnCard`], or 0 where there is no smoke and no fog.
     air: u64,
 });
 
@@ -121,6 +123,17 @@ shared!(AirOnCard {
     /// [`SmokeOnCard`].
     all: u64,
     nodes_many: u32,
+    fogs_many: u32,
+    /// [`FogOnCard`].
+    fogs: u64,
+});
+
+shared!(FogOnCard {
+    color: V3,
+    thick: f32,
+    level: f32,
+    fades: f32,
+    leans: f32,
     spare: u32,
 });
 
@@ -336,6 +349,9 @@ shared!(Engine {
     aims: u64,
     aims_many: u32,
     spare: u32,
+    /// Paths under a surface, and what each needs there. 0: there are none.
+    deep: u64,
+    unders: u64,
 });
 
 shared!(Counts {
@@ -363,6 +379,11 @@ shared!(Counts {
     spent: u32,
     slow_spent: u32,
     shadow_spent: u32,
+    deep: [u32; 2],
+    deep_many: u32,
+    deep_from: u32,
+    deep_groups: [u32; 3],
+    deep_spent: u32,
 });
 
 shared!(Told {

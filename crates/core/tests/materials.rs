@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Making, giving, changing and cleaning up materials, as a person does it.
 
+use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orrastra_core::{Desk, Folders, Start, State, command};
-use orrastra_scene::{Kind, Material, Name, Scene, Value};
+use orrastra_nodes::{Measure, Portion, weight};
+use orrastra_scene::{Kind, Material, Name, Node, Scene, Value, matter};
 use orrastra_strokes::{Brush, Point, Stroke};
 
 const SCENE: &str = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
@@ -102,7 +105,8 @@ fn a_material_goes_out_and_comes_back() {
             "KHR_materials_specular": {"specularFactor": 0.75, "specularColorFactor": [1, 0.5, 0.25]},
             "MAKER_sparkle": {"much": 2}}"#,
         r#""pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 0.1}, "emissiveFactor": [1, 0.5, 0], "extensions": {
-            "KHR_materials_transmission": {"transmissionFactor": 0.9}, "KHR_materials_volume": {"thicknessFactor": 2},
+            "KHR_materials_transmission": {"transmissionFactor": 0.9}, "KHR_materials_volume": {"thicknessFactor": 2,
+                "attenuationColor": [0.8, 0.4, 0.2], "attenuationDistance": 0.03}, "KHR_materials_dispersion": {"dispersion": 0.5},
             "KHR_materials_ior": {"ior": 1.8}, "KHR_materials_emissive_strength": {"emissiveStrength": 4}}"#,
         r#""pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.6, 0.3, 1], "roughnessFactor": 0.35}, "extensions": {
             "KHR_materials_anisotropy": {"anisotropyStrength": 0.3, "anisotropyRotation": 0.5}}"#,
@@ -155,7 +159,6 @@ fn a_material_goes_out_and_comes_back() {
     }
 }
 
-/// A flat square with nodes on it: what differs from place to place is in the pictures of the file, and bumps rise along the UV map.
 /// The numbers of a look, by their names, where they aren't as usual.
 fn numbers(of: &Material) -> Vec<(String, Vec<f64>)> {
     let all = orrastra_scene::material_settings(of.model()).flat_map(|(_, all)| all);
@@ -210,8 +213,9 @@ fn a_material_goes_through_materialx() {
         "Open",
         "open_pbr_surface",
         "base_color color3 0.1,0.2,0.3;base_metalness float 0.5;specular_roughness float 0.45;specular_roughness_anisotropy float 0.25;\
-         transmission_weight float 0.3;transmission_color color3 1,0.5,0.5;transmission_depth float 20 unit=\"centimeter\";coat_weight float 0.7;\
-         coat_ior float 1.8;fuzz_weight float 0.2;thin_film_weight float 1;thin_film_thickness float 400 unit=\"nanometer\";\
+         transmission_weight float 0.3;transmission_color color3 1,0.5,0.5;transmission_depth float 20 unit=\"centimeter\";transmission_scatter color3 0.1,0.2,0.3;\
+         transmission_dispersion_scale float 1;transmission_dispersion_abbe_number float 36;coat_weight float 0.7;subsurface_weight float 0.5;\
+         subsurface_radius float 3 unit=\"millimeter\";subsurface_radius_scale color3 2,0.5,0.25;coat_ior float 1.8;fuzz_weight float 0.2;thin_film_weight float 1;thin_film_thickness float 400 unit=\"nanometer\";\
          emission_luminance float 500;geometry_opacity float 0.9;geometry_thin_walled boolean true"
             .replace("         ", "")
             .as_str(),
@@ -223,17 +227,30 @@ fn a_material_goes_through_materialx() {
     let back = bench.imported(&to);
     alike(&open, &back);
     let text = std::fs::read_to_string(&to).unwrap();
-    assert!(text.contains(r#"name="transmission_depth" type="float" value="20" unit="centimeter""#));
+    assert!(text.contains(r#"name="transmission_depth" type="float" value="0.2" unittype="distance" unit="meter""#));
+
+    // the same in a package of USD, which counts in meters
+    let to = folder.path().join("back.usdz");
+    bench.exported("Open", &to, "auto");
+    let back = bench.imported(&to);
+    alike(&open, &back);
+    assert_eq!(back.setting("openpbr.transmission_depth").unwrap().number(), Some(0.2));
+    assert_eq!(back.setting("openpbr.subsurface_radius").unwrap().number(), Some(0.003));
 
     let (standard, _) = file(
         "Standard",
         "standard_surface",
-        "base float 1;base_color color3 0.5,0.4,0.3;coat float 0.5;coat_color color3 1,0,0;emission float 2;thin_film_thickness float 300;opacity color3 0.5,0.5,0.5",
+        "base float 1;base_color color3 0.5,0.4,0.3;coat float 0.5;coat_color color3 1,0,0;emission float 2;transmission_dispersion float 55;subsurface float 0.5;subsurface_scale float 0.01;thin_film_thickness float 300;opacity color3 0.5,0.5,0.5",
     );
+    let said = |of: &Material, what: &str| of.not_shown().any(|l| l.contains(what));
+    assert!(said(&standard, "taken as meters") && !said(&open, "taken as meters"));
     for (name, x) in [
         ("specular_roughness", 0.2),
         ("coat_weight", 0.5),
         ("emission_luminance", 2000.0),
+        ("transmission_dispersion_scale", 1.0),
+        ("transmission_dispersion_abbe_number", 55.0),
+        ("subsurface_radius", 0.01),
         ("thin_film_thickness", 0.3),
         ("geometry_opacity", 0.5),
     ] {
@@ -309,8 +326,173 @@ fn nodes_go_out_to_materialx() {
     );
     assert_eq!(image.setting("holds").unwrap(), &"colour".into());
     assert!(shown.is_file());
+
+    // in a package of USD the pictures lie in the file itself, and are read from there
+    let to = folder.path().join("tiles.usdz");
+    bench.exported("tiledimage", &to, "512");
+    let back = bench.imported(&to);
+    let (node, _) = back.fed("openpbr.emission_color").unwrap();
+    let now = bench.0.now();
+    let image = now.scene.nodes().get(node).unwrap();
+    assert_eq!(image.setting("image").unwrap(), &to.to_str().unwrap().into());
+    assert_eq!(image.setting("inside").unwrap(), &"textures/emission_color.png".into());
+    let last = folder.path().join("last.mtlx");
+    bench.exported(back.label().unwrap(), &last, "512");
+    let png = |path: &std::path::Path| std::fs::read(path).unwrap();
+    assert!(png(&folder.path().join("last_textures/emission_color.png")) == png(&shown));
 }
 
+/// A stage of USD as studios put them together: materials in a file of their own, lengths in centimeters, normals and roughness in one
+/// picture, a shader of some renderer beside the plain one. Each material comes once, however many things wear it.
+#[test]
+fn materials_come_out_of_usd() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    std::fs::create_dir(at("maps")).unwrap();
+    let dots = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/materialx/dots.png");
+    std::fs::copy(dots, at("maps/dots.png")).unwrap();
+    let looks = r#"#usda 1.0
+def Scope "Looks" {
+    def Material "Plain" {
+        token outputs:surface.connect = </Looks/Plain/S.outputs:surface>
+        token outputs:displacement.connect = </Looks/Plain/S.outputs:displacement>
+        token outputs:glint:surface.connect = </Looks/Plain/G.outputs:out>
+        color3f inputs:paint = (0.5, 0.25, 0.125)
+        def Shader "G" { uniform token info:id = "Glint"
+            token outputs:out }
+        def Shader "S" {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Looks/Plain.inputs:paint>
+            float inputs:roughness.connect = </Looks/Plain/T.outputs:g>
+            normal3f inputs:normal.connect = </Looks/Plain/N.outputs:rgb>
+            float inputs:displacement.connect = </Looks/Plain/T.outputs:b>
+            token outputs:surface
+            token outputs:displacement
+        }
+        def Shader "T" { uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./maps/dots.png@
+            token inputs:sourceColorSpace = "raw"
+            token inputs:wrapS = "repeat"
+            token inputs:wrapT = "repeat"
+            float outputs:g
+            float outputs:b }
+        def Shader "N" { uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./maps/dots.png@
+            float4 inputs:scale = (2, 2, 2, 1)
+            float4 inputs:bias = (-1, -1, -1, 0)
+            token inputs:sourceColorSpace = "raw"
+            float3 outputs:rgb }
+    }
+    def Material "Strange" {
+        token outputs:glint:surface.connect = </Looks/Strange/G.outputs:out>
+        def Shader "G" { uniform token info:id = "Glint"
+            color3f inputs:base_color = (0.1, 0.2, 0.3)
+            token outputs:out }
+    }
+}"#;
+    std::fs::write(at("looks.usda"), looks).unwrap();
+    let wears = |name: &str| format!("def Xform \"{name}\" (references = @./looks.usda@</Looks>) {{}}\n");
+    let stage = format!("#usda 1.0\n(metersPerUnit = 0.01)\n{}{}", wears("A"), wears("B"));
+    std::fs::write(at("stage.usda"), stage).unwrap();
+
+    bench.run(
+        "import_materials_of",
+        [("path", at("stage.usda").to_str().unwrap().into())],
+    );
+    bench.until(|s| s.scene.material_said("Strange").is_some());
+    let now = bench.0.now();
+    assert_eq!(now.scene.materials().len(), 2);
+    let (_, plain) = now.scene.material_said("Plain").unwrap();
+    assert_eq!(plain.setting("principled.base_color"), Some(&[0.5, 0.25, 0.125].into()));
+    let node = |id: &str| now.scene.nodes().get(id).unwrap();
+    let behind = |id: &str, into: &str| {
+        let wire = now.scene.wires_in(id).find(|w| *w.into == *into).unwrap();
+        node(&wire.from)
+    };
+    let (map, _) = plain.fed("normal").unwrap();
+    let picture = behind(map, "colour");
+    // Windows has a short and a long name for one folder
+    let image = picture.setting("image").and_then(Value::text).unwrap();
+    let whole = |path: &Path| path.canonicalize().unwrap();
+    assert_eq!(whole(Path::new(image)), whole(&at("maps/dots.png")));
+    assert!(!image.contains('?'), "{image}");
+    // black where nothing else is said, and numbers as they are
+    assert_eq!(picture.setting("outside"), Some(&"nothing outside".into()));
+    assert_eq!(picture.setting("holds"), Some(&"data".into()));
+    assert!(plain.fed("principled.roughness").is_some());
+    let (moves, _) = plain.fed("displacement").unwrap();
+    assert_eq!(node(moves).setting("scale").and_then(Value::number), Some(0.01));
+    let (_, strange) = now.scene.material_said("Strange").unwrap();
+    assert_eq!(strange.setting("principled.base_color"), Some(&[0.1, 0.2, 0.3].into()));
+    let kept = strange.all().map("from_file").unwrap().map("kept").unwrap();
+    assert!(kept.text("usd").unwrap().contains(r#"info:id = "Glint""#));
+}
+
+/// Opening it would tell the server who asks, and on Windows sends it the person's login. What can't be brought in is said.
+#[test]
+fn a_file_cannot_make_us_ask_a_server() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("far.usda");
+    let far = r#"#usda 1.0
+def Material "Far" {
+    token outputs:surface.connect = <S.outputs:surface>
+    def Shader "S" { uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = <../T.outputs:rgb>
+        token outputs:surface }
+    def Shader "T" { uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @//far.invalid/share/x.usdz[a.png]@
+        float3 outputs:rgb }
+}
+def Material "Round" {
+    token outputs:surface.connect = <S.outputs:surface>
+    def Shader "S" { uniform token info:id = "UsdPreviewSurface"
+        float inputs:roughness.connect = <../S.outputs:surface>
+        token outputs:surface }
+}"#;
+    std::fs::write(&file, far).unwrap();
+    bench.run("import_materials_of", [("path", file.to_str().unwrap().into())]);
+    bench.until(|s| s.scene.material_said("Far").is_some());
+    let now = bench.0.now();
+    let pictures: Vec<_> = now
+        .scene
+        .nodes()
+        .iter()
+        .filter_map(|(_, n)| n.setting("image"))
+        .collect();
+    assert_eq!(pictures, [&folder.path().join("x.usdz").to_str().unwrap().into()]);
+    let said = bench.0.notice().unwrap().text.to_string();
+    assert!(said.contains("one material is left out: its nodes go round"), "{said}");
+}
+
+/// A length that is far off for the thing a material is on is named, and one that fits is not.
+#[test]
+fn far_too_long_bumps_are_named() {
+    use orrastra_core::far_off;
+    let bench = Bench::new();
+    let node = |scene: &mut Scene, id: &str, kind: &str, settings: &str| {
+        let Value::Map(settings) = Value::read(settings).unwrap() else {
+            panic!()
+        };
+        scene.set_node(id, Node::new(kind, settings, [0.0; 2]));
+    };
+    let mut scene = bench.0.now().scene.clone();
+    node(&mut scene, "bump", "look_bump", r#"{"distance": 1}"#);
+    let mut material = Material::usual().clone();
+    material.feed("normal", Some(("bump", "normal")));
+    let found = |scene: &Scene, longest| {
+        far_off(scene, &material, longest)
+            .iter()
+            .map(|f| f.is_large)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found(&scene, 0.1), [true]);
+    assert_eq!(found(&scene, 2.0), [false; 0]);
+    assert_eq!(found(&scene, 200_000.0), [false]);
+}
+
+/// A flat square with nodes on it: what differs from place to place is in the pictures of the file, and bumps rise along the UV map.
 #[test]
 fn nodes_go_out_as_pictures() {
     let bench = Bench::new();
@@ -667,6 +849,93 @@ fn a_material_goes_through_its_life() {
     assert_eq!((bench.many(), bench.material("a").0), (0, None));
     bench.run("undo", []);
     assert_eq!(bench.material("c").0, Some(steel));
+}
+
+/// Paint is laid over primer, scratched, moved and taken off, each as one step, and weighs what is there of it.
+#[test]
+fn layers_and_finishes_lie_on_a_material() {
+    let bench = Bench::new();
+    bench.run("new_material", [("objects", names(&["a"])), ("stuff", "steel".into())]);
+    let id = bench.material("a").0.unwrap();
+    let on = |command: &str, name: &str, value: Value| {
+        bench.run(command, [("material", Value::Text(id.clone())), (name, value)]);
+        bench.material("a").1
+    };
+    let of = |m: &Material, name: &str| -> Vec<String> {
+        let now = bench.0.now();
+        let called = |id: &Name| {
+            now.scene
+                .materials()
+                .get(id)
+                .and_then(|m| m.label())
+                .map(|l| l.to_string())
+        };
+        assert!(m.layers_of().all(|id| called(id).is_some()), "{name}");
+        m.layers_of().filter_map(called).collect()
+    };
+    on("add_material_layer", "of", "primer".into());
+    let two = on("add_material_layer", "of", "paint".into());
+    assert_eq!(of(&two, "both"), ["Primer", "Paint"]);
+    let paths: Vec<String> = two.layers().map(|l| format!("layers.{}", l.id)).collect();
+    let set = |path: &str, value: Value| {
+        let all = [
+            ("material", Value::Text(id.clone())),
+            ("param", path.into()),
+            ("value", value),
+        ];
+        bench.run("set_material_param", all);
+        bench.material("a").1
+    };
+    let thick = set(&format!("{}.thickness", paths[1]), 2e-4.into());
+    assert_eq!(thick.layers().map(|l| l.thickness).collect::<Vec<_>>(), [1e-4, 2e-4]);
+    assert_eq!(
+        set(&format!("{}.coverage", paths[1]), 3.0.into()),
+        thick,
+        "more than all is refused"
+    );
+    assert_eq!(
+        set(&format!("{}.material", paths[1]), Value::Text(id.clone())),
+        thick,
+        "not on itself"
+    );
+
+    // six square meters of both, on a cubic meter of steel
+    let now = bench.0.now();
+    let object = now.scene.objects().get("a").unwrap();
+    let portion = Portion {
+        volume: 1.0,
+        area: 6.0,
+        ..Portion::default()
+    };
+    let measure = Measure {
+        portions: vec![portion],
+        ..Measure::default()
+    };
+    let kilos = weight(&now.scene, object, || Ok(Arc::new(measure))).unwrap().kilos;
+    let stuff = |id| matter(id).unwrap().density;
+    let want = 7850.0 + 6.0 * (1e-4 * stuff("primer") + 2e-4 * stuff("paint"));
+    assert!((kilos - want).abs() < 1e-6, "{kilos} and not {want}");
+
+    bench.run(
+        "move_on_material",
+        [
+            ("material", Value::Text(id.clone())),
+            ("item", Value::Text(paths[1].as_str().into())),
+            ("way", "down".into()),
+        ],
+    );
+    assert_eq!(of(&bench.material("a").1, "moved"), ["Paint", "Primer"]);
+    bench.run("undo", []);
+    assert_eq!(bench.material("a").1, thick);
+    let polished = on("add_material_finish", "finish", "polished".into());
+    assert_eq!(polished.finishes().count(), 1);
+    assert_eq!(polished.density(), 7850.0);
+    let item = Value::Text(paths[0].as_str().into());
+    assert_eq!(of(&on("remove_on_material", "item", item), "taken off"), ["Paint"]);
+    for _ in 0..3 {
+        bench.run("undo", []);
+    }
+    assert_eq!(bench.material("a").1, two);
 }
 
 /// A node takes over how a material looks, with its numbers. Copies and pasted ones have nodes of their own.

@@ -53,6 +53,9 @@ Inner inner(Thing t, Form* f, Asked a)
     return i;
 }
 
+// A ray ends this many times as far before a surface as others.
+public static float loose = 1.0;
+
 // Whether this ray started inside of any thing it was asked about.
 public static bool began_inside = false;
 
@@ -66,7 +69,7 @@ public Marched meet_thing(Shapes* s, uint thing, Asked a, float most, inout floa
     bool begins = reached == 0.0, inside = reached < 0.0;
     if (!begins) a.near = abs(reached);
     Inner i = inner(t, f, a);
-    float wide = (a.wide + a.grows * i.enter / i.scale) * t.least, grows = a.grows * t.least / i.scale;
+    float least = t.least * loose, wide = (a.wide + a.grows * i.enter / i.scale) * least, grows = a.grows * least / i.scale;
     // a ray can only start inside of a thing when it does so inside of its box
     float asks = begins && a.asks && i.enter <= a.near * i.scale ? 0.5 * max(1.0e-3, 0.1 * wide) : 0.0;
     i.leave = min(i.leave, most * i.scale * 1.000001 + 1.0e-3);

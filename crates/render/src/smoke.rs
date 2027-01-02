@@ -6,9 +6,11 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use orrastra_field::V3;
-use orrastra_geometry::Smoke as Bricks;
+use orrastra_geometry::{CELLS, IN_BRICK, Smoke as Bricks};
 use orrastra_gpu::{Buffer, Card, Turns};
 
+use crate::fog::Fog;
+use crate::lights::{Lit, fire};
 use crate::paths::{AirOnCard, SmokeOnCard};
 use crate::placed::{box_of, sent, turned_back};
 use crate::subject::Rows;
@@ -26,13 +28,24 @@ pub struct Smoke {
     pub color: V3,
     /// Where that goes: 1 is ahead, 0 to all sides, -1 back to where it came from.
     pub leans: f32,
+    /// How many times as bright as the bricks say it glows.
+    pub bright: f32,
 }
 
 impl Smoke {
+    fn is_thick(&self) -> bool {
+        !self.bricks.is_empty() && self.thick > 0.0 && self.thick.is_finite()
+    }
+
+    pub(crate) fn glows(&self) -> bool {
+        !self.bricks.fires().is_empty() && self.bright > 0.0 && self.bright.is_finite()
+    }
+
     /// Whether it is the same smoke. Its bricks are only compared by where they are kept.
     pub(crate) fn same(&self, other: &Smoke) -> bool {
         Arc::ptr_eq(&self.bricks, &other.bricks)
-            && (self.place, self.thick, self.color, self.leans) == (other.place, other.thick, other.color, other.leans)
+            && (self.place, self.thick, self.color, self.leans, self.bright)
+                == (other.place, other.thick, other.color, other.leans, other.bright)
     }
 }
 
@@ -41,33 +54,34 @@ impl Smoke {
 pub(crate) struct Smokes(HashMap<usize, SmokeThere>);
 
 struct SmokeThere {
-    /// Where each brick is, how thick it is at most, and its corners.
-    all: [Arc<Buffer>; 3],
+    /// Where each brick is, how thick it is at most, its corners, and how they glow.
+    all: [Arc<Buffer>; 4],
     /// No other can lie in its place as long as it is held.
     _of: Arc<Bricks>,
 }
 
 impl Smokes {
-    /// All smokes of a subject as the card has them, or 0 without any. `held` gets what has to stay there for it.
+    /// All smoke and fog of a subject as the card has it, or 0 without any, and the bricks that glow as lamps. `held` gets what has to stay there for it.
     pub fn ready(
         &mut self,
         card: &Arc<Card>,
         turns: &mut Turns,
-        wanted: &[Smoke],
+        (wanted, fogs): (&[Smoke], &[Fog]),
         middle: [f64; 3],
         held: &mut Vec<Arc<Buffer>>,
-    ) -> Result<u64> {
+    ) -> Result<(u64, Vec<Lit>)> {
         let place_of = |smoke: &Smoke| Arc::as_ptr(&smoke.bricks).addr();
         // what is still shown elsewhere stays
         let is_used = |old: &SmokeThere| Arc::strong_count(&old.all[0]) > 1;
         self.0
             .retain(|at, old| is_used(old) || wanted.iter().any(|s| place_of(s) == *at));
-        let (mut all, mut boxes) = (vec![], vec![]);
+        let (mut all, mut boxes, mut fires) = (vec![], vec![], vec![]);
         for smoke in wanted {
             let Some((back, _)) = turned_back(&smoke.place) else {
                 continue; // flat, or not there at all
             };
-            if smoke.bricks.is_empty() || !(smoke.thick > 0.0 && smoke.thick.is_finite()) {
+            let (is_thick, glows) = (smoke.is_thick(), smoke.glows());
+            if !is_thick && !glows {
                 continue;
             }
             let bricks = &smoke.bricks;
@@ -80,13 +94,20 @@ impl Smokes {
                             send(bytemuck::cast_slice(bricks.places()))?,
                             send(bytemuck::cast_slice(bricks.most()))?,
                             send(bytemuck::cast_slice(bricks.corners()))?,
+                            send(bytemuck::cast_slice(bricks.glow()))?,
                         ],
                         _of: bricks.clone(),
                     })
                 }
             };
             held.extend(there.all.iter().cloned());
-            let long = bricks.bricks().map(|n| (n * orrastra_geometry::CELLS) as f32);
+            if glows {
+                fires.extend(fires_of(smoke, middle, there.all[3].address()));
+            }
+            if !is_thick {
+                continue;
+            }
+            let long = bricks.bricks().map(|n| (n * CELLS) as f32);
             boxes.push(box_of(&smoke.place, middle, [0.0; 3], long).0);
             let share = |x: f32| if x > 0.0 { x.min(1.0) } else { 0.0 };
             let [where_, most, corners] = [0, 1, 2].map(|i| there.all[i].address());
@@ -107,8 +128,9 @@ impl Smokes {
                 corners,
             });
         }
-        if all.is_empty() {
-            return Ok(0);
+        let fogs: Vec<_> = fogs.iter().filter_map(|fog| fog.on_card(middle)).collect();
+        if all.is_empty() && fires.is_empty() && fogs.is_empty() {
+            return Ok((0, fires));
         }
         let tree = Tree::new(&boxes, usize::MAX);
         let all: Vec<_> = tree.order.iter().map(|&i| all[i as usize]).collect();
@@ -130,12 +152,27 @@ impl Smokes {
             nodes: send(bytemuck::cast_slice(&nodes))?,
             all: send(bytemuck::cast_slice(&all))?,
             nodes_many,
-            spare: 0,
+            fogs_many: fogs.len() as u32,
+            fogs: send(bytemuck::cast_slice(&fogs))?,
         };
-        send(bytemuck::bytes_of(&air))
+        Ok((send(bytemuck::bytes_of(&air))?, fires))
     }
 
     pub fn bytes(&self) -> u64 {
         self.0.values().flat_map(|s| &s.all).map(|b| b.bytes()).sum()
     }
+}
+
+/// All of it that glows, as lamps. `glow`: where the card has how the corners do.
+fn fires_of(smoke: &Smoke, middle: [f64; 3], glow: u64) -> impl Iterator<Item = Lit> {
+    let cell = [0, 1, 2].map(|k| smoke.place.map(|row| row[k]));
+    smoke.bricks.fires().iter().filter_map(move |one| {
+        let start = |r: usize| smoke.place[r][3] - middle[r];
+        let at = std::array::from_fn(|r| start(r) + (0..3).map(|k| cell[k][r] * one.at[k] as f64).sum::<f64>());
+        let sides = cell.map(|side| side.map(|x| x * one.cells as f64));
+        let [x, y, z] = one.at.map(|c| (c % CELLS) as u32);
+        let part = x | y << 3 | z << 6 | (one.cells as u32) << 9;
+        let glow = glow + (4 * IN_BRICK * one.glow) as u64;
+        fire(at, sides, part, one.mean.map(|m| m * smoke.bright), smoke.bright, glow)
+    })
 }

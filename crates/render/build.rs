@@ -27,19 +27,22 @@ pub fn main() {
             (&["PIECES"], &paths),
             (&[], &paths),
             (&["FORMULAS", "GLASS"], &["shaders/surfaces.slang"]),
+            (&["MOVES", "PIECES"], &["shaders/deep.slang"]),
             (&["HAIR"], &["tests/strand_rays.slang"]),
             (&["HAIR", "PIECES"], &["shaders/solid.slang"]),
+            (&["BEVELS"], &["shaders/solid.slang"]),
             (
                 &["PIECES"],
                 &["shaders/solid.slang", "shaders/sort.slang", "tests/meet.slang"],
             ),
             (&["HAIR", "PIECES", "TURNED"], &["shaders/solid.slang"]),
             (&["PIECES", "TURNED"], &["shaders/solid.slang"]),
-            (&["TURNED"], &["shaders/wires.slang"]),
+            (&["TURNED"], &["shaders/solid.slang", "shaders/wires.slang"]),
             (
                 &[],
                 &[
                     "shaders/calm.slang",
+                    "shaders/deep.slang",
                     "shaders/look.slang",
                     "shaders/moved.slang",
                     "shaders/queues.slang",

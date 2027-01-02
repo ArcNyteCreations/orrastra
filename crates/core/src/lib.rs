@@ -20,6 +20,7 @@ mod family;
 mod finals;
 mod folders;
 mod follow;
+mod forest;
 mod gltf_out;
 mod graph;
 mod home;
@@ -27,6 +28,7 @@ mod journal;
 mod keyed;
 mod kit;
 mod leaving;
+mod lengths;
 mod lines;
 mod look;
 mod memory;
@@ -73,9 +75,9 @@ pub use commands::{AXES, HasSections, sections_of};
 pub use commands::{
     Adding, Args, BEVEL, Command, EXAMPLES, Image, LoopLines, MOST_CUTS, MirrorPlane, Repeats, Run, STEPS, Unseen,
     Where, WhichStep, adding, bevel_of, beveled_by, chance, command, commands, copies_now, count_pattern,
-    custom_values, has_mirrors, help, hidden_as_written, hidden_parts, is_left_over, is_off, kept_planes, layers_stay,
-    link, loop_lines, mirror_plane, names_things, nearby, painted_by, read_hidden, repeats, saved, sculpted_by, unused,
-    with_ids, with_labels,
+    custom_values, has_mirrors, help, hidden_as_written, hidden_parts, is_left_over, is_masked, is_off, kept_planes,
+    layers_stay, link, loop_lines, mirror_plane, names_things, nearby, onto_now, onto_what_is_gone, painted_by,
+    projected_by, read_hidden, repeats, saved, sculpted_by, unused, went_onto, with_ids, with_labels,
 };
 pub use complete::{Offered, complete};
 pub use cutters::{cutter_of, cutter_says, way_of};
@@ -90,9 +92,11 @@ pub use finals::{
     now_in_words, sound_of_video, step, unfinished,
 };
 pub use folders::Folders;
+pub use forest::{Woods, forest};
 pub use home::{Home, Recent};
 pub use kit::KitPiece;
 pub use leaving::{Leaving, MaterialFile};
+pub use lengths::{FarOff, far_off};
 pub use lines::{line, lines, python as python_value};
 pub use look::{
     Aim, Alone, Arrange, Channel, Colors, Compare, Editor, Go, Kinds, Look, Navigation, Only, Opens, Outline, Pie,

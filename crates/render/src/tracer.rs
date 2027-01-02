@@ -14,11 +14,12 @@ use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::calm::{self, Calm, Grainy};
 use crate::camera::{Projection, View};
+use crate::detail::{Details, Eyes, Watched};
 use crate::pace::Pace;
 use crate::pages::Crowds;
 use crate::paths::{
-    Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, ShutterOnCard, SubjectOnCard, Told, USED,
-    ViewOnCard,
+    Counts, Engine, GIVEN, PATH, Pixels, SHADOW_RAY, SUM, SUMS, ShapesOnCard, ShutterOnCard, SubjectOnCard, Told,
+    UNDER, USED, ViewOnCard,
 };
 use crate::placed::{Pictures, SubjectThere, sent};
 use crate::plain::{Plains, Wires};
@@ -31,6 +32,7 @@ use crate::subject::Subject;
 
 /// Where the groups of each step lie in [`Counts`], for the card to read.
 const GROUPS: u64 = std::mem::offset_of!(Counts, groups) as u64;
+const DEEP_GROUPS: u64 = std::mem::offset_of!(Counts, deep_groups) as u64;
 const COUNTS: u64 = size_of::<Counts>() as u64;
 /// Bytes of a pixel in shaders/grainy.slang.
 const GRAINY: u64 = 28;
@@ -188,6 +190,8 @@ struct Pool {
     /// Every path once: what `free` holds at first.
     all: Buffer,
     counts: Buffer,
+    /// The queue of paths under a surface, and what each needs there. Made with the first picture that has such.
+    deep: Option<[Buffer; 2]>,
 }
 
 impl Pool {
@@ -202,7 +206,18 @@ impl Pool {
             rings: Buffer::new(card, 3 * 2 * many * 4, Memory::Card)?,
             all: sent(card, turns, bytemuck::cast_slice(&all))?,
             counts: Buffer::new(card, COUNTS, Memory::Card)?,
+            deep: None,
         })
+    }
+
+    /// Where those are.
+    fn deep(&mut self, card: &Arc<Card>) -> Result<[u64; 2]> {
+        if self.deep.is_none() {
+            let many = u64::from(self.most);
+            let new = |bytes| Buffer::new(card, many * bytes, Memory::Card);
+            self.deep = Some([new(2 * 4)?, new(UNDER)?]);
+        }
+        Ok(self.deep.as_ref().expect("just made").each_ref().map(Buffer::address))
     }
 
     fn ring(&self, i: u64) -> u64 {
@@ -211,8 +226,9 @@ impl Pool {
 
     fn bytes(&self) -> u64 {
         [&self.paths, &self.shadows, &self.rings, &self.all, &self.counts]
+            .into_iter()
+            .chain(self.deep.iter().flatten())
             .map(Buffer::bytes)
-            .iter()
             .sum()
     }
 }
@@ -430,6 +446,9 @@ pub struct Load {
     pub slow: u32,
 }
 
+/// What large geometries may take on the card unless someone says else.
+const ROOM: u64 = 1 << 30;
+
 pub struct Tracer {
     card: Arc<Card>,
     limits: Limits,
@@ -447,6 +466,9 @@ pub struct Tracer {
     plain: Plains,
     pictures: Pictures,
     crowds: Crowds,
+    /// Once something large is looked at.
+    details: Option<Details>,
+    room: u64,
     subject: Option<SubjectThere>,
     /// For plain views, made when one is asked for first.
     solid: Option<Solid>,
@@ -518,6 +540,8 @@ impl Tracer {
             plain: Plains::default(),
             pictures: Pictures::default(),
             crowds: Crowds::default(),
+            details: None,
+            room: ROOM,
             first,
             to_screen,
             rest,
@@ -593,7 +617,8 @@ impl Tracer {
         );
         ensure!((1..1 << 18).contains(&quality.samples), "1 to 262,143 samples a pixel");
         ensure!((1..=63).contains(&quality.bounces), "1 to 63 bounces");
-        ensure!(subject.crowds.is_empty(), "crowds are for plain views");
+        let whole = subject.crowds.is_empty() && subject.larges.is_empty();
+        ensure!(whole, "crowds and levels of detail are for plain views");
         self.engine = None;
         self.exposed.clear();
         self.saving = None;
@@ -613,6 +638,10 @@ impl Tracer {
         if self.pool.is_none() {
             self.pool = Some(Pool::new(&self.card, &mut self.turns, self.limits.paths)?);
         }
+        let deep = match (&self.subject, &mut self.pool) {
+            (Some(there), Some(pool)) if there.has.deep => pool.deep(&self.card)?,
+            _ => [0; 2],
+        };
         let (there, pixels, pool) = (self.subject.as_ref(), self.pixels.as_ref(), self.pool.as_ref());
         let (there, pixels) = (there.expect("just made"), pixels.expect("just made"));
         let pool = pool.expect("just made");
@@ -688,6 +717,8 @@ impl Tracer {
             aims: there.aims.0,
             aims_many: if throws { there.aims.1 } else { 0 },
             spare: 0,
+            deep: deep[0],
+            unders: deep[1],
         };
         self.counted = Counts {
             free: [0, pool.most],
@@ -853,6 +884,54 @@ impl Tracer {
         solid.lit(&mut self.turns, &mut self.load, &aim, looks, pane, light, into)
     }
 
+    /// Who looks at what in the plain views that come. Large geometries get as fine as that needs, beside the pictures, and what nobody looks
+    /// at goes.
+    pub fn watch<'a>(&mut self, all: impl Iterator<Item = (&'a Plainly, [u32; 2])>) -> Result<()> {
+        let all = all.filter(|(plainly, _)| !plainly.subject.larges.is_empty());
+        let watched = all.map(|(plainly, size)| Watched {
+            larges: plainly.subject.larges.clone(),
+            eyes: Eyes {
+                view: plainly.view,
+                size,
+            },
+            is_clear: plainly.looks.clear.is_some(),
+        });
+        self.watches(watched.collect())
+    }
+
+    fn watches(&mut self, watched: Vec<Watched>) -> Result<()> {
+        if watched.is_empty() {
+            self.details = None;
+            return Ok(());
+        }
+        // after something went wrong, as for want of room, it begins anew
+        if self.details.as_ref().is_none_or(Details::is_over) {
+            self.details = Some(Details::new(&self.card, self.limits.page)?);
+        }
+        self.details.as_ref().expect("just made").watch(watched, self.room);
+        Ok(())
+    }
+
+    /// Large geometries may take so many bytes on the card.
+    pub fn room(&mut self, bytes: u64) {
+        self.room = bytes;
+    }
+
+    /// Something finer of a large geometry is on its way, and how many states there were: the last picture is old once that changes.
+    pub fn details(&self) -> (bool, u64) {
+        self.details.as_ref().map_or((false, 0), |d| (d.works(), d.number()))
+    }
+
+    /// Bytes of the card's memory that large geometries take, which [`Tracer::memory`] counts too.
+    pub(crate) fn memory_of_details(&self) -> u64 {
+        self.details.as_ref().map_or(0, Details::bytes)
+    }
+
+    /// How many times farther from the real shapes large geometries are than they would be with more room.
+    pub fn coarse(&self) -> f64 {
+        self.details.as_ref().map_or(0.0, Details::coarse)
+    }
+
     /// Works out what every pixel sees first, and waits for the card.
     pub fn see(&mut self, pane: &mut Pane, subject: &Arc<Subject>, view: &View, number: Option<u32>) -> Result<()> {
         self.sees(pane, subject, view, number, false)
@@ -868,6 +947,13 @@ impl Tracer {
     ) -> Result<()> {
         self.solid()?;
         let (size, wires) = (pane.size(), Wires::of(view, pane.size()));
+        if self.details.is_none() && !subject.larges.is_empty() {
+            self.watches(vec![Watched {
+                larges: subject.larges.clone(),
+                eyes: Eyes { view: *view, size },
+                is_clear: false,
+            }])?;
+        }
         let fits =
             |p: &Arc<Placed>| Arc::ptr_eq(&p.of, subject) && view.counts_from(p.there.middle) && p.there.holds(&wires);
         let had = pane.there.take(); // gone before the next one comes, or the card has to hold two
@@ -876,7 +962,17 @@ impl Tracer {
             .filter(fits)
             .or_else(|| self.plainly.iter().filter_map(Weak::upgrade).find(fits));
         let there = match known {
-            Some(there) => there,
+            Some(there) if there.there.is_newest(self.details.as_ref()) => there,
+            Some(old) => {
+                let details = self.details.as_ref().context("nobody watches it")?;
+                let there = old.there.newer(&self.card, &mut self.turns, details, subject)?;
+                let new = Arc::new(Placed {
+                    of: subject.clone(),
+                    there,
+                });
+                self.plainly.push(Arc::downgrade(&new));
+                new
+            }
             None => {
                 let there = self.put(subject, view, size)?;
                 let new = Arc::new(Placed {
@@ -912,6 +1008,7 @@ impl Tracer {
             &mut self.plain,
             &mut self.pictures,
             &mut self.crowds,
+            self.details.as_ref(),
             subject,
             view.middle(),
             self.limits.page,
@@ -933,14 +1030,18 @@ impl Tracer {
         };
         let fits = |p: &Placed| {
             let same = looks.marked.as_ref().is_some_and(|m| Arc::ptr_eq(&p.of, m));
-            same && view.counts_from(p.there.middle) && p.there.holds(&aim.wires)
+            let newest = p.there.is_newest(self.details.as_ref());
+            same && newest && view.counts_from(p.there.middle) && p.there.holds(&aim.wires)
         };
         pane.marked.take_if(|p| !fits(p));
-        let all = pane.there.as_ref().map(|p| (&p.of.things, &p.of.crowds, &p.of.moves));
+        let all = pane
+            .there
+            .as_ref()
+            .map(|p| (&p.of.things, &p.of.crowds, &p.of.larges, &p.of.moves));
         pane.all_marked = looks
             .marked
             .as_ref()
-            .is_some_and(|m| all == Some((&m.things, &m.crowds, &m.moves)));
+            .is_some_and(|m| all == Some((&m.things, &m.crowds, &m.larges, &m.moves)));
         if pane.all_marked {
             pane.marked = None;
             return Ok(());
@@ -1012,6 +1113,10 @@ impl Tracer {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
         let (has, lamps) = (self.has(), self.subject.as_ref().is_some_and(|s| s.lamps));
         let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, has, lamps)?;
+        let deep = match has.deep {
+            true => Some(rest.deep(&self.card, has)?),
+            false => None,
+        };
         let throws = match self.throws {
             true => Some(rest.throws(&self.card, self.limits.own_walk, has)?),
             false => None,
@@ -1038,7 +1143,7 @@ impl Tracer {
                 .zip(took(work.times(), "shadows"))
                 .map(|(a, b)| a + b);
             let cost = [
-                counts.spent as f32 + counts.shadow_spent as f32,
+                counts.spent as f32 + counts.shadow_spent as f32 + counts.deep_spent as f32,
                 counts.slow_spent as f32,
             ];
             let every = cost[0] + cost[1];
@@ -1053,7 +1158,7 @@ impl Tracer {
             self.load.longest = self.load.longest.max(all);
             // what an older picture's work took says nothing about this one
             if sent.picture == self.picture {
-                self.pace[0].took(sent.most[0], counts.many[1], bounces);
+                self.pace[0].took(sent.most[0], counts.many[1].max(counts.deep_many), bounces);
                 self.pace[1].took(sent.most[1], counts.many[2], slow);
                 if let Some(time) = time.filter(|t| *t > 0.05) {
                     let speed = every / time;
@@ -1071,7 +1176,8 @@ impl Tracer {
                 let c = &counts;
                 // only when neither this work nor one that is still in line may have begun some
                 let ends = sent.ends && self.slots.iter().flat_map(|s| &s.sent).all(|s| s.ends);
-                self.still = ends && c.ready[0] == c.ready[1] && c.slow[0] == c.slow[1] && self.done.samples == c.begun;
+                let empty = [c.ready, c.slow, c.deep].iter().all(|q| q[0] == q[1]);
+                self.still = ends && empty && self.done.samples == c.begun;
                 self.load.ready = c.ready[1].wrapping_sub(c.ready[0]);
                 self.load.slow = c.slow[1].wrapping_sub(c.slow[0]);
                 self.counted = counts;
@@ -1109,8 +1215,10 @@ impl Tracer {
         work.compute_by(&rest.make, &told, counts, GROUPS);
         work.part("bounces");
         // The slow rays beside the bounces: a single one of them can take as long as thousands of quick ones, and nothing should wait for it.
-        // The two have no path in common, and what both write is only ever added to.
-        work.compute_beside(&[(bounce, GROUPS + 12), (slow, GROUPS + 24)], &told, counts);
+        // And those under a surface. They have no path in common, and what several write is only ever added to.
+        let beside = [(bounce, GROUPS + 12), (slow, GROUPS + 24)];
+        let beside: Vec<_> = beside.into_iter().chain(deep.map(|d| (d, DEEP_GROUPS))).collect();
+        work.compute_beside(&beside, &told, counts);
         if let Some(throws) = throws {
             work.compute_by(throws, &told, counts, GROUPS + 36);
         }
@@ -1187,6 +1295,7 @@ impl Tracer {
                 + self.plain.bytes()
                 + self.pictures.bytes()
                 + self.crowds.bytes()
+                + self.memory_of_details()
                 + self.subject.as_ref().map_or(0, |s| s.bytes),
         ]
     }

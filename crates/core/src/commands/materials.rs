@@ -7,12 +7,12 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow, bail, ensure};
 use orrastra_nodes::on_principled;
 use orrastra_scene::{
-    DISPLACEMENT, Kind, MATTER, MODELS, Map, Material, Matter, NORMAL, Name, SURFACE, Setting, Value, material_setting,
-    material_settings, matter, stem,
+    DISPLACEMENT, Kind, MATTER, MODELS, Map, Material, Matter, NORMAL, Name, OnTop, READY_FINISHES, SURFACE, Setting,
+    Value, material_setting, material_settings, matter, stem,
 };
 
 use super::settings::{Count, Task, params};
-use super::{Args, Command, PICKED, Run, command, maybe, new, objects, one_of, plain, text};
+use super::{Args, Command, PICKED, Run, command, maybe, new, number, objects, one_of, plain, text};
 use crate::Edit;
 
 pub(super) fn list() -> Vec<Command> {
@@ -163,6 +163,90 @@ pub(super) fn list() -> Vec<Command> {
             )
         },
         Command {
+            words: "shader paint primer coat varnish oil film coating thickness",
+            inputs: vec![
+                which("The one below, by its name or id"),
+                text(
+                    "of",
+                    "Of",
+                    "What the layer is: a material by its name or id, or something like oak, glass or plastic",
+                ),
+                Setting {
+                    unit: "m".into(),
+                    ..number("thickness", "Thickness", "How thick it lies", 1e-4)
+                },
+                new(),
+            ],
+            long: true,
+            ..plain(
+                "add_material_layer",
+                "Add a Layer to a Material...",
+                ("Object", 6),
+                "Lay paint, primer, varnish or oil on a material, so thick. It lies on top of the layers that are there",
+                change(add_layer),
+            )
+        },
+        Command {
+            words: "shader polished brushed matte satin cast sandblasted dusty surface",
+            inputs: vec![
+                which("Its name or id"),
+                one_of(
+                    "finish",
+                    "Finish",
+                    "How its surface was worked",
+                    &READY_FINISHES.each_ref().map(|f| f.id),
+                ),
+                new(),
+            ],
+            long: true,
+            ..plain(
+                "add_material_finish",
+                "Add a Finish to a Material...",
+                ("Object", 6),
+                "Say how the surface of a material was worked. It stays the same material and weighs the same",
+                change(add_finish),
+            )
+        },
+        Command {
+            words: "shader delete layer finish coat",
+            inputs: vec![which("Its name or id"), on_top()],
+            long: true,
+            ..plain(
+                "remove_on_material",
+                "Take a Layer or Finish off a Material...",
+                ("Object", 6),
+                "Take away what lies on a material. What the layer was made of stays in the scene",
+                change(|e, a| {
+                    let (id, mut new, list, item) = lying(e, a)?;
+                    new.take_off(list, &item);
+                    e.put_material(&id, new);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
+            words: "shader order up down layer finish coat",
+            inputs: vec![
+                which("Its name or id"),
+                on_top(),
+                one_of("way", "Way", "Up is farther out", &["up", "down"]),
+            ],
+            long: true,
+            ..plain(
+                "move_on_material",
+                "Move a Layer or Finish of a Material...",
+                ("Object", 6),
+                "Put a layer or a finish above or below the next one",
+                change(|e, a| {
+                    let (id, mut new, list, item) = lying(e, a)?;
+                    let by = if a.text("way") == "up" { 1 } else { -1 };
+                    ensure!(new.move_on_top(list, &item, by), "There is none for it to go past");
+                    e.put_material(&id, new);
+                    Ok(())
+                }),
+            )
+        },
+        Command {
             words: "shader glow shield beam force field hologram plasma effect",
             inputs: vec![
                 objects(),
@@ -226,6 +310,67 @@ fn make(edit: &mut Edit, args: &Args) -> Result<()> {
     } else {
         give(edit, &all, Some(&id))
     }
+}
+
+/// What lies on a material, as scripts call it.
+fn on_top() -> Setting {
+    text(
+        "item",
+        "Which",
+        "As in the path of its settings: layers.~l1, or finishes.~f1. The topmost one: layers, or finishes",
+    )
+}
+
+/// The material with what lies on it, and which one of those is meant.
+fn lying(edit: &Edit, args: &Args) -> Result<(Name, Material, OnTop, Name)> {
+    let id = named(args)?;
+    let of = known(edit, &id)?;
+    let item = args.text("item");
+    let (list, which) = item.split_once('.').unwrap_or((item, ""));
+    let list = OnTop::of(list).ok_or_else(|| anyhow!("Which one? Such as layers.~l1 or finishes.~f1"))?;
+    let all = of.on_top(list);
+    let found = match which {
+        "" => all.last(),
+        which => all.iter().find(|(id, _)| ***id == *which),
+    };
+    let found = found
+        .map(|(id, _)| (*id).clone())
+        .ok_or_else(|| anyhow!("The material has no {item}"))?;
+    Ok((id, of, list, found))
+}
+
+fn add_layer(edit: &mut Edit, args: &Args) -> Result<()> {
+    let id = named(args)?;
+    let mut new = known(edit, &id)?;
+    let called = args.text("of");
+    ensure!(!called.is_empty(), "What is the layer made of?");
+    let said = edit.state.scene.material_said(called).map(|(id, _)| id.clone());
+    let of = match said {
+        Some(of) => of,
+        None => {
+            let of = stuff(called)?;
+            let label = edit.state.scene.free_material_label(of.name);
+            let id = edit.id()?;
+            edit.put_material(&id, Material::new(&label, of));
+            id
+        }
+    };
+    ensure!(
+        of != id,
+        "A material can't lie on itself. Make a second one for the layer"
+    );
+    new.add_layer(&edit.id()?, &of, args.number("thickness").max(0.0));
+    edit.put_material(&id, new);
+    Ok(())
+}
+
+fn add_finish(edit: &mut Edit, args: &Args) -> Result<()> {
+    let id = named(args)?;
+    let mut new = known(edit, &id)?;
+    let ready = READY_FINISHES.iter().find(|f| f.id == args.text("finish"));
+    new.add_finish(&edit.id()?, ready.ok_or_else(|| anyhow!("There is no such finish"))?);
+    edit.put_material(&id, new);
+    Ok(())
 }
 
 const ENERGY: &str = "add_energy_surface";
@@ -323,7 +468,7 @@ fn remove(edit: &mut Edit, args: &Args) -> Result<()> {
     if scene.default_material().is_some_and(|(default, _)| *default == id) {
         edit.scene().set_default_material(None);
     }
-    let above = |m: &Arc<Material>| m.layers().any(|l| *l == id);
+    let above = |m: &Arc<Material>| m.layers_of().any(|l| *l == id);
     let scene = &edit.state.scene;
     let above: Vec<(Name, Material)> = scene
         .materials()
@@ -365,7 +510,8 @@ fn set(edit: &mut Edit, args: &Args) -> Result<()> {
     let mut count = Count::default();
     let scene = &edit.state.scene;
     count.each(&Task::all(args)?, |task| {
-        let Some(s) = material_setting(task.setting()) else {
+        let on_top = new.setting_on_top(task.setting());
+        let Some(s) = material_setting(task.setting()).or(on_top.as_ref()) else {
             let all = orrastra_scene::material_settings(new.model()).flat_map(|(_, all)| all);
             bail!(
                 "A material has no setting {}{}",
@@ -405,6 +551,14 @@ fn set(edit: &mut Edit, args: &Args) -> Result<()> {
                 if let Some(of) = plain.filter(|_| first) {
                     new.look_like(of);
                 }
+                Ok(false)
+            }
+            path if path.starts_with("layers.") && path.ends_with(".material") => {
+                let called = task.to(s).and_then(|v| Some(v.text()?.to_owned())).unwrap_or_default();
+                let of = scene.material_said(&called).map(|(id, _)| id.clone());
+                let of = of.ok_or_else(|| anyhow!("There is no material {called}"))?;
+                ensure!(of != id, "A material can't lie on itself");
+                new.set(path, Value::Text(of));
                 Ok(false)
             }
             "made_of.density" if task.is_default() => {
@@ -489,7 +643,11 @@ pub(super) fn by_node(edit: &mut Edit, id: &Name) -> Result<()> {
 fn feed(edit: &mut Edit, args: &Args) -> Result<()> {
     let (id, to, node) = (named(args)?, args.text("param"), args.text("node"));
     let mut new = known(edit, &id)?;
-    let setting = material_setting(to).filter(|s| matches!(s.kind, Kind::Number(_) | Kind::Color(_)));
+    let on_top = new.setting_on_top(to);
+    let setting = material_setting(to).or(on_top.as_ref());
+    // the marks of a tool are the same all over
+    let setting = setting.filter(|s| !s.id.starts_with("finishes.") || s.id.ends_with(".amount"));
+    let setting = setting.filter(|s| matches!(s.kind, Kind::Number(_) | Kind::Color(_)));
     let looks = setting.is_some_and(|s| !s.id.starts_with("made_of."));
     if !looks && ![SURFACE, NORMAL, DISPLACEMENT].contains(&to) {
         let all = MODELS

@@ -70,6 +70,29 @@ fn smoke_is_as_its_settings_say() {
         // the corner of its box
         assert_eq!(with(1.0).bricks.corners()[0] & 0xffff, 0, "{shape}");
     }
+    // a hotter fire is brighter and bluer, and only one that is switched on glows
+    let hot = |kelvin: f64, fire: bool| {
+        let settings = [
+            ("shape", "flame".into()),
+            ("cells", 32.0.into()),
+            ("fire", fire.into()),
+            ("temperature", kelvin.into()),
+        ];
+        let fire = smoke(&works, settings);
+        let sum = |k: usize| {
+            fire.bricks
+                .fires()
+                .iter()
+                .map(|f| f64::from(f.mean[k]) * (f.cells * f.cells * f.cells) as f64)
+                .sum::<f64>()
+                * fire.bright
+        };
+        [sum(0), sum(1), sum(2)]
+    };
+    let [red, yellow] = [1200.0, 1800.0].map(|k| hot(k, true));
+    assert!(yellow[0] > 50.0 * red[0] && red[0] > 0.0, "{red:?} {yellow:?}");
+    assert!(red[1] / red[0] < yellow[1] / yellow[0], "{red:?} {yellow:?}");
+    assert_eq!(hot(1800.0, false), [0.0; 3]);
     let [white, black] = [1.0, 0.0].map(|c| smoke(&works, [("cells", 32.0.into()), ("color", [c; 3].into())]));
     assert!(Arc::ptr_eq(&white.bricks, &black.bricks) && white.color != black.color);
 }

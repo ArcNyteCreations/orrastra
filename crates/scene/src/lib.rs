@@ -21,6 +21,7 @@ mod matter;
 mod motion;
 mod movers;
 mod objects;
+mod on_top;
 pub mod one_file;
 pub mod outside;
 mod piece;
@@ -48,14 +49,17 @@ pub use files::{How, keep_theirs, next_name, older, open, save, write_whole};
 pub use groups::GROUP;
 pub use ids::{Ids, is_id, new_id};
 pub use kinds::{DrawnAs, Kind, NodeKind, Range, Setting, Socket, hardware_reads, kind, kinds, read_setting};
-pub use materials::{DISPLACEMENT, FROM_FILE, MODELS, Material, NORMAL, SURFACE, material_setting, material_settings};
+pub use materials::{
+    DISPLACEMENT, FROM_FILE, LAYERS_PART, MODELS, Material, NORMAL, SURFACE, material_setting, material_settings,
+};
 pub use matrix::{
-    Matrix, Order, Rotation, STILL, Turn, V3, across, after, back, dot, flipped, lengths, minus, nearest, neat, onto,
-    plus, sized, standing, stretch_of, stretched, turned, unit, volume, way,
+    Matrix, Order, Rotation, STILL, Turn, V3, across, after, axis_of, back, dot, flipped, lengths, minus, nearest,
+    neat, onto, plus, sized, standing, stretch_of, stretched, turned, unit, volume, way,
 };
 pub use matter::{MATTER, Matter, matter};
 pub use motion::{curve_shape, held_frame, motion, still_frames};
 pub use objects::{DIMENSIONS, Delta, Object, PLACE, Transform, object_setting, object_settings};
+pub use on_top::{Finish, Grain, Layer, OnTop, READY_FINISHES, ReadyFinish, on_top_setting};
 pub use piece::ON_CANVAS;
 pub use piece::replace_names;
 pub use places::{Moment, Places, keep};

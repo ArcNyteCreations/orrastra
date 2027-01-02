@@ -375,7 +375,7 @@ fn a_material_with_extensions_comes_whole() {
             "KHR_materials_iridescence": {"iridescenceFactor": 1, "iridescenceThicknessMinimum": 100,
                 "iridescenceThicknessMaximum": 500, "iridescenceThicknessTexture": {"index": 0}}}},
         {"name": "Glass", "extensions": {"KHR_materials_transmission": {"transmissionFactor": 1},
-            "KHR_materials_volume": {"thicknessFactor": 0.1, "attenuationColor": [1, 0, 0], "attenuationDistance": 1}}},
+            "KHR_materials_volume": {"thicknessFactor": 0.1, "attenuationColor": [1, 0, 0], "attenuationDistance": 0.5}, "KHR_materials_dispersion": {"dispersion": 0.3}}},
         {"name": "Sign", "pbrMetallicRoughness": {"baseColorFactor": [0, 1, 0, 1]}, "extensions": {"KHR_materials_unlit": {}}},
         {"name": "Old", "extensions": {"KHR_materials_pbrSpecularGlossiness":
             {"diffuseFactor": [0, 0, 1, 1], "glossinessFactor": 0.75, "specularFactor": [0.5, 0.5, 0.5]}}},
@@ -429,7 +429,8 @@ fn a_material_with_extensions_comes_whole() {
     assert_eq!((bubble.film, bubble.film_ior), (500.0, 1.3));
     let film = &bubble.pictures[0];
     assert_eq!((film.gives, film.by, film.plus), (Gives::Film, 400.0, 100.0));
-    assert_eq!(glass.lost, ["color that deepens with its thickness"]);
+    assert_eq!((glass.inside, glass.splits), (([1.0, 0.0, 0.0], 0.5), 0.3));
+    assert!(glass.lost.is_empty() && glass.kept.is_none());
     assert!(sign.unlit && sign.color == [0.0, 1.0, 0.0]);
     assert_eq!((old.metallic, old.roughness, old.ior), (0.0, 0.25, 1000.0));
     assert_eq!((old.color, old.specular_color), ([0.0, 0.0, 1.0], [0.5; 3]));

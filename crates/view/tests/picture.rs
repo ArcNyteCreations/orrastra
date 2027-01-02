@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use orrastra_core::{Args, Camera, Desk, Edit, State, Urgency, change, command, hall as practice};
 use orrastra_field::Gauge;
-use orrastra_gpu::{Card, Turns};
+use orrastra_gpu::Turns;
 use orrastra_nodes::{Data, Time, Wrong};
 use orrastra_scene::{Action, Map, Matrix, Name, Node, Object, Scene, Value, Wire};
 use orrastra_view::{HOLD, Parts, Region, Shown, Subjects, Surfaces, Tells, Viewer, reach, small};
@@ -36,7 +36,7 @@ fn in_strips(
 /// to notice by itself, before it draws all of them.
 #[test]
 fn a_picture_that_would_take_too_long_stays_rough() {
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let mut turns = Turns::new(&card).unwrap();
     let desk = Desk::open(|| {});
     for kind in ["field_box", "box_mesh"] {
@@ -78,7 +78,7 @@ fn a_picture_that_would_take_too_long_stays_rough() {
 /// the mouse is on comes and goes without starting that anew.
 #[test]
 fn edges_are_smooth_at_rest() {
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let size = [240, 136];
     // more than once, as images of new viewers get the places of those that are gone, the card's first one as well
@@ -140,7 +140,7 @@ fn edges_are_smooth_at_rest() {
 /// holes: the line around it was torn into specks.
 #[test]
 fn what_is_picked_is_seen_in_the_face_of_another() {
-    let (card, desk) = (Arc::new(Card::open(None).unwrap()), Desk::open(|| {}));
+    let (card, desk) = (stage::card(), Desk::open(|| {}));
     let size = [960, 720];
     let text = r#"{"format": {"name": "orrastra-scene", "version": 2}, "graph": {
         "nodes": {"box": {"type": "field_box"}, "cut": {"type": "cut", "params":
@@ -191,7 +191,7 @@ fn what_is_picked_is_seen_in_the_face_of_another() {
 /// In X-ray whatever is in front lets through what is behind it, recipes, triangles and lines alike and in any order.
 #[test]
 fn xray_shows_what_is_behind() {
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let mut camera = Camera::FIRST;
     camera.distance = 8.0;
@@ -243,7 +243,7 @@ fn xray_shows_what_is_behind() {
 /// Faces are blue from the front and red from the back, also of what is mirrored. Stripes are dark and bright on what is round.
 #[test]
 fn a_surface_shows_its_sides_and_its_stripes() {
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let size = [160, 90];
     let mut look = |kind: &str, place: &str, distance: f64, stripes: bool| {
@@ -290,7 +290,7 @@ fn a_surface_shows_its_sides_and_its_stripes() {
 /// In numbers of the card, 100 km from the origin is no place for a part of 2 mm.
 #[test]
 fn a_tiny_part_far_away_is_drawn_as_well() {
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, desk) = (Turns::new(&card).unwrap(), Desk::open(|| {}));
     let pictures = [0.0, 1e5].map(|x| {
         let place = format!(r#"{{"location": [{x}, 0, 0], "rotation": [10, 20, 30], "scale": [0.002, 0.002, 0.002]}}"#);
@@ -327,7 +327,7 @@ fn a_tiny_part_far_away_is_drawn_as_well() {
 #[test]
 fn a_click_picks_what_is_seen() {
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, mut viewer) = (
         Turns::new(&card).unwrap(),
         Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap(),
@@ -496,7 +496,7 @@ fn a_box_takes_what_rays_find_in_it() {
 #[test]
 fn zoomed_in_without_perspective_nothing_goes_missing() {
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, mut viewer) = (
         Turns::new(&card).unwrap(),
         Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap(),
@@ -554,7 +554,7 @@ fn no_click_goes_through_a_flat_mesh() {
 #[test]
 fn scale_looks_like_size() {
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, mut viewer) = (
         Turns::new(&card).unwrap(),
         Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap(),
@@ -1334,7 +1334,7 @@ fn shapes_made_of_themselves_do_no_harm() {
 #[test]
 fn lines_and_points_are_picked_where_they_are_seen() {
     let desk = Desk::open(|| {});
-    let card = Arc::new(Card::open(None).unwrap());
+    let card = stage::card();
     let (mut turns, mut viewer) = (
         Turns::new(&card).unwrap(),
         Viewer::new(&card, desk.jobs(), desk.card_memory().share()).unwrap(),
