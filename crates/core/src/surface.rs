@@ -179,7 +179,10 @@ impl Surface {
     }
 
     fn mixed(shader: &Shader) -> Surface {
-        let parts = &shader.parts;
+        let plain: Vec<Option<Part>> = shader.parts.iter().map(Part::hair_as_surface).collect();
+        let is_hair = plain.iter().any(Option::is_some);
+        let parts = plain.into_iter().zip(&shader.parts);
+        let parts: &Vec<Part> = &parts.map(|(p, own)| p.unwrap_or_else(|| own.clone())).collect();
         let mut lost: Vec<String> = vec![];
         if parts.len() > 1 {
             lost.push(format!(
@@ -192,6 +195,10 @@ impl Surface {
                 lost.push(what.into());
             }
         };
+        says(
+            is_hair,
+            "how light goes through hair: it goes out as a surface in the color of much hair",
+        );
         says(
             parts.iter().any(|p| matches!(p.lobe, Lobe::Toon | Lobe::ToonShine)),
             "its light in steps, as in a cartoon",

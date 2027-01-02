@@ -7,6 +7,7 @@ mod checks;
 mod dice;
 mod exact;
 mod glass;
+mod hair;
 mod lamps;
 mod lens;
 mod moving;

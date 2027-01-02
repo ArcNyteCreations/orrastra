@@ -68,6 +68,7 @@ public Spot spot_of(Shapes* s, Asked a, Met met, uint bounce, uint history, floa
     spot.least_alpha = 0.0;
     spot.part = t.part;
     spot.met = met;
+    spot.strand = t.strand;
     spot.material = material_of(s, met);
     spot.outside = 1.0;
     spot.deep = false;
@@ -184,8 +185,8 @@ public bool on_the_way(Subject* s, inout Path p, Asked a, Chance chance, uint tu
     return true;
 }
 
-// Sends a path off a surface, or through it, as `way` says.
-public void goes_off(Subject* s, inout Path p, Spot spot, Sides sides, Way way, Asked a)
+// Sends a path off a surface, or through it, as `way` says. `from`: where it starts again, see `behind_hair`.
+public void goes_off(Subject* s, inout Path p, Spot spot, Spot from, Sides sides, Way way, Asked a)
 {
     p.through *= way.share;
     if (THERE_IS_GLASS && sides.is_clear && (way.straight || dot(spot.up, way.to) < 0.0))
@@ -199,7 +200,7 @@ public void goes_off(Subject* s, inout Path p, Spot spot, Sides sides, Way way, 
     }
     if (way.straight) return;
     if (THERE_IS_GLASS) p.through *= left_before(s, p.inside, spot, way.to);
-    p.from = start_of(spot, way.to);
+    p.from = start_of(from, way.to);
     p.way = pack_way(way.to);
     p.near = 0.0;
     p.wide = pack_wide(float2(spot.wide, a.grows));
@@ -438,7 +439,9 @@ bool shade<L : ILamps>(Engine* e, uint path, inout Path p, out ShadowRay shadow,
         InterlockedAdd(e.counts.shadows, 1);
         uint2 in_ = shadow.inside;
         float times = shadow.times;
-        shadow = to_lamp(p, sample, bounce, sum, asks || dot(spot.up, lamp.to) < 0.0, start_of(spot, lamp.to), lamp, light, wide);
+        Spot out_of = behind_hair(surface, spot, lamp.to, s.strands);
+        shadow = to_lamp(p, sample, bounce, sum, asks || dot(spot.up, lamp.to) < 0.0, start_of(out_of, lamp.to), lamp, light, wide);
+        shadow.far = max(lamp.far - dot(out_of.at - spot.at, lamp.to), 0.0);
         shadow.inside = in_;
         shadow.times = times;
     }
@@ -446,8 +449,9 @@ bool shade<L : ILamps>(Engine* e, uint path, inout Path p, out ShadowRay shadow,
     float2 layer = chance.two(turn, WHICH_LAYER);
     Way way = goes_on(surface, spot, chance.two(turn, WHICH_WAY), layer.x);
     bool under = THERE_IS_GLASS && way.was == WAS_UNDER;
+    Spot from = behind_hair(surface, spot, way.to, s.strands);
     if (under) p.through *= way.share;
-    else goes_off(&e.subject, p, spot, sides, way, a);
+    else goes_off(&e.subject, p, spot, from, sides, way, a);
     float most = max(p.through.x, max(p.through.y, p.through.z));
     ends = (way.straight ? passed + 1 >= PASSES_MOST : !under && bounce + 1 >= e.bounces_most) || !(most > 0.0);
     if (THERE_IS_GLASS && !way.straight && !under && bounce + 1 >= e.bounces_most && most > 0.0 && top(p.inside) != 0) InterlockedAdd(e.counts.cut, 1);
@@ -474,10 +478,12 @@ bool shade<L : ILamps>(Engine* e, uint path, inout Path p, out ShadowRay shadow,
         if (not_caustic && (p.sum_links & ASKED) != 0 && dot(spot.up, way.to) < 0.0) p.sum_links |= SHADED;
         if (way.chance < ONLY_WAY) p.sum_links = not_caustic ? p.sum_links | ASKED : (p.sum_links & ~SHADED) | ASKED;
         p.sum_links = gathered ? p.sum_links | THREW : p.sum_links & ~THREW;
-        if ((first || leaves && bounce == 0 && passed == 0) && e.aims_many != 0 && way.chance < ONLY_WAY) p.sum_links |= GATHERED;
+        // what falls on a hair mostly leaves it on its other side, so only paths from the eye find that
+        bool seen_first = first || leaves && bounce == 0 && passed == 0;
+        if (seen_first && e.aims_many != 0 && way.chance < ONLY_WAY && !surface.hair.is_there()) p.sum_links |= GATHERED;
     }
     p.sample_state = sample | ((bounce + 1) << 18) | (asks || dot(spot.up, way.to) < 0.0 ? ASKS : 0);
-    way_there = little(spot, spot.at, 0.0, way.to, dot(spot.up, way.to) < 0.0);
+    way_there = little(from, from.at, 0.0, way.to, dot(from.up, way.to) < 0.0);
     return asks_lamp;
 }
 

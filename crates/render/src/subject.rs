@@ -214,6 +214,11 @@ impl Subject {
         self.forms.iter().any(|f| matches!(f.kind, Kind::Strands(_)))
     }
 
+    /// Hair is asked what it does with light on other shapes too.
+    pub(crate) fn has_hair(&self) -> bool {
+        self.has_strands() || self.materials.iter().any(Material::is_hair)
+    }
+
     /// Or light that goes under a surface: the programs are the same.
     pub(crate) fn has_glass(&self) -> bool {
         self.materials.iter().any(|m| m.clear().is_some() || m.goes_under())

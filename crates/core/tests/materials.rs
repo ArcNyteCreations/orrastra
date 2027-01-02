@@ -514,6 +514,14 @@ fn mixes_go_out_as_they_look() {
     assert!(shield["pbrMetallicRoughness"]["baseColorFactor"][3].as_f64().unwrap() < 0.03);
     is(light(&shield), red);
 
+    // hair knows how much light dies away in it, and goes out in the color that it was given
+    let fox = [0.5, 0.2, 0.05];
+    let hair = node("look_hair", &[("model", "chiang".into()), ("colour", fox.into())]);
+    let (fur, said) = goes("Fur", &hair);
+    let color = &fur["pbrMetallicRoughness"]["baseColorFactor"];
+    is([0, 1, 2].map(|k| color[k].as_f64().unwrap()), fox);
+    assert!(fur["extensions"].is_null() && said.contains("hair"), "{fur} {said}");
+
     let (matt, shiny) = (lobe("matt", [0.1, 0.2, 0.8], 0.0), lobe("glossy", [1.0; 3], 0.0));
     let (mix, rim) = (mix("mix", &matt, &shiny), node("look_fresnel", &[]));
     wire(&rim, "fresnel", &mix, "factor");

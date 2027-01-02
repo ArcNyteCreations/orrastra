@@ -209,7 +209,7 @@ public void one_throw<W : IWalk>(Told told, uint i)
             if (looks_)
             {
                 float comes = abs(dot(spot.up, fell.way));
-                if (comes < 1.0e-4) continue;
+                if (comes < 1.0e-4 || surface.hair.is_there()) continue;
                 float3 seen = gives(surface, spot, -fell.way, 1.0).light;
                 bool behind = dot(spot.up, fell.way) > 0.0; // the light comes from the other side
                 seen *= left_of(s, behind ? fell.below : fell.on_top, met.far - a.near);
@@ -228,7 +228,8 @@ public void one_throw<W : IWalk>(Told told, uint i)
             if (ends) continue;
             float2 layer = chance.two(turn, WHICH_LAYER);
             Way goes = goes_on(surface, spot, chance.two(turn, WHICH_WAY), layer.x);
-            goes_off(s, p, spot, sides, goes, a);
+            Spot from = behind_hair(surface, spot, goes.to, s.shapes.strands);
+            goes_off(s, p, spot, from, sides, goes, a);
             // behind the pattern a path that carries little ends early, and those that go on make up for it
             float stays = scatters ? min(max(p.through.x, max(p.through.y, p.through.z)) / full, 0.95) : 1.0;
             ends = !(layer.y < stays) || scatters && bounce == 0 && !goes.straight;
@@ -243,7 +244,7 @@ public void one_throw<W : IWalk>(Told told, uint i)
             {
                 bounce++;
                 p.sample_state = (bounce << 18) | ASKS;
-                way_there = little(spot, spot.at, 0.0, goes.to, dot(spot.up, goes.to) < 0.0);
+                way_there = little(from, from.at, 0.0, goes.to, dot(from.up, goes.to) < 0.0);
             }
         }
         found(p, nothing(ENDLESS));

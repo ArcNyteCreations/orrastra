@@ -235,6 +235,7 @@ wrong way costs a reader more than no name at all.
 | tree, `field::Tree` | Boxes in boxes, to find what is near or along a ray | |
 | plain, `render::Plain` | Of a form in the picture engine: triangles, lines, dots, balls or strands as they come, without a recipe | A plain material |
 | strand, `render::Strands` | A hair or a tube: a ball that goes along a curve, as wide as the points say. `Strands`: how all of them are drawn | A line, which is as wide on the screen wherever it is; a strand of a rope |
+| hair, `Lobe::HairHuang` and the like | What a surface does with light as hair does: a material, on strands or elsewhere. In the shaders, `Fiber` is one at a hit | The strand, which is the shape |
 | stretch | Of a strand: a part between two of its points that hardly turns | Stretching a shape (`field_stretch`) |
 | wire (in the picture engine), `Kind::is_wire` | A line or a dot, as thick as a pixel or two wherever it is | A wire between nodes |
 | performance log, `core::PerformanceLog` | How busy PC and Orrastra were, second by second. `core::Load` is one reading of the PC, `Average` that of a while | `store`'s record of a result; the list of messages |

@@ -7,6 +7,7 @@
 // src/surface.rs does the same on the processor, says which layers there are and where the formulas come from, and a test holds the two to
 // each other. Whoever changes one changes both.
 module material;
+__include hair;
 import paths;
 import shapes;
 import records;
@@ -33,6 +34,7 @@ public struct Spot
     public float3 part;          // how much each corner counts, for what has corners
     public Met met;              // which thing, box or triangle, and step it is
     public uint material;
+    public float4 strand;        // which way the strand goes, in the world, and how wide it is. 0: it is none
     public float outside;        // the IOR of what is around it there: air, or the drink that a glass holds
     public bool deep;            // light may go on under it (deep.slang). Else what would comes out where it went in
 };
@@ -389,6 +391,7 @@ public struct Surface
     public float3 behind; public float behind_alpha;
     public float3 flat_, flat_behind; public Grain grain; public Steps steps;
     public float parts[PARTS];
+    public Fiber hair;           // where it is one, only this and `open` count
     public Below below;
 
     public bool whole;           // glass that reflects nothing
@@ -502,6 +505,16 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     o.as_they_are = (m.flags & BUMPS_AS_THEY_ARE) != 0;
     o.tables = t;
     o.bend = bend;
+    if (THERE_ARE_STRANDS && m.hair() != 0 && (m.flags & MIXED) == 0)
+    {
+        hair_at(o, m, spot, axes.outward(float3(-here.place.y, here.place.x, 0.0)), much);
+        o.open += more_open;
+        o.glow = more_glow;
+        float open = mean(o.open), all = open + mean(o.shining);
+        o.parts[OPEN_PART] = all > 0.0 ? open / all : 1.0;
+        o.shining += o.open;
+        return o;
+    }
     float3 up = spot.up, eye = spot.eye;
 
     // which way it faces with its bumps
@@ -707,6 +720,7 @@ public Surface emerges(Surface m)
 {
     m.open = m.glow = m.sheen = m.coat = m.metal = m.glass_off = m.glass_through = m.shine = m.pane = m.behind = m.flat_behind = 0.0;
     m.flat_ = 1.0;
+    m.hair = {};
     m.grain = grain_of(0.0, 1.0, 1.0);
     m.steps = {};
     for (uint k = 0; k < PARTS; k++) m.parts[k] = k == FLAT_PART ? 1.0 : 0.0;
@@ -764,7 +778,12 @@ public struct Light { public float3 light; public float chance; };
 // How much of the light from `to` goes on to the eye, for a light that covers one unit of angle, slant included; and how likely `goes_on`
 // takes this way, for each unit of angle. Mirrors are not in it: no lamp finds the way by chance.
 // `shares`: how much of it counts for what scatters, for what shines and for what lets light through.
-public Light gives(Surface m, Spot spot, float3 to, float3 shares) { float own; return lobes(m, spot, to, PARTS, PARTS, 0.0, shares, own); }
+public Light gives(Surface m, Spot spot, float3 to, float3 shares)
+{
+    if (THERE_ARE_STRANDS && m.hair.is_there()) return hair_gives(m, spot, to, shares);
+    float own;
+    return lobes(m, spot, to, PARTS, PARTS, 0.0, shares, own);
+}
 
 // Light that the surface itself has just begun to see can't yet be all there on a bump that faces it: without this a bumped ball has black
 // edges between light and shade. Cycles' Bump Map Correction (kernel/closure/bsdf.h).
@@ -884,6 +903,8 @@ float3 evenly(float2 u) { float r = sqrt(u.x), around = 2.0 * PI * u.y; return {
 public Way goes_on(Surface m, Spot spot, float2 u, float which)
 {
     Way none = { spot.up, 0.0, ONLY_WAY, false, 0 };
+    float open = m.parts[OPEN_PART];
+    if (THERE_ARE_STRANDS && m.hair.is_there() && which >= open && open < 1.0) return hair_goes(m, spot, u, (which - open) / (1.0 - open));
     uint part = PARTS;
     for (uint k = 0; k < PARTS; k++)
     {
@@ -972,6 +993,7 @@ public float3 lets_through(Shapes* s, Materials* all, Spot spot)
     if ((m.flags & OPEN_SHADOWS) == 0) return 0.0;
     // clear thin glass has layers above it that take of the light. For all else only the formula that says how open it is count
     if ((m.flags & THIN) != 0 && (m.words_many > 0 || m.values[TRANSMISSION] > 0.0)) return surface_at<false>(s, all, spot).open;
+    if (THERE_ARE_STRANDS && m.hair() != 0) return surface_at<false>(s, all, spot).open;
     Thing thing = thing_at(s, spot.met.thing, spot.time);
     work_out<false>(m, here_of(s, thing, axes_of(thing), spot, all), true);
     return THERE_ARE_FORMULAS && (m.flags & MIXED) != 0 ? three(m, MIXED_OPEN, 0.0, MOST_LIGHT) : 1.0 - alpha_of(m);

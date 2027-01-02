@@ -278,7 +278,7 @@ impl SubjectThere {
             has: Has {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject.has_pieces(),
-                hair: subject.has_strands(),
+                hair: subject.has_hair(),
                 glass: clear.len() > 1 || aims_many > 0 || deep,
                 deep,
                 straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0),

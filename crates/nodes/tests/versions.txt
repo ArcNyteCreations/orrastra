@@ -127,6 +127,7 @@ look_face 1 ad2106b23bfc8a56
 look_falloff 1 ed033acf3b4892ee
 look_fresnel 1 7eb6b04f92e4e5d7
 look_gas 1 a6e3ed6b32e4956e
+look_hair 1 213814b7a10d9d61
 look_lamp 1 38d861e5b9c87dcf
 look_light 1 c2f970b27f3efda4
 look_lines 1 213814b7a10d9d61
@@ -142,6 +143,7 @@ look_ray 1 3ebded842732b8bb
 look_room 1 9a33eec2b2435113
 look_seen 1 c68bf010584097e7
 look_space 1 1887084f82758a72
+look_strand 1 08b81158301b8878
 look_surface 1 3f8d38edf6384e64
 look_volume 1 af6a069910cd9036
 mask_ao 1 1bcad0794d053862

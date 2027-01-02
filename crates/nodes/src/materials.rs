@@ -6,6 +6,7 @@
 
 mod drawn;
 mod energy;
+mod hair;
 mod room;
 
 use std::collections::HashMap;
@@ -26,7 +27,7 @@ pub const UPWARD: [&str; 2] = ["sh_uv_u", "sh_uv_v"];
 /// What the faces of a geometry are made of.
 const MATERIAL: &str = "material";
 
-pub(crate) const MORE: [&[NodeCode]; 3] = [drawn::CODES, energy::CODES, room::CODES];
+pub(crate) const MORE: [&[NodeCode]; 4] = [drawn::CODES, energy::CODES, hair::CODES, room::CODES];
 
 /// What runs through a wire of a material: all that together answers light, however it was mixed.
 #[derive(Clone, Debug, Default)]
@@ -69,6 +70,10 @@ pub enum Lobe {
     Refraction,
     Toon,
     ToonShine,
+    HairChiang,
+    HairHuang,
+    HairReflection,
+    HairTransmission,
 }
 
 /// What [`Shader::filling`] has, all of it or nothing.

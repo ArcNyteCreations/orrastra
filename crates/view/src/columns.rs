@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Geometry for a material that reads what its points, corners and faces say, such as where a flat map runs.
 
+mod hair;
+
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
@@ -38,12 +40,12 @@ pub(crate) fn columns(geometry: &Geometry, asks: &Asks) -> Vec<Column> {
     let faces = geometry.faces.many() > 0;
     let there = |name: &str| {
         let on_map = mapped && ([ALONG, SIDE].contains(&name) || faces && UPWARD.contains(&name));
-        has(name) || on_map || faces && OF_FACES.contains(&name)
+        has(name) || on_map || faces && (OF_FACES.contains(&name) || hair::ALL.contains(&name))
     };
     let made = asks.iter().filter(|(name, _)| there(name)).map(|(name, size)| Column {
         name: name.clone(),
         size: *size,
-        is_way: **name == *ALONG,
+        is_way: **name == *ALONG || hair::WAYS.contains(&&**name),
     });
     made.collect()
 }
@@ -150,7 +152,7 @@ pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], parts: &[Of], bench: 
                 if *c.name == *ALONG { along } else { side }
             }
             // worked out below
-            name if !own(c) && (OF_FACES.contains(&name) || UPWARD.contains(&name)) => {
+            name if !own(c) && (OF_FACES.contains(&name) || hair::ALL.contains(&name) || UPWARD.contains(&name)) => {
                 Formula::number(0.0).sized(c.size)
             }
             _ => Formula::attribute(&c.name, ValueKind::of(c.size), [0.0; 3]),
@@ -271,6 +273,10 @@ pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], parts: &[Of], bench: 
             .map(|(c, at)| (&*c.name, *at))
             .collect();
         for &(name, at) in &made_here {
+            if hair::ALL.contains(&name) {
+                rows[at] = hair::worked_out(name, &held, |p| wide(p) / MM as f32);
+                continue;
+            }
             let by_point = match name {
                 ISLAND => islands(&held),
                 POINTED => pointed(&held),

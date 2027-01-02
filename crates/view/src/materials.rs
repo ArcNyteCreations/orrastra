@@ -496,6 +496,10 @@ fn shaded(shader: &Shader) -> Material {
             nodes::Lobe::Refraction => Lobe::Refraction,
             nodes::Lobe::Toon => Lobe::Toon,
             nodes::Lobe::ToonShine => Lobe::ToonShine,
+            nodes::Lobe::HairChiang => Lobe::HairChiang,
+            nodes::Lobe::HairHuang => Lobe::HairHuang,
+            nodes::Lobe::HairReflection => Lobe::HairReflection,
+            nodes::Lobe::HairTransmission => Lobe::HairTransmission,
         };
         let has: Vec<_> = p.has.iter().map(|(name, f)| (*name, f)).collect();
         set_all(&mut made, &has);

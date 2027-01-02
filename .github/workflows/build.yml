@@ -342,7 +342,7 @@ jobs:
           # from being two minutes). A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under:: --skip smoke::'
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under:: --skip smoke:: --skip hair:: --skip strands::'
           - part: render glass
             crates: -p orrastra-render --test pictures
             later: '-- glass:: --skip patterns --skip glass_of_water --skip color_comes'
@@ -362,6 +362,10 @@ jobs:
           - part: render lamps
             crates: -p orrastra-render --test pictures
             later: '-- lamps::'
+            pack: render
+          - part: render hair  # strands, and hair against Blender's pictures
+            crates: -p orrastra-render --test pictures
+            later: '-- hair:: strands::'
             pack: render
           - part: render smoke
             crates: -p orrastra-render --test pictures
@@ -495,7 +499,7 @@ jobs:
             crates: -p orrastra-output
           - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under:: --skip smoke::'
+            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under:: --skip smoke:: --skip hair:: --skip strands::'
           - part: render glass
             crates: -p orrastra-render --test pictures
             later: '-- glass:: --skip patterns --skip glass_of_water --skip color_comes'
@@ -515,6 +519,10 @@ jobs:
           - part: render lamps
             crates: -p orrastra-render --test pictures
             later: '-- lamps::'
+            pack: render
+          - part: render hair  # strands, and hair against Blender's pictures
+            crates: -p orrastra-render --test pictures
+            later: '-- hair:: strands::'
             pack: render
           - part: render smoke
             crates: -p orrastra-render --test pictures
