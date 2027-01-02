@@ -33,6 +33,7 @@ mod lights;
 mod lines;
 mod loading;
 mod matching;
+pub(crate) mod material_out;
 mod materials;
 mod mirrored;
 mod model_parts;
@@ -65,9 +66,11 @@ mod separate;
 mod settings;
 pub(crate) mod simulations;
 mod slots;
+mod smoke;
 mod step_list;
 mod steps;
 mod their_materials;
+mod their_recipes;
 mod tied;
 mod tools;
 mod towards;
@@ -94,7 +97,7 @@ pub use pull::{LoopLines, MOST_CUTS, loop_lines};
 pub(crate) use rulers::looked_at as rulers_on;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
-pub use sculpts::sculpted_by;
+pub use sculpts::{is_masked, sculpted_by};
 pub use sections::{AXES, HasSections, sections_of};
 pub(crate) use select::pick_these;
 pub use select::{count_pattern, saved};
@@ -684,12 +687,14 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         files::list(),
         models::list(),
         their_materials::list(),
+        material_out::list(),
         model_parts::list(),
         bevels::list(),
         bring::list(),
         matching::list(),
         cameras::list(),
         lights::list(),
+        smoke::list(),
         history::list(),
         select::list(),
         parts::list(),

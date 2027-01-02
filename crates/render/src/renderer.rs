@@ -475,6 +475,8 @@ fn on_card(
 struct Later<'s> {
     /// The next one is at the end. None: nobody has asked yet which.
     plain: Option<Vec<(Code, &'static str)>>,
+    /// Those for paint, on a plain shape and on one with bevels: they take the longest, so they don't wait for a rendered view.
+    paint: Option<Vec<(Code, &'static str)>>,
     lit: Option<Vec<(Code, &'static str)>>,
     goes: Option<ScopedJoinHandle<'s, ()>>,
 }
@@ -488,8 +490,16 @@ impl Later<'_> {
             all
         };
         let plain = self.plain.get_or_insert_with(|| turned(solid::later(own))).pop();
+        let paint = || {
+            let both = || {
+                [false, true]
+                    .into_iter()
+                    .flat_map(|pieces| Rest::for_paint(card, own, [pieces, false, false]))
+            };
+            self.paint.get_or_insert_with(|| turned(both().collect())).pop()
+        };
         let lit = || self.lit.get_or_insert_with(|| turned(Rest::later(card, own))).pop();
-        plain.or_else(|| light.then(lit).flatten())
+        plain.or_else(paint).or_else(|| light.then(lit).flatten())
     }
 }
 
@@ -867,13 +877,14 @@ impl<'s> Making<'_, 's, '_> {
     /// whoever wants one meanwhile waits for it, and after that has it at once.
     fn makes_ahead(&mut self, subject: Arc<Subject>) {
         let is_known = self.ahead.of.as_ref().is_some_and(|of| Arc::ptr_eq(of, &subject));
-        if is_known || !self.card.keeps_programs() {
+        // (smoke has programs of its own, which are made when it is there)
+        if is_known || !self.card.keeps_programs() || !subject.smokes.is_empty() {
             return;
         }
         // no sky is for the lone sun, nor is a sun with something in front of it; their pictures are not on the card yet
         let has_pictures = |l: &Lamp| matches!(l.kind, LampKind::Sky { .. }) || l.front.is_some();
         let lamps = subject.lamps.iter().any(has_pictures)
-            || !Lamps::new(&subject.lamps, &[], Default::default(), &[]).are_plain();
+            || !Lamps::new(&subject.lamps, &[], Default::default(), &[], vec![]).are_plain();
         let what = [subject.has_pieces(), subject.has_glass(), lamps];
         self.ahead.of = Some(subject);
         if self.ahead.made.contains(&what) {

@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 base64 = "0.22"
+roxmltree = "0.21" # MaterialX is XML; it makes nothing out of what a file names elsewhere
 serde_json = "1"
 ufbx = "0.11" # FBX and OBJ: C, from the makers of the reader itself, tried by them with broken files
 

@@ -27,6 +27,7 @@ mod reader;
 mod record;
 mod row_math;
 mod rows;
+mod smoke;
 mod textures;
 pub mod vector;
 
@@ -40,7 +41,7 @@ pub use bits::Bits;
 pub use coat::{Coat, Words};
 pub use column::{BLOCK, Column, ColumnKind, Cuts, Element};
 pub use evaluator::{Evaluator, Line, Numbers, Source, What};
-pub use formula::{Compare, Formula, Math, MathTwo, Shared, ValueKind, angles_of, from_angles, rows_of};
+pub use formula::{Compare, Formula, Math, MathTwo, Sees, Shared, ValueKind, angles_of, from_angles, rows_of};
 pub use geometry::{Build, Domain, Faces, Geometry, Take};
 pub use grain::SpotPart;
 pub use held::{Edges, Held};
@@ -53,6 +54,7 @@ pub use reader::Reader;
 pub use record::MOST_LEVELS;
 pub use row_math::{BitMath, Rays, RowMath, Stretch, VoronoiPart};
 pub use rows::{Ids, Rows, mixed_id};
+pub use smoke::{Brick, CELLS, CORNERS, Fire, IN_BRICK, NOTHING, Smoke};
 pub use textures::{Feature, Fractal, Metric};
 
 /// Where data is worked out: the job that does it, and the store its blocks go to.

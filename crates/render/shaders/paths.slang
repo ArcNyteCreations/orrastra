@@ -46,6 +46,11 @@ public static const uint ASKED = 1u << 8, SHADED = 1u << 9;
 // something that they send it through: what it then meets of their light is there already.
 public static const uint GATHERED = 1u << 10, THREW = 1u << 12;
 public static const uint EYE_PLACED = 1u << 11;  // `inside` has what the eye is in
+// It is on its way under the surface of `thing`, and waits for the next go of that: see deep.slang. And it came out again: the hit is where,
+// with `way` turned around, as if it was seen from there.
+public static const uint UNDER = 1u << 16, EMERGES = 1u << 17;
+// After that its ray may begin inside of what touches the surface there. `deep` finds out (ASKS_TOUCH), and then that sends light back (TOUCHES).
+public static const uint CAME_OUT = 1u << 18, ASKS_TOUCH = 1u << 19, TOUCHES = 1u << 20;
 
 // The history of a path, for materials that ask: how many surfaces it went straight through, how many it came off scattered, came off as
 // from a mirror and went through, and what the last of them was.
@@ -57,12 +62,17 @@ public static const uint WAS_DIFFUSE = 1u << 28;
 public static const uint WAS_GLOSSY = 1u << 29;  // sharp as well
 public static const uint WAS_SHARP = 1u << 30;
 public static const uint WAS_THROUGH = 1u << 31;
+// Not a bounce by itself: it went under the surface.
+public static const uint WAS_UNDER = 1;
 static const uint COUNTS = WAS_DIFFUSE - 1;
 
 // The same after a bounce of this kind, one of the four above or several. Counted as Cycles does: light that goes through counts there alone.
 public uint after(uint history, uint was)
 {
-    return (history & COUNTS) + ((was & WAS_THROUGH) != 0 ? THROUGH_ONE : (was & WAS_DIFFUSE) != 0 ? DIFFUSE_ONE : GLOSSY_ONE) | was;
+    uint one = (was & WAS_THROUGH) != 0 ? THROUGH_ONE : (was & WAS_DIFFUSE) != 0 ? DIFFUSE_ONE : GLOSSY_ONE;
+    // in thick smoke a path may take hundreds of turns, and a count stays at its last number
+    if ((history & 63 * one) == 63 * one) one = 0;
+    return (history & COUNTS) + one | was;
 }
 
 // What a ray met. `far` is as far as it was asked when it met nothing.
@@ -85,6 +95,20 @@ public struct ShadowRay
     public uint history;         // of its path
     public uint2 inside;         // as that of a path
     public float times;          // what its light has to be taken times when it comes through glass: then no path finds the lamp as well
+};
+
+// What a path that goes under a surface needs there. 68 bytes.
+public struct Under
+{
+    public float3 from;          // where it went in; once it is out again, where that was
+    public uint up;              // what that place faces
+    public float3 stopped;       // how much of the light is stopped on each meter, by color
+    public float leans;          // what is scattered goes on ahead at 1, to all sides at 0 and back at -1
+    public float3 again;         // and how much of what is stopped goes on another way
+    public float across;         // how deep the far side is below where it went in. 0: none is near
+    public uint turns;           // places where it was scattered
+    public uint thing;           // what it is in, or was
+    public float3 entered;       // where the path came to that at first
 };
 
 // The five sums of a pixel. One entry a line.
@@ -143,6 +167,11 @@ public uint pack_way16(float3 w)
 }
 public float3 unpack_way16(uint p) { return unpack_way(max(float2(int2(p << 16, p) >> 16) / 32767.0, -1.0)); }
 
+// The same for what faces nowhere, as smoke. No way is packed like this.
+public static const uint FACES_NOWHERE = 0x80008000u;
+public static const float3 NOWHERE = 0.0;
+public float3 facing_of(uint p) { return p == FACES_NOWHERE ? NOWHERE : unpack_way16(p); }
+
 // Two small numbers in halves. A width goes in as thousandths, so that a screw seen from near still has one.
 // (Slang's own f32tof16 asks for whole programs in 16 bits, which not every card has.)
 public uint pack_wide(float2 wide_grows)
@@ -159,6 +188,7 @@ void sizes()
 {
     static_assert(sizeof(Path) == 112, "a path changed its size");
     static_assert(sizeof(ShadowRay) == 72, "a shadow ray changed its size");
+    static_assert(sizeof(Under) == 68, "what a path needs under a surface changed its size");
     static_assert(sizeof(Sum) == 48, "a sum changed its size");
     static_assert(sizeof(Given) == 32, "what is given out changed its size");
 }

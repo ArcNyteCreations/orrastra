@@ -21,6 +21,7 @@ import light;
 import camera;
 import engine;
 import bounce;
+import smoke;
 
 // A line through a box, from the lamp on. `at`: where it comes in, or out where the lamp stands inside. Returns how likely a place there is
 // taken, for each square meter across the line; 0 where it misses.
@@ -171,6 +172,8 @@ public void one_throw<W : IWalk>(Told told, uint i)
             a.far = met.far;
             ends = !any(p.through > 0.0);
             if (ends) continue;
+            // (light that smoke scatters on its way is not sent on)
+            if (THERE_IS_SMOKE) p.through *= left_by(s.air, a.from + a.way * a.near, a.way, a.far - a.near, mix(i, k) ^ mix(sample));
             if (on_the_way(s, p, a, chance, turn)) { passed++; continue; }
         }
         // the camera has to see the same thing
@@ -210,9 +213,10 @@ public void one_throw<W : IWalk>(Told told, uint i)
                 float3 seen = gives(surface, spot, -fell.way, 1.0).light;
                 bool behind = dot(spot.up, fell.way) > 0.0; // the light comes from the other side
                 seen *= left_of(s, behind ? fell.below : fell.on_top, met.far - a.near);
+                if (THERE_IS_SMOKE) seen *= left_by(s.air, a.from, a.way, met.far, mix(i, k) ^ mix(sample));
                 if (behind) seen *= fell.color * s.materials.clear[min(top(fell.on_top), top(fell.below))].tint;
                 give(e, fell.pixel.x | (fell.pixel.y << 16), sample, fell.bounce, BOUNCED,
-                    fell.light * seen * (abs(dot(spot.up, a.way)) / comes * fell.takes * share));
+                    fell.light * seen * (abs(dot(spot.up, a.way)) / comes * fell.takes * share), SENT_MOST);
                 continue;
             }
             // Light is bundled closer in what is denser. Paths from the eye leave that out, as Cycles does, so a lake is as bright as the air

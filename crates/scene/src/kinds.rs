@@ -237,7 +237,7 @@ impl Scene {
     /// Whether anything reads a setting of a node while the others are as they are. Where one that decides over others can change by
     /// itself, all that it may decide on are read.
     pub fn reads(&self, node: &Node, setting: &str) -> bool {
-        if !["light", "pattern", "hardware", "sky", "paint_filter"].contains(&&*node.kind) {
+        if !["light", "pattern", "hardware", "sky", "smoke", "paint_filter"].contains(&&*node.kind) {
             return true;
         }
         let driven = self.driven(node.all());
@@ -285,6 +285,16 @@ impl Scene {
                 "push" | "scale" | "octaves" | "seed" => of(&["warp"]),
                 "in_low" | "in_high" | "gamma" | "out_low" | "out_high" => of(&["levels"]),
                 "hue" | "saturation" | "brightness" => of(&["hue"]),
+                _ => true,
+            };
+        }
+        if *node.kind == *"smoke" {
+            let billows = node.setting("billows").and_then(Value::number).unwrap_or(1.0);
+            return match setting {
+                "billow_size" | "detail" | "seed" | "rise" | "change" => billows > 0.0 || driven.contains(&"billows"),
+                "temperature" | "fire_strength" => {
+                    driven.contains(&"fire") || node.setting("fire") == Some(&Value::Bool(true))
+                }
                 _ => true,
             };
         }

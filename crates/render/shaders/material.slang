@@ -28,11 +28,13 @@ public struct Spot
     public bool seen;            // by the camera itself, not by way of another surface
     public bool shadow;          // by a shadow ray
     public uint bounce, history; // of the path: see paths.slang
+    public float least_alpha;    // of its facets, however smooth it is
     public float pick;           // which part of a mixed material answers, 0 to 1
     public float3 part;          // how much each corner counts, for what has corners
     public Met met;              // which thing, box or triangle, and step it is
     public uint material;
     public float outside;        // the IOR of what is around it there: air, or the drink that a glass holds
+    public bool deep;            // light may go on under it (deep.slang). Else what would comes out where it went in
 };
 
 // Where a ray starts that leaves this way: on the side it leaves on.
@@ -328,7 +330,12 @@ static const uint PANE_PART = 4;
 static const uint FLAT_PART = 5;
 static const uint FLAT_BEHIND_PART = 6;
 static const uint OPEN_PART = 7;
+#ifdef GLASS
+static const uint DEEP_PART = 8;    // under it
+public static const uint PARTS = 9;
+#else
 public static const uint PARTS = 8;
+#endif
 
 // Light in steps: Blender's Toon.
 public struct Steps
@@ -352,6 +359,16 @@ public struct Steps
     }
 };
 
+// What light finds that goes under a surface.
+public struct Below
+{
+    public float3 share;         // of the light goes there. Its color is not in that: it comes with the way down there
+    public float3 color;
+    public float3 far;           // light of each color comes, on the mean, before it is scattered. In meters
+    public float leans;
+    public float ior, alpha;     // how it comes in
+};
+
 // The material there, worked out once, with all that does not depend on where light comes from. Its fields are those in src/surface.rs, and
 // nobody's business but this file's.
 public struct Surface
@@ -372,6 +389,7 @@ public struct Surface
     public float3 behind; public float behind_alpha;
     public float3 flat_, flat_behind; public Grain grain; public Steps steps;
     public float parts[PARTS];
+    public Below below;
 
     public bool whole;           // glass that reflects nothing
     public bool as_they_are;     // its bumps: see BUMPS_AS_THEY_ARE
@@ -515,6 +533,7 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     if (coat > 0.0)
     {
         float2 alpha = brushed_alpha(coat_rough, share(m, COAT_ANISOTROPIC), true);
+        alpha = max(alpha, spot.least_alpha);
         o.coat_facets = frame_of(coat_n, tangent, alpha);
         o.coat_ior = coat_ior;
         float3 all, lobe = shine_of(t, alpha, coat_cos, coat_ior, f0_of(coat_ior), dielectric_mean(coat_ior), all);
@@ -572,6 +591,8 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     float3 lost = three(m, LOST, 0.0, 1.0), along = axes.inward(tangent), across = axes.inward(cross(o.n, tangent));
     float2 alpha = brushed_alpha(rough, share(m, ANISOTROPIC), open_pbr);
     alpha = min(sqrt(alpha * alpha + 2.0 * float2(dot(lost, along * along), dot(lost, across * across))), 1.0);
+    float2 own_alpha = alpha;                        // a pane is not blurred: shadow rays go straight through it
+    alpha = max(alpha, spot.least_alpha);
     o.facets = frame_of(o.n, tangent, alpha);
     float c = clamp(dot(o.n, eye), 1.0e-4, 1.0);
     o.film = { share(m, THIN_FILM), number(m, THIN_FILM_THICKNESS, 0.0, 1.0e5), number(m, THIN_FILM_IOR, 1.0e-3, 100.0) / outside };
@@ -593,7 +614,7 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
             float3 on, back = pane_of(t, o.film, c, glass_ior, f0, off, tints, on);
             o.pane = back * much * made_up(t, alpha, c, edge);
             float e = max(glass_ior, 1.0 / glass_ior), less = 3.4 * (e - 1.0) * (e - 0.5) * (e - 0.5) / (e * e * e);
-            o.behind_alpha = min(sqrt(alpha.x * alpha.y) * less, 1.0);
+            o.behind_alpha = min(sqrt(own_alpha.x * own_alpha.y) * less, 1.0);
             if (o.behind_alpha < SHARP) o.open += on * much;
             else o.behind = on * much * made_up(t, o.behind_alpha, c, 1.0);
         }
@@ -624,7 +645,7 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
         o.shine_f0 = shine_f0;
         left *= 1.0 - min(largest(all * off), 1.0);
     }
-    // what is scattered below. Until something walks under the surface it comes out where it went in
+    // what is scattered below
     float3 scattered = under_color * left * under;
     o.flat_ = base * left * (1.0 - under);
     if (thin)
@@ -633,7 +654,25 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
         o.flat_ += scattered * (1.0 - on);
         o.flat_behind = scattered * on;
     }
-    else o.flat_ += scattered;
+    else
+    {
+#ifdef GLASS
+        if (spot.deep && under > 0.0)
+        {
+            // as deep as a ray starts below the surface nobody can tell where light comes out
+            o.below.far = three(m, SUBSURFACE_RADIUS, 0.0, 1.0e6) * number(m, SUBSURFACE_SCALE, 0.0, 1.0e6);
+            float3 is_deep = select(o.below.far > 0.5 * spot.off, 1.0, 0.0);
+            o.below.share = left * under * is_deep;
+            o.below.color = under_color;
+            o.below.leans = number(m, SUBSURFACE_ANISOTROPY, -0.99, 0.99);
+            o.below.ior = clamp(told / outside, 1.01, 3.8);
+            o.below.alpha = o.rough * o.rough;
+            o.parts[DEEP_PART] = mean(scattered * is_deep);
+            scattered *= 1.0 - is_deep;
+        }
+#endif
+        o.flat_ += scattered;
+    }
     if ((m.flags & (TOON | TOON_SHINE)) != 0)
     {
         float3 around = (m.flags & TOON) != 0 ? o.n : 2.0 * dot(o.n, eye) * o.n - eye;
@@ -655,12 +694,23 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     o.parts[FLAT_PART] = mean(o.flat_);
     o.parts[FLAT_BEHIND_PART] = mean(o.flat_behind);
     o.parts[OPEN_PART] = mean(o.open);
-    o.color = fuzzy + o.flat_ + o.flat_behind;
+    o.color = fuzzy + o.flat_ + o.flat_behind + o.below.share * o.below.color;
     o.shining = coated + shining + glassy + o.behind + o.open;
     float sum = 0.0;
     for (uint k = 0; k < PARTS; k++) sum += o.parts[k];
     for (uint k = 0; k < PARTS; k++) o.parts[k] = sum > 0.0 ? o.parts[k] / sum : 0.0;
     return o;
+}
+
+// The place where light comes out again: white chalk with the bumps of what lies there, for all that it lost is counted by then.
+public Surface emerges(Surface m)
+{
+    m.open = m.glow = m.sheen = m.coat = m.metal = m.glass_off = m.glass_through = m.shine = m.pane = m.behind = m.flat_behind = 0.0;
+    m.flat_ = 1.0;
+    m.grain = grain_of(0.0, 1.0, 1.0);
+    m.steps = {};
+    for (uint k = 0; k < PARTS; k++) m.parts[k] = k == FLAT_PART ? 1.0 : 0.0;
+    return m;
 }
 
 float or_one(float ior) { return ior > 0.0 ? ior : 1.0; }
@@ -851,6 +901,19 @@ public Way goes_on(Surface m, Spot spot, float2 u, float which)
         if (any(m.bend != 0.0) && dot(spot.up, on) < 0.0) return { on, m.open / p, ONLY_WAY, false, WAS_GLOSSY | WAS_SHARP | WAS_THROUGH };
         return { -spot.eye, m.open / p, ONLY_WAY, true, 0 };
     }
+#ifdef GLASS
+    if (part == DEEP_PART)
+    {
+        // bent as if it came into glass. What the facets hide is not counted, as only its way matters: so does Cycles
+        Facets f = { m.facets.x, m.n, m.below.alpha };
+        float3 eye = f.inward(spot.eye), h = f.sharp() ? float3(0, 0, 1) : facet(f.alpha, eye, u);
+        float c = dot(h, eye);
+        float3 in_ = normalize(f.outward(h * (c / m.below.ior - dielectric(c, m.below.ior).y) - eye / m.below.ior));
+        float up = dot(spot.up, in_);
+        if (up > -1.0e-3) in_ = normalize(in_ - spot.up * (up + max(abs(up), 1.0e-2)));
+        return { in_, m.below.share / p, ONLY_WAY, false, WAS_UNDER };
+    }
+#endif
     bool behind = part == GLASS_PART || part == PANE_PART || part == FLAT_BEHIND_PART;
     bool sharp = false;
     float3 to;

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use orrastra_geometry::vector::{Vector as V3, cross, dot, less, plus, unit};
 use orrastra_geometry::{Bench, Column as Kept, ColumnKind, Domain, Formula, Geometry, Held, ValueKind};
-use orrastra_nodes::tangents;
+use orrastra_nodes::{UPWARD, tangents};
 use orrastra_render::{Column, Form, Kind, Point};
 
 use crate::materials::Asks;
@@ -36,7 +36,10 @@ pub(crate) fn columns(geometry: &Geometry, asks: &Asks) -> Vec<Column> {
     let has = |name: &str| kept(geometry, name).is_some_and(|c| c.kind != ColumnKind::Text);
     let mapped = kept(geometry, MAP).is_some_and(|c| matches!(c.kind, ColumnKind::Real(2 | 3)));
     let faces = geometry.faces.many() > 0;
-    let there = |name: &str| has(name) || mapped && [ALONG, SIDE].contains(&name) || faces && OF_FACES.contains(&name);
+    let there = |name: &str| {
+        let on_map = mapped && ([ALONG, SIDE].contains(&name) || faces && UPWARD.contains(&name));
+        has(name) || on_map || faces && OF_FACES.contains(&name)
+    };
     let made = asks.iter().filter(|(name, _)| there(name)).map(|(name, size)| Column {
         name: name.clone(),
         size: *size,
@@ -147,7 +150,9 @@ pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], parts: &[Of], bench: 
                 if *c.name == *ALONG { along } else { side }
             }
             // worked out below
-            PARTS | EDGES | ISLAND | POINTED if !own(c) => Formula::number(0.0).sized(c.size),
+            name if !own(c) && (OF_FACES.contains(&name) || UPWARD.contains(&name)) => {
+                Formula::number(0.0).sized(c.size)
+            }
             _ => Formula::attribute(&c.name, ValueKind::of(c.size), [0.0; 3]),
         };
         read.extend((0..c.threes()).map(|k| {
@@ -288,16 +293,33 @@ pub(crate) fn forms(geometry: &Geometry, middle: [f64; 3], parts: &[Of], bench: 
             let laid: Vec<Vec<_>> = reads.iter().map(|r| corners().map(|c| rows[*r][c]).collect()).collect();
             made.extend(Form::strands(&balls, &through, &laid)?.map(|form| (part, form)));
         }
+        let map = match made_here.iter().any(|(name, _)| UPWARD.contains(name)) {
+            true => {
+                let map = Formula::attribute(MAP, ValueKind::Vector, [0.0; 3]);
+                let [map] = geometry.numbers(bench, Domain::Corner, [map])?;
+                map
+            }
+            false => vec![],
+        };
         let mut faces = vec![];
         for (part, (triangles, lines)) in triangles.iter().zip(&lines).enumerate() {
             let reads = reads(part);
             let mut laid = laid(triangles, &rows, &reads);
-            for &(name, at) in made_here.iter().filter(|(name, _)| [PARTS, EDGES].contains(name)) {
+            for &(name, at) in made_here
+                .iter()
+                .filter(|(name, _)| [PARTS, EDGES].contains(name) || UPWARD.contains(name))
+            {
                 let Some(at) = reads.iter().position(|r| *r == at) else {
                     continue;
                 };
                 for (i, t) in triangles.iter().enumerate() {
-                    let far = heights(t.map(|c| held.place[held.point[c]]));
+                    let places = t.map(|c| held.place[held.point[c]]);
+                    if let Some(k) = UPWARD.iter().position(|one| *one == name) {
+                        let up = rises(places, t.map(|c| f64::from(map[3 * c + k])));
+                        laid[at][3 * i..3 * i + 3].fill(up);
+                        continue;
+                    }
+                    let far = heights(places);
                     for k in 0..3 {
                         let is = |other: usize| if other == k { 1.0 } else { 0.0 };
                         laid[at][3 * i + k] = match name {
@@ -417,6 +439,18 @@ fn heights(t: [V3; 3]) -> [f32; 3] {
         let side = less(t[(k + 2) % 3], t[(k + 1) % 3]);
         (twice / dot(side, side).sqrt().max(1e-30)) as f32
     })
+}
+
+/// Which way in a triangle a number that its corners say grows, and how much by the meter.
+fn rises(t: [V3; 3], [a, b, c]: [f64; 3]) -> [f32; 3] {
+    let (one, two) = (less(t[1], t[0]), less(t[2], t[0]));
+    let up = cross(one, two);
+    let twice = dot(up, up);
+    if twice <= 0.0 || !twice.is_finite() {
+        return [0.0; 3];
+    }
+    let (along, across) = (cross(two, up), cross(up, one));
+    std::array::from_fn(|k| (((b - a) * along[k] + (c - a) * across[k]) / twice) as f32)
 }
 
 /// For each point a number by chance, the same for all that hangs together.

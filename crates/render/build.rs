@@ -12,6 +12,10 @@ pub fn main() {
     let paths = ["shaders/by_rays.slang", "shaders/by_own.slang", "shaders/slow.slang"];
     orrastra_slang::compile_all(
         &[
+            (
+                &["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "PROBES", "SMOKES"],
+                &paths[..2],
+            ),
             (&["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES", "PROBES"], &paths[..2]),
             (&["FORMULAS", "GLASS", "HAIR", "MOVES", "PIECES"], &paths),
             (&["FORMULAS", "HAIR", "PIECES"], &paths),
@@ -23,6 +27,7 @@ pub fn main() {
             (&["PIECES"], &paths),
             (&[], &paths),
             (&["FORMULAS", "GLASS"], &["shaders/surfaces.slang"]),
+            (&["MOVES", "PIECES"], &["shaders/deep.slang"]),
             (&["HAIR"], &["tests/strand_rays.slang"]),
             (&["HAIR", "PIECES"], &["shaders/solid.slang"]),
             (
@@ -36,6 +41,7 @@ pub fn main() {
                 &[],
                 &[
                     "shaders/calm.slang",
+                    "shaders/deep.slang",
                     "shaders/look.slang",
                     "shaders/moved.slang",
                     "shaders/queues.slang",

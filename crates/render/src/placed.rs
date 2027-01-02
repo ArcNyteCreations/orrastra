@@ -22,6 +22,7 @@ use crate::paths::{
 use crate::plain::{Plains, Wires};
 use crate::programs::{Asks, Has};
 use crate::recipes::Recipes;
+use crate::smoke::Smokes;
 use crate::subject::{Form, Kind, Object, Rows, Subject, Thing};
 use crate::tables::tables;
 use crate::tree::{NONE, Node};
@@ -194,7 +195,11 @@ impl SubjectThere {
         // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
         // one before it sees that no ray is left to ask for it.
         let skies = pictures.skies(card, turns, &subject.light_pictures)?;
-        let mut lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies);
+        let mut smokes_held = vec![];
+        let (air, fires) = pictures
+            .smokes
+            .ready(card, turns, &subject.smokes, middle, &mut smokes_held)?;
+        let mut lamps = Lamps::new(&subject.lamps, &subject.moves.lamps, middle, &skies, fires);
         if !lamps.fronts.is_empty() {
             lamps.hang(send(turns, bytemuck::cast_slice(&lamps.fronts))?);
         }
@@ -250,6 +255,7 @@ impl SubjectThere {
         pages.push(Page::zeroed());
         let pages_at = send(turns, bytemuck::cast_slice(&pages))?;
 
+        let deep = subject.materials.iter().any(Material::goes_under);
         Ok(SubjectThere {
             told: SubjectOnCard {
                 shapes: ShapesOnCard {
@@ -264,6 +270,7 @@ impl SubjectThere {
                 },
                 materials: materials_at,
                 lights: lights_at,
+                air,
             },
             middle,
             lamps: !lamps.are_plain() || aims_many > 0,
@@ -272,10 +279,12 @@ impl SubjectThere {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject.has_pieces(),
                 hair: subject.has_strands(),
-                glass: clear.len() > 1 || aims_many > 0,
+                glass: clear.len() > 1 || aims_many > 0 || deep,
+                deep,
                 straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0),
                 moves: !subject.moves.is_empty(),
                 crowds: !subject.crowds.is_empty(),
+                smoke: air != 0,
             },
             clear: {
                 let all = subject.things.iter().map(|t| {
@@ -306,6 +315,7 @@ impl SubjectThere {
                         .flat_map(|sky| &pictures.skies[&place_of(sky)].all),
                 )
                 .cloned()
+                .chain(smokes_held)
                 .collect(),
         })
     }
@@ -510,6 +520,7 @@ pub(crate) struct Pictures {
     known: HashMap<usize, PictureThere>,
     /// By [`place_of`].
     skies: HashMap<usize, LightPictureThere>,
+    smokes: Smokes,
 }
 
 /// Where a sky's picture is kept.
@@ -597,7 +608,7 @@ impl Pictures {
     }
 
     pub fn bytes(&self) -> u64 {
-        self.buffers().map(|b| b.bytes()).sum()
+        self.buffers().map(|b| b.bytes()).sum::<u64>() + self.smokes.bytes()
     }
 }
 

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use orrastra_core::{CardKind, Job, NodeCard};
-use orrastra_geometry::{Bench, Domain, First, Formula, Geometry, LightPicture, ValueKind};
+use orrastra_geometry::{Bench, CELLS, Domain, First, Formula, Geometry, LightPicture, ValueKind};
 use orrastra_nodes::light::front::InFront;
 use orrastra_nodes::light::{Light, Shines};
 use orrastra_nodes::sky::Sky;
@@ -290,6 +290,11 @@ fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Optio
         }),
         Data::Light(light) => brief(said(&light.0, &light.1)),
         Data::Sky(sky) => brief(said_of_sky(sky)),
+        Data::Smoke(smoke) => brief(format!(
+            "Smoke of {} cells, {} in memory",
+            smoke.bricks.bricks().map(|n| (n * CELLS).to_string()).join(" x "),
+            bytes(smoke.bricks.bytes() as u64)
+        )),
         Data::Facts(facts) => {
             let much = made_of(facts);
             let size = facts.bounds.map(|b| lengths_of(b.map(|p| p.map(f64::from)), &unit));

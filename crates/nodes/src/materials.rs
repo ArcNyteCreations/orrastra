@@ -20,6 +20,9 @@ use crate::{Call, Data, NodeCode, Reads, Sort};
 
 pub use drawn::{Lines, RAYS, TOGETHER, Unseen};
 
+/// Which way along a surface each of the two numbers of its UV map grows, and how much by the meter. Whoever shows faces works it out.
+pub const UPWARD: [&str; 2] = ["sh_uv_u", "sh_uv_v"];
+
 /// What the faces of a geometry are made of.
 const MATERIAL: &str = "material";
 
@@ -250,7 +253,10 @@ pub(crate) const CODES: &[NodeCode] = &[
             number("temperature", 293.15),
         ])
     }),
-    quick("look_lobe", lobe),
+    NodeCode {
+        version: 2,
+        ..quick("look_lobe", lobe)
+    },
     quick("look_mix", |call| {
         let [a, b] = ["a", "b"].map(|id| shader(call, id));
         if call.word("mode") == "add" {
@@ -675,6 +681,7 @@ fn lobe(call: &Call) -> Result<Vec<Data>> {
             ("subsurface_weight", one()),
             ("subsurface_radius", call.color("radius")),
             ("subsurface_scale", call.value("scale")),
+            ("subsurface_anisotropy", call.value("anisotropy")),
             ("specular_ior_level", 0.0.into()),
             ("ior", call.value("ior")),
         ]),
@@ -755,6 +762,13 @@ fn step(pixels: Formula) -> Formula {
     (number("sh_step", 1e-2) * pixels).max(1e-4).max(far * 2e-5)
 }
 
+/// How far the UV map goes on to the side: by how much its two numbers grow along the surface, in the object's own space.
+fn on_the_map(way: &Formula, far: &Formula) -> Formula {
+    let way = into(way, Of::Way, Space::Object);
+    let [u, v] = UPWARD.map(|name| attribute(name, [0.0; 3]).dot(&way) * far);
+    vector([u, v, 0.0.into()])
+}
+
 /// The same formula a little to the side: whatever place it reads is read there.
 fn beside(f: &Formula, way: &Formula, far: &Formula) -> Formula {
     let there = |place: Formula, way: Formula| (place + way * far).named(ValueKind::Vector);
@@ -764,7 +778,7 @@ fn beside(f: &Formula, way: &Formula, far: &Formula) -> Formula {
         ("cam_own", there(by_camera(), into(way, Of::Way, Space::Camera))),
     ];
     let given: HashMap<Arc<str>, Formula> = given.into_iter().map(|(name, f)| (name.into(), f)).collect();
-    Formula::filled(std::slice::from_ref(f), &given).remove(0)
+    Formula::moved(std::slice::from_ref(f), &given, "uv", &on_the_map(way, far)).remove(0)
 }
 
 /// Blender's Filter Width, in pixels.

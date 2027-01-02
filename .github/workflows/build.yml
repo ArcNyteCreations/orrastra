@@ -316,8 +316,11 @@ jobs:
           - part: render engine  # what the picture engine gets of the view: with the part above it neared 15 minutes
             crates: -p orrastra-view --test 'e*'
             pack: shapes
-          - part: window
-            crates: -p orrastra-window --lib --test '[lw]*'
+          - part: window  # the window as a whole. With "looking around" it neared 15 minutes
+            crates: -p orrastra-window --test 'w*'
+            pack: panels
+          - part: looking  # looking around, and lights
+            crates: -p orrastra-window --lib --test 'l*'
             pack: panels
           - part: render brushes  # brushes, paint and pulling in the view, much of it drawn by the picture engine
             crates: -p orrastra-window --test 'b*'
@@ -339,18 +342,30 @@ jobs:
           # from being two minutes). A new test of pictures lands in this one by itself.
           - part: render
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps::'
+            later: '-- --skip the_thread --skip checks:: --skip on_another_card --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under:: --skip smoke::'
           - part: render glass
             crates: -p orrastra-render --test pictures
-            later: '-- glass:: --skip patterns'
+            later: '-- glass:: --skip patterns --skip glass_of_water --skip color_comes'
+            pack: render
+          - part: render water  # the two of those that take longest
+            crates: -p orrastra-render --test pictures
+            later: '-- glass_of_water color_comes'
             pack: render
           - part: render patterns  # the bright ones that glass throws
             crates: -p orrastra-render --test pictures
             later: '-- patterns'
             pack: render
+          - part: render wax  # light that goes under a surface
+            crates: -p orrastra-render --test pictures
+            later: '-- under::'
+            pack: render
           - part: render lamps
             crates: -p orrastra-render --test pictures
             later: '-- lamps::'
+            pack: render
+          - part: render smoke
+            crates: -p orrastra-render --test pictures
+            later: '-- smoke::'
             pack: render
           - part: render blur  # many pictures of single moments and through single pinholes, added up
             crates: -p orrastra-render --test pictures
@@ -452,6 +467,9 @@ jobs:
     needs: [changes, shaders]
     if: needs.changes.outputs.code == 'true'
     name: linux (${{ matrix.part }})
+    permissions:
+      contents: read
+      issues: write  # for the last step
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -557,6 +575,21 @@ jobs:
             ~/.cargo/registry
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
+      # A ready pull request does not run all of Linux, so a fault may first show on main. It is written down the moment a job fails,
+      # and nothing is merged while such an issue is open (docs/REVIEW.md). Whoever merges the cure closes it.
+      - name: Say that main is red
+        if: ${{ always() && job.status != 'success' && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Main is red on Linux
+          BODY: "${{ github.job }} (${{ matrix.part }}) failed at ${{ github.sha }}: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          open=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ -n "$open" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$open/comments" -f body="$BODY"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" -f body="$BODY"
+          fi
 
   # Every other test on Linux. A pull request that is ready for review skips them: Windows runs the same ones. What only main then
   # finds: a fault that Vulkan's checker sees in them, or one that shows only on Linux. A red main stops merges until it is cured.
@@ -564,6 +597,9 @@ jobs:
     needs: [changes, shaders]
     if: needs.changes.outputs.code == 'true' && !(github.event_name == 'pull_request' && !github.event.pull_request.draft)
     name: linux-tests (${{ matrix.part }})
+    permissions:
+      contents: read
+      issues: write  # for the last step
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -590,14 +626,26 @@ jobs:
             crates: -p orrastra-output
           - part: render  # a new test of pictures lands here by itself
             crates: -p orrastra-render --test pictures
-            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps::'
+            later: '-- --skip the_thread --skip no_material_stops --skip the_same_picture_whatever --skip moving:: --skip lens:: --skip glass:: --skip lamps:: --skip under:: --skip smoke::'
           - part: render glass
             crates: -p orrastra-render --test pictures
-            later: '-- glass:: --skip patterns'
+            later: '-- glass:: --skip patterns --skip glass_of_water --skip color_comes'
+            pack: render
+          - part: render water  # the two of those that take longest
+            crates: -p orrastra-render --test pictures
+            later: '-- glass_of_water color_comes'
             pack: render
           - part: render patterns  # the bright ones that glass throws
             crates: -p orrastra-render --test pictures
             later: '-- patterns'
+            pack: render
+          - part: render wax  # light that goes under a surface
+            crates: -p orrastra-render --test pictures
+            later: '-- under::'
+            pack: render
+          - part: render smoke
+            crates: -p orrastra-render --test pictures
+            later: '-- smoke::'
             pack: render
           - part: render blur  # many pictures of single moments and through single pinholes, added up
             crates: -p orrastra-render --test pictures

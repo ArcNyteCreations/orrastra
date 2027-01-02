@@ -17,7 +17,7 @@ import cost;
 import walk;
 import rainbow;
 
-static const uint AIR = 0;
+public static const uint AIR = 0;
 
 uint[4] ranks(uint2 all) { return { all.x & 0xffff, all.x >> 16, all.y & 0xffff, all.y >> 16 }; }
 uint2 ranked(uint r[4]) { return { r[0] | (r[1] << 16), r[2] | (r[3] << 16) }; }
@@ -57,7 +57,7 @@ bool holds(uint2 all, uint rank)
 static const uint BOXES_MOST = 512;
 
 // The rank that a thing has for whoever is inside of it.
-uint rank_of(Subject* s, uint thing, uint material)
+public uint rank_of(Subject* s, uint thing, uint material)
 {
     return kept(&s.shapes, thing).form.hollow != 0 ? AIR : s.materials.all[material].rank;
 }
@@ -100,7 +100,7 @@ public struct Stretch
 
 
 // `way` goes on as `leans` says (Henyey and Greenstein, 1941).
-float3 bent(float3 way, float leans, float2 u)
+public float3 bent(float3 way, float leans, float2 u)
 {
     float a = (1.0 - leans * leans) / (1.0 - leans + 2.0 * leans * u.x);
     float c = abs(leans) < 1.0e-3 ? 1.0 - 2.0 * u.x : clamp((1.0 + leans * leans - a * a) / (2.0 * leans), -1.0, 1.0);

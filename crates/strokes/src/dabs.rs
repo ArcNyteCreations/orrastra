@@ -146,6 +146,15 @@ impl Dab {
         x * x + y * y <= most * most && (self.tip.through || z.abs() <= most)
     }
 
+    /// How far from its middle it can reach at most, in the shape's own space.
+    pub fn reach(&self) -> f64 {
+        let Some(back) = back(&self.frame).filter(|_| !self.tip.through) else {
+            return f64::INFINITY;
+        };
+        let wide = back.iter().flatten().map(|x| x * x).sum::<f64>().sqrt();
+        self.radius * if self.tip.roundness < 1.0 { SQRT_2 } else { 1.0 } * wide
+    }
+
     /// How much of it counts where the shape faces this way, because of *Front Faces Only*.
     pub fn faces(&self, out: V3) -> f64 {
         const FADES: f64 = 10.0; // degrees

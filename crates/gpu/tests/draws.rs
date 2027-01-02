@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
-use orrastra_gpu::{Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Turns};
+use orrastra_gpu::{
+    BoxTree, Buffer, Card, Code, Compute, Format, How, Image, Memory, Paint, Placed, PlacedTree, Turns,
+};
 
 const CODE: Code = orrastra_gpu::code!("drawing");
 const GRAY: [f32; 3] = [43.0 / 255.0; 3];
@@ -292,4 +294,34 @@ fn an_hdr_screen_gets_plain_light() {
         assert!(got.abs_diff(wants) < 4, "{got:x}, not {wants:x}");
     }
     assert_eq!(card.mistakes(), 0);
+}
+
+/// Mesa makes its programs for building trees when the first are built, and two threads that did so at once could crash it, once in
+/// some hundred cards.
+#[test]
+fn threads_build_their_first_trees() {
+    for _ in 0..4 {
+        let card = card();
+        if !card.asks_rays() {
+            return;
+        }
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    let mut turns = Turns::new(&card).unwrap();
+                    start.wait();
+                    let mut work = turns.begin(Duration::MAX).unwrap().unwrap();
+                    let tree = BoxTree::new(&card, &mut work).unwrap();
+                    let all = PlacedTree::new(&card, 1).unwrap();
+                    let whole = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+                    let placed = Buffer::of(&card, &[Placed::new(whole, 0, 1, &tree)]).unwrap();
+                    all.build(&mut work, &placed, 1).unwrap();
+                    work.send().unwrap();
+                    turns.finish().unwrap();
+                });
+            }
+        });
+        assert_eq!(card.mistakes(), 0, "Vulkan's checker found mistakes, printed above");
+    }
 }

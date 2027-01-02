@@ -16,6 +16,7 @@ use orrastra_geometry::LightPicture;
 use crate::lights::Lamp;
 use crate::material::Material;
 use crate::plain::Plain;
+use crate::smoke::Smoke;
 
 /// A place: three rows that bring a point of a form's own space to the world, in meters.
 pub type Rows = [[f64; 4]; 3];
@@ -173,6 +174,7 @@ pub struct Subject {
     pub light_pictures: Vec<Arc<LightPicture>>,
     /// Light that comes from everywhere alike.
     pub sky: V3,
+    pub smokes: Vec<Smoke>,
     /// What of it moves while the shutter is open.
     pub moves: Moves,
     pub strands: Strands,
@@ -212,8 +214,9 @@ impl Subject {
         self.forms.iter().any(|f| matches!(f.kind, Kind::Strands(_)))
     }
 
+    /// Or light that goes under a surface: the programs are the same.
     pub(crate) fn has_glass(&self) -> bool {
-        self.materials.iter().any(|m| m.clear().is_some())
+        self.materials.iter().any(|m| m.clear().is_some() || m.goes_under())
     }
 }
 
@@ -252,6 +255,9 @@ impl Subject {
                         .iter()
                         .zip(&other.light_pictures)
                         .all(|(a, b)| Arc::ptr_eq(a, b)))
+            && (!lit
+                || self.smokes.len() == other.smokes.len()
+                    && self.smokes.iter().zip(&other.smokes).all(|(a, b)| a.same(b)))
             && self.things == other.things
             && self.crowds == other.crowds
             && self.objects == other.objects

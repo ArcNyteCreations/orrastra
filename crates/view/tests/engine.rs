@@ -564,6 +564,51 @@ fn a_material_moves_faces() {
     }
 }
 
+/// What feeds the normal of a material itself does what the same wire into a Principled BSDF does, also with bumps on top.
+#[test]
+fn a_material_faces_as_a_node_says() {
+    use orrastra_scene::{DISPLACEMENT, NORMAL, SURFACE};
+    let desk = Desk::open(|| {});
+    let nodes = [
+        ("high", "value_noise", r#"{"scale": 3}"#),
+        ("bump", "look_bump", r#"{"distance": 0.1}"#),
+        ("by", "look_displace", "{}"),
+        ("surface", "look_surface", "{}"),
+        ("box", "box_mesh", "{}"),
+    ];
+    let wires = [
+        "high.value bump.height",
+        "bump.normal surface.normal",
+        "high.value by.height",
+    ];
+    let mut scene = wired(&nodes, &wires);
+    let mut looks = |feeds: &[(&str, &str, &str)]| {
+        let mut material = Material::usual().clone();
+        // the node has no light of its own said in this way
+        material.set("principled.emission_color", [0.0; 3].into());
+        material.set("principled.emission_strength", 1.0.into());
+        for (to, node, out) in feeds {
+            material.feed(to, Some((node, out)));
+        }
+        scene.set_material("m1", Some(material));
+        let (id, object) = scene.objects().iter().next().unwrap();
+        let (id, mut object) = (id.clone(), Object::clone(object));
+        object.set("material", "m1".into());
+        scene.set_object(&id, object);
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+        assert!(wrong.is_empty(), "{wrong:?}");
+        subject.materials[subject.things[0].material as usize].clone()
+    };
+    let (alone, by_surface) = ((NORMAL, "bump", "normal"), (SURFACE, "surface", "shader"));
+    let bumps = (DISPLACEMENT, "by", "move");
+    let plain = looks(&[]);
+    assert_ne!(looks(&[alone]), plain);
+    assert_eq!(looks(&[alone]), looks(&[by_surface]));
+    assert_eq!(looks(&[alone, bumps]), looks(&[by_surface, bumps]));
+    assert_ne!(looks(&[alone, bumps]), looks(&[alone]));
+}
+
 /// The same material moves our own shapes, with no mesh: they stay steps, and what it says is made of them as before.
 #[test]
 fn a_material_moves_our_own_shapes() {
@@ -965,6 +1010,46 @@ fn a_sky_is_what_is_around_a_scene() {
         wrong.len() == 1 && wrong[0].contains("The day is gray") && wrong[0].contains("gone.hdr"),
         "{wrong:?}"
     );
+}
+
+/// Smoke is where the lines of its box are, as large as its settings and its object say, and hidden smoke is not there.
+#[test]
+fn smoke_stands_where_its_object_does() {
+    let desk = Desk::open(|| {});
+    let mut scene = Scene::new();
+    let settings = r#"{"shape": "box", "size": [1, 2, 4], "cells": 32, "density": 3, "color": [1, 0.5, 0]}"#;
+    scene.set_node("smoke", shape("smoke", settings));
+    for (id, x) in [("one", 1.0), ("two", 9.0)] {
+        let mut object = Object::new(id, Some("smoke"));
+        object.set("location", [x, 2.0, 3.0].into());
+        object.set("rotation", [0.0, 0.0, 90.0].into());
+        object.set("scale", [2.0, 1.0, 1.0].into());
+        scene.set_object(id, object);
+    }
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+    assert!(wrong.is_empty() && subject.smokes.len() == 2, "{wrong:?}");
+    let one = &subject.smokes[0];
+    assert!(
+        Arc::ptr_eq(&one.bricks, &subject.smokes[1].bricks),
+        "both show the same one"
+    );
+    assert_eq!(
+        (one.bricks.bricks(), one.thick, one.color),
+        ([1, 2, 4], 3.0, [1.0, 0.5, 0.0])
+    );
+    let at = |cell: [f64; 3]| {
+        one.place
+            .map(|[x, y, z, at]| x * cell[0] + y * cell[1] + z * cell[2] + at)
+    };
+    for (cell, is) in [([0.0; 3], [2.0, 1.0, 1.0]), ([8.0, 16.0, 32.0], [0.0, 3.0, 5.0])] {
+        let off = at(cell).iter().zip(is).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        assert!(off < 1e-9, "{cell:?}: {:?}, and not {is:?}", at(cell));
+    }
+    let views = [(Arc::new([Name::from("one")].into_iter().collect()), Tells::Lit)];
+    let (_, _, results) = stage::with_looks(&desk, &scene, &parts);
+    let made = stage::next(&desk, &Subjects::default(), &parts, &scene, &results, &views);
+    assert_eq!(made.get(&views[0]).unwrap().smokes.len(), 1);
 }
 
 /// A shape that is bent more often than a card can follow comes from distances in tiles, not as faces. Solid waits for them, a render doesn't,
