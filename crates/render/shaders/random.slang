@@ -16,6 +16,7 @@ public static const uint WHICH_LAMP = 3;     // x: which lamp. y: which part of 
 public static const uint ON_LAMP = 4;        // where on it
 public static const uint WHICH_WAY = 5;      // where a path goes on
 public static const uint WHICH_LAYER = 6;    // x: which part of a material it takes. y: whether it goes on at all
+public static const uint ON_THE_RAY = 7;      // where fog is looked for
 public static const uint ROUNDING = 7;       // how light is rounded to whole numbers
 public static const uint FOR_BOUNCES = 8;    // so many for each bounce
 

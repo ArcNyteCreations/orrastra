@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Adding smoke and fire: a node with an object that says where it stands, as a light is.
+//! Adding smoke, fire and fog: a node with an object that says where it stands, as a light is.
 
 use anyhow::Result;
+use orrastra_nodes::fog::FOG;
 use orrastra_nodes::smoke::SMOKE;
 use orrastra_scene::{Object, Value};
 
@@ -19,9 +20,9 @@ pub(super) fn list() -> Vec<Command> {
         one(
             "add_smoke",
             "Smoke",
-            "volume mist fog cloud steam haze dust plume puff",
+            "volume mist cloud steam haze dust plume puff",
             "Add a cloud of smoke at the 3D cursor. Rendered shows it, other views the box it is in",
-            |edit, args| add(edit, args, "Smoke", vec![]),
+            |edit, args| add(edit, args, (SMOKE, "Smoke"), vec![]),
         ),
         one(
             "add_fire",
@@ -42,16 +43,23 @@ pub(super) fn list() -> Vec<Command> {
                     ("billow_size", 0.4.into()),
                     ("rise", 1.5.into()),
                 ];
-                add(edit, args, "Fire", settings)
+                add(edit, args, (SMOKE, "Fire"), settings)
             },
+        ),
+        one(
+            "add_fog",
+            "Fog",
+            "volume mist haze atmosphere air beams rays depth weather",
+            "Add fog over the whole scene, from the 3D cursor's height up. Lights get beams in it. Rendered shows it",
+            |edit, args| add(edit, args, (FOG, "Fog"), vec![]),
         ),
     ]
 }
 
-fn add(edit: &mut Edit, args: &Args, name: &str, settings: Vec<(&str, Value)>) -> Result<()> {
+fn add(edit: &mut Edit, args: &Args, (kind, name): (&str, &str), settings: Vec<(&str, Value)>) -> Result<()> {
     let object = edit.id()?;
     let below = edit.state.scene.nodes().len() as f64 * 62.0;
-    let node = edit.add_node(SMOKE, [0.0, below])?;
+    let node = edit.add_node(kind, [0.0, below])?;
     for (id, value) in settings {
         edit.set(&node, id, value)?;
     }

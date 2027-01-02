@@ -11,6 +11,8 @@ import shapes;
 import records;
 import lamps;
 import lamp_tree;
+import smoke;
+import fog;
 
 public struct Lights
 {
@@ -90,6 +92,8 @@ public interface ILamps
     static Asks ask(Lights* l, float3 at, float3 up, float which, float2 u, float time);
     // The light of the lamps that a ray runs into, each weighed against asking it.
     static float3 met(Lights* l, Looks_out o);
+    // A lamp that is near a ray through fog, by chance.
+    static Bright bright_near(Lights* l, Air* air, Asked a, float2 u);
 };
 
 // For pictures with one sun and no other lamp, or with none at all. The same light as by `AllLamps`.
@@ -107,11 +111,30 @@ public struct LoneSun : ILamps
         return in_sun(l.sun, l.sun_wide, o.way) ? sun_glows(l) * weigh(o.chance, sun_chance(l.sun_wide)) : 0.0;
     }
 
+    public static Bright bright_near(Lights* l, Air* air, Asked a, float2 u) { return { 0.0, 0.0 }; }
+
     static float3 sun_glows(Lights* l) { return l.sunlight / (PI * l.sun_wide * (2.0 - l.sun_wide)); }
 };
 
 public struct AllLamps : ILamps
 {
+    public static Bright bright_near(Lights* l, Air* air, Asked a, float2 u)
+    {
+        Bright none = { 0.0, 0.0 };
+        if (l.lamps_many <= l.suns_many) return none;
+        // the lamp that somebody would ask who is met by the fog there
+        float3 from = a.from + a.way * a.near;
+        Fog* fog = air.fogs;
+        float gone = u.x * (1.0 - exp(-fog.much(from, a.way, a.far - a.near)));
+        float far = min(fog.where_(from, a.way, -log(1.0 - gone)), a.far - a.near);
+        uint i = 0;
+        if (l.lamps_many > 1 && choose(l.tree, from + a.way * far, NOWHERE, u.y, i) <= 0.0 || i < l.suns_many) return none;
+        OneLamp lamp = lamp_at(l, i, a.time);
+        float3 z = { lamp.half_x, lamp.half_y, lamp.edge };
+        if (lamp.kind == FIRE) return { lamp.at + 0.5 * (lamp.x + lamp.y + z), 0.5 * length(z) };
+        return { lamp.at, max(max(lamp.half_x, lamp.half_y), 1.0e-4) };
+    }
+
     public static Asks ask(Lights* l, float3 at, float3 up, float which, float2 u, float time)
     {
         Asks none = { up, 0.0, 0.0, ONLY_WAY, 0, 1.0, false };

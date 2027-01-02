@@ -111,7 +111,7 @@ shared!(SubjectOnCard {
     /// [`MaterialsOnCard`] and [`LightsOnCard`].
     materials: u64,
     lights: u64,
-    /// [`AirOnCard`], or 0 where there is no smoke.
+    /// [`AirOnCard`], or 0 where there is no smoke and no fog.
     air: u64,
 });
 
@@ -121,6 +121,17 @@ shared!(AirOnCard {
     /// [`SmokeOnCard`].
     all: u64,
     nodes_many: u32,
+    fogs_many: u32,
+    /// [`FogOnCard`].
+    fogs: u64,
+});
+
+shared!(FogOnCard {
+    color: V3,
+    thick: f32,
+    level: f32,
+    fades: f32,
+    leans: f32,
     spare: u32,
 });
 

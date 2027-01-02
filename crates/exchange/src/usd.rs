@@ -534,7 +534,9 @@ impl Reads<'_> {
                 channels: String::new(),
                 space: space(&attribute),
                 unit: match name {
-                    "transmission_depth" | "subsurface_radius" if kind == "float" => self.unit.into(),
+                    "transmission_depth" | "subsurface_radius" | "subsurface_scale" if kind == "float" => {
+                        self.unit.into()
+                    }
                     _ => String::new(),
                 },
             };

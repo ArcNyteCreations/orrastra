@@ -764,3 +764,59 @@ fn no_post_is_left_where_a_beveled_top_goes_under_a_pocket() {
         }
     }
 }
+
+/// A pocket with a bevel of its own runs out through the beveled rim of a top that is tilted. Beside it the rim was up to 5 mm off.
+#[test]
+fn a_tilted_rim_is_right_beside_a_pocket_with_a_bevel() {
+    let (tilt, up, size) = (-1.63f64, 0.028, 0.052);
+    let pocket = |lift: f64, bevel: f64| {
+        format!(
+            r#"{{"shape": "box", "center": [-1, -0.6, 0.15], "size": [0.09, 0.09], "depth": 0.14, "lift": {lift}, "bevel": {bevel}}}"#
+        )
+    };
+    let rim = |of: [&str; 2], z: f64, middle: f64| {
+        let [by, side] = of;
+        format!(
+            r#"{{"edges": [{{"kind": "edge", "of": [{{"shape": "{by}", "face": "{side}"}}, {{"shape": "block", "face": "-x"}}],
+                "rest": [-1, 0.03, {}], "at": [-1, 0.03, {z}]}}], "size": {size}}}"#,
+            z - middle
+        )
+    };
+    let high = 0.15 + up + tilt.to_radians().tan();
+    let lid = format!(
+        r#"{{"center": [0, 0, {}], "rotation": [0, {tilt}, 0], "size": [8, 8], "depth": 0, "lift": 2}}"#,
+        0.15 + up
+    );
+    // made that high and slanted from the start. There the bevel of the pocket would stand elsewhere, so it has none
+    let want = made(&[
+        (
+            "block",
+            "field_box",
+            r#"{"size": [2, 2, 1.3], "center": [0, 0, 0.5]}"#.into(),
+        ),
+        ("lid", "cut", lid),
+        ("pocket", "cut", pocket(0.6, 0.0)),
+        ("bevel", "field_edge_bevel", rim(["lid", "-z"], high, 0.5)),
+    ]);
+    let top = face("block", "+z", [0.9, 0.05, 0.15]);
+    let is = made(&[
+        ("block", "field_box", r#"{"size": [2, 2, 0.3]}"#.into()),
+        ("pocket", "cut", pocket(0.01, 0.015)),
+        ("bevel", "field_edge_bevel", rim(["block", "+z"], 0.15, 0.0)),
+        (
+            "go",
+            "move_faces",
+            format!(r#"{{"tilt_y": {tilt}, "distance": {up}, "faces": [{top}]}}"#),
+        ),
+    ]);
+    let [is, want] = [is, want].map(|shape| Gauge::new(&shape));
+    let (mut is, mut want, mut dice) = (is.probe(), want.probe(), Dice(5));
+    for _ in 0..30_000 {
+        let p = [dice.roll(-1.01, -0.9), dice.roll(-0.47, 0.99), dice.roll(0.05, 0.2)];
+        let (a, b) = (is.value(p), want.value(p));
+        assert!(
+            (a < 0.0) == (b < 0.0) || a.abs().min(b.abs()) < 1e-5,
+            "{a}, not {b}, at {p:?}"
+        );
+    }
+}

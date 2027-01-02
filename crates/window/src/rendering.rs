@@ -11,6 +11,7 @@ use anyhow::Result;
 use orrastra_color::{Check, Colors, Grade, Output};
 use orrastra_core::{CardShare, CardUse, Desk, Only, PAINT, Rendered, Shading, Short, Urgency, shown_mask};
 use orrastra_gpu::{Card, Image};
+use orrastra_nodes::fog::fogs;
 use orrastra_nodes::light::LIGHT;
 use orrastra_nodes::light::front::has_pictures;
 use orrastra_nodes::sky::skies;
@@ -728,7 +729,7 @@ impl Inside {
             true => self.rendering.fed,
             false => {
                 scene.has_paint()
-                    || skies(&scene).chain(smokes(&scene)).next().is_some()
+                    || skies(&scene).chain(smokes(&scene)).chain(fogs(&scene)).next().is_some()
                     || scene.nodes_typed(LIGHT).any(covered)
                     || scene.materials().iter().any(|(_, m)| m.feeds().next().is_some())
                     || scene.output_shaders().next().is_some()

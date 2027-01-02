@@ -172,6 +172,6 @@ impl Smoke {
     }
 
     pub fn bytes(&self) -> usize {
-        4 * (self.places.len() + self.most.len() + self.corners.len() + self.glow.len())
+        4 * (self.places.len() + self.most.len() + self.corners.len() + self.glow.len()) + size_of_val(&self.fires[..])
     }
 }

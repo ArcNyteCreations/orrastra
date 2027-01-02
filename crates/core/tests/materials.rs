@@ -103,7 +103,8 @@ fn a_material_goes_out_and_comes_back() {
             "KHR_materials_specular": {"specularFactor": 0.75, "specularColorFactor": [1, 0.5, 0.25]},
             "MAKER_sparkle": {"much": 2}}"#,
         r#""pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 0.1}, "emissiveFactor": [1, 0.5, 0], "extensions": {
-            "KHR_materials_transmission": {"transmissionFactor": 0.9}, "KHR_materials_volume": {"thicknessFactor": 2},
+            "KHR_materials_transmission": {"transmissionFactor": 0.9}, "KHR_materials_volume": {"thicknessFactor": 2,
+                "attenuationColor": [0.8, 0.4, 0.2], "attenuationDistance": 0.03}, "KHR_materials_dispersion": {"dispersion": 0.5},
             "KHR_materials_ior": {"ior": 1.8}, "KHR_materials_emissive_strength": {"emissiveStrength": 4}}"#,
         r#""pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.6, 0.3, 1], "roughnessFactor": 0.35}, "extensions": {
             "KHR_materials_anisotropy": {"anisotropyStrength": 0.3, "anisotropyRotation": 0.5}}"#,
@@ -210,8 +211,9 @@ fn a_material_goes_through_materialx() {
         "Open",
         "open_pbr_surface",
         "base_color color3 0.1,0.2,0.3;base_metalness float 0.5;specular_roughness float 0.45;specular_roughness_anisotropy float 0.25;\
-         transmission_weight float 0.3;transmission_color color3 1,0.5,0.5;transmission_depth float 20 unit=\"centimeter\";coat_weight float 0.7;\
-         coat_ior float 1.8;fuzz_weight float 0.2;thin_film_weight float 1;thin_film_thickness float 400 unit=\"nanometer\";\
+         transmission_weight float 0.3;transmission_color color3 1,0.5,0.5;transmission_depth float 20 unit=\"centimeter\";transmission_scatter color3 0.1,0.2,0.3;\
+         transmission_dispersion_scale float 1;transmission_dispersion_abbe_number float 36;coat_weight float 0.7;subsurface_weight float 0.5;\
+         subsurface_radius float 3 unit=\"millimeter\";subsurface_radius_scale color3 2,0.5,0.25;coat_ior float 1.8;fuzz_weight float 0.2;thin_film_weight float 1;thin_film_thickness float 400 unit=\"nanometer\";\
          emission_luminance float 500;geometry_opacity float 0.9;geometry_thin_walled boolean true"
             .replace("         ", "")
             .as_str(),
@@ -223,31 +225,30 @@ fn a_material_goes_through_materialx() {
     let back = bench.imported(&to);
     alike(&open, &back);
     let text = std::fs::read_to_string(&to).unwrap();
-    assert!(
-        text.contains(r#"name="transmission_depth" type="float" value="20" unittype="distance" unit="centimeter""#)
-    );
+    assert!(text.contains(r#"name="transmission_depth" type="float" value="0.2" unittype="distance" unit="meter""#));
 
     // the same in a package of USD, which counts in meters
     let to = folder.path().join("back.usdz");
     bench.exported("Open", &to, "auto");
     let back = bench.imported(&to);
     alike(&open, &back);
-    let kept = back.all().map("from_file").unwrap().map("kept").unwrap();
-    let depth = kept.map("inputs").unwrap().map("transmission_depth").unwrap();
-    assert_eq!(
-        [depth.text("value"), depth.text("unit")].map(|t| &**t.unwrap()),
-        ["0.2", "meter"]
-    );
+    assert_eq!(back.setting("openpbr.transmission_depth").unwrap().number(), Some(0.2));
+    assert_eq!(back.setting("openpbr.subsurface_radius").unwrap().number(), Some(0.003));
 
     let (standard, _) = file(
         "Standard",
         "standard_surface",
-        "base float 1;base_color color3 0.5,0.4,0.3;coat float 0.5;coat_color color3 1,0,0;emission float 2;thin_film_thickness float 300;opacity color3 0.5,0.5,0.5",
+        "base float 1;base_color color3 0.5,0.4,0.3;coat float 0.5;coat_color color3 1,0,0;emission float 2;transmission_dispersion float 55;subsurface float 0.5;subsurface_scale float 0.01;thin_film_thickness float 300;opacity color3 0.5,0.5,0.5",
     );
+    let said = |of: &Material, what: &str| of.not_shown().any(|l| l.contains(what));
+    assert!(said(&standard, "taken as meters") && !said(&open, "taken as meters"));
     for (name, x) in [
         ("specular_roughness", 0.2),
         ("coat_weight", 0.5),
         ("emission_luminance", 2000.0),
+        ("transmission_dispersion_scale", 1.0),
+        ("transmission_dispersion_abbe_number", 55.0),
+        ("subsurface_radius", 0.01),
         ("thin_film_thickness", 0.3),
         ("geometry_opacity", 0.5),
     ] {

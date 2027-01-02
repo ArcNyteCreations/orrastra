@@ -1012,7 +1012,8 @@ fn a_sky_is_what_is_around_a_scene() {
     );
 }
 
-/// Smoke is where the lines of its box are, as large as its settings and its object say, and hidden smoke is not there.
+/// Smoke is where the lines of its box are, as large as its settings and its object say, and hidden smoke is not there. Fog lies as high as its
+/// object, and one sees through it as far as its help says.
 #[test]
 fn smoke_stands_where_its_object_does() {
     let desk = Desk::open(|| {});
@@ -1026,8 +1027,16 @@ fn smoke_stands_where_its_object_does() {
         object.set("scale", [2.0, 1.0, 1.0].into());
         scene.set_object(id, object);
     }
+    scene.set_node("fog", shape("fog", r#"{"amount": 0.5, "height": 7}"#));
+    let mut object = Object::new("fog", Some("fog"));
+    object.set("location", [1.0, 2.0, 3.0].into());
+    scene.set_object("fog", object);
     let parts = made(&desk, &scene, &Parts::default()).0;
     let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+    let [fog] = &subject.fogs[..] else { panic!("one fog") };
+    assert_eq!((fog.level, fog.fades), (3.0, 7.0));
+    let left = (-40.0 * fog.thick).exp();
+    assert!((left - 0.02).abs() < 1e-4, "{left}");
     assert!(wrong.is_empty() && subject.smokes.len() == 2, "{wrong:?}");
     let one = &subject.smokes[0];
     assert!(
