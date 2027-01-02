@@ -1061,15 +1061,15 @@ fn a_view_gets_all_its_pixels_while_only_work_comes_in() {
         ("value", Value::from(0.2)),
     ];
     s.window.desk().run("set_node_param", args);
-    // no hand: the window is drawn anew all the time, as while something is worked out
-    let (began, mut rough) = (Instant::now(), Duration::ZERO);
-    while began.elapsed() < Duration::from_secs(6) {
+    // no hand: the window is drawn anew all the time, as while something is worked out. How long a picture takes is the card's matter,
+    // but one has to come, and the view stays as it is then
+    let (began, mut rough) = (Instant::now(), Instant::now());
+    while rough.elapsed() < Duration::from_secs(3) {
         camera.take(&mut s);
         if !camera.view_sharpens() {
-            rough = began.elapsed();
+            rough = Instant::now();
         }
+        assert!(began.elapsed() < stage::PATIENCE, "it stays in few pixels");
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(rough < Duration::from_secs(2), "in few pixels for {rough:?}");
-    assert!(camera.view_sharpens());
 }
