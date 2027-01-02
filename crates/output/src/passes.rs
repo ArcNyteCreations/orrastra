@@ -24,6 +24,9 @@ pub struct Passes {
     pub names: Arc<Names>,
 }
 
+/// The largest number of 16 bits.
+const MOST: f32 = 65504.0;
+
 /// One number for each pixel. 0 where nothing was rendered.
 pub struct Channel {
     pub name: String,
@@ -66,6 +69,8 @@ impl Passes {
                     if c < 1e-4 && first + later > 0.0 {
                         c = 1.0; // nothing is lost where a surface gives light that its color doesn't tell of
                     }
+                    // no number of 16 bits is larger, and a glint is divided by little: then the color takes the rest
+                    c = c.max(first.max(later) / MOST);
                     let by = |light: f32| if c > 0.0 { light / c } else { 0.0 };
                     direct.push(by(first));
                     indirect.push(by(later));
@@ -173,6 +178,32 @@ fn murmur(text: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sun in lacquer: as bright as the picture itself can hold, and its color is dark.
+    #[test]
+    fn a_glint_is_whole_in_numbers_of_16_bits() {
+        let passes = Passes {
+            light: vec![Kinds {
+                shining: [[30_000.0; 3], [10.0; 3]],
+                ..Kinds::default()
+            }],
+            shows: vec![Shows {
+                shining: [0.04; 3],
+                samples: 1,
+                ..Shows::default()
+            }],
+            ..Passes::default()
+        };
+        let all = passes.channels();
+        let of = |name: &str| {
+            all.iter()
+                .find(|c| c.name == format!("ViewLayer.Gloss{name}.R"))
+                .unwrap()
+                .all[0]
+        };
+        let [direct, indirect, color] = ["Dir", "Ind", "Col"].map(of);
+        assert!(direct <= MOST && ((direct + indirect) * color - 30_010.0).abs() < 1.0);
+    }
 
     /// Known answers of MurmurHash3 with seed 0. Compositors pick things by these numbers.
     #[test]

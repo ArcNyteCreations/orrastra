@@ -414,7 +414,7 @@ static ALL: LazyLock<Vec<(&'static str, Setting)>> = LazyLock::new(|| {
                 "Light Passes",
                 "An EXR also has the light in parts that add up to the picture, under Blender's names: scattered, shining and let through, each \
                  straight from lights and over other surfaces, with the colors of the surfaces, and what glows and what is behind everything. They \
-                 keep their grain. Takes longer, and 200 MB of the graphics card's memory for each million pixels",
+                 keep their grain, so with Denoise they add up to the noisy picture. Takes longer, and 200 MB of the graphics card's memory for each million pixels",
                 false,
             ),
         ),
