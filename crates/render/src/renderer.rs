@@ -30,6 +30,8 @@ const SAVES: Duration = Duration::from_secs(10);
 const SHOWS: Duration = Duration::from_millis(16);
 /// What it did is told so often.
 const TELLS: Duration = Duration::from_millis(200);
+/// After so long it says that it waits for programs. Those that were kept come sooner.
+const SAYS: Duration = Duration::from_secs(1);
 /// How long a lost card is kept waiting for the thread to let go of it.
 const LETS_GO: Duration = Duration::from_secs(5);
 /// The same for a card that works. The thread may be making programs, and a driver can't be stopped in that: the software driver took over
@@ -118,6 +120,8 @@ pub struct Shown {
 pub enum Heard {
     /// There is a newer [`Shown`].
     Shown,
+    /// Light waits for programs that the driver takes long to make: once for each of them, and then not again with this build.
+    Waits,
     /// All programs are there, so many seconds after the card was.
     Ready(f32),
     /// What it did since the last time, a few times a second while it works, and in how many seconds. For the performance log.
@@ -438,6 +442,8 @@ fn on_card(
             scope: s,
             own_walk: limits.own_walk,
             rest: None,
+            more: None,
+            says: None,
             begun: false,
             came: began,
             began,
@@ -469,6 +475,8 @@ fn on_card(
 struct Later<'s> {
     /// The next one is at the end. None: nobody has asked yet which.
     plain: Option<Vec<(Code, &'static str)>>,
+    /// Those for paint, on a plain shape and on one with bevels: they take the longest, so they don't wait for a rendered view.
+    paint: Option<Vec<(Code, &'static str)>>,
     lit: Option<Vec<(Code, &'static str)>>,
     goes: Option<ScopedJoinHandle<'s, ()>>,
 }
@@ -482,8 +490,16 @@ impl Later<'_> {
             all
         };
         let plain = self.plain.get_or_insert_with(|| turned(solid::later(own))).pop();
+        let paint = || {
+            let both = || {
+                [false, true]
+                    .into_iter()
+                    .flat_map(|pieces| Rest::for_paint(card, own, [pieces, false, false]))
+            };
+            self.paint.get_or_insert_with(|| turned(both().collect())).pop()
+        };
         let lit = || self.lit.get_or_insert_with(|| turned(Rest::later(card, own))).pop();
-        plain.or_else(|| light.then(lit).flatten())
+        plain.or_else(paint).or_else(|| light.then(lit).flatten())
     }
 }
 
@@ -504,6 +520,9 @@ struct Making<'a, 's, 'e> {
     tell: &'a dyn Fn(Heard),
     /// The programs that follow light, while they are made. That begins with the first order, and a first look comes before they are there.
     rest: Option<Receiver<Result<Rest>>>,
+    /// What one picture needs beyond those, while it is made, and when to say so.
+    more: Option<Receiver<Result<()>>>,
+    says: Option<Instant>,
     begun: bool,
     /// When the card came, and when the order did.
     came: Instant,
@@ -655,7 +674,7 @@ impl<'s> Making<'_, 's, '_> {
     /// One step of the way. False when the card is wanted back.
     fn step(&mut self, tracer: &mut Tracer, cards: u64, kept: &mut Kept) -> Result<bool> {
         let done = self.shown.is_some_and(|s| s.2);
-        let idle = self.order.is_none() || done || self.rest.is_some();
+        let idle = self.order.is_none() || done || self.makes(tracer);
         let mut state = lock(self.shared);
         let mine = self.order.as_ref().map(|o| o.0);
         let old = |s: &State| {
@@ -673,7 +692,7 @@ impl<'s> Making<'_, 's, '_> {
         };
         if idle && same(&state) {
             // also those of plain views, each of which is made when first needed
-            if !steps && self.rest.is_none() && !self.later.goes.as_ref().is_some_and(|g| !g.is_finished()) {
+            if !steps && !self.makes(tracer) && !self.later.goes.as_ref().is_some_and(|g| !g.is_finished()) {
                 let quiet = !self.views.is_empty() && self.changed.elapsed() >= QUIET && self.card.keeps_programs();
                 let next = quiet
                     .then(|| self.later.next(self.card, self.own_walk, self.begun))
@@ -687,7 +706,7 @@ impl<'s> Making<'_, 's, '_> {
                     self.scope.spawn(move || card.save_programs());
                 }
             }
-            let long = Duration::from_millis(if self.rest.is_some() { 3 } else { 500 });
+            let long = Duration::from_millis(if self.makes(tracer) { 3 } else { 500 });
             let long = if steps { long.min(RESTS) } else { long };
             state = self
                 .shared
@@ -700,7 +719,7 @@ impl<'s> Making<'_, 's, '_> {
             return Ok(false);
         }
         // whoever moves something would see only first looks, or nothing at all
-        let first = self.shown.is_some_and(|s| s.1 == 0) && self.rest.is_none();
+        let first = self.shown.is_some_and(|s| s.1 == 0) && !self.makes(tracer);
         let holds = first && matches!(&self.order, Some((_, o)) if o.follows == Follows::Moving);
         if old(&state) {
             self.views.retain(|i, _| state.views.contains_key(i));
@@ -764,6 +783,20 @@ impl<'s> Making<'_, 's, '_> {
                 Err(TryRecvError::Disconnected) => return Err(anyhow!("Making the programs broke")),
             }
         }
+        if self.makes(tracer) && self.says.take_if(|at| Instant::now() > *at).is_some() {
+            (self.tell)(Heard::Waits);
+        }
+        if let Some(more) = &self.more {
+            match more.try_recv() {
+                Ok(made) => {
+                    (self.more, self.says) = (None, None);
+                    self.began = Instant::now();
+                    made?;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => return Err(anyhow!("Making the programs broke")),
+            }
+        }
         // what one sees at once comes before light
         if self.draws(tracer)? {
             return Ok(true);
@@ -790,7 +823,16 @@ impl<'s> Making<'_, 's, '_> {
         {
             (self.tell)(Heard::Read(at, size, *number, tracer.read(at, size)?));
         }
-        if self.rest.is_some() || done {
+        if self.makes(tracer) || done {
+            return Ok(true);
+        }
+        if let Some(makes) = tracer.missing() {
+            let ((send, more), card) = (channel(), self.card.clone());
+            self.scope.spawn(move || {
+                let _ = send.send(makes()); // nobody waits any more when the card is gone
+                card.save_programs();
+            });
+            (self.more, self.says) = (Some(more), Some(Instant::now() + SAYS));
             return Ok(true);
         }
         tracer.work()?;
@@ -824,6 +866,11 @@ impl<'s> Making<'_, 's, '_> {
             self.tells(tracer);
         }
         Ok(true)
+    }
+
+    /// Light waits for programs that are made.
+    fn makes(&self, tracer: &Tracer) -> bool {
+        self.rest.is_some() || self.more.is_some() && tracer.missing().is_some()
     }
 
     /// Makes what paint on this will need, each program on a thread of its own. They are let go of again, as those of [`Later`]:

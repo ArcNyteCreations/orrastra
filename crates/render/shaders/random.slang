@@ -73,6 +73,6 @@ public struct Chance
 public uint turn_at(uint bounce, uint passed) { return bounce + 64 * passed; }
 
 // And so does the stretch before it. No path gets to a turn as high as this.
-public static const uint ON_THE_WAY = 1u << 17;
+public static const uint ON_THE_WAY = 1u << 17, IN_SMOKE = 1u << 18;
 
 public Chance chance_of(uint2 pixel, uint sample, uint seed) { return { pixel, sample, seed }; }

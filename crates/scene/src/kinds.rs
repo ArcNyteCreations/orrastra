@@ -237,7 +237,7 @@ impl Scene {
     /// Whether anything reads a setting of a node while the others are as they are. Where one that decides over others can change by
     /// itself, all that it may decide on are read.
     pub fn reads(&self, node: &Node, setting: &str) -> bool {
-        if !["light", "pattern", "hardware", "sky", "paint_filter"].contains(&&*node.kind) {
+        if !["light", "pattern", "hardware", "sky", "smoke", "paint_filter"].contains(&&*node.kind) {
             return true;
         }
         let driven = self.driven(node.all());
@@ -288,6 +288,13 @@ impl Scene {
                 _ => true,
             };
         }
+        if *node.kind == *"smoke" {
+            let billows = node.setting("billows").and_then(Value::number).unwrap_or(1.0);
+            return match setting {
+                "billow_size" | "detail" | "seed" | "rise" | "change" => billows > 0.0 || driven.contains(&"billows"),
+                _ => true,
+            };
+        }
         if *node.kind == *"sky" {
             let of = |which: &[&str]| is("kind", "sky", which);
             let [angles, time] = ["angles", "time"].map(|from| of(&["sky"]) && is("sun_from", "angles", &[from]));
@@ -324,6 +331,7 @@ impl Scene {
             "gel_strength" => driven.contains(&"gel") || !is("gel", "none", &["none"]),
             "pattern_image" => is("pattern", "none", &["picture"]),
             "pattern_distance" => pattern && no_sun,
+            "pattern_focus" => pattern && of(&["point", "spot"]),
             "ies_file" | "barn_doors" => no_sun,
             "ies_strength" => no_sun && (driven.contains(&"ies_file") || has("ies_file")),
             _ if setting.starts_with("pattern_") => pattern,

@@ -407,7 +407,7 @@ pub(crate) fn lines_of(empty: &Empty) -> impl Iterator<Item = [V3; 2]> {
             .flat_map(|light| lines_of_light(&light.shape).into_iter().chain(lines_in_front(light)))
             .collect(),
         "ARROWS" => (0..3).map(|i| axis(i, 0.0)).collect(),
-        "CUBE" | UNLOADED | BOUNDS => {
+        "CUBE" | "SMOKE" | UNLOADED | BOUNDS => {
             let corner = |k: usize| std::array::from_fn(|i| if k >> i & 1 == 0 { -1.0 } else { 1.0 });
             let edges = (0..8).flat_map(|k| (0..3).filter(move |i| k >> i & 1 == 0).map(move |i| [k, k | 1 << i]));
             edges.map(|e| e.map(corner)).collect()

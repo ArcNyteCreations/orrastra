@@ -4,7 +4,7 @@
 
 mod stage;
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
@@ -14,10 +14,12 @@ use orrastra_view::{Parts, Shutter, Subjects, Tells};
 
 use stage::{PLACES, crowd, made, scene, shape, wired};
 
-/// The tests take turns with one.
-fn engine() -> MutexGuard<'static, Option<Tracer>> {
-    static ONE: Mutex<Option<Tracer>> = Mutex::new(None);
-    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+/// A tracer of a test's own, with the programs of the first one: a software driver takes long to make them. The tests work side by side: one
+/// alone keeps under half of the processor busy.
+fn engine() -> Option<Tracer> {
+    static ONE: LazyLock<Mutex<Tracer>> = LazyLock::new(|| Mutex::new(ready()));
+    let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    Some(one.beside(Limits::default()).unwrap())
 }
 
 fn ready() -> Tracer {
@@ -965,6 +967,46 @@ fn a_sky_is_what_is_around_a_scene() {
     );
 }
 
+/// Smoke is where the lines of its box are, as large as its settings and its object say, and hidden smoke is not there.
+#[test]
+fn smoke_stands_where_its_object_does() {
+    let desk = Desk::open(|| {});
+    let mut scene = Scene::new();
+    let settings = r#"{"shape": "box", "size": [1, 2, 4], "cells": 32, "density": 3, "color": [1, 0.5, 0]}"#;
+    scene.set_node("smoke", shape("smoke", settings));
+    for (id, x) in [("one", 1.0), ("two", 9.0)] {
+        let mut object = Object::new(id, Some("smoke"));
+        object.set("location", [x, 2.0, 3.0].into());
+        object.set("rotation", [0.0, 0.0, 90.0].into());
+        object.set("scale", [2.0, 1.0, 1.0].into());
+        scene.set_object(id, object);
+    }
+    let parts = made(&desk, &scene, &Parts::default()).0;
+    let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+    assert!(wrong.is_empty() && subject.smokes.len() == 2, "{wrong:?}");
+    let one = &subject.smokes[0];
+    assert!(
+        Arc::ptr_eq(&one.bricks, &subject.smokes[1].bricks),
+        "both show the same one"
+    );
+    assert_eq!(
+        (one.bricks.bricks(), one.thick, one.color),
+        ([1, 2, 4], 3.0, [1.0, 0.5, 0.0])
+    );
+    let at = |cell: [f64; 3]| {
+        one.place
+            .map(|[x, y, z, at]| x * cell[0] + y * cell[1] + z * cell[2] + at)
+    };
+    for (cell, is) in [([0.0; 3], [2.0, 1.0, 1.0]), ([8.0, 16.0, 32.0], [0.0, 3.0, 5.0])] {
+        let off = at(cell).iter().zip(is).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        assert!(off < 1e-9, "{cell:?}: {:?}, and not {is:?}", at(cell));
+    }
+    let views = [(Arc::new([Name::from("one")].into_iter().collect()), Tells::Lit)];
+    let (_, _, results) = stage::with_looks(&desk, &scene, &parts);
+    let made = stage::next(&desk, &Subjects::default(), &parts, &scene, &results, &views);
+    assert_eq!(made.get(&views[0]).unwrap().smokes.len(), 1);
+}
+
 /// A shape that is bent more often than a card can follow comes from distances in tiles, not as faces. Solid waits for them, a render doesn't,
 /// and its material can move it.
 #[test]
@@ -1038,7 +1080,7 @@ fn a_light_shines_through_what_is_in_front_of_it() {
         let (subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
         (subject.lamps[0], subject.light_pictures.len(), wrong)
     };
-    let spot = r#"{"kind": "spot", "spot_angle": 90, "radius": 0, "pattern": "window", "pattern_distance": 2, "pattern_x": 0.5, "barn_doors": true}"#;
+    let spot = r#"{"kind": "spot", "spot_angle": 90, "radius": 2, "pattern": "window", "pattern_distance": 0.5, "pattern_x": 0.5, "barn_doors": true}"#;
     let (lamp, pictures, wrong) = light(spot);
     assert!(wrong.is_empty() && pictures == 1, "{wrong:?}");
     let front = lamp.front.unwrap();
@@ -1047,6 +1089,7 @@ fn a_light_shines_through_what_is_in_front_of_it() {
         (slide.size[0] - 4.0).abs() < 1e-9 && (slide.middle[0] - 2.0).abs() < 1e-9,
         "as wide as the cone is there: {slide:?}"
     );
+    assert_eq!(slide.focus, 1.0, "no large Radius blurs it");
     assert!(front.doors.is_some() && front.axes[2] == [0.0, 0.0, 1.0]);
 
     let (bare, _, _) = light(r#"{"power": 10}"#);

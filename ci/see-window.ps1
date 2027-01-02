@@ -49,17 +49,21 @@ function Test-Pen($window) {
         $seen
     }
     $before = & $list
-    [Win]::Tap($corner.X + 33, $corner.Y + 27)
-    Wait-For "a tap of the pen on File did not open it" 30 {
+    $changed = {
         $after = & $list
-        $after.Save("$(Resolve-Path $Pictures)\pen.png")
         $new = 0
         foreach ($x in 0..15) { foreach ($y in 0..19) {
             if ($before.GetPixel($x * 10, $y * 10) -ne $after.GetPixel($x * 10, $y * 10)) { $new++ }
         } }
+        $after.Save("$(Resolve-Path $Pictures)\pen.png")
         Write-Host "pen: $new of 320 places changed"
-        $new -gt 100
+        $new
     }
+    [Win]::Tap($corner.X + 33, $corner.Y + 27)
+    Wait-For "a tap of the pen on File did not open it" 30 { (& $changed) -gt 100 }
+    # left open it would lie over the bar at the bottom that is looked at next
+    [Win]::Tap($corner.X + 33, $corner.Y + 27)
+    Wait-For "a second tap of the pen on File did not close it" 30 { (& $changed) -lt 100 }
 }
 
 function Test-Drawing($window, $name) {

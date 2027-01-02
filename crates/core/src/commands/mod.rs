@@ -33,6 +33,7 @@ mod lights;
 mod lines;
 mod loading;
 mod matching;
+pub(crate) mod material_out;
 mod materials;
 mod mirrored;
 mod model_parts;
@@ -65,8 +66,10 @@ mod separate;
 mod settings;
 pub(crate) mod simulations;
 mod slots;
+mod smoke;
 mod step_list;
 mod steps;
+mod their_materials;
 mod tied;
 mod tools;
 mod towards;
@@ -79,7 +82,7 @@ pub use expressions::{link, with_ids, with_labels};
 pub use files::unused;
 pub(crate) use hiding::switched;
 pub use layers::{is_off, layers_stay};
-pub use mirrored::{MirrorPlane, has_mirrors, mirror_plane};
+pub use mirrored::{Image, MirrorPlane, has_mirrors, mirror_plane};
 pub use nearby::nearby;
 pub use paints::painted_by;
 pub(crate) use parents::hold;
@@ -682,12 +685,15 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
         models::list(),
+        their_materials::list(),
+        material_out::list(),
         model_parts::list(),
         bevels::list(),
         bring::list(),
         matching::list(),
         cameras::list(),
         lights::list(),
+        smoke::list(),
         history::list(),
         select::list(),
         parts::list(),

@@ -146,6 +146,17 @@ pub(crate) struct Asked {
     pub asks: Vec<Formula>,
 }
 
+/// What [`Formula::sees`] finds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sees {
+    /// As wide as the widest picture, and as high as the highest. 0 without any.
+    pub picture: [usize; 2],
+    /// One of them is made of several, side by side.
+    pub tiles: bool,
+    /// They ask what is around, which only the picture engine knows.
+    pub rays: bool,
+}
+
 /// Two are the same when they are one thing in memory.
 pub struct Shared<T: ?Sized>(pub(crate) Arc<T>);
 
@@ -544,6 +555,37 @@ impl Formula {
             Step::Attribute(name, _) => given(name, f.size()),
             _ => None,
         })
+    }
+
+    /// The same a little to the side: with other formulas in place of some attributes, and the attribute `name` moved by `by` where there is one.
+    pub fn moved(all: &[Formula], given: &HashMap<Arc<str>, Formula>, name: &str, by: &Formula) -> Vec<Formula> {
+        Formula::remade(all, |f, now| match &f.term.step {
+            Step::Attribute(own, _) if **own == *name => {
+                let there = Formula::new(Step::Attribute(own.clone(), now[0].clone()), f.size(), f.kind);
+                Some((there + by.sized(f.size())).named(f.kind))
+            }
+            Step::Attribute(own, _) => Some(given.get(own)?.sized(f.size())),
+            _ => None,
+        })
+    }
+
+    /// What they look at beside the numbers of their row.
+    pub fn sees(all: &[Formula]) -> Sees {
+        let mut sees = Sees::default();
+        let mut larger = |size: [usize; 2]| sees.picture = [0, 1].map(|k| sees.picture[k].max(size[k]));
+        let (mut tiles, mut rays) = (false, false);
+        for f in steps(all) {
+            match &f.term.step {
+                Step::Row(RowMath::Picture(picture, ..), _) => larger(picture.held().size()),
+                Step::Row(RowMath::Tiles(all, ..), _) => {
+                    all.held().all().iter().for_each(|(_, picture)| larger(picture.size()));
+                    tiles |= all.held().all().len() > 1;
+                }
+                Step::Row(RowMath::Rays(_), _) => rays = true,
+                _ => {}
+            }
+        }
+        Sees { tiles, rays, ..sees }
     }
 
     /// The coats in them that stand for something still to be laid.

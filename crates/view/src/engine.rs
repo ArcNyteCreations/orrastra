@@ -9,16 +9,17 @@ use std::time::Instant;
 use anyhow::Result;
 use orrastra_color::Colors;
 use orrastra_field::{Gauge, Shape};
-use orrastra_geometry::{Bench, Dots, Geometry, LightPicture, Picture};
+use orrastra_geometry::{Bench, CELLS, Dots, Geometry, LightPicture, Picture};
 use orrastra_gpu::Card;
 use orrastra_levels::{Levels, MeshKind};
 use orrastra_nodes::light::front::{InFront, has_pictures};
 use orrastra_nodes::light::{Light, Shines, light_of, lights};
 use orrastra_nodes::sky::{Sky, skies, sky_of};
+use orrastra_nodes::smoke::{smoke_of, smokes};
 use orrastra_nodes::{Data, Results, Time, Want};
 use orrastra_render::{
-    Crowd, CrowdPlaced, Doors, Form, Front, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Slide, Strands,
-    Subject, Thing, View,
+    Crowd, CrowdPlaced, Doors, Form, Front, Kind, Lamp, LampKind, Object, Point, Projection, Rows, Slide, Smoke,
+    Strands, Subject, Thing, View,
 };
 use orrastra_scene::{Matrix, Name, STILL, Scene, across, dot, unit};
 
@@ -369,6 +370,7 @@ impl Parts {
         };
         self.lamps(scene, hidden, &mut materials, &mut subject);
         self.skies(scene, hidden, &mut materials, &mut subject);
+        subject.smokes = self.smokes(scene, hidden, &mut materials);
         Ok((subject, materials, all.geometries))
     }
 
@@ -435,6 +437,34 @@ impl Parts {
         }
     }
 
+    fn smokes(&self, scene: &Scene, hidden: &HashSet<Name>, materials: &mut Materials) -> Vec<Smoke> {
+        let mut all = vec![];
+        for empty in self.empties.iter().filter(|e| !hidden.contains(&e.object)) {
+            let object = scene.objects().get(&empty.object);
+            let Some(node) = object.and_then(|object| smoke_of(scene, object)) else {
+                continue;
+            };
+            if scene.nodes().get(node).is_some_and(|node| node.muted()) {
+                continue;
+            }
+            match materials.given(node, "smoke") {
+                Ok(Some(Data::Smoke(smoke))) => all.push(Smoke {
+                    place: of_cells(&empty.frame, smoke.bricks.bricks()),
+                    bricks: smoke.bricks.clone(),
+                    thick: smoke.density as f32,
+                    color: smoke.color.map(|x| x as f32),
+                    leans: smoke.anisotropy as f32,
+                }),
+                Err(why) => {
+                    let name = object.and_then(|o| o.label()).map_or("Smoke", |name| name);
+                    materials.wrong.insert(format!("{name} is left out for now: {why}"));
+                }
+                _ => {}
+            }
+        }
+        all
+    }
+
     /// What has to be worked out to know how the materials look, beside [`Parts::all_wanted`]. Only the picture engine asks for it.
     pub fn looks(&self, scene: &Scene, time: Time) -> Vec<Want> {
         let used = crate::parts::seen(scene, time, self.renders).map(|(_, object)| scene.material_of(object));
@@ -447,13 +477,14 @@ impl Parts {
                 .filter_map(|id| Some((Some(scene.materials().full(id)?.0), &**scene.materials().get(id)?))),
         );
         let skies = skies(scene).filter_map(|id| sky_of(scene, scene.objects().get(id)?));
+        let smokes = smokes(scene).filter_map(|id| smoke_of(scene, scene.objects().get(id)?));
         let feeds = used.values().flat_map(|m| m.feeds()).map(|(_, node, _)| node);
         let paint = crate::parts::seen(scene, time, self.renders).filter_map(|(_, object)| object.paint());
         let outputs = scene.output_shaders().map(|node| &**node);
         let lights = lights(scene).filter_map(|id| light_of(scene, scene.objects().get(id)?));
         let lights = lights.filter(|id| scene.nodes().get(id).is_some_and(|node| has_pictures(scene, node)));
         let nodes = feeds.chain(outputs);
-        let nodes = nodes.chain(paint.chain(skies).chain(lights).map(|p| &**p));
+        let nodes = nodes.chain(paint.chain(skies).chain(smokes).chain(lights).map(|p| &**p));
         let nodes = nodes.filter_map(|node| Some(scene.nodes().full(node)?.0));
         let nodes: BTreeSet<&Name> = nodes.collect();
         let want = |node: &Name| Want {
@@ -462,6 +493,15 @@ impl Parts {
         };
         nodes.into_iter().map(want).collect()
     }
+}
+
+/// From the cells of smoke, counted from its first corner, to the world. Its frame goes from -1 to 1.
+fn of_cells(frame: &Matrix, bricks: [usize; 3]) -> Rows {
+    std::array::from_fn(|r| {
+        let row = frame.turn[r];
+        let [x, y, z] = std::array::from_fn(|k| row[k] * 2.0 / (bricks[k] * CELLS) as f64);
+        [x, y, z, frame.at[r] - row.iter().sum::<f64>()]
+    })
 }
 
 /// Adds a sky to what gives light, as its object turns it.
@@ -556,6 +596,7 @@ pub(crate) fn lamp(light: &Light, in_front: &InFront, frame: &Matrix, pictures: 
         Slide {
             picture: numbered(picture, pictures),
             before: slide.before,
+            focus: slide.focus,
             size,
             middle,
             turn: slide.turn,

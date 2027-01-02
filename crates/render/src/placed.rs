@@ -22,6 +22,7 @@ use crate::paths::{
 use crate::plain::{Plains, Wires};
 use crate::programs::{Asks, Has};
 use crate::recipes::Recipes;
+use crate::smoke::Smokes;
 use crate::subject::{Form, Kind, Object, Rows, Subject, Thing};
 use crate::tables::tables;
 use crate::tree::{NONE, Node};
@@ -223,6 +224,11 @@ impl SubjectThere {
         };
         let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
 
+        let mut smokes_held = vec![];
+        let air = pictures
+            .smokes
+            .ready(card, turns, &subject.smokes, middle, &mut smokes_held)?;
+
         // as `is_solid` in shaders/records.slang
         let open = flags::OPEN_SHADOWS | flags::HIDDEN_BACK_SHADOWS | flags::STRAIGHT_SHADOWS;
         let is_solid = |material: u32| materials[material as usize].flags & open == 0;
@@ -266,6 +272,7 @@ impl SubjectThere {
                 },
                 materials: materials_at,
                 lights: lights_at,
+                air,
             },
             middle,
             lamps: !lamps.are_plain() || aims_many > 0,
@@ -280,6 +287,7 @@ impl SubjectThere {
                 moves: !subject.moves.is_empty(),
                 crowds: !subject.crowds.is_empty(),
                 bevels: false, // what follows light has no programs for them alone
+                smoke: air != 0,
             },
             clear: {
                 let all = subject.things.iter().map(|t| {
@@ -310,6 +318,7 @@ impl SubjectThere {
                         .flat_map(|sky| &pictures.skies[&place_of(sky)].all),
                 )
                 .cloned()
+                .chain(smokes_held)
                 .collect(),
         })
     }
@@ -514,6 +523,7 @@ pub(crate) struct Pictures {
     known: HashMap<usize, PictureThere>,
     /// By [`place_of`].
     skies: HashMap<usize, LightPictureThere>,
+    smokes: Smokes,
 }
 
 /// Where a sky's picture is kept.
@@ -601,7 +611,7 @@ impl Pictures {
     }
 
     pub fn bytes(&self) -> u64 {
-        self.buffers().map(|b| b.bytes()).sum()
+        self.buffers().map(|b| b.bytes()).sum::<u64>() + self.smokes.bytes()
     }
 }
 

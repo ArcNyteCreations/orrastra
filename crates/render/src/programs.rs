@@ -29,6 +29,8 @@ pub(crate) struct Has {
     pub moves: bool,
     /// It has crowds, which only plain views have (`TURNED` in shapes.slang). The programs for that have those for pieces in them.
     pub crowds: bool,
+    /// There is smoke. The programs for that have everything in them, and only bounces ask about it.
+    pub smoke: bool,
 }
 
 /// Of its materials, whichever asks most.
@@ -48,11 +50,14 @@ enum More {
     Hair,
     All,
     AndProbes,
+    /// That one, with smoke.
+    Smoke,
 }
 
 impl Has {
     fn more(self) -> Option<More> {
         Some(match self {
+            _ if self.smoke => More::Smoke,
             _ if !self.moves && !self.glass && !self.hair => return None,
             _ if self.asks == Asks::Probes => More::AndProbes,
             _ if self.moves || self.glass && (self.pieces || self.hair) => More::All,
@@ -66,7 +71,19 @@ impl Has {
         Has {
             asks: self.asks.min(Asks::Formulas),
             glass: self.straight,
+            smoke: false,
             ..self
+        }
+    }
+
+    /// What sends light out of chosen lamps: there is a program for plain glass and one for all else.
+    fn thrown(self) -> Has {
+        match self.pieces || self.hair || self.moves {
+            true => Has {
+                asks: Asks::Probes,
+                ..self
+            },
+            false => self,
         }
     }
 
@@ -87,10 +104,12 @@ fn by(card: &Card, own: bool, has: Has) -> Code {
             (true, More::Hair) => orrastra_gpu::code!("by_rays_formulas_hair_pieces"),
             (true, More::All) => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces"),
             (true, More::AndProbes) => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces_probes"),
+            (true, More::Smoke) => orrastra_gpu::code!("by_rays_formulas_glass_hair_moves_pieces_probes_smokes"),
             (false, More::Glass) => orrastra_gpu::code!("by_own_formulas_glass"),
             (false, More::Hair) => orrastra_gpu::code!("by_own_formulas_hair_pieces"),
             (false, More::All) => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces"),
             (false, More::AndProbes) => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces_probes"),
+            (false, More::Smoke) => orrastra_gpu::code!("by_own_formulas_glass_hair_moves_pieces_probes_smokes"),
         };
     }
     match (card.asks_rays() && !own, has.asks, has.pieces) {
@@ -124,7 +143,7 @@ fn slow(has: Has) -> Code {
 }
 
 /// Those that follow rays and ask materials, for each thing that a picture may have. One is made only once there is a picture that needs it.
-pub(crate) struct Each<T>([OnceLock<T>; 13]);
+pub(crate) struct Each<T>([OnceLock<T>; 14]);
 
 impl<T> Default for Each<T> {
     fn default() -> Each<T> {
@@ -142,8 +161,8 @@ impl<T> Each<T> {
 
     fn of(&self, has: Has) -> &OnceLock<T> {
         &self.0[match has.more() {
-            _ if has.crowds => 10 + usize::from(has.hair),
-            None if has.bevels => 12,
+            _ if has.crowds => 11 + usize::from(has.hair),
+            None if has.bevels => 13,
             None => has.asks as usize + 3 * usize::from(has.pieces),
             Some(more) => 6 + more as usize,
         }]
@@ -240,6 +259,15 @@ impl Rest {
                 ]);
             }
         }
+        // glass with bevels, and the bright patterns it throws: among the longest, and wanted least often
+        for pieces in [false, true] {
+            let glass = Has {
+                glass: true,
+                ..has(Asks::Formulas, pieces)
+            };
+            all.extend(pieces.then(|| (by(card, own, glass), glass.bounce(true))));
+            all.push((by(card, own, glass.thrown()), "throws"));
+        }
         all
     }
 
@@ -284,13 +312,35 @@ impl Rest {
         })
     }
 
-    /// Made only once a lamp is chosen for that. There is one for plain glass and one for all else.
-    pub fn throws(&self, card: &Arc<Card>, own: bool, mut has: Has) -> Result<&Compute> {
-        if has.pieces || has.hair || has.moves {
-            has.asks = Asks::Probes;
-        }
+    /// Made only once a lamp is chosen for that.
+    pub fn throws(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
+        let has = has.thrown();
         self.throws
             .get(has, || Compute::new(card, by(card, own, has), "throws"))
+    }
+
+    fn bounces(&self, has: Has, lamps: bool) -> &Each<Compute> {
+        &self.bounce[usize::from(has.bounce(lamps) == "bounce_lamps")]
+    }
+
+    /// Whether all is there that such a picture needs. `throws`: a lamp sends light out in it.
+    pub fn are_there(&self, has: Has, lamps: bool, throws: bool) -> bool {
+        self.bounces(has, lamps).of(has).get().is_some()
+            && self.beside.of(has.plainer()).get().is_some()
+            && (!throws || self.throws.of(has.thrown()).get().is_some())
+    }
+
+    /// Makes what is missing of that, side by side.
+    pub fn makes(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool, throws: bool) -> Result<()> {
+        std::thread::scope(|s| {
+            let sent = throws.then(|| s.spawn(move || self.throws(card, own, has).map(drop)));
+            let followed = self.follow(card, own, has, lamps).map(drop);
+            let sent = sent.map(|sent| {
+                sent.join()
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("making a program broke")))
+            });
+            followed.and(sent.unwrap_or(Ok(())))
+        })
     }
 
     /// What brings paths to their next surface, what follows the shadow rays from there, and what goes on with slow rays. `lamps`: the
@@ -298,7 +348,7 @@ impl Rest {
     pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool) -> Result<[&Compute; 3]> {
         let plainer = has.plainer();
         let name = has.bounce(lamps);
-        let bounces = &self.bounce[usize::from(name == "bounce_lamps")];
+        let bounces = self.bounces(has, lamps);
         let bounce = || {
             bounces.get(has, || {
                 side_by_side(card, [(by(card, own, has), name)]).map(|[made]| made)

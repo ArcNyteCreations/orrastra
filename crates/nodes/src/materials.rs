@@ -20,6 +20,9 @@ use crate::{Call, Data, NodeCode, Reads, Sort};
 
 pub use drawn::{Lines, RAYS, TOGETHER, Unseen};
 
+/// Which way along a surface each of the two numbers of its UV map grows, and how much by the meter. Whoever shows faces works it out.
+pub const UPWARD: [&str; 2] = ["sh_uv_u", "sh_uv_v"];
+
 /// What the faces of a geometry are made of.
 const MATERIAL: &str = "material";
 
@@ -525,7 +528,7 @@ fn matt() -> [(&'static str, Formula); 2] {
 }
 
 /// Numbers of a look, and what the Principled BSDF node calls them.
-const NUMBERS: [(&str, &str); 17] = [
+const NUMBERS: [(&str, &str); 19] = [
     ("metallic", "metallic"),
     ("roughness", "roughness"),
     ("ior", "ior"),
@@ -533,6 +536,7 @@ const NUMBERS: [(&str, &str); 17] = [
     ("subsurface_weight", "subsurface"),
     ("specular_ior_level", "specular"),
     ("anisotropic", "anisotropy"),
+    ("anisotropic_rotation", "anisotropy_rotation"),
     ("transmission_weight", "transmission"),
     ("coat_weight", "coat"),
     ("coat_roughness", "coat_roughness"),
@@ -543,6 +547,7 @@ const NUMBERS: [(&str, &str); 17] = [
     ("thin_film_ior", "film_ior"),
     ("alpha", "opacity"),
     ("subsurface_scale", "subsurface_scale"),
+    ("subsurface_anisotropy", "subsurface_anisotropy"),
 ];
 /// The same for its colors.
 const COLORS: [(&str, &str); 5] = [
@@ -753,6 +758,13 @@ fn step(pixels: Formula) -> Formula {
     (number("sh_step", 1e-2) * pixels).max(1e-4).max(far * 2e-5)
 }
 
+/// How far the UV map goes on to the side: by how much its two numbers grow along the surface, in the object's own space.
+fn on_the_map(way: &Formula, far: &Formula) -> Formula {
+    let way = into(way, Of::Way, Space::Object);
+    let [u, v] = UPWARD.map(|name| attribute(name, [0.0; 3]).dot(&way) * far);
+    vector([u, v, 0.0.into()])
+}
+
 /// The same formula a little to the side: whatever place it reads is read there.
 fn beside(f: &Formula, way: &Formula, far: &Formula) -> Formula {
     let there = |place: Formula, way: Formula| (place + way * far).named(ValueKind::Vector);
@@ -762,7 +774,7 @@ fn beside(f: &Formula, way: &Formula, far: &Formula) -> Formula {
         ("cam_own", there(by_camera(), into(way, Of::Way, Space::Camera))),
     ];
     let given: HashMap<Arc<str>, Formula> = given.into_iter().map(|(name, f)| (name.into(), f)).collect();
-    Formula::filled(std::slice::from_ref(f), &given).remove(0)
+    Formula::moved(std::slice::from_ref(f), &given, "uv", &on_the_map(way, far)).remove(0)
 }
 
 /// Blender's Filter Width, in pixels.

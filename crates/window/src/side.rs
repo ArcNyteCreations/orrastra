@@ -11,6 +11,7 @@ use orrastra_core::{
 use orrastra_nodes::camera::{CAMERA, Lens};
 use orrastra_nodes::light::{Measure, light_of};
 use orrastra_nodes::sky::sky_of;
+use orrastra_nodes::smoke::smoke_of;
 use orrastra_nodes::{Facts, Followed, Time, never_a_shape, places, try_at};
 use orrastra_scene::one_file::names_a_file;
 use orrastra_scene::{
@@ -382,6 +383,9 @@ impl Inside {
             }
             (Some((id, o)), _) if light_of(&scene, o).is_some() || sky_of(&scene, o).is_some() => {
                 (id.clone(), scene.label(id).clone(), "outliner_ob_light")
+            }
+            (Some((id, o)), _) if smoke_of(&scene, o).is_some() => {
+                (id.clone(), scene.label(id).clone(), "outliner_ob_volume")
             }
             (Some((id, _)), _) => (id.clone(), scene.label(id).clone(), "outliner_ob_mesh"),
             (None, Some(node)) => (node.clone(), scene.title(node).into(), "nodetree"),
