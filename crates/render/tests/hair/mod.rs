@@ -135,3 +135,50 @@ fn hair_is_as_in_cycles() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// Hair under water, with an eye in the water and a sun over it. When the sun throws bright patterns, hair gets as much light as paths find.
+#[test]
+fn patterns_on_hair_are_as_bright_as_paths_find_them() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let places = [(0, upright([0.0, 0.0, -0.5], 1.0)), (1, upright([0.0, 0.0, 0.4], 1.0))];
+    let shapes = [block([4.0, 4.0, 0.5]), block([1.5, 1.5, 0.6])];
+    let mut subject = trials::subject(&shapes, &places, sun([0.2, 0.1, 1.0], [3.0; 3], 20.0));
+    let water = Material::new(Look::Principled(Principled {
+        transmission_weight: 1.0,
+        roughness: 0.0,
+        ior: 1.33,
+        base_color: [1.0; 3],
+        ..Default::default()
+    }));
+    let blond = hair(Lobe::HairChiang, [0.0756, 0.1311, 0.2817], [0.3, 0.3], 0.0, 1.0);
+    subject.materials = vec![Material::plain([0.0; 3]), water, blond];
+    let points = [-1.0f32, 1.0].map(|x| Point::ball([x, 0.0, 0.3], 0.1));
+    subject
+        .forms
+        .push(Arc::new(Form::strands(&points, &[vec![0, 1]], &[]).unwrap().unwrap()));
+    subject.things.push(Thing {
+        form: subject.forms.len() as u32 - 1,
+        place: upright([0.0; 3], 1.0),
+        material: 2,
+        id: 2,
+        object: 0,
+    });
+    subject.objects = vec![Object::default(); 2];
+    subject.sky = [0.0; 3];
+    for thing in &mut subject.things {
+        thing.object = u32::from(thing.material == 1);
+    }
+    subject.objects[1].throws = true;
+    let view = look([0.0, 0.0, 0.9], [0.0, 1e-4, 0.3], 0.3);
+    let mut mean = |throws| {
+        subject.lamps[0].throws = throws;
+        let mut tracer = stage.tracer(Limits { page: 1, ..SMALL });
+        tracer
+            .begin(&subject, false, &view, [32, 32], quality(256), None)
+            .unwrap();
+        light(&mut tracer).iter().map(|c| c[1]).sum::<f32>() / 1024.0
+    };
+    let (found, sent) = (mean(false), mean(true));
+    assert!(found > 0.01 && (found - sent).abs() < 0.1 * found, "{found} {sent}");
+}

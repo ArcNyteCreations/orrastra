@@ -103,7 +103,7 @@ float3 through_facets(float2 alpha, float3 eye, float3 to, float ior)
 }
 
 // How much a clear thing reflects, and the cosine of the way below, 0 when nothing gets through.
-float2 dielectric(float cos_, float ior)
+public float2 dielectric(float cos_, float ior)
 {
     float below = ior * ior - (1.0 - cos_ * cos_);
     if (below <= 0.0) return { 1.0, 0.0 };
@@ -543,6 +543,7 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     float3 color = min(base, 1.0);
     float metallic = share(m, METALLIC), through = share(m, TRANSMISSION), under = share(m, SUBSURFACE);
     float3 under_color = open_pbr ? three(m, SUBSURFACE_COLOR, 0.0, 1.0) : color;
+    float3 clear_color = (m.flags & DEEP_COLOR) != 0 ? 1.0 : open_pbr ? three(m, TRANSMISSION_COLOR, 0.0, 1.0) : color;
     float3 tint = three(m, SPECULAR_TINT, 0.0, MOST_LIGHT), edge = min(tint, 1.0);
     float told = number(m, IOR, 1.0e-3, 100.0), outside = THERE_IS_GLASS ? spot.outside : 1.0;
     // what nothing gets through shines less in water. In something denser than itself it has no shine, and never turns all light back
@@ -575,7 +576,7 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
         float f0 = f0_of(shine_ior);
         float3 glossy = edge * f0;
         float3 solid = lerp(glossy + (1.0 - glossy) * color, under_color, under);
-        float3 glass = glossy + (1.0 - f0) * three(m, TRANSMISSION_COLOR, 0.0, 1.0);
+        float3 glass = glossy + (1.0 - f0) * clear_color;
         float3 all = lerp(lerp(solid, glass, through), color, metallic);
         float back = 1.0 - (1.0 - coat_mean(coat_ior)) / (coat_ior * coat_ior), straight = dielectric(coat_cos, coat_ior).x;
         float k = lerp(straight, back, lerp(lerp(1.0, o.rough, f0), o.rough, metallic)), dark = coat * share(m, COAT_DARKENING);
@@ -598,7 +599,7 @@ public Surface surface_at<let SENDS : bool>(Shapes* s, Materials* all, Spot spot
     }
     if (through > 0.0)
     {
-        float3 much = left * through, tints = open_pbr ? three(m, TRANSMISSION_COLOR, 0.0, 1.0) : color;
+        float3 much = left * through, tints = clear_color;
         float3 f0 = open_pbr ? (coat > 0.0 ? shine_f0 : f0_of(glass_ior)) : min(tint * f0_of(glass_ior), 1.0);
         if (thin)
         {

@@ -12,8 +12,8 @@ use orrastra_field::V3;
 use orrastra_geometry::{Dots, LightPicture};
 use orrastra_gpu::{Buffer, Card, Memory, Turns};
 
-use crate::lights::Lamps;
-use crate::material::{Beside, Material, Packed, flags};
+use crate::lights::{Lamps, aims};
+use crate::material::{Beside, GlassShadow, Material, Packed, flags};
 use crate::pages::{CrowdThere, Crowds, FormsThere, IN_PAGE, PagesThere, Standing};
 use crate::paths::{
     ClearOnCard, LightPictureOnCard, LightsOnCard, MaterialOnCard, MaterialsOnCard, ObjectOnCard, Page, PictureOnCard,
@@ -40,6 +40,8 @@ pub(crate) struct SubjectThere {
     pub has: Has,
     /// Whether it needs the program for all kinds of lamp, and not only the one for a lone sun.
     pub lamps: bool,
+    /// Where chosen lamps send their light: the address, and how many.
+    pub aims: (u64, u32),
     /// What is clear among triangles and balls, and whether it can be around the eye.
     clear: Vec<(Thing, Arc<Form>, u32)>,
     /// How thick lines and dots may get before their boxes are too small. None without any.
@@ -160,9 +162,15 @@ impl SubjectThere {
                 .all(is_there),
             "a thing without a material"
         );
+        // what throws bright patterns: not where the shadow of a glass was chosen to be another
+        let throws = |thing: &Thing| {
+            let material = &subject.materials[thing.material as usize];
+            subject.objects.get(thing.object as usize).is_some_and(|o| o.throws)
+                && (material.glass_shadow == GlassShadow::Caustic || material.clear().is_none())
+        };
         let mut standing = Standing::new(&subject.forms, &forms, middle, wires);
         for (number, thing) in (0..).zip(&subject.things) {
-            standing.add(thing, ways.thing(number).unwrap_or((0, &[])))?;
+            standing.add(thing, ways.thing(number).unwrap_or((0, &[])), throws(thing))?;
         }
         // whatever object a thing names, there is one
         let of_things = standing.things.iter().map(|t| t.object);
@@ -180,6 +188,7 @@ impl SubjectThere {
             tables: send(turns, bytemuck::cast_slice(tables().numbers()))?,
             objects: send(turns, bytemuck::cast_slice(&objects))?,
             clear: send(turns, bytemuck::cast_slice(&clear))?,
+            straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0).into(),
         };
         let materials_at = send(turns, bytemuck::bytes_of(&all))?;
         // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
@@ -189,6 +198,10 @@ impl SubjectThere {
         if !lamps.fronts.is_empty() {
             lamps.hang(send(turns, bytemuck::cast_slice(&lamps.fronts))?);
         }
+        let mut aims = aims(&lamps.all, standing.thrown());
+        let aims_many = aims.len() as u32;
+        aims.push(Zeroable::zeroed());
+        let aims_at = send(turns, bytemuck::cast_slice(&aims))?;
         let lamps_all = lamps.all.iter().copied().chain([Zeroable::zeroed()]);
         let lamps_all: Vec<_> = lamps_all.chain(lamps.moments.iter().copied()).collect();
         let sun = lamps.strongest_sun();
@@ -209,7 +222,7 @@ impl SubjectThere {
         let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
 
         // as `is_solid` in shaders/records.slang
-        let open = flags::OPEN_SHADOWS | flags::HIDDEN_BACK_SHADOWS;
+        let open = flags::OPEN_SHADOWS | flags::HIDDEN_BACK_SHADOWS | flags::STRAIGHT_SHADOWS;
         let is_solid = |material: u32| materials[material as usize].flags & open == 0;
         let (plain, there) = (&crowds_plain, &crowds_recipes);
         let crowds = crowds.ready(card, turns, &subject.crowds, plain, there, most, &is_solid)?;
@@ -253,12 +266,14 @@ impl SubjectThere {
                 lights: lights_at,
             },
             middle,
-            lamps: !lamps.are_plain(),
+            lamps: !lamps.are_plain() || aims_many > 0,
+            aims: (aims_at, aims_many),
             has: Has {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
                 pieces: subject.has_pieces(),
                 hair: subject.has_hair(),
-                glass: clear.len() > 1,
+                glass: clear.len() > 1 || aims_many > 0,
+                straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0),
                 moves: !subject.moves.is_empty(),
                 crowds: !subject.crowds.is_empty(),
             },
@@ -300,7 +315,7 @@ impl SubjectThere {
 fn ranks(all: &[Material], by_list: &HashSet<u32>) -> (Vec<u32>, Vec<ClearOnCard>) {
     let clear = all.iter().enumerate();
     let mut clear: Vec<_> = clear.filter_map(|(i, m)| Some((m.priority, m.clear()?, i))).collect();
-    clear.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.0.total_cmp(&b.1.0)).then(a.2.cmp(&b.2)));
+    clear.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.ior.total_cmp(&b.1.ior)).then(a.2.cmp(&b.2)));
     let mut ranks = vec![0; all.len()];
     let air = ClearOnCard {
         ior: 1.0,
@@ -310,13 +325,19 @@ fn ranks(all: &[Material], by_list: &HashSet<u32>) -> (Vec<u32>, Vec<ClearOnCard
     let mut known = vec![air];
     // a path keeps 16 bits of each
     let least = clear.len().saturating_sub(0xffff);
-    for (_, (ior, tint), i) in clear.into_iter().skip(least) {
+    for (_, of, i) in clear.into_iter().skip(least) {
         ranks[i] = known.len() as u32;
         known.push(ClearOnCard {
             material: i as u32,
-            ior,
-            tint,
+            ior: of.ior,
+            tint: of.tint,
             by_list: by_list.contains(&(i as u32)).into(),
+            lost: of.lost,
+            leans: of.leans,
+            scattered: of.scattered,
+            shadow: of.shadow as u32,
+            much: of.much,
+            splits: of.splits,
         });
     }
     (ranks, known)
