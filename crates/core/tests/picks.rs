@@ -318,6 +318,10 @@ fn a_rule_picks_what_is_there_on_a_chance_part() {
 }
 
 fn solid(outline: Contour, at: [f64; 3], half: [f64; 2], tall: f64) -> Arc<Shape> {
+    named("solid", outline, at, half, tall)
+}
+
+fn named(by: &str, outline: Contour, at: [f64; 3], half: [f64; 2], tall: f64) -> Arc<Shape> {
     let none = Bend::default();
     let solid = ShapeKind::Pulled(Pulled {
         off: [0.0; 3],
@@ -337,7 +341,7 @@ fn solid(outline: Contour, at: [f64; 3], half: [f64; 2], tall: f64) -> Arc<Shape
         points: vec![],
         along: 2,
     });
-    Shape::new(solid, &"solid".into())
+    Shape::new(solid, &by.into())
 }
 
 /// A box scaled to four times its height answers as the box it looks like.
@@ -381,6 +385,48 @@ fn a_loop_goes_on_over_the_middle_of_a_mirror() {
 }
 
 /// Ends when nothing is left to do.
+/// A pocket over two blocks that lie flush: its long edges are two each, and nobody sees where one ends. A loop took only some of them.
+#[test]
+fn a_loop_goes_on_where_blocks_lie_flush() {
+    let named = |by, at, half, tall| named(by, Contour::Box, at, half, tall);
+    let joined = |a, b, how| {
+        let seam = Seam::SHARP;
+        Shape::new(
+            ShapeKind::Joined {
+                a,
+                b: vec![b],
+                how,
+                seam,
+            },
+            &"join".into(),
+        )
+    };
+    let (left, right) = (
+        named("left", [-0.2, 0.0, 0.0], [0.2, 0.2], 0.1),
+        named("right", [0.2, 0.0, 0.0], [0.2, 0.2], 0.1),
+    );
+    let pocket = named("pocket", [0.05, 0.0, 0.1], [0.15, 0.1], 0.05);
+    let part = joined(joined(left, right, Operation::Union), pocket, Operation::Subtract);
+    let mut a = among(&part);
+    let line = |i: &Item, a: &Among| a.bodies[0].known.net.edges[i.i as usize].line.clone();
+    let rim: Vec<Item> = a
+        .all(HandleKind::Edge)
+        .filter(|i| line(i, &a).iter().all(|p| p[2] > 0.09 && p[1].abs() < 0.15))
+        .collect();
+    assert_eq!(rim.len(), 6);
+    for edge in &rim {
+        assert_eq!(rule(&mut a, &[*edge], "parts_loop", []), rim);
+        // and it is drawn from corner to corner
+        let known = &a.bodies[0].known;
+        let drawn = known.twin.line(&known.net.edges[edge.i as usize].is, 1e-3);
+        let long = (0..3)
+            .map(|k| (drawn[drawn.len() - 1][k] - drawn[0][k]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        assert!((long - 0.2).abs().min((long - 0.3).abs()) < 2e-3, "{long}");
+    }
+}
+
 fn done(desk: &Desk) {
     let began = std::time::Instant::now();
     while desk.behind() || desk.python().running().is_some() || !desk.jobs().now().is_empty() {

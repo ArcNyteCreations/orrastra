@@ -28,6 +28,7 @@ mod points;
 mod runs;
 mod shapes;
 mod simulations;
+pub mod sky;
 mod stepper;
 mod upstream;
 mod values;
@@ -83,6 +84,7 @@ pub enum Data {
     /// Where a camera is and what it sees over a whole shot. Camera gives it.
     CameraPath(Arc<camera::Path>),
     Light(light::Light),
+    Sky(Arc<sky::Sky>),
     /// How to turn and move something: the rows of a matrix, each number a formula.
     Matrix(Box<Matrix>),
     Geometry(Arc<Geometry>),
@@ -145,6 +147,7 @@ pub fn codes() -> impl Iterator<Item = &'static NodeCode> {
         linked::CODES,
         camera::CODES,
         light::CODES,
+        sky::CODES,
         materials::CODES,
         materials::MORE[0],
         materials::MORE[1],

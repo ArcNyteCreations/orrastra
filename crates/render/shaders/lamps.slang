@@ -5,6 +5,7 @@
 module lamps;
 import records;
 import shapes;
+import sky;
 
 // One entry a line, as in src/lights/mod.rs.
 static const uint SUN = 0;
@@ -12,6 +13,7 @@ static const uint POINT = 1;
 static const uint SPOT = 2;
 static const uint AREA = 3;
 static const uint DISK = 4;
+static const uint SKY = 5;
 
 // One flag a line, as in src/lights/mod.rs.
 public static const uint ALONE = 1;      // only who asks it gets its light, but for mirrors and clear things: what it gives depends on the kind of surface, or it has no shadow
@@ -20,7 +22,7 @@ public static const uint SEEN = 4;       // by the camera itself
 
 public struct Lamp
 {
-    public float3 at; public uint kind;      // its middle; for a sun the way to it
+    public float3 at; public uint kind;      // its middle; for a sun the way to it; for a sky its own x, and x and y are its y and z
     public float3 x; public float half_x;    // half of how wide it is, or its radius; for a sun 1 less the cosine of half the angle it is wide. x: of a spot the way it shines
     public float3 y; public float half_y;
     public float3 light; public float edge;  // how bright its surface is. edge: of a spot, where its cone ends, as 1 less a cosine; of a sheet the slant that its light gets to, as a tangent
@@ -30,6 +32,7 @@ public struct Lamp
     public uint flags;
     public float3 shares;                    // of its light, for what scatters it, for what shines and for what lets it through
     public uint moves;                       // where among all lamps it stands once more for each moment that it is known at. 0: it stands still. Of the first of those how many they are
+    public LightPicture* picture;            // of a sky
 };
 
 // A lamp at a moment of the shutter: worked out where some move, and else right where it lies.
@@ -232,7 +235,34 @@ Sent ask_sheet(OneLamp l, float3 at, float2 u)
     return s;
 }
 
-// What a ray that goes `to` this way from `at` finds of a lamp that is no sun: the same numbers as from `ask_one`, had it chosen this way.
+// What comes from a sun or a sky that way, with how likely it is to be asked so.
+public Sent comes_from(OneLamp l, float3 to)
+{
+    Sent s = { to, ENDLESS, 0.0, 0.0 };
+    if (l.kind == SKY)
+    {
+        float3 own = { dot(to, l.at), dot(to, l.x), dot(to, l.y) };
+        s.light = l.light * shines_from(l.picture, own);
+        s.chance = chance_of_way(l.picture, own);
+    }
+    else if (in_sun(l.at, l.half_x, to))
+    {
+        s.light = l.light;
+        s.chance = sun_chance(l.half_x);
+    }
+    return s;
+}
+
+Sent ask_sky(OneLamp l, float2 u)
+{
+    Sent s = { 0.0, ENDLESS, 0.0, 1.0 };
+    float3 own = choose_way(l.picture, u, s.chance);
+    s.to = normalize(l.at * own.x + l.x * own.y + l.y * own.z);
+    if (s.chance > 0.0) s.light = l.light * shines_from(l.picture, own);
+    return s;
+}
+
+// What a ray that goes `to` this way from `at` finds of a lamp that is neither sun nor sky: the same numbers as from `ask_one`, had it chosen this way.
 public Sent hit(OneLamp l, float3 at, float3 to)
 {
     Sent s = {};
@@ -272,6 +302,7 @@ public Sent ask_one(OneLamp l, float3 at, float2 u)
     switch (l.kind)
     {
         case SUN: return { around(l.at, u, u.x * l.half_x), ENDLESS, l.light, sun_chance(l.half_x) };
+        case SKY: return ask_sky(l, u);
         case AREA:
         case DISK: return ask_sheet(l, at, u);
         default: return ask_ball(l, at, u);

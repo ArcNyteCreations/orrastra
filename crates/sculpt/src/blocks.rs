@@ -28,7 +28,11 @@ pub(crate) fn number(on: [usize; 3]) -> usize {
 
 /// The corners on the outside of a tile.
 pub(crate) fn border() -> impl Iterator<Item = usize> {
-    (0..MANY).filter(|i| on(*i).iter().any(|x| [0, SIDE - 1].contains(x)))
+    (0..MANY).filter(|i| on_border(*i))
+}
+
+pub(crate) fn on_border(i: usize) -> bool {
+    on(i).iter().any(|x| [0, SIDE - 1].contains(x))
 }
 
 #[derive(Clone)]

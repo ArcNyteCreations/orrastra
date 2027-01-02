@@ -291,7 +291,7 @@ public void one_glance<W : IWalk>(Told told, uint2 at)
     Stand stand;
     W.meet(s, a, met, stand);
     Lights* lights = e.subject.lights;
-    float3 light = from_sky(lights, a.way);
+    float3 light = from_sky(lights, a.way) + lights.around;
     if (met.thing != NONE)
     {
         Spot spot = spot_of(&s.shapes, a, met, 0, 0, pick_of(a, met));

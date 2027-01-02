@@ -198,6 +198,9 @@ impl Python {
         let took = turn.host().running().map_or(0.0, |r| r.since.elapsed().as_secs_f64());
         let wrote = work.wrote();
         let stopped = turn.host().stopped(); // also when the script caught it and went on to its end
+        if stopped {
+            work.stop_renders();
+        }
         if stopped || !matches!(did, Ok(None)) {
             work.say_head();
         }

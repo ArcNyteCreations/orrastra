@@ -208,7 +208,8 @@ pub(crate) fn can_be_kept(data: &[Data]) -> bool {
         | Data::Zone(_)
         | Data::Camera(_)
         | Data::CameraPath(_)
-        | Data::Light(_) => false,
+        | Data::Light(_)
+        | Data::Sky(_) => false,
     })
 }
 
