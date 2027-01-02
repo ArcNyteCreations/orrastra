@@ -135,7 +135,12 @@ impl Card {
     pub fn keep_programs(&self, folder: &Path) {
         // SAFETY: only reads what the card says about itself.
         let is = unsafe { self.vulkan.instance.get_physical_device_properties(self.physical) };
-        let file = folder.join(format!("programs-{:04x}-{:04x}.bin", is.vendor_id, is.device_id));
+        // Each program that draws has a file of its own: to one the other would be another build, and they would throw out each other's.
+        let who = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.file_stem()?.to_string_lossy().replace('.', "-")));
+        let who = who.unwrap_or_default();
+        let file = folder.join(format!("programs-{:04x}-{:04x}-{who}.bin", is.vendor_id, is.device_id));
         // Another build has other programs. Starting afresh keeps the old ones from piling up.
         let build = std::env::current_exe().and_then(std::fs::metadata);
         let build = build.ok().map(|m| (m.len(), m.modified().ok()));

@@ -843,6 +843,8 @@ impl Work<'_> {
                 }
             }
             tracer.work()?;
+            // which programs a scene needs shows only here, and each of them may take a driver a minute
+            tracer.card().save_programs();
             working += last.elapsed();
             last = Instant::now();
             let time = base + working;
