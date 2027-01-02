@@ -14,16 +14,9 @@ use crate::mtlx::{Says, Wrote, plain};
 /// How bright a white screen is, as OpenPBR counts light.
 const NITS: f32 = 1000.0;
 
-/// The bytes of a `.usdz` with this material. The pictures lie in it by the names that `all` has for them. `more`: see
-/// [`crate::mtlx::written`].
-pub fn written(
-    name: &str,
-    all: &[Wrote],
-    thin: bool,
-    more: &[[String; 4]],
-    pictures: &[(String, Vec<u8>)],
-) -> Result<Vec<u8>> {
-    let text = told(name, all, thin, more);
+/// The bytes of a `.usdz` with this material. The pictures lie in it by the names that `all` has for them.
+pub fn written(name: &str, all: &[Wrote], thin: bool, pictures: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+    let text = told(name, all, thin);
     let layer = usda::parse(&text).context("the material can't be written as USD")?;
     let mut binary = Cursor::new(vec![]);
     usdc::CrateWriter::write(&layer, &mut binary)?;
@@ -51,7 +44,7 @@ fn kind(gives: &str) -> &'static str {
     }
 }
 
-fn told(name: &str, all: &[Wrote], thin: bool, more: &[[String; 4]]) -> String {
+fn told(name: &str, all: &[Wrote], thin: bool) -> String {
     let plain = plain(name);
     let at = format!("/{plain}/Looks/{plain}");
     let said = name
@@ -116,25 +109,6 @@ float2 outputs:out
     }
     if thin {
         inputs += "bool inputs:geometry_thin_walled = 1\n";
-    }
-    for [name, gives, value, unit] in more {
-        // the scene counts in meters
-        let by = match unit.as_str() {
-            "nanometer" => 1e-9,
-            "micrometer" => 1e-6,
-            "millimeter" => 1e-3,
-            "centimeter" => 1e-2,
-            "inch" => 0.0254,
-            "foot" => 0.3048,
-            "yard" => 0.9144,
-            "kilometer" => 1e3,
-            _ => 1.0,
-        };
-        let value: Option<Vec<f64>> = (value.split(',')).map(|x| x.trim().parse().ok()).collect();
-        if let Some(value) = value.filter(|v| v.len() == if gives == "color3" { 3 } else { 1 }) {
-            let value: Vec<f32> = value.iter().map(|x| (x * by) as f32).collect();
-            let _ = writeln!(inputs, "{} inputs:{name} = {}", kind(gives), numbers(&value));
-        }
     }
     let preview = preview(&at, all);
     let ball = ball();

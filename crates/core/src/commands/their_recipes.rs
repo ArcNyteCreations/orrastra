@@ -1270,6 +1270,8 @@ impl Turns<'_> {
                 same("transmission_dispersion_abbe_number", &[20.0]),
                 same("subsurface_weight", none),
                 same("subsurface_color", gray),
+                same("subsurface_radius", one),
+                same("subsurface_radius_scale", &[1.0, 0.5, 0.25]),
                 same("subsurface_scatter_anisotropy", none),
                 same("fuzz_weight", none),
                 same("fuzz_color", white),
@@ -1299,14 +1301,11 @@ impl Turns<'_> {
             shader,
             made,
             &[
-                ("subsurface_radius", 1.0, ""),
-                ("subsurface_radius_scale", -1.0, ""),
                 ("geometry_coat_normal", 0.0, "the bumps of its coat alone"),
                 ("geometry_tangent", 0.0, "which way it is brushed"),
                 ("geometry_coat_tangent", 0.0, "which way its coat is brushed"),
             ],
         );
-        self.under(shader, made, "subsurface_weight", thin);
     }
 
     /// The color of its glass that comes from the way through it. The engine follows light there by fixed numbers.
@@ -1340,14 +1339,6 @@ impl Turns<'_> {
         );
     }
 
-    fn under(&mut self, shader: &Shader, made: &mut Shown, name: &str, thin: bool) {
-        let _ = made;
-        let much = self.get(shader, name);
-        if !thin && much.is_some_and(|m| !m.is(0.0)) {
-            self.lost.push("light that goes under its surface".into());
-        }
-    }
-
     /// Autodesk's Standard Surface. Most is as in the translation that comes with MaterialX.
     fn standard(&mut self, shader: &Shader, made: &mut Shown) {
         let (white, none): (&[f64], &[f64]) = (&[1.0; 3], &[0.0]);
@@ -1365,6 +1356,8 @@ impl Turns<'_> {
                 ("transmission_color", "transmission_color", white),
                 ("subsurface", "subsurface_weight", none),
                 ("subsurface_color", "subsurface_color", white),
+                ("subsurface_radius", "subsurface_radius_scale", white),
+                ("subsurface_scale", "subsurface_radius", &[1.0]),
                 ("subsurface_anisotropy", "subsurface_scatter_anisotropy", none),
                 ("sheen", "fuzz_weight", none),
                 ("sheen_color", "fuzz_color", white),
@@ -1452,11 +1445,8 @@ impl Turns<'_> {
                 ("coat_normal", 0.0, "the bumps of its coat alone"),
                 ("tangent", 0.0, ""),
                 ("transmission_extra_roughness", 0.0, "that its glass is rougher inside"),
-                ("subsurface_radius", 1.0, ""),
-                ("subsurface_scale", 1.0, ""),
             ],
         );
-        self.under(shader, made, "subsurface", thin);
     }
 
     fn gltf(&mut self, shader: &Shader, made: &mut Shown) {

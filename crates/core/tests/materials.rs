@@ -212,8 +212,8 @@ fn a_material_goes_through_materialx() {
         "open_pbr_surface",
         "base_color color3 0.1,0.2,0.3;base_metalness float 0.5;specular_roughness float 0.45;specular_roughness_anisotropy float 0.25;\
          transmission_weight float 0.3;transmission_color color3 1,0.5,0.5;transmission_depth float 20 unit=\"centimeter\";transmission_scatter color3 0.1,0.2,0.3;\
-         transmission_dispersion_scale float 1;transmission_dispersion_abbe_number float 36;coat_weight float 0.7;\
-         coat_ior float 1.8;fuzz_weight float 0.2;thin_film_weight float 1;thin_film_thickness float 400 unit=\"nanometer\";\
+         transmission_dispersion_scale float 1;transmission_dispersion_abbe_number float 36;coat_weight float 0.7;subsurface_weight float 0.5;\
+         subsurface_radius float 3 unit=\"millimeter\";subsurface_radius_scale color3 2,0.5,0.25;coat_ior float 1.8;fuzz_weight float 0.2;thin_film_weight float 1;thin_film_thickness float 400 unit=\"nanometer\";\
          emission_luminance float 500;geometry_opacity float 0.9;geometry_thin_walled boolean true"
             .replace("         ", "")
             .as_str(),
@@ -233,11 +233,12 @@ fn a_material_goes_through_materialx() {
     let back = bench.imported(&to);
     alike(&open, &back);
     assert_eq!(back.setting("openpbr.transmission_depth").unwrap().number(), Some(0.2));
+    assert_eq!(back.setting("openpbr.subsurface_radius").unwrap().number(), Some(0.003));
 
     let (standard, _) = file(
         "Standard",
         "standard_surface",
-        "base float 1;base_color color3 0.5,0.4,0.3;coat float 0.5;coat_color color3 1,0,0;emission float 2;transmission_dispersion float 55;thin_film_thickness float 300;opacity color3 0.5,0.5,0.5",
+        "base float 1;base_color color3 0.5,0.4,0.3;coat float 0.5;coat_color color3 1,0,0;emission float 2;transmission_dispersion float 55;subsurface float 0.5;subsurface_scale float 0.01;thin_film_thickness float 300;opacity color3 0.5,0.5,0.5",
     );
     for (name, x) in [
         ("specular_roughness", 0.2),
@@ -245,6 +246,7 @@ fn a_material_goes_through_materialx() {
         ("emission_luminance", 2000.0),
         ("transmission_dispersion_scale", 1.0),
         ("transmission_dispersion_abbe_number", 55.0),
+        ("subsurface_radius", 0.01),
         ("thin_film_thickness", 0.3),
         ("geometry_opacity", 0.5),
     ] {

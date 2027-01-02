@@ -19,21 +19,23 @@ pub(crate) struct Surface {
     pub lost: Vec<String>,
 }
 
-const COLORS: [&str; 6] = [
+const COLORS: [&str; 7] = [
     "base_color",
     "specular_tint",
     "coat_tint",
     "sheen_tint",
     "emission_color",
     "transmission_scatter",
+    "subsurface_radius",
 ];
-const NUMBERS: [&str; 22] = [
+const NUMBERS: [&str; 23] = [
     "metallic",
     "roughness",
     "ior",
     "alpha",
     "diffuse_roughness",
     "subsurface_weight",
+    "subsurface_scale",
     "subsurface_anisotropy",
     "specular_ior_level",
     "anisotropic",
@@ -52,7 +54,7 @@ const NUMBERS: [&str; 22] = [
     "thin_film_ior",
 ];
 /// The numbers of an OpenPBR surface, by the names of the standard.
-pub(crate) const OPEN_PBR: [&str; 34] = [
+pub(crate) const OPEN_PBR: [&str; 36] = [
     "base_weight",
     "base_color",
     "base_diffuse_roughness",
@@ -71,6 +73,8 @@ pub(crate) const OPEN_PBR: [&str; 34] = [
     "transmission_dispersion_abbe_number",
     "subsurface_weight",
     "subsurface_color",
+    "subsurface_radius",
+    "subsurface_radius_scale",
     "subsurface_scatter_anisotropy",
     "coat_weight",
     "coat_color",
@@ -400,6 +404,8 @@ fn plain(scene: &Scene, material: &Material, results: &Results) -> Result<(Shade
                 "transmission_dispersion_abbe_number",
             ),
             ("subsurface_weight", "subsurface_weight"),
+            ("subsurface_scale", "subsurface_radius"),
+            ("subsurface_radius", "subsurface_radius_scale"),
             ("subsurface_anisotropy", "subsurface_scatter_anisotropy"),
             ("coat_weight", "coat_weight"),
             ("coat_tint", "coat_color"),

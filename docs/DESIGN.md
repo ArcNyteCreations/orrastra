@@ -411,6 +411,7 @@ An object has one material: what it is made of, how that looks, and what lies on
   - Each kind of node has a case in `core/tests/materialx`, compared with what MaterialX's own shaders give (`values.py` asks them). A new one gets a case there.
   - Noise has another pattern than there. Files named by others (`xi:include`) are not read; it says which one to import.
 - **USD files** (`.usd`, `.usda`, `.usdc`, `.usdz`) bring materials, not their shapes yet. The `openusd` crate puts a stage together (Rust alone, no C++); `exchange/usd.rs` gives its shaders as the same list of nodes, so all the rest is one way for both.
+  - Lengths (how deep glass keeps its color, how far light goes under a surface) are turned into meters, by the unit the file names or the one its stage counts in. A picture can't say them for glass: the engine follows light there by fixed numbers.
   - Told in several ways, the one of MaterialX counts first, then the plain surface for all, then those of single renderers.
   - A material that is there many times comes once. MaterialX files that a stage names are read too.
   - Files it names are looked for on this computer, and never on a server that only the file knows of.

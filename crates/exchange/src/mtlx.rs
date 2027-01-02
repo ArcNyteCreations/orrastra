@@ -453,9 +453,8 @@ pub(crate) fn plain(name: &str) -> String {
     }
 }
 
-/// A file with one material, an OpenPBR surface of these numbers. What they don't say is as the standard has it. `more`: inputs that go
-/// along as they are, each by its name, type, value and unit.
-pub fn written(name: &str, all: &[Wrote], thin: bool, more: &[[String; 4]]) -> String {
+/// A file with one material, an OpenPBR surface of these numbers. What they don't say is as the standard has it.
+pub fn written(name: &str, all: &[Wrote], thin: bool) -> String {
     let plain = plain(name);
     let quoted = |text: &str| {
         let text = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
@@ -467,7 +466,7 @@ pub fn written(name: &str, all: &[Wrote], thin: bool, more: &[[String; 4]]) -> S
         match of {
             Says::Numbers(all) => {
                 let unit = match *input {
-                    "transmission_depth" => " unittype=\"distance\" unit=\"meter\"",
+                    "transmission_depth" | "subsurface_radius" => " unittype=\"distance\" unit=\"meter\"",
                     _ => "",
                 };
                 inputs += &format!(
@@ -502,18 +501,6 @@ pub fn written(name: &str, all: &[Wrote], thin: bool, more: &[[String; 4]]) -> S
     }
     if thin {
         inputs += "    <input name=\"geometry_thin_walled\" type=\"boolean\" value=\"true\" />\n";
-    }
-    for [name, gives, value, unit] in more {
-        let unit = match unit.is_empty() {
-            true => String::new(),
-            false => format!(" unittype=\"distance\" unit=\"{}\"", quoted(unit)),
-        };
-        inputs += &format!(
-            "    <input name=\"{}\" type=\"{}\" value=\"{}\"{unit} />\n",
-            quoted(name),
-            quoted(gives),
-            quoted(value)
-        );
     }
     let graph = match graph.is_empty() {
         true => graph,
