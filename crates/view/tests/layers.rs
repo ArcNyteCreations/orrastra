@@ -150,6 +150,37 @@ fn a_scratch_shows_what_is_below() {
     assert!(near(seen, GRAY, 0.01), "{seen:?}");
 }
 
+/// Each layer adds a surface or two to the mixture, and not as many as there are already: else three that are worn were too many to draw.
+#[test]
+fn worn_layers_stay_few_surfaces() {
+    let mut scene = plate();
+    for of in ["paint", "varnish"] {
+        scene.set_material(of, Some(Material::new(of, matter(of).unwrap())));
+    }
+    let mut primer = dull("paint", GRAY);
+    primer.set("principled.subsurface_weight", 1.0.into());
+    primer.set("principled.subsurface_scale", 2e-5.into());
+    scene.set_material("primer", Some(primer));
+    for (layers, most) in [
+        (&["paint"][..], 2),
+        (&["primer", "paint", "varnish"], 9),
+        (&["varnish"; 3], 15),
+        (&["paint"; 6], 7),
+    ] {
+        let mut base = Material::new("Steel", matter("steel").unwrap());
+        for (i, of) in layers.iter().enumerate() {
+            let id = format!("l{i}");
+            base.add_layer(&id, of, 1e-5);
+            base.set(&format!("layers.{id}.coverage"), 0.6.into());
+        }
+        base.feed("worn", Some(("along", "value")));
+        let subject = shown(&mut scene, base);
+        let made = &subject.materials[subject.things[0].material as usize];
+        let many = made.mixture.as_ref().map_or(1, |m| m.parts.len());
+        assert!(many <= most, "{layers:?}: {many} surfaces");
+    }
+}
+
 /// Paint in stripes too fine to see is as much of the picture as of the surface, near and far, and never a third color or a half metal.
 #[test]
 fn shares_are_the_same_at_every_distance() {

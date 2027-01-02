@@ -568,7 +568,7 @@ impl Material {
         };
         if mixture.parts.len() > Mixture::PARTS_MOST {
             return Err(format!(
-                "This material is mixed of {} surfaces. The picture engine takes {} at most: put some of them into one Principled BSDF",
+                "This material is mixed of {} surfaces. The picture engine takes {} at most: put some of them into one Principled BSDF, or take a layer off",
                 mixture.parts.len(),
                 Mixture::PARTS_MOST
             ));

@@ -139,6 +139,14 @@ fn same(f: &Formula, x: f32) -> bool {
     f.everywhere().is_some_and(|all| all.iter().all(|a| *a == x))
 }
 
+/// One after the other. Nothing where one of them is nothing everywhere, whatever the other is.
+fn of_both(a: &Formula, b: &Formula) -> Formula {
+    match same(a, 0.0) || same(b, 0.0) {
+        true => 0.0.into(),
+        false => flat(a * b),
+    }
+}
+
 fn mean(f: &Formula) -> Formula {
     match f.size() {
         3 => f.picks::<3>().iter().fold(Formula::number(0.0), |sum, x| sum + x) / 3.0,
@@ -304,7 +312,7 @@ struct Through {
 /// Paint by Kubelka and Munk: light goes up and down in it, and is scattered as often as the look's radius says. One without light under
 /// its surface hides all, however thin it is.
 fn through(of: &Material, covers: &Formula, left: &Formula) -> Through {
-    let clear = flat(one(of, Slot::TRANSMISSION).max(0.0).min(1.0) * covers);
+    let clear = of_both(&flat(one(of, Slot::TRANSMISSION).max(0.0).min(1.0)), covers);
     let solid = flat(covers - &clear);
     let under = one(of, Slot::SUBSURFACE).max(0.0).min(1.0);
     let (is_open, none, all) = (
@@ -396,27 +404,30 @@ fn laid(below: Material, layer: Material, covers: &Formula, left: &Formula, grou
             })
         };
         parts.push(Mixed {
-            much: flat(&part.much * &bare),
+            much: of_both(&part.much, &bare),
             of: part.of.clone(),
         });
         for (t, top) in &ways {
             if !same(&t.clear, 0.0) {
                 parts.push(Mixed {
-                    much: flat(&part.much * &t.clear),
+                    much: of_both(&part.much, &t.clear),
                     of: coated(&part.of, &top.of, &t.tint),
                 });
             }
-            let gets = flat(&t.solid * gets(t));
+            let gets = of_both(&t.solid, &gets(t));
             if !same(&gets, 0.0) {
                 parts.push(Mixed {
-                    much: flat(&part.much * gets),
+                    much: of_both(&part.much, &gets),
                     of: coated(&part.of, &top.of, &1.0.into()),
                 });
             }
         }
         // what is scattered in the paint goes on into what is clear below, to all sides
         for (t, _) in &ways {
-            let glows = flat(&part.much * &t.solid * &is_clear * (&t.comes - &t.straight).max(0.0));
+            let glows = of_both(
+                &of_both(&part.much, &t.solid),
+                &of_both(&flat(is_clear.clone()), &flat((&t.comes - &t.straight).max(0.0))),
+            );
             if !same(&glows, 0.0) {
                 parts.push(Mixed {
                     much: glows,
@@ -437,7 +448,7 @@ fn laid(below: Material, layer: Material, covers: &Formula, left: &Formula, grou
         let alpha = ground.alpha.clone().unwrap_or_else(|| 1.0.into());
         put(&mut of, ["alpha", "geometry_opacity"], &alpha);
         parts.push(Mixed {
-            much: flat(&t.solid * &t.hides),
+            much: of_both(&t.solid, &t.hides),
             of,
         });
     }

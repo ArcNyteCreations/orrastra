@@ -634,7 +634,7 @@ static SETTINGS: LazyLock<Vec<Part>> = LazyLock::new(|| {
             vec![number(
                 "worn",
                 "Worn Away",
-                "How much has gone from the top. Where that is more than a layer is thick, what is below shows. Let a node say it for scratches and worn edges",
+                "How much has gone from the top. Where that is more than a layer is thick, what is below shows. Let a node say it for scratches and worn edges. Without layers it only dents the surface",
                 "m",
                 [0.0, 1.0],
                 [0.0, 0.001],
