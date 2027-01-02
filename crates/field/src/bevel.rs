@@ -96,6 +96,8 @@ pub struct Bevel {
     pub edge: usize,
     /// The size that was asked for. The stops say what became of it.
     pub asked: f64,
+    /// It was asked to get smaller where a wall is too thin, see [`crate::Bevels`].
+    pub held: bool,
     /// It is taken off. Else it is filled in.
     pub outside: bool,
     /// They face away from what is taken off or filled in.
@@ -249,7 +251,7 @@ impl Bevel {
         [1.6 * far, 1.5 * more + 1e-6 * far * self.most() + 1.6 * far * self.over]
     }
 
-    fn most(&self) -> f64 {
+    pub(crate) fn most(&self) -> f64 {
         self.stops.iter().map(|s| s.size).fold(0.0, f64::max)
     }
 

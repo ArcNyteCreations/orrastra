@@ -10,7 +10,7 @@ use orrastra_core::{Camera, Desk};
 use orrastra_gpu::Card;
 use orrastra_render::{Form, Kind, Limits, Projection, Quality, Tracer, View};
 use orrastra_scene::{Material, Name, Object, Scene, Value, Wire};
-use orrastra_view::{Parts, Shutter, Subjects};
+use orrastra_view::{Parts, Shutter, Subjects, Tells};
 
 use stage::{PLACES, crowd, made, scene, shape, wired};
 
@@ -72,7 +72,7 @@ fn the_picture_engine_shows_the_same() {
         let subject = stage::subject(&desk, &parts, &scene, &desk.engine().results("view")).0;
         if name == "faces" {
             // smooth surfaces are too slow to turn a view of them, so a plain one leaves them to `Viewer`
-            let plain = |hidden: &[&str]| (Arc::new(hidden.iter().map(|n| Name::from(*n)).collect()), false);
+            let plain = |hidden: &[&str]| (Arc::new(hidden.iter().map(|n| Name::from(*n)).collect()), Tells::Plain);
             let views = [plain(&["rounded"]), plain(&["rounded", "smooth"])]; // the rounded one has too many corners
             let none = Arc::default();
             let made = stage::next(&desk, &Subjects::default(), &parts, &scene, &none, &views);
@@ -201,8 +201,8 @@ fn what_stays_the_same_is_the_same_for_the_engine() {
     let mut scene = scene(shape("box_mesh", "{}"), &PLACES);
     scene.set_node("bar", shape("field_box", r#"{"size": [2, 0.4, 0.4]}"#));
     scene.set_object("bar", Object::new("bar", Some("bar")));
-    let everything = (Arc::default(), true);
-    let bar = (Arc::new([Name::from("bar")].into()), true);
+    let everything = (Arc::default(), Tells::Lit);
+    let bar = (Arc::new([Name::from("bar")].into()), Tells::Lit);
     let views = [everything.clone(), bar.clone()];
     let (parts, none) = (made(&desk, &scene, &Parts::default()).0, Arc::default());
     let first = stage::next(&desk, &Subjects::default(), &parts, &scene, &none, &views);
@@ -227,7 +227,7 @@ fn what_stays_the_same_is_the_same_for_the_engine() {
     assert!(Arc::ptr_eq(third.get(&bar).unwrap(), first.get(&bar).unwrap()));
 
     // a light that is dragged shows in what follows light, and no plain view begins anew for it
-    let plain = (Arc::default(), false);
+    let plain = (Arc::default(), Tells::Plain);
     let views = [everything.clone(), plain.clone()];
     brighter.set_node("lamp", shape("light", "{}"));
     brighter.set_object("lamp", Object::new("lamp", Some("lamp")));
@@ -496,10 +496,87 @@ fn a_material_output_gives_faces_their_look() {
     let (all, _, now) = looks(&scene);
     assert_eq!(all[0], [0.0, 1.0, 0.0]);
     assert!(Arc::ptr_eq(&before, &now));
+    // our own shapes have one too
+    scene.set_node("ball", shape("field_sphere", "{}"));
+    scene.set_node("round", shape("field_look", "{}"));
+    scene.add_wire(Wire::new("ball", "field", "round", "field"));
+    scene.add_wire(Wire::new("red", "shader", "round", "shader"));
+    scene.set_object("round", Object::new("round", Some("round")));
+    assert!(looks(&scene).0.contains(&[1.0, 0.0, 0.0]));
+    assert_eq!(looks(&scene).0.len(), 3);
+    scene.remove_object("round");
     scene.unplug("some", "shader");
     let (all, wrong, _) = looks(&scene);
     assert_eq!(all[1], [1.0, 0.0, 0.0]);
     assert!(wrong.contains("nothing is wired into its shader"), "{wrong}");
+}
+
+/// An Energy Surface on one of our own shapes gives its light and lets what is behind it through, at each of its walls. Its lens moves what
+/// is seen through it, and nothing beside it.
+#[test]
+fn an_energy_surface_shines_and_bends_what_is_behind() {
+    let desk = Desk::open(|| {});
+    let mut engine = engine();
+    let tracer = engine.get_or_insert_with(ready);
+    let mut seen = |settings: &str| {
+        let even = r#"{"pattern": "even", "rim": 0, "colour2": [0.2, 0.4, 0.8]"#;
+        let nodes = [
+            ("ball", "field_sphere", r#"{"radius": 0.5}"#),
+            ("light", "energy_surface", &*format!("{even}, {settings}}}")),
+            ("half", "box_mesh", r#"{"size": [1, 4, 0.1]}"#),
+            (
+                "bright",
+                "energy_surface",
+                &*format!("{even}, \"brightness\": 2, \"opacity\": 1}}"),
+            ),
+            ("behind", "look_output", "{}"),
+        ];
+        let wires = ["half.geometry behind.geometry", "bright.shader behind.shader"];
+        let mut scene = wired(&nodes, &wires);
+        let mut look = Material::usual().clone();
+        look.feed("surface", Some(("light", "shader")));
+        scene.set_material("light", Some(look));
+        for (id, node, at) in [("ball", "ball", [0.0; 3]), ("all", "behind", [0.6, 0.0, -2.0])] {
+            let mut object = Object::new(id, Some(node));
+            object.set("location", at.into());
+            if id == "ball" {
+                object.set("material", "light".into());
+            }
+            scene.set_object(id, object);
+        }
+        let parts = made(&desk, &scene, &Parts::default()).0;
+        let (mut subject, wrong, _) = stage::with_looks(&desk, &scene, &parts);
+        assert_eq!(wrong, Vec::<String>::new());
+        subject.sky = [0.1; 3];
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let view = View::plain([0.0, 0.0, 3.0], axes, 0.5);
+        let quality = Quality {
+            samples: 4,
+            bounces: 8,
+            ..Default::default()
+        };
+        tracer.begin(&subject, false, &view, [33, 33], quality, None).unwrap();
+        while !tracer.is_finished() {
+            tracer.work().unwrap();
+        }
+        tracer.light().unwrap().pixels().to_vec()
+    };
+    let plain = seen(r#""brightness": 0"#);
+    let lit = seen(r#""brightness": 0.5, "opacity": 0.25"#);
+    let (left, middle_row) = (14, 16 * 33);
+    for (k, glow) in [0.1f32, 0.2, 0.4].into_iter().enumerate() {
+        let (before, now) = (plain[middle_row + left][k], lit[middle_row + left][k]);
+        assert!((before - 0.1).abs() < 1e-3, "clear as air: {before}");
+        let expects = glow + 0.75 * (glow + 0.75 * before);
+        assert!((now - expects).abs() < 2e-3, "{now}, by hand {expects}");
+    }
+    let bent = seen(r#""brightness": 0, "lens": 30"#);
+    let moved: Vec<usize> = (0..33 * 33)
+        .filter(|i| (bent[*i][2] - plain[*i][2]).abs() > 0.05)
+        .collect();
+    let far = |i: &usize| ((i % 33) as f64 - 16.0).hypot((i / 33) as f64 - 16.0);
+    println!("{} moved, {:?}", moved.len(), moved.iter().map(far).reduce(f64::max));
+    assert!(moved.len() > 10 && moved.iter().all(|i| far(i) < 13.0));
 }
 
 /// Lights of each type over a wide floor, held to what their numbers say. They stand in turned and sized parents, as lights do.
@@ -643,9 +720,9 @@ fn what_is_too_much_for_steps_has_no_faces() {
         &parts,
         &scene,
         &desk.engine().results("view"),
-        &[(hidden.clone(), false)],
+        &[(hidden.clone(), Tells::Plain)],
     );
-    assert!(plain.get(&(hidden, false)).is_none(), "its tiles are not there");
+    assert!(plain.get(&(hidden, Tells::Plain)).is_none(), "its tiles are not there");
     let mut material = Material::usual().clone();
     material.feed(DISPLACEMENT, Some(("by", "move")));
     material.set("displacement_method", "displacement".into());

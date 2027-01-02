@@ -55,7 +55,7 @@ pub(crate) enum How {
         files: Box<[(&'static str, String)]>,
         camera: Option<Box<Seen>>,
         /// Where the objects stand that it reads.
-        placed: Box<[Matrix]>,
+        placed: Box<[Option<Matrix>]>,
         /// When the name of a file comes in by a wire.
         names: Option<Box<Scene>>,
         /// For a type that has what comes before it worked out itself.
@@ -340,13 +340,17 @@ impl Plan {
                 // one that has begun to move may still stand where it stood at this frame
                 let rests = |scene: &Scene| {
                     let node = scene.nodes().get(&name);
-                    node.is_some_and(|n| rest(scene, |id| n.setting(id).unwrap_or(&Value::Null)))
+                    let kind = node.and_then(|n| scene.kind(n));
+                    node.zip(kind)
+                        .is_some_and(|(n, kind)| rest(scene, kind, |id| n.setting(id).unwrap_or(&Value::Null)))
                 };
                 let same_pace = rests(before) == rests(scene);
                 // after a flight through many frames it is quicker to begin anew than to compare them all
                 if found.len() <= 8
                     && same_pace
-                    && found.iter().all(|(frame, was)| others(scene, &name, at(frame)) == *was)
+                    && found
+                        .iter()
+                        .all(|(frame, was)| others(scene, &self.codes, &name, at(frame)) == *was)
                 {
                     self.readers.insert(name, found);
                 } else {
@@ -429,7 +433,7 @@ impl Plan {
             // no wire leads to whoever reads the object that shows it
             let reads = |found: &HashMap<_, Result<Vec<Other>, _>>| {
                 let mut all = found.values().flatten().flatten();
-                all.any(|other| other.node == name)
+                all.any(|other| other.shown.as_ref().is_some_and(|(node, _)| *node == name))
             };
             changed.extend(
                 self.readers
@@ -558,11 +562,11 @@ impl Plan {
             let kind = self.within.scene().kind(node).expect("it has code");
             all.push((kind.inputs.len(), camera, 0)); // behind its own inputs, as if a wire were there
         }
-        if node.is_some_and(|n| !n.muted()) && !given && code.is_some_and(|code| code.reads.contains(&Reads::Objects)) {
+        if node.is_some_and(|n| !n.muted()) && !given && code.is_some_and(|code| code.reads.iter().any(is_of_objects)) {
             let (own, time) = (all.len(), self.time_at(at));
-            let found = others(self.within.scene(), name, time);
+            let found = others(self.within.scene(), &self.codes, name, time);
             let some = found.as_deref().unwrap_or_default().iter().enumerate();
-            all.extend(some.map(|(i, other)| (own + i, other.node.clone(), other.out)));
+            all.extend(some.filter_map(|(i, other)| Some((own + i, other.shown.clone()?.0, other.shown.as_ref()?.1))));
             let known = self.readers.entry(name.clone()).or_default();
             known.insert(time.frame.to_bits(), found);
             return Before { all, at };
@@ -911,7 +915,7 @@ impl Plan {
         for reads in code.reads.iter().filter(|_| !muted) {
             match reads {
                 Reads::Time => (time, frames) = (Some(now), Frames::NONE),
-                Reads::TimeUnless0(id) if setting(id).number() != Some(0.0) => {
+                Reads::TimeUnless0(id) if !is_zero(setting(id)) => {
                     (time, frames) = (Some(now), Frames::NONE);
                 }
                 Reads::Motion => {
@@ -929,6 +933,7 @@ impl Plan {
                 | Reads::Not(_)
                 | Reads::Camera
                 | Reads::Objects
+                | Reads::Places(_)
                 | Reads::Step
                 | Reads::World => {}
             }
@@ -990,13 +995,13 @@ impl Plan {
             }
         }
         let mut placed = vec![];
-        if !muted && code.reads.contains(&Reads::Objects) {
+        if !muted && code.reads.iter().any(is_of_objects) {
             let found = self.readers.get(name).and_then(|all| all.get(&now.frame.to_bits()));
             match found.expect("looked for before") {
                 Ok(all) => placed = all.iter().map(|other| other.place).collect(),
                 Err(why) => return cannot(name, title, why.clone()),
             }
-            if !rest(scene, setting) {
+            if !rest(scene, kind, setting) {
                 frames = Frames::NONE;
             }
         }
@@ -1075,7 +1080,7 @@ impl Plan {
             key.text(&seen.carried.map_or(Value::Null, |m| m.value()).write_short());
         }
         for place in &placed {
-            key.text(&place.value().write_short());
+            key.text(&place.map_or(Value::Null, |place| place.value()).write_short());
         }
         if let Some(shot) = &shot_key {
             key.key(shot);
@@ -1177,16 +1182,25 @@ impl Plan {
     }
 }
 
-/// Another object that a node reads: the node it shows, by which output, and where it stands from there.
-#[derive(Clone, Debug, PartialEq)]
-struct Other {
-    node: Name,
-    out: usize,
-    place: Matrix,
+/// A speed of nothing, along each axis where it has them.
+fn is_zero(speed: &Value) -> bool {
+    let is = |x: &Value| x.number() == Some(0.0);
+    speed.list().map_or_else(|| is(speed), |all| all.iter().all(is))
 }
 
-/// The objects whose solids a node reads. One that is gone counts for nothing, as does all when the one is gone they are seen from.
-fn others(scene: &Scene, name: &Name, time: Time) -> Result<Vec<Other>, Wrong> {
+/// Another object that a node reads: the node it shows and by which output, where its solid is asked for, and where it stands from there.
+#[derive(Clone, Debug, PartialEq)]
+struct Other {
+    shown: Option<(Name, usize)>,
+    place: Option<Matrix>,
+}
+
+fn is_of_objects(reads: &Reads) -> bool {
+    matches!(reads, Reads::Objects | Reads::Places(_))
+}
+
+/// The objects whose solids or places a node reads. One that is gone counts for nothing, as does all when the one is gone they are seen from.
+fn others(scene: &Scene, codes: &Codes, name: &Name, time: Time) -> Result<Vec<Other>, Wrong> {
     let Some(node) = scene.nodes().get(name) else {
         return Ok(vec![]);
     };
@@ -1198,6 +1212,22 @@ fn others(scene: &Scene, name: &Name, time: Time) -> Result<Vec<Other>, Wrong> {
         from => places.world(from).and_then(|world| world.back()),
     };
     let Some(here) = here else { return Ok(vec![]) };
+    let reads = codes.get(&*node.kind).map_or(&[][..], |code| code.reads);
+    if let Some(settings) = reads.iter().find_map(|reads| match reads {
+        Reads::Places(settings) => Some(settings),
+        _ => None,
+    }) {
+        let mut one = |setting: &&str| {
+            let named = word(setting);
+            // an old scene may name the node that an object shows
+            let shows = || scene.objects_of(named).next().filter(|_| !named.is_empty());
+            let id = scene.objects().full(named).map(|(id, _)| id).or_else(shows);
+            let stands = id.and_then(|id| places.world_and_origin(id));
+            let place = stands.map(|(_, at)| here.of(&Matrix { at, ..Matrix::NONE }));
+            Other { shown: None, place }
+        };
+        return Ok(settings.iter().map(&mut one).collect());
+    }
     let own = scene.objects().full(from).map(|(id, _)| id);
     let named = scene.objects().full(one).filter(|_| !one.is_empty()).into_iter();
     let members = scene.members(among).map(|(id, object)| (id, &**object));
@@ -1217,9 +1247,8 @@ fn others(scene: &Scene, name: &Name, time: Time) -> Result<Vec<Other>, Wrong> {
             continue; // flat: there is nothing of it
         };
         let other = Other {
-            node: shown.clone(),
-            out,
-            place: here.of(&world),
+            shown: Some((shown.clone(), out)),
+            place: Some(here.of(&world)),
         };
         if !all.contains(&other) {
             all.push(other);
@@ -1229,11 +1258,16 @@ fn others(scene: &Scene, name: &Name, time: Time) -> Result<Vec<Other>, Wrong> {
 }
 
 /// Whether the objects that a node reads stand still, with all that they go by.
-fn rest<'a>(scene: &Scene, setting: impl Fn(&str) -> &'a Value) -> bool {
+fn rest<'a>(scene: &Scene, kind: &NodeKind, setting: impl Fn(&str) -> &'a Value) -> bool {
     let word = |id: &str| setting(id).text().unwrap_or_default();
-    let named = ["object", "from"].map(|id| scene.objects().full(word(id)).map(|(id, _)| id));
-    let members = scene.members(word("collection")).map(|(id, _)| id);
-    let mut left: Vec<&Name> = named.into_iter().flatten().chain(members).collect();
+    let mut left: Vec<&Name> = vec![];
+    for of in &kind.settings {
+        match of.kind {
+            Kind::Object => left.extend(scene.objects().full(word(&of.id)).map(|(id, _)| id)),
+            Kind::Collection => left.extend(scene.members(word(&of.id)).map(|(id, _)| id)),
+            _ => {}
+        }
+    }
     let mut seen: HashSet<&Name> = HashSet::new();
     while let Some(id) = left.pop() {
         let Some(object) = scene.objects().get(id).filter(|_| seen.insert(id)) else {

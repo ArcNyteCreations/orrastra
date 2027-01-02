@@ -16,6 +16,10 @@ pub(crate) struct Drawing {
     pub arc: bool,
     /// The outline is all that lies on the left of a line, as far as this. Below 0: on its right.
     pub side: Option<f64>,
+    /// It is a line with two ends, not the way around something. On its first point again it goes round.
+    pub open: bool,
+    /// It is done with so many points.
+    pub many: Option<usize>,
 }
 
 fn flat(p: &LinePoint) -> P2 {
@@ -37,6 +41,26 @@ impl Drawing {
 
     pub fn last(&self) -> Option<P2> {
         self.points.last().map(flat)
+    }
+
+    /// How far a place is from the line that is drawn.
+    pub fn far_from(&self, at: P2) -> f64 {
+        let mut near = f64::INFINITY;
+        for i in 0..self.points.len().saturating_sub(1) {
+            let (ends, bend) = outline::side(&self.points, i);
+            let parts = if bend == 0.0 { 1 } else { 64 };
+            let all: Vec<P2> = (0..=parts)
+                .map(|k| outline::along(ends, bend, f64::from(k) / f64::from(parts))[0])
+                .collect();
+            for two in all.windows(2) {
+                let [a, b] = [two[0], two[1]];
+                let (to, off) = ([b[0] - a[0], b[1] - a[1]], [at[0] - a[0], at[1] - a[1]]);
+                let long = (to[0] * to[0] + to[1] * to[1]).max(1e-300);
+                let on = ((to[0] * off[0] + to[1] * off[1]) / long).clamp(0.0, 1.0);
+                near = near.min(far(at, [a[0] + on * to[0], a[1] + on * to[1]]));
+            }
+        }
+        if near.is_finite() { near } else { 0.0 }
     }
 
     /// How much the next side bends on its way there: it goes on smoothly from the one before. The first is a quarter of a circle.
@@ -78,18 +102,29 @@ impl Drawing {
 
     /// A click. On the first point, or twice on the last, it closes the outline. True when it is closed.
     pub fn click(&mut self, near: f64) -> bool {
+        if self.closed {
+            return true; // Enter did
+        }
         let on = |p: Option<&LinePoint>| p.is_some_and(|p| far(flat(p), self.now) <= near);
         let least = if self.points.iter().any(|p| p[2] != 0.0) || self.arc {
             1
         } else {
             2
         };
-        if on(self.points.last()) || self.points.len() > least && on(self.points.first()) {
+        if on(self.points.last()) {
+            return self.close();
+        }
+        if self.points.len() > least && on(self.points.first()) {
+            if self.open {
+                let first = flat(&self.points[0]);
+                self.ends(first);
+                self.points.push([first[0], first[1], 0.0]);
+            }
             return self.close();
         }
         self.ends(self.now);
         self.points.push([self.now[0], self.now[1], 0.0]);
-        false
+        self.many == Some(self.points.len()) && self.close()
     }
 
     /// False when there is too little to close.
@@ -97,6 +132,10 @@ impl Drawing {
         if self.side.is_some() {
             self.points.push([self.now[0], self.now[1], 0.0]);
             self.closed = far(flat(&self.points[0]), self.now) > 0.0;
+            return self.closed;
+        }
+        if self.open {
+            self.closed = self.points.len() > 1;
             return self.closed;
         }
         if let Some(first) = self.points.first().map(flat) {
@@ -162,10 +201,11 @@ impl Drawing {
     }
 
     /// The same as a command takes it. Each point has a name, which its side is called by from now on. None while there is no
-    /// surface in it.
+    /// surface in it, or no way from end to end of a line.
     pub fn value(&self, free: bool) -> Option<Value> {
         let all = self.points(free);
-        if !has_surface(&all) {
+        let goes = |all: &[LinePoint]| all.windows(2).any(|two| far(flat(&two[0]), flat(&two[1])) > 1e-9);
+        if if self.open { !goes(&all) } else { !has_surface(&all) } {
             return None;
         }
         let neat = |x: f64| Value::from((x * 1e7).round() / 1e7);

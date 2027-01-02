@@ -16,7 +16,7 @@ use crate::value::{group, quoted};
 use crate::{Action, Collection, Map, Material, Name, Object, Table, Touched, V3, Value, actions, steps};
 
 /// The form files are written in. Every change of it adds a step (`steps`) that makes it from the one before.
-pub const FORMAT: i64 = 3;
+pub const FORMAT: i64 = 5;
 /// The forms of the old app that open (its docs/SCENE_FORMAT.md). They only added settings, whose defaults keep an older scene
 /// as it was.
 pub const OLD_APP: std::ops::RangeInclusive<i64> = 67..=69;

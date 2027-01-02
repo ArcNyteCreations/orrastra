@@ -4,6 +4,7 @@
 
 mod bevels;
 mod bring;
+mod cables;
 pub(crate) mod cameras;
 mod checks;
 mod collections;
@@ -14,11 +15,13 @@ mod cut;
 pub(crate) mod drops;
 mod expressions;
 mod extrude;
+mod face_lines;
 mod facing;
 mod files;
 mod fit;
 mod frames;
 mod groups;
+mod hardware;
 mod help;
 mod hiding;
 mod history;
@@ -76,6 +79,7 @@ pub(crate) use patterns::forget;
 pub use patterns::{Repeats, copies_now, repeats};
 pub(crate) use places::set_origin;
 pub use planes::kept_planes;
+pub use pull::{LoopLines, MOST_CUTS, loop_lines};
 pub(crate) use rulers::looked_at as rulers_on;
 pub(crate) use scripts::takes;
 pub use scripts::{EXAMPLES, help};
@@ -695,6 +699,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         keys::list(),
         expressions::list(),
         materials::list(),
+        cables::list(),
         paint::list(),
         layers::list(),
         collections::list(),
@@ -704,6 +709,8 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
         steps::list(),
         tied::list(),
         cut::list(),
+        face_lines::list(),
+        hardware::list(),
         pull::list(),
         extrude::list(),
         patterns::list(),

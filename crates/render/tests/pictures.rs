@@ -1290,6 +1290,7 @@ fn no_material_stops_the_engine() {
             .collect(),
         open: Some((1.0 / 8.0).into()),
         glow: Some((1.0 / 16.0).into()),
+        bend: None,
     };
     // what goes through meets the other side from inside, and what that throws back stays in there
     let own = 6.0 * share as f32 * 0.8;

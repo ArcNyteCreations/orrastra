@@ -38,6 +38,11 @@ impl Pen {
         })
     }
 
+    /// Whether the first view has all its pixels or is on the way to them, for tests.
+    pub fn view_sharpens(&self) -> bool {
+        self.view.sharpens(0)
+    }
+
     /// Gives a time when the view is only drawn roughly: if nothing changes until then, drawing the same again draws all of it.
     pub fn draw(&mut self, work: &mut Work, canvas: &Image, picture: &Picture) -> Result<Option<Duration>> {
         let again = self.last.as_ref().is_some_and(|l| Arc::ptr_eq(l, &picture.frame));
@@ -55,7 +60,7 @@ impl Pen {
             let there = self.thumbnails.iter().find(|(t, _)| Arc::ptr_eq(p, t));
             there.map(|(_, image)| image)
         });
-        let mut all = self.view.draw(work, &picture.views, again)?;
+        let mut all = self.view.draw(work, &picture.views, again, picture.hand)?;
         if all.is_empty() {
             all.push(&self.gray);
         }

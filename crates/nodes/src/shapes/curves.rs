@@ -209,6 +209,7 @@ pub(super) fn spline(call: &Call) -> Result<Vec<Data>> {
         _ => Profile::Round(call.number("radius")),
     };
     let sweep = Sweep {
+        middles: vec![],
         stops: stops.collect(),
         profile,
         flat: call.word("caps") == "flat",
@@ -257,6 +258,7 @@ pub(super) fn tube(call: &Call) -> Result<Vec<Data>> {
             tilt: 0.0,
         });
         let sweep = Sweep {
+            middles: vec![],
             stops: stops.collect(),
             profile: Profile::Round(radius),
             flat: false,
@@ -291,7 +293,10 @@ pub(super) fn profile(call: &Call) -> Result<Vec<Data>> {
     };
     let (kind, axes) = if call.word("mode") == "revolve" {
         points.iter_mut().for_each(|p| p[0] = p[0].abs());
-        (ShapeKind::Revolved(points), [to(a), cross(to(b), to(a)), to(b)])
+        (
+            ShapeKind::Revolved(points, [0.0; 2]),
+            [to(a), cross(to(b), to(a)), to(b)],
+        )
     } else {
         let mut solid = straight(
             Contour::Drawn(straight_line(points)),

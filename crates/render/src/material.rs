@@ -59,6 +59,8 @@ pub struct Mixture {
     pub parts: Vec<Mixed>,
     /// Light that goes straight on, by color. Nothing of it is taken from the parts.
     pub open: Option<Formula>,
+    /// By what the way of that light changes: a vector in the world, beside a way of length 1. Shadows go straight on all the same.
+    pub bend: Option<Formula>,
     /// Light the surface gives by itself, by color.
     pub glow: Option<Formula>,
 }
@@ -360,10 +362,11 @@ slots! {
     COAT_NORMAL = 58;
 }
 
-pub(crate) const LOOK_SLOTS: usize = 78;
+pub(crate) const LOOK_SLOTS: usize = 81;
 /// What the formulas of a mixture give instead: three numbers for each part from 0 on, and these.
 pub(crate) const MIXED_GLOW: Slot = Slot(72);
 pub(crate) const MIXED_OPEN: Slot = Slot(75);
+pub(crate) const MIXED_BEND: Slot = Slot(78);
 
 /// Of a material, as the programs know them: shaders/material.slang.
 pub(crate) mod flags {
@@ -417,7 +420,11 @@ impl Material {
     fn formulas(&mut self) -> Vec<&mut Formula> {
         let mut all: Vec<&mut Formula> = self.given.iter_mut().map(|(_, f)| f).collect();
         if let Some(mixture) = &mut self.mixture {
-            all.extend(mixture.open.iter_mut().chain(&mut mixture.glow));
+            all.extend(
+                [&mut mixture.open, &mut mixture.glow, &mut mixture.bend]
+                    .into_iter()
+                    .flatten(),
+            );
             for part in &mut mixture.parts {
                 all.push(&mut part.much);
                 all.extend(part.of.given.iter_mut().map(|(_, f)| f));
@@ -701,7 +708,11 @@ impl Mixture {
     pub(crate) fn given(&self) -> Vec<(Slot, Formula)> {
         let parts = self.parts.iter().enumerate();
         let mut all: Vec<_> = parts.flat_map(|(k, p)| single(Slot(3 * k as u8), &p.much)).collect();
-        for (slot, f) in [(MIXED_GLOW, &self.glow), (MIXED_OPEN, &self.open)] {
+        for (slot, f) in [
+            (MIXED_GLOW, &self.glow),
+            (MIXED_OPEN, &self.open),
+            (MIXED_BEND, &self.bend),
+        ] {
             all.extend(f.iter().flat_map(|f| single(slot, f)));
         }
         all

@@ -185,7 +185,7 @@ impl Asked {
         let began = Instant::now();
         let grip = self.found.grip.clone();
         let anchor = &grip.as_ref().expect("only parts are asked for").anchor;
-        let reached = twins.with(&self.shape, |twin| twin.stands(&anchor.handle, anchor.on, anchor.rest));
+        let reached = twins.with(&self.shape, |twin| twin.shows(&anchor.handle, anchor.on, anchor.rest));
         let mark = |at, stands, lines| Mark {
             of: self.clone(),
             now: None,
@@ -269,6 +269,7 @@ fn stripes(
     let step = apart * std::f64::consts::SQRT_2;
     let many = ((size[0] + size[1]) / step).ceil() as usize;
     let name = face.handle.of[0].clone();
+    let plane = twins.with(shape, |twin| twin.plane(face));
     let (shape, twins) = (shape.clone(), twins.clone());
     let all = job.share(many, move |i| {
         let from = (i as f64 + 0.5) * step - size[1]; // along the lower side, or before it
@@ -279,7 +280,7 @@ fn stripes(
         }
         let a = [least[0] + a[0], least[1] + a[1]];
         let ends = [a, [a[0] + long, a[1] + long]];
-        Ok(twins.with(&shape, |twin| twin.stripe(&eye, ends, apart, &name)))
+        Ok(twins.with(&shape, |twin| twin.stripe(&eye, ends, apart, &name, plane)))
     })?;
     Ok(all.into_iter().flatten().collect())
 }
@@ -315,7 +316,12 @@ impl Spot {
 
     /// The points, edges and faces under the pointer, the likeliest first.
     pub fn handles(&self, kinds: Kinds) -> Vec<Found> {
-        let near = self.near(self.camera.wide(REACH * self.point), |p| self.counts(p));
+        self.handles_within(kinds, REACH)
+    }
+
+    /// The same from so many points around it.
+    pub fn handles_within(&self, kinds: Kinds, reach: f64) -> Vec<Found> {
+        let near = self.near(self.camera.wide(reach * self.point), |p| self.counts(p));
         let mut all: Vec<(HandleKind, f64, Found)> = vec![];
         for part in &near {
             let Some(shape) = part.shape.shape().filter(|_| self.lights(part)) else {
@@ -325,7 +331,7 @@ impl Spot {
             let away = self.away_on(&part.object);
             let found = self
                 .twins
-                .with(shape, |twin| twin.under(&eye, self.pixel(self.at), REACH, kinds));
+                .with(shape, |twin| twin.under(&eye, self.pixel(self.at), reach, kinds));
             let is_away = |one: &Reached| {
                 let mut same = away.iter().filter(|a| a.handle == one.handle).peekable();
                 // the other half of an edge that was cut apart has the same name
@@ -776,7 +782,10 @@ impl Inside {
                 shape: shape.clone(),
                 seen: (differs && i == self.look.at).then_some((*camera, [view.w, view.h])),
             };
-            let known = self.grab.marks.iter().any(|m| m.of.same(&asked));
+            // what is lit there can be another place of the same face, and keys go by the place that was picked
+            let picked = |f: &Found| f.grip.as_ref().is_some_and(|g| g.is_picked);
+            let serves = |m: &Mark| m.of.same(&asked) && (picked(&m.of.found) || !picked(found));
+            let known = self.grab.marks.iter().any(serves);
             let on_its_way = self.grab.coming.iter().any(|(a, _)| a.found.same(found));
             let stays = turns && differs && self.grab.marks.iter().any(|m| m.of.found.same(found));
             let waits = stays || works && self.grab.took > QUICK;

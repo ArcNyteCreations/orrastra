@@ -1060,7 +1060,7 @@ fn what_gives_no_corner_says_why() {
         let edge = all.iter().find(|r| r.handle.kind == HandleKind::Edge).unwrap();
         let before = bench.edit.state.scene.write();
         let why = bench.pull_with(&[edge], vec![("by", [0.1; 3].into()), ALONE]);
-        assert!(why.unwrap_err().to_string().contains("alone"));
+        assert!(why.unwrap_err().to_string().contains("free shape"));
         assert_eq!(bench.edit.state.scene.write(), before);
     }
 }
@@ -1184,5 +1184,167 @@ fn a_cut_stays_open_when_its_face_folds() {
             let met = probe.crossings([x, y, 2.0], [0.0, 0.0, -1.0], 4.0, 1e-6);
             assert!(met.len() == 2 && 2.0 - met[0] < 0.4, "{up}: {met:?} at {x} {y}");
         }
+    }
+}
+
+/// Loops change nothing of the form. What hung on a face hangs on the piece of it that it lies on, and goes along with that.
+#[test]
+fn a_loop_cut_keeps_the_form_and_what_hangs_on_it() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 0.7, 0.4]}"#, [1.0; 3]);
+    let base = bench.step();
+    let all = handles(&bench.shape(), 5);
+    let named = |all: &[Reached], sides: &[&str]| -> Reached {
+        let is = |r: &&Reached| {
+            r.handle.of.len() == sides.len() && r.handle.of.iter().all(|f| sides.contains(&f.side.as_str()))
+        };
+        all.iter().find(is).unwrap_or_else(|| panic!("no {sides:?}")).clone()
+    };
+    let place = bench.place();
+    let object = bench.object.clone();
+    let anchor = |r: &Reached| Anchor {
+        object: Some(object.clone()),
+        handle: r.handle.clone(),
+        on: r.on,
+        rest: r.rest,
+        at: r.at,
+        axes: Some(r.axes),
+        out: (r.out.len() == 1).then(|| r.out[0]),
+    };
+    let (top, edge) = (named(&all, &["+z"]), named(&all, &["+y", "+z"]));
+    for x in [-0.3, 0.3] {
+        let mut on = anchor(&top);
+        on.rest = [x, 0.0, 0.2];
+        on.at = [x, 0.0, 0.2];
+        let cut = [
+            ("objects", Value::List([Value::Text(object.clone())].into())),
+            ("location", place.point([x, 0.0, 0.2]).into()),
+            ("rotation", orrastra_scene::Rotation::of(&place.turn).into()),
+            ("on", Value::List([on.write()].into())),
+            ("size", [0.1, 0.1].into()),
+            ("depth", 0.05.into()),
+            ("bevel", 0.0.into()),
+        ];
+        go(&mut bench.edit, "draw_cut", cut);
+    }
+    let edges = Value::List([anchor(&edge).write()].into());
+    go(
+        &mut bench.edit,
+        "bevel",
+        [("parts", edges.clone()), ("size", 0.03.into())],
+    );
+    let was = bench.shape();
+    let cut = [("parts", edges), ("cuts", 2i64.into()), ("slide", 0.1.into())];
+    go(&mut bench.edit, "loop_cut", cut);
+    assert_eq!(&*bench.edit.node(&base).unwrap().kind, "cage");
+    assert_eq!(bench.edit.state.parts.len(), 8, "the new edges are picked");
+    let (a, b) = (Gauge::new(&was), Gauge::new(&bench.shape()));
+    let (mut a, mut b) = (a.probe(), b.probe());
+    for i in 0..1000 {
+        let p = [7, 11, 13].map(|k| f64::from(i * k % 101) / 80.0 - 0.63);
+        let (x, y) = (a.value(p), b.value(p));
+        assert!((x - y).abs() < 1e-9, "at {p:?}: {x} is {y}");
+    }
+    // at 1/3 and 2/3 of a meter, and 10 cm on
+    let at: Vec<f64> = bench.edit.state.parts.iter().map(|p| p.rest[0]).collect();
+    let is_at = |x: &f64| (x + 0.5 - 1.0 / 3.0 - 0.1).abs() < 1e-6 || (x + 0.5 - 2.0 / 3.0 - 0.1).abs() < 1e-6;
+    assert!(at.iter().all(is_at), "{at:?}");
+
+    // the far piece of the top goes up, with the pocket in it
+    let twin = Twin::new(&bench.shape());
+    let far = twin.face_at([0.45, 0.2, 0.2], 1e-6).unwrap();
+    assert!(far.handle.of[0].side.starts_with("+z~"), "{:?}", far.handle);
+    bench.pull(&[&far], ("distance", 0.1.into())).unwrap();
+    let gauge = Gauge::new(&bench.shape());
+    let mut probe = gauge.probe();
+    let mut floor = |x: f64| 2.0 - probe.crossings([x, 0.01, 2.0], [0.0, 0.0, -1.0], 4.0, 1e-6)[0];
+    for (x, z) in [(-0.3, 0.15), (-0.1, 0.2), (0.3, 0.25), (0.45, 0.3)] {
+        assert!((floor(x) - z).abs() < 1e-6, "at {x} it is {} high, not {z}", floor(x));
+    }
+}
+
+/// A line goes where it is held: near its end the end alone, in between the whole side with the corners at both of its ends.
+#[test]
+fn a_line_is_pulled_point_by_point() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 1, 0.4]}"#, [1.0; 3]);
+    for name in ["location", "rotation"] {
+        bench.sets_object(name, [0.0; 3].into());
+    }
+    let first = [[-0.3, 0.0], [0.1, 0.0], [0.1, 0.4]];
+    let points = r#"[[-0.3, 0, "a"], [0.1, 0, "b"], [0.1, 0.4, "c"]]"#;
+    for follow in [false, true] {
+        let mut bench = Bench {
+            works: Works::new(2, 1 << 30, &[]),
+            edit: Edit::new(bench.edit.state.clone()),
+            object: bench.object.clone(),
+        };
+        let all = [
+            ("location", [0.0, 0.0, 0.2].into()),
+            ("shape", "line".into()),
+            ("points", points.into()),
+            ("band", 0.04.into()),
+            ("depth", 0.03.into()),
+            ("follow", follow.into()),
+        ];
+        go(&mut bench.edit, "draw_cut", all);
+        let start = bench.edit.state.clone();
+        // the middle of the outline is its own
+        let middle = [-0.1, 0.2];
+        let side = handles(&bench.shape(), 30).into_iter().find(|held| {
+            let is_wall = held.handle.kind == HandleKind::Face && held.handle.of[0].side.starts_with('s');
+            is_wall && held.at[1] < 0.02 + 1e-6 && held.out[0][1].abs() > 0.999
+        });
+        let mut held = side.expect("a wall of the first side can be held");
+        for (x, goes) in [
+            (-0.28, [1.0, 0.0, 0.0]),
+            (-0.1, [1.0, 1.0, 0.0]),
+            (0.07, [0.0, 1.0, 0.0]),
+        ] {
+            held.rest[0] += x - held.at[0];
+            held.at[0] = x;
+            bench.edit = Edit::new(start.clone());
+            bench.pull(&[&held], ("distance", 0.02.into())).unwrap();
+            let text = bench.setting("points");
+            let now = Value::read(text.text().unwrap()).unwrap().outline().unwrap().remove(0);
+            for ((p, was), goes) in now.iter().zip(first).zip(goes) {
+                let far = (p.at[0] + middle[0] - was[0]).hypot(p.at[1] + middle[1] - was[1]);
+                assert!((far - 0.02 * goes).abs() < 1e-6, "held at {x}: {now:?}");
+            }
+        }
+    }
+}
+
+/// A screw is as large in the world as its size says, however the object is scaled, and the nut of a mirrored one is where it was put.
+#[test]
+fn hardware_is_as_large_in_any_object() {
+    for scale in [1.0, -0.5] {
+        let mut bench = Bench::new(
+            "field_box",
+            r#"{"size": [1, 1, 0.1]}"#,
+            [scale, scale.abs(), scale.abs()],
+        );
+        for name in ["location", "rotation"] {
+            bench.sets_object(name, [0.0; 3].into());
+        }
+        let all = [
+            ("location", [0.0, 0.0, 0.05 * scale.abs()].into()),
+            ("what", "screw".into()),
+            ("size", "M10".into()),
+            ("places", "[[0.1, 0.05], [-0.05, 0]]".into()),
+        ];
+        go(&mut bench.edit, "put_hardware", all);
+        let shape = bench.shape();
+        let gauge = Gauge::new(&shape);
+        let mut probe = gauge.probe();
+        let mut is = |x: f64, y: f64, over: f64| {
+            let world = [x, y, 0.05 * scale.abs() + over];
+            let own = [world[0] / scale, world[1] / scale.abs(), world[2] / scale.abs()];
+            probe.value(own) < 0.0
+        };
+        // the head is 16 mm across and 10 high
+        for (x, y) in [(0.1, 0.05), (-0.05, 0.0)] {
+            assert!(is(x + 0.0079, y, 0.004) && !is(x + 0.0081, y, 0.004));
+            assert!(is(x + 0.006, y, 0.0098) && !is(x + 0.006, y, 0.0102));
+        }
+        assert!(!is(-0.1, 0.05, 0.004));
     }
 }

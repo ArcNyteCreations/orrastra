@@ -6,7 +6,7 @@ mod stage;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orrastra_core::Look;
+use orrastra_core::{Look, Only};
 use orrastra_scene::{Node, V3, Value};
 use orrastra_ui::{Rect, rect};
 use stage::{Camera, Stage};
@@ -74,23 +74,28 @@ fn rest(s: &mut Stage, strokes: &[usize]) {
 
 /// How much more red than green and blue it is at this place of the scene, once that has come to rest near `wants`.
 #[track_caller]
-fn red(s: &mut Stage, pictures: &mut Camera, p: V3, wants: impl Fn(f64) -> bool, name: &str) -> f64 {
+fn red(s: &mut Stage, pictures: &mut Camera, p: V3, wants: impl Fn(f64) -> bool, name: &str) {
+    seen(s, pictures, p, |[r, g, b]| wants(r - g.max(b)), name);
+}
+
+/// Waits until the color at this place of the scene is as `wants` says, and keeps the picture.
+#[track_caller]
+fn seen(s: &mut Stage, pictures: &mut Camera, p: V3, wants: impl Fn([f64; 3]) -> bool, name: &str) {
     let place = at(s, p);
     s.go([view(s).x + 30.0, view(s).bottom() - 30.0]);
     let began = Instant::now();
     loop {
         let all = pictures.take(s);
         let i = 4 * (place[1] as usize * s.size[0] as usize + place[0] as usize);
-        let now = f64::from(all[i]) - f64::from(all[i + 1].max(all[i + 2]));
+        let now = [0, 1, 2].map(|k| f64::from(all[i + k]));
         if wants(now) {
             std::thread::sleep(Duration::from_millis(300));
-            pictures.save(s, name);
-            return now;
+            return pictures.save(s, name);
         }
         // without a card the engine's programs alone take half a minute, the first time
-        if began.elapsed() > Duration::from_secs(120) {
+        if began.elapsed() > Duration::from_secs(240) {
             pictures.save(s, name);
-            panic!("it stays at {now}");
+            panic!("it stays at {now:?}");
         }
         std::thread::sleep(Duration::from_millis(30));
     }
@@ -171,4 +176,17 @@ fn a_hand_paints_a_mask() {
         paint.iter().map(|(k, v)| (&**k, v.number())).collect::<Vec<_>>(),
         [("mask", Some(1.0))]
     );
+
+    // and is looked at alone: white where it was painted, black elsewhere, until Escape
+    let mut pictures = Camera::new(&s);
+    s.key("Shift+V");
+    assert_eq!(s.window.look().view().only, Some(Only::Mask));
+    let is = |x: f64| move |color: [f64; 3]| color.iter().all(|c| (c - x).abs() < 4.0);
+    seen(&mut s, &mut pictures, TOP[1], is(255.0), "mask-alone");
+    seen(&mut s, &mut pictures, [0.0, 0.45, 1.0], is(0.0), "mask-alone");
+    s.key("Escape");
+    assert_eq!(s.window.look().view().only, None);
+    s.key("V");
+    s.key("V");
+    seen(&mut s, &mut pictures, TOP[1], is(127.0), "roughness-alone");
 }

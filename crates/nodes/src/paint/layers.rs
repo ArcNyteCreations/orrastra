@@ -128,6 +128,25 @@ struct Seen {
 }
 
 impl Layers {
+    /// White where this mask lets through, black where it doesn't.
+    pub fn of_mask(mask: &Formula) -> Layers {
+        let fill = |value: f64| Layer {
+            much: 1.0.into(),
+            each: [1.0; MANY],
+            does: Does::Fill(vec![Painted {
+                channel: 0,
+                value: Formula::fixed(&[value; 3], ValueKind::Color),
+                covers: None,
+                way: "normal",
+            }]),
+        };
+        let white = Layer {
+            much: mask.clone(),
+            ..fill(1.0)
+        };
+        Layers(vec![fill(0.0), white])
+    }
+
     /// What is seen of a look with this paint on it, for each of [`CHANNELS`]: None where nothing paints that. Colors are linear
     /// Rec.709, the height is in millimeters, the normal and the tangent are in the world.
     pub fn over(&self, look: &[Formula; MANY]) -> [Option<Formula>; MANY] {

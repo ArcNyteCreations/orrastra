@@ -91,7 +91,11 @@ fn lengths_are_of_the_world_and_the_next_one_goes_on_from_there() {
             panic!("one is picked")
         };
         let twin = Twin::new(&shape(&edit));
-        assert!(twin.rims(&part.handle.of[0], part.rest, part.at).unwrap().is_some());
+        assert!(
+            twin.rims(&part.handle.of[0], part.rest, part.at, &[])
+                .unwrap()
+                .is_some()
+        );
         go(
             &mut edit,
             "inset_faces",
@@ -195,7 +199,7 @@ fn faces_move_and_tilt_as_they_are() {
             panic!("one is picked")
         };
         let twin = Twin::new(&shape(edit));
-        let rims = twin.rims(&part.handle.of[0], part.rest, part.at).unwrap();
+        let rims = twin.rims(&part.handle.of[0], part.rest, part.at, &[]).unwrap();
         let out = rims.expect("it is where it says").at.axes[2];
         let off: f64 = (0..3).map(|i| (out[i] - part.out.unwrap()[i]).abs()).sum();
         assert!(off < 1e-9, "{out:?}, not {:?}", part.out);
@@ -306,4 +310,189 @@ fn a_face_that_goes_takes_its_step_along() {
     go(&mut edit, "remove_parts", &[wall("bar")]).unwrap();
     assert_eq!(ids(&edit), [false; 3]);
     assert_eq!(size(&edit), plain);
+}
+
+/// A loop across the top, `many` side by side.
+fn loops(edit: &mut Edit, step: &Anchor, many: i64) {
+    let face = |side: &str| Face {
+        side: side.into(),
+        ..step.handle.of[0].clone()
+    };
+    let edge = Anchor {
+        handle: orrastra_field::Handle {
+            kind: orrastra_field::HandleKind::Edge,
+            of: vec![face("+y"), face("+z")],
+        },
+        on: 0,
+        rest: [0.0, 0.5, 0.5],
+        at: [0.0, 0.5, 0.5],
+        out: None,
+        ..step.clone()
+    };
+    let cut = [("parts", Value::List([edge.write()].into())), ("cuts", many.into())];
+    go(edit, "loop_cut", &cut).unwrap();
+}
+
+/// Where a step stands on a face already, it takes all pieces that a loop makes of the face as one: nothing of the form changes.
+#[test]
+fn a_loop_cut_keeps_what_steps_made_of_the_face() {
+    let wide = |depth: f64| vec![("width", 0.1.into()), ("depth", depth.into())];
+    type Step<'a> = (&'a [&'a str], &'a str, Vec<(&'a str, Value)>);
+    let list: [Step; 7] = [
+        (&["+x", "+z"], "extrude", vec![("distance", 0.3.into())]),
+        (
+            &["+x", "+z"],
+            "extrude",
+            vec![("distance", 0.3.into()), ("together", true.into())],
+        ),
+        (&["+z"], "inset_faces", wide(-0.2)),
+        (&["+z"], "inset_faces", wide(0.2)),
+        (&["+z"], "offset_faces", vec![("distance", 0.2.into())]),
+        (&["+z"], "offset_faces", vec![("distance", (-0.2).into())]),
+        (
+            &["+z"],
+            "tilt_faces",
+            vec![("tilt_x", 10.0.into()), ("tilt_y", 5.0.into())],
+        ),
+    ];
+    let pocket = |edit: &mut Edit, bevel: f64| {
+        let on = edit.state.parts.last().unwrap().clone();
+        let cut = [
+            ("objects", Value::List([Value::Text(on.object.clone().unwrap())].into())),
+            ("location", on.at.into()),
+            ("on", Value::List([on.write()].into())),
+            ("size", [0.3, 0.3].into()),
+            ("depth", 0.1.into()),
+            ("bevel", bevel.into()),
+        ];
+        go(edit, "draw_cut", &cut).unwrap();
+    };
+    for ((sides, id, args), is_first) in list.iter().flat_map(|step| [(step, false), (step, true)]) {
+        let mut edit = cube([1.0; 3], sides);
+        let parts = edit.state.parts.clone();
+        let base = parts[0].clone();
+        // one with a bevel, which the face goes beneath, or one in the end that was made last: it stays there
+        if is_first {
+            pocket(&mut edit, 0.02);
+            edit.state.parts = parts;
+        }
+        go(&mut edit, id, args).unwrap();
+        if !is_first {
+            pocket(&mut edit, 0.0);
+        }
+        let was = Gauge::new(&shape(&edit));
+        loops(&mut edit, &base, 2);
+        let now = Gauge::new(&shape(&edit));
+        let (mut a, mut b) = (was.probe(), now.probe());
+        for i in 0..20_000 {
+            let p = [7, 11, 13].map(|k| f64::from(i * k % 1009) / 504.0 - 1.0);
+            let (x, y) = (a.value(p), b.value(p));
+            let same = (x > 0.0) == (y > 0.0) || x.abs().max(y.abs()) < 1e-6;
+            assert!(
+                same,
+                "{sides:?} {id} {args:?}, pocket first {is_first}, at {p:?}: {x} is {y}"
+            );
+        }
+    }
+}
+
+/// A strip between two loops goes by itself, though what is beside it lies in the same plane. Several strips go as one face.
+#[test]
+fn a_strip_beside_a_loop_moves_alone() {
+    for (taken, id, by, high) in [
+        (&[0.0][..], "offset_faces", ("distance", 0.2), [0.5, 0.7, 0.5]),
+        (&[0.0], "offset_faces", ("distance", -0.2), [0.5, 0.3, 0.5]),
+        (
+            &[0.0],
+            "tilt_faces",
+            ("tilt_y", -10.0),
+            [0.5, 0.5 + 0.1 * 10f64.to_radians().tan(), 0.5],
+        ),
+        (&[0.0, 0.4], "offset_faces", ("distance", -0.2), [0.5, 0.3, 0.3]),
+        (&[0.0, 0.4], "extrude", ("distance", 0.2), [0.5, 0.7, 0.7]),
+    ] {
+        let mut edit = cube([1.0; 3], &["+z"]);
+        let base = edit.state.parts[0].clone();
+        loops(&mut edit, &base, 2);
+        let twin = Twin::new(&shape(&edit));
+        let strip = |x: &f64| {
+            let face = twin.face_at([*x, 0.1, 0.5], 1e-6).unwrap();
+            Anchor {
+                handle: face.handle.clone(),
+                rest: face.rest,
+                at: face.at,
+                ..base.clone()
+            }
+        };
+        edit.state.parts = taken.iter().map(strip).collect();
+        go(&mut edit, id, &[(by.0, by.1.into())]).unwrap();
+        let gauge = Gauge::new(&shape(&edit));
+        let mut probe = gauge.probe();
+        for (x, z) in [-0.3, 0.1, 0.3].into_iter().zip(high) {
+            let there = 3.0 - probe.crossings([x, 0.01, 3.0], [0.0, 0.0, -1.0], 4.0, 1e-6)[0];
+            assert!(
+                (there - z).abs() < 1e-5,
+                "{id} {by:?} of {taken:?}: at {x} it is {there} high, not {z}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_face_inside_an_inset_stays_picked_when_the_click_was_where_the_rim_came_to_be() {
+    let mut edit = cube([1.0; 3], &["+z"]);
+    let mut face = edit.state.parts[0].clone();
+    (face.rest, face.at) = ([0.45, 0.0, 0.5], [0.45, 0.0, 0.5]);
+    edit.state.parts = vec![face].into();
+    go(&mut edit, "inset_faces", &[("width", 0.1.into())]).unwrap();
+    let part = edit.state.parts[0].clone();
+    let shape = shape(&edit);
+    let there = orrastra_field::Twin::new(&shape).shows(&part.handle, part.on, part.rest);
+    let orrastra_field::Standing::Here(there) = there else {
+        panic!("the new face is lost");
+    };
+    assert!(
+        there.at[0].abs() < 0.4 && (there.at[2] - 0.49).abs() < 1e-6,
+        "{:?}",
+        there.at
+    );
+}
+
+#[test]
+fn dimensions_follow_a_side_that_is_pushed_or_pulled_as_a_whole() {
+    let dimensions = |edit: &Edit| {
+        let scene = &edit.state.scene;
+        let object = scene.objects().iter().next().unwrap().1;
+        scene.dimensions(object).unwrap().map(|x| (x * 1e5).round() / 1e5)
+    };
+    let mut edit = cube([2.0; 3], &["+z"]);
+    for (distance, tall) in [(-0.4, 1.6), (0.6, 2.2), (-0.2, 2.0)] {
+        go(&mut edit, "extrude", &[("distance", distance.into())]).unwrap();
+        assert_eq!(dimensions(&edit), [2.0, 2.0, tall]);
+    }
+    // a pocket leaves the box as big as it was
+    let mut edit = cube([1.0; 3], &["+z"]);
+    go(
+        &mut edit,
+        "inset_faces",
+        &[("width", 0.2.into()), ("depth", (-0.2).into())],
+    )
+    .unwrap();
+    assert_eq!(dimensions(&edit), [1.0; 3]);
+}
+
+/// A wall that stands on the top side of a box was called as the end of what was pulled. So the next pull of that end took the wall for
+/// one that is pulled too, and left a lip there.
+#[test]
+fn a_side_that_is_extruded_twice_stays_as_wide() {
+    for side in ["+x", "-y", "+z"] {
+        let mut edit = cube([1.0; 3], &[side]);
+        for _ in 0..2 {
+            go(&mut edit, "extrude", &[("distance", 0.5.into())]).unwrap();
+        }
+        let [low, high] = size(&edit);
+        let mut wide: [f64; 3] = std::array::from_fn(|i| high[i] - low[i]);
+        wide.sort_by(f64::total_cmp);
+        assert_eq!(wide, [1.0, 1.0, 2.0], "{side}");
+    }
 }

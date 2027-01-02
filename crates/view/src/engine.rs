@@ -39,6 +39,8 @@ pub struct Rendering {
     pub colors: Option<Arc<Colors>>,
     /// Then the grain is taken out while it moves.
     pub denoise: bool,
+    /// Paint is on something, or about to be: the engine gets ready for that.
+    pub paints: bool,
     /// Where whoever draws it says how long it lags behind.
     pub lag: Arc<Lag>,
 }
@@ -128,8 +130,20 @@ impl ByRays {
     }
 }
 
-/// What a view leaves out, and whether it follows light.
-pub type Left = (Arc<HashSet<Name>>, bool);
+/// What a view leaves out, and what it tells of surfaces.
+pub type Left = (Arc<HashSet<Name>>, Tells);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Tells {
+    /// Only the shapes.
+    Plain,
+    /// Their materials, in the light.
+    Lit,
+    /// One of [`orrastra_nodes::CHANNELS`] alone, without light.
+    Channel(usize),
+    /// What a node of a mask lets through, without light. What doesn't wear it is black.
+    Mask(Name),
+}
 
 impl Subjects {
     /// Those for views that leave these out. There is none for a plain view of a scene that is too large, or whose
@@ -147,23 +161,29 @@ impl Subjects {
         let laid = &surfaces.laid;
         let (mut geometries, mut coats) = (Geometries::default(), Coats::default());
         let (mut all, mut wrong): (Vec<(Left, Arc<Subject>)>, Vec<String>) = (vec![], vec![]);
-        for (hidden, lit) in views {
-            if !lit && parts.has_bevels(hidden) {
+        for (hidden, tells) in views {
+            let plain = *tells == Tells::Plain;
+            if plain && parts.has_bevels(hidden) {
                 continue;
             }
-            let before = (!lit).then(|| (geometries.clone(), coats.clone()));
+            let before = plain.then(|| (geometries.clone(), coats.clone()));
             let gathered = Gathered {
-                room: Some(if *lit {
-                    [THINGS, CORNERS]
-                } else {
+                room: Some(if plain {
                     [THINGS, PLAIN_CORNERS]
+                } else {
+                    [THINGS, CORNERS]
                 }),
-                laid: (!lit).then(|| laid.clone()),
+                laid: plain.then(|| laid.clone()),
                 old: self.geometries.clone(),
                 geometries: std::mem::take(&mut geometries),
                 ..Default::default()
             };
-            let materials = Materials::new(lit.then_some(results), std::mem::take(&mut coats), &self.coats);
+            let materials = Materials::new(
+                (!plain).then_some(results),
+                std::mem::take(&mut coats),
+                &self.coats,
+                tells,
+            );
             let (subject, used);
             (subject, used, geometries) = match (parts.gathered(scene, materials, hidden, gathered, bench), before) {
                 (Err(e), Some(before)) if e.is::<TooLarge>() || e.is::<NotLaid>() => {
@@ -176,15 +196,15 @@ impl Subjects {
             coats = used.coats;
             wrong.extend(why.into_iter().filter(|w| !wrong.contains(w)).collect::<Vec<_>>());
             let all_known = all.iter().chain(&self.all);
-            let known = if *lit {
+            let known = if !plain {
                 all_known.map(|(_, s)| s).find(|s| s.same(&subject, true))
             } else {
                 // its own first: one that follows light is another for each step of a light that is dragged
-                let own = self.all.iter().filter(|((_, lit), _)| !lit);
+                let own = self.all.iter().filter(|((_, tells), _)| *tells == Tells::Plain);
                 own.chain(all_known).map(|(_, s)| s).find(|s| s.same(&subject, false))
             };
             let subject = known.cloned().unwrap_or_else(|| Arc::new(subject));
-            all.push(((hidden.clone(), *lit), subject));
+            all.push(((hidden.clone(), tells.clone()), subject));
         }
         coats.remember(&self.coats);
         Ok(Subjects {
@@ -201,8 +221,8 @@ impl Subjects {
     }
 
     /// The one for a view that leaves these out.
-    pub fn get(&self, (hidden, lit): &Left) -> Option<&Arc<Subject>> {
-        let one = self.all.iter().find(|((h, l), _)| Arc::ptr_eq(h, hidden) && l == lit);
+    pub fn get(&self, (hidden, tells): &Left) -> Option<&Arc<Subject>> {
+        let one = self.all.iter().find(|((h, l), _)| Arc::ptr_eq(h, hidden) && l == tells);
         one.map(|(_, subject)| subject)
     }
 }
@@ -225,7 +245,7 @@ impl Parts {
         let others = self.all.iter().map(|part| &part.object);
         let others = others.filter(|id| only.is_some_and(|only| !only.contains(*id)));
         let hidden: HashSet<Name> = others.cloned().collect();
-        let materials = Materials::new(Some(results), Coats::default(), &old);
+        let materials = Materials::new(Some(results), Coats::default(), &old, &Tells::Lit);
         let (subject, used, _) = self.gathered(scene, materials, &hidden, Gathered::default(), bench)?;
         Ok((subject, used.wrong.into_iter().collect()))
     }
@@ -424,7 +444,9 @@ pub(crate) struct Drawn {
 impl Subjects {
     /// Whether the engine draws each of the plain views that leave these out.
     pub fn has_all(&self, views: &[Arc<HashSet<Name>>]) -> bool {
-        views.iter().all(|hidden| self.get(&(hidden.clone(), false)).is_some())
+        views
+            .iter()
+            .all(|hidden| self.get(&(hidden.clone(), Tells::Plain)).is_some())
     }
 }
 

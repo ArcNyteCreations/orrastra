@@ -17,6 +17,7 @@ use orrastra_gpu::{Card, Code, Compute, Format, Image};
 
 use crate::calm::Calm;
 use crate::camera::View;
+use crate::lights::Lamps;
 use crate::programs::Rest;
 use crate::screen::ToScreen;
 use crate::solid::{self, Looks, Pane};
@@ -152,6 +153,8 @@ struct State {
     wants: u64,
     /// When a hand did something last: see [`Renderer::stir`].
     stirred: Instant,
+    /// See [`Renderer::paints`].
+    paints: bool,
     colors: Arc<Colors>,
     /// Pixels someone wants to know of.
     read: Option<([u32; 2], [u32; 2])>,
@@ -172,6 +175,7 @@ impl Default for State {
             views: BTreeMap::new(),
             wants: 0,
             stirred: Instant::now(),
+            paints: false,
             colors: Arc::new(Colors::new(&Grade::default(), Output::Srgb, Check::None, None)),
             read: None,
             newest: None,
@@ -263,6 +267,16 @@ impl Renderer {
     /// Something goes on beside the views, as when someone types. Edges get smooth only after that: it takes the card's time.
     pub fn stir(&self) {
         lock(&self.shared).stirred = Instant::now();
+    }
+
+    /// Whether paint is on something, or about to be. The programs for that take a driver long, so they are made at once,
+    /// beside whatever else goes on, and the first stroke finds them there or on their way.
+    pub fn paints(&self, paints: bool) {
+        let mut state = lock(&self.shared);
+        if state.paints != paints {
+            state.paints = paints;
+            self.shared.1.notify_all();
+        }
     }
 
     /// The newest plain picture of a view.
@@ -442,6 +456,7 @@ fn on_card(
             changed: Instant::now(),
             lit: None,
             later: Later::default(),
+            ahead: Ahead::default(),
         };
         while making.step(&mut tracer, cards, kept)? {}
         Ok(())
@@ -470,6 +485,15 @@ impl Later<'_> {
         let lit = || self.lit.get_or_insert_with(|| turned(Rest::later(card, own))).pop();
         plain.or_else(|| light.then(lit).flatten())
     }
+}
+
+/// What was made ahead for paint, and what for.
+#[derive(Default)]
+struct Ahead {
+    /// Looked at last. Another one may want other programs.
+    of: Option<Arc<Subject>>,
+    /// With bevels or not, with lamps or not.
+    made: Vec<[bool; 3]>,
 }
 
 struct Making<'a, 's, 'e> {
@@ -506,6 +530,7 @@ struct Making<'a, 's, 'e> {
     /// When light was followed last, as long as what that needs is on the card.
     lit: Option<Instant>,
     later: Later<'s>,
+    ahead: Ahead,
 }
 
 /// A view on the card.
@@ -698,10 +723,23 @@ impl<'s> Making<'_, 's, '_> {
             .map(|o| (state.orders, o));
         let rests = state.order.is_none() && self.order.is_some();
         let read = state.read.take();
+        let paints = state.paints.then(|| {
+            let lit = newer
+                .as_ref()
+                .map(|(_, (_, o))| o)
+                .or(self.order.as_ref().map(|o| &o.1));
+            let plain = || state.views.values().find_map(|v| v.wanted.as_ref());
+            lit.map(|o| o.subject.clone())
+                .or_else(|| plain().map(|(_, w)| w.plainly.subject.clone()))
+        });
         let others = !Arc::ptr_eq(&state.colors, &self.colors);
         self.colors = state.colors.clone();
         self.changed = self.changed.max(state.stirred);
         drop(state);
+        // before anything below makes a program and holds this thread
+        if let Some(subject) = paints.flatten() {
+            self.makes_ahead(subject);
+        }
         if rests {
             self.order = None;
             self.tells(tracer);
@@ -786,6 +824,28 @@ impl<'s> Making<'_, 's, '_> {
             self.tells(tracer);
         }
         Ok(true)
+    }
+
+    /// Makes what paint on this will need, each program on a thread of its own. They are let go of again, as those of [`Later`]:
+    /// whoever wants one meanwhile waits for it, and after that has it at once.
+    fn makes_ahead(&mut self, subject: Arc<Subject>) {
+        let is_known = self.ahead.of.as_ref().is_some_and(|of| Arc::ptr_eq(of, &subject));
+        if is_known || !self.card.keeps_programs() {
+            return;
+        }
+        let lamps = !Lamps::new(&subject.lamps, &[], Default::default()).are_plain();
+        let what = [subject.has_pieces(), subject.has_glass(), lamps];
+        self.ahead.of = Some(subject);
+        if self.ahead.made.contains(&what) {
+            return;
+        }
+        self.ahead.made.push(what);
+        let own = self.own_walk || !self.card.asks_rays();
+        for (code, name) in Rest::for_paint(self.card, own, what) {
+            let card = self.card.clone();
+            // one that can't be made is told by whoever wants it
+            self.scope.spawn(move || drop(Compute::new(&card, code, name)));
+        }
     }
 
     /// Draws what is wanted of one view, if anything is.

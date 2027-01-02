@@ -12,7 +12,9 @@
 use orrastra_field::V3;
 use orrastra_geometry::{Formula, Numbers};
 
-use crate::material::{KNOWN, LOOK_SLOTS, MIXED_GLOW, MIXED_OPEN, Material, Packed, Relief, Slot, at_a_surface, flags};
+use crate::material::{
+    KNOWN, LOOK_SLOTS, MIXED_BEND, MIXED_GLOW, MIXED_OPEN, Material, Packed, Relief, Slot, at_a_surface, flags,
+};
 use crate::tables::{Tables, tables};
 
 const PI: f64 = std::f64::consts::PI;
@@ -424,6 +426,8 @@ pub struct Surface {
     n: P,
     /// Straight on through it, as if it was not there: holes, and flat thin glass.
     pub open: P,
+    /// What is added to the way of that.
+    bend: P,
     /// Its own light.
     pub glow: P,
     sheen: P,
@@ -502,6 +506,7 @@ impl Material {
                 much: [1.0; 3],
                 glow: [0.0; 3],
                 open: [0.0; 3],
+                bend: [0.0; 3],
                 hidden,
             };
             return Surface::new(&packed, &v(self, &packed), spot, &alone);
@@ -514,6 +519,7 @@ impl Material {
             much: [0.0; 3],
             glow: color(MIXED_GLOW),
             open: color(MIXED_OPEN),
+            bend: std::array::from_fn(|k| sane(own[MIXED_BEND.0 as usize + k], -1.0e3, 1.0e3)),
             hidden,
         };
         let (mut part, mut left) = (0, spot.pick * sum);
@@ -537,6 +543,7 @@ struct Mixed {
     much: P,
     glow: P,
     open: P,
+    bend: P,
     hidden: bool,
 }
 
@@ -646,6 +653,7 @@ impl Surface {
         let hidden = mixed_in.hidden && spot.inside && spot.seen;
         let mut left = [0.0; 3];
         o.open = [1.0; 3];
+        o.bend = mixed_in.bend;
         if !hidden {
             left = scaled(mixed_in.much, holes);
             o.open = plus(scaled(mixed_in.much, 1.0 - holes), mixed_in.open);
@@ -1045,6 +1053,10 @@ impl Surface {
         };
         let to = match part {
             OPEN => {
+                let on = unit(plus(self.bend, scaled(self.eye, -1.0)));
+                if self.bend != [0.0; 3] && dot(self.up, on) < 0.0 {
+                    return sure(on, self.open);
+                }
                 return Some(Way {
                     straight: true,
                     ..sure(scaled(self.eye, -1.0), self.open)?
@@ -1717,6 +1729,7 @@ mod tests {
                 parts,
                 open: Some(color()),
                 glow: Some(color()),
+                bend: Some(Formula::vector([0.2, -0.1, 0.05])),
             };
             Material {
                 mixture: Some(mixture),
@@ -1890,6 +1903,7 @@ mod tests {
                     parts: parts.iter().map(part).collect(),
                     open: Some(0.25.into()),
                     glow: Some(0.5.into()),
+                    ..Default::default()
                 }),
                 ..Material::plain([0.0; 3])
             };

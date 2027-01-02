@@ -10,7 +10,7 @@ use super::sculpts::read;
 use super::steps::shape_of;
 use super::{Args, Command, Run, Where, maybe, new, one_of, plain, text};
 use crate::tools::PAINT;
-use crate::{Edit, Kit, Look, Shading, Steps};
+use crate::{Edit, Kit, Look, Only, Shading, Steps};
 
 pub(super) fn list() -> Vec<Command> {
     let tool = Command {
@@ -77,7 +77,62 @@ pub(super) fn list() -> Vec<Command> {
             Run::Change(lay),
         )
     };
-    vec![tool, brush, stroke]
+    let ids: Vec<&str> = ["all"].into_iter().chain(Only::all().map(|o| o.named().0)).collect();
+    let only = Command {
+        at: Where::View,
+        words: "channel alone solo single roughness mask unlit",
+        inputs: vec![one_of(
+            "name",
+            "Shows",
+            "Which channel, *mask* for that of the picked layer, or *all*",
+            &ids,
+        )],
+        ..plain(
+            "show_only",
+            "Show One Channel",
+            ("", 0),
+            "Show one channel of materials and paint alone, or a mask, without light",
+            Run::Window(|l, args| {
+                let only = Only::all().find(|o| *o.named().0 == *args.text("name"));
+                l.view_mut().show_only(only);
+            }),
+        )
+    };
+    let next = |id, name, keys, back: bool| Command {
+        at: Where::View,
+        keys,
+        words: "channel alone solo single roughness mask unlit",
+        ..plain(
+            id,
+            name,
+            ("Overlays", 0),
+            "Show the channels of materials and paint one after the other, without light: color, roughness, metal and so on, then the mask \
+             of the picked layer, then all again",
+            Run::Window(match back {
+                false => |l, _| step(l, false),
+                true => |l, _| step(l, true),
+            }),
+        )
+    };
+    vec![
+        tool,
+        brush,
+        stroke,
+        only,
+        next("show_next_channel", "Next Channel Alone", &["V"], false),
+        next("show_last_channel", "Previous Channel Alone", &["Shift+V"], true),
+    ]
+}
+
+/// On to the next that a view shows alone, or back.
+fn step(look: &mut Look, back: bool) {
+    let view = look.view_mut();
+    let mut all: Vec<Option<Only>> = [None].into_iter().chain(Only::all().map(Some)).collect();
+    if back {
+        all.reverse();
+    }
+    let at = all.iter().position(|o| *o == view.only).unwrap_or(0);
+    view.show_only(all[(at + 1) % all.len()]);
 }
 
 /// The other ways of drawing the view show no paint.

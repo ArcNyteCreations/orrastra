@@ -118,6 +118,90 @@ fn old_scenes_keep_their_looks() {
     assert_eq!(node.setting("material"), Some(&"oak".into()));
 }
 
+/// An Energy Surface took a geometry and gave it back with light on it. Now it says only how it looks, and a Material Output puts that
+/// on the geometry. What was wired to it, showed it or left it out does so with that one.
+#[test]
+fn old_energy_surfaces_go_through_a_material_output() {
+    let old = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {
+        "nodes": {"ball": {"type": "box_mesh"}, "hits": {"type": "box_mesh"}, "glow_on": {"type": "field_box"},
+            "glow": {"type": "energy_surface", "params": {"scale": 0.5}, "pos": [10, 20], "net": "g", "flags": {"bypass": true}},
+            "more": {"type": "energy_surface"}, "last": {"type": "transform_geo"}},
+        "links": [{"from": "ball", "out": "geometry", "to": "glow", "in": "geometry"},
+            {"from": "hits", "out": "geometry", "to": "glow", "in": "hits"},
+            {"from": "glow", "out": "geometry", "to": "more", "in": "geometry"},
+            {"from": "more", "out": "geometry", "to": "last", "in": "geometry"}],
+        "objects": {"shield": {"node": "glow"}, "all": {"node": "last"}}, "display": "more"}}"#;
+    let scene = Scene::read(old).unwrap();
+    let into = |to: &str| {
+        let wires = scene.wires_in(to);
+        let mut all: Vec<_> = wires.map(|w| format!("{}.{} {}", w.from, w.out, w.into)).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(into("glow"), ["hits.geometry hits"]);
+    assert_eq!(into("glow_on2"), ["ball.geometry geometry", "glow.shader shader"]);
+    assert_eq!(into("more_on"), ["glow_on2.geometry geometry", "more.shader shader"]);
+    assert_eq!(into("last"), ["more_on.geometry geometry"]);
+    let node = |id: &str| scene.nodes().get(id).unwrap().clone();
+    assert!(node("glow_on2").muted() && !node("more_on").muted());
+    assert_eq!(node("glow").setting("scale"), Some(&0.5.into()));
+    let shows = |id: &str| scene.objects().get(id).unwrap().node().unwrap().to_string();
+    assert_eq!((shows("shield"), shows("all")), ("glow_on2".into(), "last".into()));
+
+    // one inside an asset too, with what goes in there and comes out
+    let old = r#"{"format": {"name": "orrastra-scene", "version": 3}, "graph": {"nodes": {"s": {"type": "asset.shield"}}, "links": [],
+        "assets": {"asset.shield": {"1": {"format": "orrun-asset", "type": "asset.shield", "label": "Shield", "version": 1,
+            "graph": {"nodes": {"glow": {"type": "energy_surface"}}, "links": []}, "params": [],
+            "inputs": [{"name": "geometry", "type": "geometry", "to": [["glow", "geometry"]]}, {"name": "hits", "type": "geometry", "to": [["glow", "hits"]]}],
+            "outputs": [{"name": "geometry", "type": "geometry", "node": "glow", "socket": "geometry"}]}}}}}"#;
+    let scene = Value::read(&Scene::read(old).unwrap().write()).unwrap();
+    let assets = scene.map().unwrap().map("graph").unwrap().map("assets").unwrap();
+    let text = assets.map("asset.shield").unwrap().get("1").unwrap().write_short();
+    for says in [
+        r#"["glow_on", "geometry"]"#,
+        r#"["glow", "hits"]"#,
+        r#""node": "glow_on""#,
+        r#""type": "look_output""#,
+    ] {
+        assert!(text.contains(says), "{says} is not in {text}");
+    }
+}
+
+/// A Hanging Cable gave faces and gives a shape now. Its Material Output goes along, and what can only take faces gets a mesh.
+#[test]
+fn old_cables_are_shapes() {
+    let old = r#"{"format": {"name": "orrastra-scene", "version": 4}, "graph": {
+        "nodes": {"rope": {"type": "hanging_cable"}, "brown": {"type": "look_surface"}, "look": {"type": "look_output"},
+            "shown": {"type": "effect_output"}, "all": {"type": "merge_geometry"}, "on": {"type": "hang_along"}},
+        "links": [{"from": "rope", "out": "geometry", "to": "look", "in": "geometry"},
+            {"from": "brown", "out": "shader", "to": "look", "in": "shader"},
+            {"from": "look", "out": "geometry", "to": "shown", "in": "geometry"},
+            {"from": "look", "out": "geometry", "to": "all", "in": "geometry"},
+            {"from": "rope", "out": "curve", "to": "on", "in": "curve"}],
+        "objects": {"a": {"node": "rope"}, "b": {"node": "look"}}}}"#;
+    let scene = Scene::read(old).unwrap();
+    let into = |to: &str| {
+        let wires = scene.wires_in(to);
+        let mut all: Vec<_> = wires.map(|w| format!("{}.{} {}", w.from, w.out, w.into)).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(into("look"), ["brown.shader shader", "rope.field field"]);
+    assert_eq!(into("shown"), ["look.field geometry"]);
+    assert_eq!(into("all"), ["look_mesh.geometry geometry"]);
+    assert_eq!(into("look_mesh"), ["look.field field"]);
+    assert_eq!(into("on"), ["rope.curve curve"]);
+    assert_eq!(&*scene.nodes().get("look").unwrap().kind, "field_look");
+
+    // an asset goes on giving faces
+    let old = r#"{"format": {"name": "orrastra-scene", "version": 4}, "graph": {"nodes": {"s": {"type": "asset.rope"}}, "links": [],
+        "assets": {"asset.rope": {"1": {"format": "orrun-asset", "type": "asset.rope", "label": "Rope", "version": 1,
+            "graph": {"nodes": {"rope": {"type": "hanging_cable"}}, "links": []}, "params": [], "inputs": [],
+            "outputs": [{"name": "geometry", "type": "geometry", "node": "rope", "socket": "geometry"}]}}}}}"#;
+    let text = Scene::read(old).unwrap().write();
+    assert!(text.contains(r#""node": "rope_mesh""#) && text.contains(r#""type": "field_to_mesh""#));
+}
+
 /// Copies from one scene to another. What is the same is shared, what only has the same id is not mixed up, and nothing changes how
 /// it looks because the other scene has another default.
 #[test]

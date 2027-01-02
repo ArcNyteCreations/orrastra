@@ -365,10 +365,7 @@ impl SubjectThere {
             lamps: !lamps.are_plain(),
             has: Has {
                 asks: packed.iter().map(asks).max().unwrap_or_default(),
-                pieces: subject
-                    .forms
-                    .iter()
-                    .any(|f| matches!(&f.kind, Kind::Recipe(written) if written.has_pieces())),
+                pieces: subject.has_pieces(),
                 glass: clear.len() > 1,
                 moves: !subject.moves.is_empty(),
             },

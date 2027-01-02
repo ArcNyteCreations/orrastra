@@ -181,7 +181,7 @@ pub fn place_of(c: &Command) -> Option<String> {
 }
 
 /// What lies round the mouse, in the places it has in Blender: left, right, below, above, then the corners.
-const PIES: [(Pie, [&str; 8]); 5] = [
+const PIES: [(Pie, [&str; 8]); 6] = [
     (
         Pie::View,
         [
@@ -245,6 +245,19 @@ const PIES: [(Pie, [&str; 8]); 5] = [
             "tool_cut_lasso",
             "tool_cut_again",
             "cut_shapes",
+        ],
+    ),
+    (
+        Pie::Details,
+        [
+            "tool_cut_path",
+            "tool_cut_slot",
+            "line_inside_face",
+            "hardware_along_edges",
+            "tool_cut_hole",
+            "tool_cut_screw",
+            "tool_cut_rivet",
+            "tool_cut_vent",
         ],
     ),
 ];
@@ -770,6 +783,7 @@ impl Inside {
         // what the hand is at comes before all else
         let picking = self.picking_says().map(|keys| [String::new(), keys.to_owned()]);
         let picking = picking
+            .or_else(|| self.loops_say())
             .or_else(|| self.mirror_says())
             .or_else(|| self.measures_says())
             .or_else(|| self.places_says())
