@@ -20,6 +20,7 @@ mod family;
 mod finals;
 mod folders;
 mod follow;
+mod forest;
 mod gltf_out;
 mod graph;
 mod home;
@@ -91,6 +92,7 @@ pub use finals::{
     now_in_words, sound_of_video, step, unfinished,
 };
 pub use folders::Folders;
+pub use forest::{Woods, forest};
 pub use home::{Home, Recent};
 pub use kit::KitPiece;
 pub use leaving::{Leaving, MaterialFile};
