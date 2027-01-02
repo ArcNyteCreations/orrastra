@@ -176,6 +176,8 @@ pub(crate) struct PagesThere {
     pub all: Vec<Page>,
     /// The boxes of what is clear, those of one page after the other, with things by their numbers among all: `clear_nodes` in shapes.slang.
     pub clear: Vec<Node>,
+    /// For each object the first and the last node that has a thing of it: see `Object` in records.slang.
+    pub reach: HashMap<u32, [u32; 2]>,
     held: [Buffer; 2],
     trees: Vec<PlacedTree>,
     _box: Option<BoxTree>,
@@ -199,6 +201,14 @@ impl PagesThere {
             sent(card, turns, bytemuck::cast_slice(&things))?,
             sent(card, turns, bytemuck::cast_slice(&tree.nodes))?,
         ];
+        let mut reach = HashMap::new();
+        for (page, run) in (0..).zip(&tree.pages) {
+            let nodes = (page << IN_PAGE..).zip(&tree.nodes[run.nodes.clone()]);
+            for (at, node) in nodes.filter(|(_, node)| node.thing != NONE) {
+                let object = things[run.things.start + node.thing as usize].object;
+                reach.entry(object).or_insert([at, at])[1] = at;
+            }
+        }
         let mut clear = vec![];
         if things.iter().any(|thing| is_clear(thing.material)) {
             for (page, run) in (0..).zip(&tree.pages) {
@@ -265,6 +275,7 @@ impl PagesThere {
         Ok(PagesThere {
             all,
             clear,
+            reach,
             held,
             trees,
             _box: one_box,

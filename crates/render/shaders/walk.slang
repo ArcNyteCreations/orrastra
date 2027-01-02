@@ -33,11 +33,18 @@ public bool walk(Subject* subject, Asked a, inout Met met, inout Stand stand, ui
     uint pages_many = s.pages_many;
     Asked own = a;
     float3 by = 0.0;
-    uint before = spent(), here = NONE;
+    uint before = spent(), here = NONE, last = NONE;
+    if (THERE_ARE_PROBES && a.only != 0)
+    {
+        // straight to where its things are: in a scene of thousands nearly all boxes on the way would be those of others
+        Object* object = subject.materials.objects + (a.only - 1);
+        if (stand.at < object.first) stand = { object.first, 0.0 };
+        last = object.last;
+    }
     for (uint i = 0; i < boxes_most && spent() - before < solids_most; i++)
     {
         uint page = stand.at >> IN_PAGE;
-        if (page >= pages_many) return true;
+        if (page >= pages_many || stand.at > last) return true;
         Page* p = s.pages + page;
         if (page != here) { here = page; own = within(p, a); by = over(own.way); }
         looks++;
@@ -71,7 +78,7 @@ public bool walk(Subject* subject, Asked a, inout Met met, inout Stand stand, ui
         }
         stand = past(p, page, node.past);
     }
-    return stand.at >> IN_PAGE >= pages_many;
+    return stand.at >> IN_PAGE >= pages_many || stand.at > last;
 }
 
 // One go is enough for most rays, if not for all.

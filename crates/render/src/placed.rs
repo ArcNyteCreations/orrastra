@@ -181,17 +181,6 @@ impl SubjectThere {
             many <= subject.objects.len().max(1),
             "a thing of an object that isn't there"
         );
-        let all = subject.objects.iter().copied().chain([Object::default()]);
-        let object = |(number, o): (u32, Object)| object_on_card(&o, middle, ways.object(number));
-        let objects: Vec<_> = (0..).zip(all).map(object).collect();
-        let all = MaterialsOnCard {
-            all: send(turns, bytemuck::cast_slice(&materials))?,
-            tables: send(turns, bytemuck::cast_slice(tables().numbers()))?,
-            objects: send(turns, bytemuck::cast_slice(&objects))?,
-            clear: send(turns, bytemuck::cast_slice(&clear))?,
-            straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0).into(),
-        };
-        let materials_at = send(turns, bytemuck::bytes_of(&all))?;
         // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
         // one before it sees that no ray is left to ask for it.
         let skies = pictures.skies(card, turns, &subject.light_pictures)?;
@@ -233,6 +222,26 @@ impl SubjectThere {
         let (plain, there) = (&crowds_plain, &crowds_recipes);
         let crowds = crowds.ready(card, turns, &subject.crowds, plain, there, most, &is_solid)?;
         let pages_there = PagesThere::new(card, turns, standing, most, &is_solid, &|m| ranks[m as usize] > 0)?;
+        let all = subject.objects.iter().copied().chain([Object::default()]);
+        let object = |(number, o): (u32, Object)| {
+            // a crowd is not in our count: a ray that asks for it goes through everything
+            let in_crowd = subject.crowds.iter().any(|c| c.object == number);
+            let reach = if in_crowd {
+                Some([0, NONE])
+            } else {
+                pages_there.reach.get(&number).copied()
+            };
+            object_on_card(&o, middle, ways.object(number), reach.unwrap_or([NONE, NONE]))
+        };
+        let objects: Vec<_> = (0..).zip(all).map(object).collect();
+        let all = MaterialsOnCard {
+            all: send(turns, bytemuck::cast_slice(&materials))?,
+            tables: send(turns, bytemuck::cast_slice(tables().numbers()))?,
+            objects: send(turns, bytemuck::cast_slice(&objects))?,
+            clear: send(turns, bytemuck::cast_slice(&clear))?,
+            straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0).into(),
+        };
+        let materials_at = send(turns, bytemuck::bytes_of(&all))?;
         let clear_many = pages_there.clear.len() as u32;
         // with nothing to see there is still a box, which nothing meets
         let nothing = Node {
@@ -682,7 +691,7 @@ impl PictureThere {
     }
 }
 
-fn object_on_card(o: &Object, middle: [f64; 3], moves: u32) -> ObjectOnCard {
+fn object_on_card(o: &Object, middle: [f64; 3], moves: u32, [first, last]: [u32; 2]) -> ObjectOnCard {
     // one that is flat has no way back: there every place of the world is at its origin
     let back = undone(&o.place).map(|row| {
         let at = (0..3).map(|k| row[k] * (middle[k] - o.place[k][3])).sum::<f64>();
@@ -698,6 +707,8 @@ fn object_on_card(o: &Object, middle: [f64; 3], moves: u32) -> ObjectOnCard {
         color: o.color,
         moves,
         middle: middle.map(|x| x as f32),
+        first,
+        last,
     }
 }
 
