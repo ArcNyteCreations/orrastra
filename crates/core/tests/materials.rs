@@ -54,6 +54,187 @@ impl Bench {
     }
 }
 
+impl Bench {
+    /// The material in a file of its own, and what was said of that.
+    fn exported(&self, name: &str, to: &std::path::Path, size: &str) -> String {
+        let all = [
+            ("path", to.to_str().unwrap().into()),
+            ("material", name.into()),
+            ("size", size.into()),
+        ];
+        self.run("export_material", all);
+        let start = Instant::now();
+        loop {
+            let said = self.0.notice().map(|n| n.text.clone()).unwrap_or_default();
+            if said.contains(&format!("Exported {name} ")) && to.exists() {
+                return said.to_string();
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "{said}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The materials of a file, as the scene has them then.
+    fn imported(&self, file: &std::path::Path) -> Material {
+        let old = self.0.now();
+        self.run("import_materials_of", [("path", file.to_str().unwrap().into())]);
+        self.until(|now| now.scene.materials().iter().count() > old.scene.materials().iter().count());
+        let now = self.0.now();
+        let new = now
+            .scene
+            .materials()
+            .iter()
+            .find(|(id, _)| old.scene.materials().get(id).is_none());
+        Material::clone(new.unwrap().1)
+    }
+}
+
+/// What came in goes out as it was: each number of glTF, and what nobody here knows.
+#[test]
+fn a_material_goes_out_and_comes_back() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    let all = [
+        r#""pbrMetallicRoughness": {"baseColorFactor": [0.2, 0.4, 0.6, 1], "metallicFactor": 0, "roughnessFactor": 0.3}, "extensions": {
+            "KHR_materials_clearcoat": {"clearcoatFactor": 0.5, "clearcoatRoughnessFactor": 0.25},
+            "KHR_materials_sheen": {"sheenColorFactor": [0.5, 0.25, 0.1], "sheenRoughnessFactor": 0.4},
+            "KHR_materials_iridescence": {"iridescenceFactor": 1, "iridescenceIor": 1.7, "iridescenceThicknessMaximum": 350},
+            "KHR_materials_specular": {"specularFactor": 0.75, "specularColorFactor": [1, 0.5, 0.25]},
+            "MAKER_sparkle": {"much": 2}}"#,
+        r#""pbrMetallicRoughness": {"metallicFactor": 0, "roughnessFactor": 0.1}, "emissiveFactor": [1, 0.5, 0], "extensions": {
+            "KHR_materials_transmission": {"transmissionFactor": 0.9}, "KHR_materials_volume": {"thicknessFactor": 2},
+            "KHR_materials_ior": {"ior": 1.8}, "KHR_materials_emissive_strength": {"emissiveStrength": 4}}"#,
+        r#""pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.6, 0.3, 1], "roughnessFactor": 0.35}, "extensions": {
+            "KHR_materials_anisotropy": {"anisotropyStrength": 0.3, "anisotropyRotation": 0.5}}"#,
+        r#""alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0.1, 0.5, 0.1, 0.5], "metallicFactor": 0}, "extensions": {
+            "KHR_materials_diffuse_transmission": {"diffuseTransmissionFactor": 0.4}}"#,
+        r#""pbrMetallicRoughness": {"baseColorFactor": [1, 0.5, 0, 1]}, "extensions": {"KHR_materials_unlit": {}}"#,
+    ];
+    for (i, one) in all.iter().enumerate() {
+        let (from, to) = (
+            folder.path().join(format!("{i}.gltf")),
+            folder.path().join(format!("{i}.glb")),
+        );
+        let text = format!(r#"{{"asset": {{"version": "2.0"}}, "materials": [{{"name": "One {i}", {one}}}]}}"#);
+        std::fs::write(&from, text).unwrap();
+        let first = bench.imported(&from);
+        let said = bench.exported(&format!("One {i}"), &to, "auto");
+        assert!(!said.contains("Not in it") && !said.contains("pictures"), "{said}");
+        let second = bench.imported(&to);
+        for (_, settings) in orrastra_scene::material_settings("principled") {
+            for setting in settings.iter().filter(|s| s.id.starts_with("principled.")) {
+                let of = |m: &Material| {
+                    let value = m.setting(&setting.id).unwrap_or(&setting.default).clone();
+                    value
+                        .numbers::<3>()
+                        .map(|all| all.to_vec())
+                        .or(value.number().map(|x| vec![x]))
+                        .ok_or(value)
+                };
+                let same = match (of(&first), of(&second)) {
+                    (Ok(a), Ok(b)) => a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-4 * a.abs().max(1.0)),
+                    (a, b) => a == b,
+                };
+                assert!(same, "{i} {}: {:?} {:?}", setting.id, of(&first), of(&second));
+            }
+        }
+        let kept = |m: &Material| m.all().map("from_file").and_then(|of| of.get("kept").cloned());
+        assert_eq!(kept(&first), kept(&second));
+    }
+}
+
+/// A flat square with nodes on it: what differs from place to place is in the pictures of the file, and bumps rise along the UV map.
+#[test]
+fn nodes_go_out_as_pictures() {
+    let bench = Bench::new();
+    let folder = tempfile::tempdir().unwrap();
+    bench.run(
+        "new_material",
+        [
+            ("label", "Tiles".into()),
+            ("stuff", "plastic".into()),
+            ("objects", names(&["a"])),
+        ],
+    );
+    let now = bench.0.now();
+    let id = now.scene.material_said("Tiles").unwrap().0.clone();
+    bench.run("use_material_nodes", [("material", Value::Text(id))]);
+    let surface = bench.0.now().nodes.last().unwrap().clone();
+    let node = |kind: &str, settings: &[(&str, Value)]| {
+        bench.run("add_node", [("type", kind.into())]);
+        let id = bench.0.now().nodes.last().unwrap().clone();
+        for (name, value) in settings {
+            let all = [
+                ("node", Value::Text(id.clone())),
+                ("param", (*name).into()),
+                ("value", value.clone()),
+            ];
+            bench.run("set_node_param", all);
+        }
+        id
+    };
+    let wire = |from: &Name, out: &str, to: &Name, into: &str| {
+        let text = |x: &Name| Value::Text(x.clone());
+        bench.run(
+            "connect",
+            [
+                ("source", text(from)),
+                ("output", out.into()),
+                ("target", text(to)),
+                ("input", into.into()),
+            ],
+        );
+    };
+    // the height goes up to the right, one meter on two
+    let uv = node("look_place", &[]);
+    let parts = node("value_separate", &[]);
+    wire(&uv, "uv", &parts, "value");
+    let bump = node("look_bump", &[("distance", 0.5.into())]);
+    wire(&parts, "x", &bump, "height");
+    wire(&bump, "normal", &surface, "normal");
+    wire(&parts, "x", &surface, "roughness");
+    wire(&uv, "uv", &surface, "colour");
+    let to = folder.path().join("tiles.glb");
+    let said = bench.exported("Tiles", &to, "512");
+    assert!(said.contains("512 by 512") && !said.contains("Not in it"), "{said}");
+
+    let bytes = std::fs::read(&to).unwrap();
+    let text = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + text]).unwrap();
+    let data = &bytes[28 + text..];
+    let picture = |of: &serde_json::Value| {
+        let image = &json["images"][json["textures"][of["index"].as_u64().unwrap() as usize]["source"]
+            .as_u64()
+            .unwrap() as usize];
+        let view = &json["bufferViews"][image["bufferView"].as_u64().unwrap() as usize];
+        let [at, long] = ["byteOffset", "byteLength"].map(|n| view[n].as_u64().unwrap() as usize);
+        let mut reader = png::Decoder::new(std::io::Cursor::new(&data[at..at + long]))
+            .read_info()
+            .unwrap();
+        let mut dots = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut dots).unwrap();
+        let wide = dots.len() / (512 * 512);
+        assert_eq!((info.width, info.height), (512, 512));
+        // a quarter from the left and an eighth from the top
+        move |k: usize| dots[(64 * 512 + 128) * wide + k]
+    };
+    let material = &json["materials"][0];
+    let color = picture(&material["pbrMetallicRoughness"]["baseColorTexture"]);
+    let screen = |x: f64| ((1.055 * x.powf(1.0 / 2.4) - 0.055) * 255.0).round() as i32;
+    let near = |a: u8, b: i32| (i32::from(a) - b).abs() <= 1;
+    assert!(near(color(0), screen(0.2510)) && near(color(1), screen(0.8740)) && color(2) == 0);
+    let rough = picture(&material["pbrMetallicRoughness"]["metallicRoughnessTexture"]);
+    assert!(near(rough(1), 64), "{}", rough(1));
+    let normal = picture(&material["normalTexture"]);
+    let slant = 1.25f64.sqrt();
+    let expected = [-0.5 / slant, 0.0, 1.0 / slant].map(|x| ((x * 0.5 + 0.5) * 255.0).round() as i32);
+    assert!(
+        (0..3).all(|k| near(normal(k), expected[k])),
+        "{:?} {expected:?}",
+        [0, 1, 2].map(normal)
+    );
+}
+
 fn names(all: &[&str]) -> Value {
     Value::List(all.iter().map(|n| Value::from(*n)).collect())
 }
