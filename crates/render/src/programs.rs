@@ -19,6 +19,8 @@ pub(crate) struct Has {
     pub pieces: bool,
     /// Some of them are clear and have an inside. Those programs have formulas and pieces too. Only bounces ask what a path is in.
     pub glass: bool,
+    /// Light goes straight through some of those, so shadow rays ask it too.
+    pub straight: bool,
     /// Hair, fur or tubes. Those programs have formulas and pieces too, and with glass or probes they are those for what moves.
     pub hair: bool,
     /// Something moves while the shutter is open. The programs for that have all the rest in them, but for probes.
@@ -61,8 +63,27 @@ impl Has {
     fn plainer(self) -> Has {
         Has {
             asks: self.asks.min(Asks::Formulas),
-            glass: false,
+            glass: self.straight,
             ..self
+        }
+    }
+
+    /// What sends light out of chosen lamps: there is a program for plain glass and one for all else.
+    fn thrown(self) -> Has {
+        match self.pieces || self.hair || self.moves {
+            true => Has {
+                asks: Asks::Probes,
+                ..self
+            },
+            false => self,
+        }
+    }
+
+    /// What makes the bounces. `lamps`: there are more than a lone sun. Programs with glass in them have only the one for all lamps.
+    fn bounce(self, lamps: bool) -> &'static str {
+        match self.more() {
+            None | Some(More::Hair) if !lamps => "bounce",
+            _ => "bounce_lamps",
         }
     }
 }
@@ -98,11 +119,10 @@ fn by(card: &Card, own: bool, has: Has) -> Code {
 }
 
 fn slow(has: Has) -> Code {
-    if has.moves {
-        return orrastra_gpu::code!("slow_formulas_glass_hair_moves_pieces");
-    }
-    if has.hair {
-        return orrastra_gpu::code!("slow_formulas_hair_pieces");
+    match has.more() {
+        None => (),
+        Some(More::Hair) => return orrastra_gpu::code!("slow_formulas_hair_pieces"),
+        Some(_) => return orrastra_gpu::code!("slow_formulas_glass_hair_moves_pieces"),
     }
     match (has.asks, has.pieces) {
         (Asks::Numbers, false) => orrastra_gpu::code!("slow"),
@@ -165,6 +185,8 @@ pub(crate) struct Rest {
     pub calm: crate::calm::Programs,
     /// Without lamps but a sun, and with all.
     bounce: [Each<Compute>; 2],
+    /// What chosen lamps send out.
+    throws: Each<Compute>,
     /// What follows shadow rays, and slow rays.
     beside: Each<[Compute; 2]>,
 }
@@ -216,8 +238,8 @@ impl Rest {
             },
         ] {
             let plainer = has.plainer();
-            all.push((by(card, own, has), "bounce"));
-            all.push((by(card, own, has), "bounce_lamps"));
+            all.extend((!has.glass).then(|| (by(card, own, has), has.bounce(false))));
+            all.push((by(card, own, has), has.bounce(true)));
             if has == plainer {
                 all.extend([
                     (by(card, own, has), "glance"),
@@ -225,6 +247,15 @@ impl Rest {
                     (slow(has), "slow"),
                 ]);
             }
+        }
+        // glass with bevels, and the bright patterns it throws: among the longest, and wanted least often
+        for pieces in [false, true] {
+            let glass = Has {
+                glass: true,
+                ..has(Asks::Formulas, pieces)
+            };
+            all.extend(pieces.then(|| (by(card, own, glass), glass.bounce(true))));
+            all.push((by(card, own, glass.thrown()), "throws"));
         }
         all
     }
@@ -239,9 +270,8 @@ impl Rest {
             ..Has::default()
         };
         let plainer = has.plainer();
-        let bounce = if lamps { "bounce_lamps" } else { "bounce" };
         [
-            (by(card, own, has), bounce),
+            (by(card, own, has), has.bounce(lamps)),
             (by(card, own, plainer), "glance"),
             (by(card, own, plainer), "shadows"),
             (slow(plainer), "slow"),
@@ -266,7 +296,39 @@ impl Rest {
             make,
             show,
             bounce: [Each::new(bounce), Each::default()],
+            throws: Each::default(),
             beside: Each::new([shadows, slow]),
+        })
+    }
+
+    /// Made only once a lamp is chosen for that.
+    pub fn throws(&self, card: &Arc<Card>, own: bool, has: Has) -> Result<&Compute> {
+        let has = has.thrown();
+        self.throws
+            .get(has, || Compute::new(card, by(card, own, has), "throws"))
+    }
+
+    fn bounces(&self, has: Has, lamps: bool) -> &Each<Compute> {
+        &self.bounce[usize::from(has.bounce(lamps) == "bounce_lamps")]
+    }
+
+    /// Whether all is there that such a picture needs. `throws`: a lamp sends light out in it.
+    pub fn are_there(&self, has: Has, lamps: bool, throws: bool) -> bool {
+        self.bounces(has, lamps).of(has).get().is_some()
+            && self.beside.of(has.plainer()).get().is_some()
+            && (!throws || self.throws.of(has.thrown()).get().is_some())
+    }
+
+    /// Makes what is missing of that, side by side.
+    pub fn makes(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool, throws: bool) -> Result<()> {
+        std::thread::scope(|s| {
+            let sent = throws.then(|| s.spawn(move || self.throws(card, own, has).map(drop)));
+            let followed = self.follow(card, own, has, lamps).map(drop);
+            let sent = sent.map(|sent| {
+                sent.join()
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("making a program broke")))
+            });
+            followed.and(sent.unwrap_or(Ok(())))
         })
     }
 
@@ -274,8 +336,8 @@ impl Rest {
     /// picture has more of them than a lone sun. That program too is made only once a picture needs it.
     pub fn follow(&self, card: &Arc<Card>, own: bool, has: Has, lamps: bool) -> Result<[&Compute; 3]> {
         let plainer = has.plainer();
-        let name = if lamps { "bounce_lamps" } else { "bounce" };
-        let bounces = &self.bounce[usize::from(lamps)];
+        let name = has.bounce(lamps);
+        let bounces = self.bounces(has, lamps);
         let bounce = || {
             bounces.get(has, || {
                 side_by_side(card, [(by(card, own, has), name)]).map(|[made]| made)

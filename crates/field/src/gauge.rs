@@ -1279,7 +1279,7 @@ impl<'a> Probe<'a> {
             Node::Nothing => NONE,
             Node::Leaf(id, leaf) => {
                 let v = leaf.value(p);
-                let d = d * leaf.slope();
+                let d = d * leaf.slope(p, d);
                 let who = Owner {
                     leaf: *id,
                     at: p,

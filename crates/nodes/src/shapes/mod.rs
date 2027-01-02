@@ -27,6 +27,7 @@ mod path;
 pub(crate) mod pattern;
 mod plates;
 pub(crate) mod sculpt;
+pub(crate) mod sections;
 mod sizes;
 pub(crate) mod text;
 pub(crate) mod to_mesh;
@@ -152,6 +153,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         reads: &[Reads::Id, Reads::Not("shader")],
         ..quick("field_look", look)
     },
+    long("flow", sections::sections),
     quick("loft", loft::loft),
     quick("field_array", array),
     quick("field_boolean", boolean),

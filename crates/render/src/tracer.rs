@@ -13,7 +13,7 @@ use orrastra_color::Colors;
 use orrastra_gpu::{Buffer, Card, Compute, Format, Image, Memory, Turns, Work};
 
 use crate::calm::{self, Calm, Grainy};
-use crate::camera::View;
+use crate::camera::{Projection, View};
 use crate::pace::Pace;
 use crate::pages::Crowds;
 use crate::paths::{
@@ -146,6 +146,10 @@ pub struct Done {
     /// Light that was no number, and light too strong for a sum.
     pub bad: u64,
     pub capped: u64,
+    /// Paths that came to their last surface inside of glass or water, which is then darker than it should be.
+    pub cut: u64,
+    /// Times that a path was inside of more clear things than it can keep.
+    pub crowded: u64,
 }
 
 /// The place for paths under way. Kept from one picture to the next.
@@ -445,6 +449,8 @@ pub struct Tracer {
     stopped: bool,
     still: bool,
     moves: bool,
+    /// Chosen lamps send light out in this picture.
+    throws: bool,
     /// Only the first sample of each pixel, until this is off.
     once: bool,
     /// Of the pictures that begin from now on.
@@ -512,6 +518,7 @@ impl Tracer {
             peeked: None,
             stopped: false,
             moves: false,
+            throws: false,
             once: false,
             still: false,
             exposure: Exposure::default(),
@@ -614,6 +621,12 @@ impl Tracer {
             line: self.exposure.rolling.map_or(1.0, |r| r.line.clamp(0.0, 1.0)),
             apart: apart.into(),
         };
+        // Light that lamps send out looks for its pixel: that is not worked out where each line of the picture has its own time, nor for a
+        // lens that blurs in a camera of another kind.
+        let throws = there.aims.1 > 0
+            && self.exposure.rolling.is_none()
+            && (view.iris.is_none() || matches!(view.kind, Projection::Eye { .. }));
+        self.throws = throws;
         let engine = Engine {
             subject: SubjectOnCard {
                 shapes: ShapesOnCard {
@@ -644,6 +657,9 @@ impl Tracer {
             picture: pixels.picture.number(),
             inside: there.around(view.at),
             shutter,
+            aims: there.aims.0,
+            aims_many: if throws { there.aims.1 } else { 0 },
+            spare: 0,
         };
         self.counted = Counts {
             free: [0, pool.most],
@@ -667,6 +683,15 @@ impl Tracer {
                 let from = Buffer::of(&self.card, piece)?;
                 let mut work = begun_beside(&mut self.turns, &mut self.load)?;
                 work.copy(&from, 0, to, (k * STRIP) as u64, piece.len() as u64);
+                work.send()?;
+            }
+        }
+        if throws && saved.is_none() {
+            let (to, bytes) = pixels.all().nth(1).expect("for what came over other surfaces");
+            let (all, nothing) = (pixels.many() * bytes, Buffer::of(&self.card, &vec![0u8; STRIP])?);
+            for from in (0..all).step_by(STRIP) {
+                let mut work = begun_beside(&mut self.turns, &mut self.load)?;
+                work.copy(&nothing, 0, to, from, (all - from).min(STRIP as u64));
                 work.send()?;
             }
         }
@@ -942,11 +967,27 @@ impl Tracer {
         Ok(())
     }
 
+    /// The programs that [`Tracer::work`] has to make first, if any. A driver can take long for them, so a thread that has more to do lets
+    /// another one make them.
+    pub(crate) fn missing(&self) -> Option<impl FnOnce() -> Result<()> + Send + 'static> {
+        let rest = self.rest.as_ref()?;
+        let (has, lamps, throws) = (self.has(), self.subject.as_ref().is_some_and(|s| s.lamps), self.throws);
+        if rest.are_there(has, lamps, throws) {
+            return None;
+        }
+        let (rest, card, own) = (rest.clone(), self.card.clone(), self.limits.own_walk);
+        Some(move || rest.makes(&card, own, has, lamps, throws))
+    }
+
     /// Hands the card one work for the paths: as much as fits its time. Waits only while all works in line are still out.
     pub fn work(&mut self) -> Result<()> {
         let rest = self.rest.as_ref().context("the programs are not there yet")?;
         let (has, lamps) = (self.has(), self.subject.as_ref().is_some_and(|s| s.lamps));
         let [bounce, shadows, slow] = rest.follow(&self.card, self.limits.own_walk, has, lamps)?;
+        let throws = match self.throws {
+            true => Some(rest.throws(&self.card, self.limits.own_walk, has)?),
+            false => None,
+        };
         let mut told = told(&self.engine)?;
         let pixels = self.pixels.as_ref().context("no picture was begun")?;
         // after a rest the card is slow at first, and a work as large as the last one would hold it for long
@@ -1042,6 +1083,9 @@ impl Tracer {
         // The slow rays beside the bounces: a single one of them can take as long as thousands of quick ones, and nothing should wait for it.
         // The two have no path in common, and what both write is only ever added to.
         work.compute_beside(&[(bounce, GROUPS + 12), (slow, GROUPS + 24)], &told, counts);
+        if let Some(throws) = throws {
+            work.compute_by(throws, &told, counts, GROUPS + 36);
+        }
         work.part("shadows");
         work.compute_by(shadows, &told, counts, GROUPS + 12);
         work.part("counts");
@@ -1422,6 +1466,8 @@ impl Done {
             goes: self.goes - before.goes,
             bad: self.bad - before.bad,
             capped: self.capped - before.capped,
+            cut: self.cut - before.cut,
+            crowded: self.crowded - before.crowded,
         }
     }
 
@@ -1434,6 +1480,8 @@ impl Done {
             goes: self.goes + more.goes,
             bad: self.bad + more.bad,
             capped: self.capped + more.capped,
+            cut: self.cut + more.cut,
+            crowded: self.crowded + more.crowded,
         }
     }
 
@@ -1447,6 +1495,8 @@ impl Done {
         self.goes += more(old.goes, new.goes);
         self.bad += more(old.bad, new.bad);
         self.capped += more(old.capped, new.capped);
+        self.cut += more(old.cut, new.cut);
+        self.crowded += more(old.crowded, new.crowded);
     }
 }
 
