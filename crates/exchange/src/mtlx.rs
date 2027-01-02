@@ -466,8 +466,12 @@ pub fn written(name: &str, all: &[Wrote], thin: bool, more: &[[String; 4]]) -> S
     for Wrote { input, gives, of } in all {
         match of {
             Says::Numbers(all) => {
+                let unit = match *input {
+                    "transmission_depth" => " unittype=\"distance\" unit=\"meter\"",
+                    _ => "",
+                };
                 inputs += &format!(
-                    "    <input name=\"{input}\" type=\"{gives}\" value=\"{}\" />\n",
+                    "    <input name=\"{input}\" type=\"{gives}\" value=\"{}\"{unit} />\n",
                     said(all)
                 );
             }

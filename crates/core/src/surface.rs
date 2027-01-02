@@ -19,14 +19,15 @@ pub(crate) struct Surface {
     pub lost: Vec<String>,
 }
 
-const COLORS: [&str; 5] = [
+const COLORS: [&str; 6] = [
     "base_color",
     "specular_tint",
     "coat_tint",
     "sheen_tint",
     "emission_color",
+    "transmission_scatter",
 ];
-const NUMBERS: [&str; 18] = [
+const NUMBERS: [&str; 22] = [
     "metallic",
     "roughness",
     "ior",
@@ -38,6 +39,10 @@ const NUMBERS: [&str; 18] = [
     "anisotropic",
     "anisotropic_rotation",
     "transmission_weight",
+    "transmission_depth",
+    "transmission_scatter_anisotropy",
+    "transmission_dispersion_scale",
+    "transmission_dispersion_abbe_number",
     "coat_weight",
     "coat_roughness",
     "coat_ior",
@@ -47,7 +52,7 @@ const NUMBERS: [&str; 18] = [
     "thin_film_ior",
 ];
 /// The numbers of an OpenPBR surface, by the names of the standard.
-pub(crate) const OPEN_PBR: [&str; 29] = [
+pub(crate) const OPEN_PBR: [&str; 34] = [
     "base_weight",
     "base_color",
     "base_diffuse_roughness",
@@ -59,6 +64,11 @@ pub(crate) const OPEN_PBR: [&str; 29] = [
     "specular_ior",
     "transmission_weight",
     "transmission_color",
+    "transmission_depth",
+    "transmission_scatter",
+    "transmission_scatter_anisotropy",
+    "transmission_dispersion_scale",
+    "transmission_dispersion_abbe_number",
     "subsurface_weight",
     "subsurface_color",
     "subsurface_scatter_anisotropy",
@@ -381,6 +391,14 @@ fn plain(scene: &Scene, material: &Material, results: &Results) -> Result<(Shade
             ("ior", "specular_ior"),
             ("specular_tint", "specular_color"),
             ("transmission_weight", "transmission_weight"),
+            ("transmission_depth", "transmission_depth"),
+            ("transmission_scatter", "transmission_scatter"),
+            ("transmission_scatter_anisotropy", "transmission_scatter_anisotropy"),
+            ("transmission_dispersion_scale", "transmission_dispersion_scale"),
+            (
+                "transmission_dispersion_abbe_number",
+                "transmission_dispersion_abbe_number",
+            ),
             ("subsurface_weight", "subsurface_weight"),
             ("subsurface_anisotropy", "subsurface_scatter_anisotropy"),
             ("coat_weight", "coat_weight"),
@@ -403,9 +421,13 @@ fn plain(scene: &Scene, material: &Material, results: &Results) -> Result<(Shade
         let under = said("subsurface_weight")?;
         let color = said("base_color")?.sized(3) * said("base_weight")?;
         let color = &color * (1.0 - &under) + said("subsurface_color")?.sized(3) * &under;
-        // the color of glass is its base color there, and comes from it twice
+        // the color of glass is its base color there, and comes from it twice, or once from the way through it
         let (clear, glass) = (said("transmission_weight")?, said("transmission_color")?.sized(3));
-        let color = color * (1.0 - &clear) + &glass * &glass * clear;
+        let deep = said("transmission_depth")?
+            .everywhere()
+            .is_some_and(|all| all.iter().any(|x| *x > 0.0));
+        let glass = if deep { glass } else { &glass * &glass };
+        let color = color * (1.0 - &clear) + glass * clear;
         has.extend([
             ("base_color", color),
             ("specular_ior_level", said("specular_weight")? * 0.5),

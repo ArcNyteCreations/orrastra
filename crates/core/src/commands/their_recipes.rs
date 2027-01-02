@@ -1266,6 +1266,8 @@ impl Turns<'_> {
                 same("specular_roughness_anisotropy", none),
                 same("transmission_weight", none),
                 same("transmission_color", white),
+                same("transmission_dispersion_scale", none),
+                same("transmission_dispersion_abbe_number", &[20.0]),
                 same("subsurface_weight", none),
                 same("subsurface_color", gray),
                 same("subsurface_scatter_anisotropy", none),
@@ -1292,6 +1294,38 @@ impl Turns<'_> {
         let thin = self.text(shader, "geometry_thin_walled") == "true";
         made.look.set("geometry_thin_walled", thin.into());
         self.faces(shader, made, "geometry_normal");
+        self.deep(shader, made);
+        self.not_shown(
+            shader,
+            made,
+            &[
+                ("subsurface_radius", 1.0, ""),
+                ("subsurface_radius_scale", -1.0, ""),
+                ("geometry_coat_normal", 0.0, "the bumps of its coat alone"),
+                ("geometry_tangent", 0.0, "which way it is brushed"),
+                ("geometry_coat_tangent", 0.0, "which way its coat is brushed"),
+            ],
+        );
+        self.under(shader, made, "subsurface_weight", thin);
+    }
+
+    /// The color of its glass that comes from the way through it. The engine follows light there by fixed numbers.
+    fn deep(&mut self, shader: &Shader, made: &mut Shown) {
+        let none: &[f64] = &[0.0];
+        let depth = self.or(shader, "transmission_depth", none);
+        if depth.is(0.0) {
+            return;
+        }
+        let color = self.or(shader, "transmission_color", &[1.0; 3]);
+        let scatter = self.or(shader, "transmission_scatter", none);
+        let leans = self.or(shader, "transmission_scatter_anisotropy", none);
+        let all = [&depth, &color, &scatter, &leans];
+        if all.iter().all(|x| matches!(x, Fixed(_))) {
+            made.put("transmission_depth", depth);
+            made.put("transmission_scatter", scatter);
+            made.put("transmission_scatter_anisotropy", leans);
+            return;
+        }
         self.not_shown(
             shader,
             made,
@@ -1302,17 +1336,8 @@ impl Turns<'_> {
                     "that its glass deepens its color with thickness",
                 ),
                 ("transmission_scatter", 0.0, "the milk in its glass"),
-                ("transmission_scatter_anisotropy", 0.0, ""),
-                ("transmission_dispersion_scale", 0.0, "the rainbows of its glass"),
-                ("transmission_dispersion_abbe_number", 20.0, ""),
-                ("subsurface_radius", 1.0, ""),
-                ("subsurface_radius_scale", -1.0, ""),
-                ("geometry_coat_normal", 0.0, "the bumps of its coat alone"),
-                ("geometry_tangent", 0.0, "which way it is brushed"),
-                ("geometry_coat_tangent", 0.0, "which way its coat is brushed"),
             ],
         );
-        self.under(shader, made, "subsurface_weight", thin);
     }
 
     fn under(&mut self, shader: &Shader, made: &mut Shown, name: &str, thin: bool) {
@@ -1405,8 +1430,13 @@ impl Turns<'_> {
         let thin = self.text(shader, "thin_walled") == "true";
         made.look.set("geometry_thin_walled", thin.into());
         self.faces(shader, made, "normal");
-        let clear = self.or(shader, "transmission", none);
-        let clear = !clear.is(0.0);
+        self.deep(shader, made);
+        // there it is an Abbe number, and 0 is none
+        let splits = self.or(shader, "transmission_dispersion", none);
+        if !splits.is(0.0) {
+            made.put("transmission_dispersion_scale", one(1.0));
+            made.put("transmission_dispersion_abbe_number", splits);
+        }
         self.not_shown(
             shader,
             made,
@@ -1426,21 +1456,6 @@ impl Turns<'_> {
                 ("subsurface_scale", 1.0, ""),
             ],
         );
-        if clear {
-            self.not_shown(
-                shader,
-                made,
-                &[
-                    (
-                        "transmission_depth",
-                        0.0,
-                        "that its glass deepens its color with thickness",
-                    ),
-                    ("transmission_scatter", 0.0, "the milk in its glass"),
-                    ("transmission_dispersion", 0.0, "the rainbows of its glass"),
-                ],
-            );
-        }
         self.under(shader, made, "subsurface", thin);
     }
 
@@ -1488,25 +1503,33 @@ impl Turns<'_> {
         made.put("alpha", alpha);
         let thick = self.or(shader, "thickness", none);
         made.look.set("thin_wall", thick.is(0.0).into());
-        let clear = !self.or(shader, "transmission", none).is(0.0);
+        let clear = self.or(shader, "transmission", none);
+        let much = clear.number().is_some_and(|x| x > 0.89);
+        let clear = !thick.is(0.0) && !clear.is(0.0);
+        // as it is with a file of glTF
+        let (color, base) = (
+            self.or(shader, "attenuation_color", white),
+            self.or(shader, "base_color", white),
+        );
+        let far = self.or(shader, "attenuation_distance", none);
+        let fixed = [&far, &color, &base].iter().all(|x| matches!(x, Fixed(_)));
+        let deep = clear && much && fixed && !far.is(0.0) && !color.is(1.0);
+        if deep {
+            let color = self.times(&base, &color);
+            made.put("base_color", color);
+            made.put("transmission_depth", far);
+        }
+        if clear {
+            let splits = self.or(shader, "dispersion", none);
+            made.put("transmission_dispersion_scale", splits);
+        }
         let coated = matches!(shader.input("clearcoat_normal").map(|i| &i.from), Some(From::Node(..)));
         self.faces(shader, made, "normal");
         self.not_shown(
             shader,
             made,
             &[
-                (
-                    "attenuation_color",
-                    1.0,
-                    if clear {
-                        "that its glass deepens its color with thickness"
-                    } else {
-                        ""
-                    },
-                ),
-                ("attenuation_distance", 0.0, ""),
                 ("anisotropy_strength", 0.0, "that it is brushed"),
-                ("dispersion", 0.0, "the rainbows of its glass"),
                 (
                     "clearcoat_normal",
                     1.0,
@@ -1515,6 +1538,20 @@ impl Turns<'_> {
                 ("occlusion", 1.0, ""),
             ],
         );
+        if clear && !deep {
+            self.not_shown(
+                shader,
+                made,
+                &[
+                    (
+                        "attenuation_color",
+                        1.0,
+                        "that its glass deepens its color with thickness",
+                    ),
+                    ("attenuation_distance", 0.0, ""),
+                ],
+            );
+        }
     }
 
     fn preview(&mut self, shader: &Shader, made: &mut Shown) {

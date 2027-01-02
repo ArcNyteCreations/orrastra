@@ -15,19 +15,24 @@ use crate::leaving::{Files, Told, flat};
 use crate::sheets::{self, Sheet, range};
 use crate::surface::{NITS, OPEN_PBR, Surface};
 
-const COLORS: [&str; 7] = [
+const COLORS: [&str; 8] = [
     "base_color",
     "specular_color",
     "transmission_color",
+    "transmission_scatter",
     "subsurface_color",
     "coat_color",
     "fuzz_color",
     "emission_color",
 ];
 /// What isn't a share of something from 0 to 1.
-const MORE: [&str; 7] = [
+const MORE: [&str; 11] = [
     "specular_weight",
     "specular_ior",
+    "transmission_depth",
+    "transmission_scatter_anisotropy",
+    "transmission_dispersion_scale",
+    "transmission_dispersion_abbe_number",
     "subsurface_scatter_anisotropy",
     "coat_ior",
     "thin_film_thickness",
@@ -35,15 +40,7 @@ const MORE: [&str; 7] = [
     "emission_luminance",
 ];
 /// What the standard has beside the numbers that are known here.
-const KEPT: [(&str, &str); 7] = [
-    ("transmission_depth", "float"),
-    ("transmission_scatter", "color3"),
-    ("transmission_scatter_anisotropy", "float"),
-    ("transmission_dispersion_scale", "float"),
-    ("transmission_dispersion_abbe_number", "float"),
-    ("subsurface_radius", "float"),
-    ("subsurface_radius_scale", "color3"),
-];
+const KEPT: [(&str, &str); 2] = [("subsurface_radius", "float"), ("subsurface_radius_scale", "color3")];
 /// Where it faces, in a picture of the kind other programs read.
 const NORMAL: &str = "geometry_normal";
 
@@ -66,12 +63,33 @@ fn told_anew(of: &Surface) -> BTreeMap<&'static str, Formula> {
     let both = (&less * 2.0 / (&less * &less + 1.0)).with(MathTwo::Power, 0.25);
     let film = it("thin_film_thickness").max(0.0);
     let color = share("base_color");
+    // the color of glass comes at its surface and out of it again, or once from the way through it
+    let depth = it("transmission_depth").max(0.0);
+    let deep = flat(&depth).is_some_and(|all| all[0] > 0.0);
     // a color ends at 1, and what is brighter is more light
     let glow = it("emission_color").max(0.0);
     let bright = flat(&glow).map_or(1.0, |all| all.into_iter().fold(1.0, f32::max));
     BTreeMap::from([
         ("base_weight", 1.0.into()),
-        ("transmission_color", color.math(orrastra_geometry::Math::Root)),
+        (
+            "transmission_color",
+            if deep {
+                color.clone()
+            } else {
+                color.math(orrastra_geometry::Math::Root)
+            },
+        ),
+        ("transmission_depth", depth),
+        ("transmission_scatter", share("transmission_scatter")),
+        ("transmission_scatter_anisotropy", it("transmission_scatter_anisotropy")),
+        (
+            "transmission_dispersion_scale",
+            it("transmission_dispersion_scale").max(0.0),
+        ),
+        (
+            "transmission_dispersion_abbe_number",
+            it("transmission_dispersion_abbe_number").max(1.0),
+        ),
         ("subsurface_color", color.clone()),
         ("base_color", color),
         ("base_diffuse_roughness", share("diffuse_roughness")),
