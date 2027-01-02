@@ -58,6 +58,7 @@ icons![
     "outliner_ob_empty",
     "outliner_ob_light",
     "outliner_ob_mesh",
+    "outliner_ob_volume",
     "pause",
     "pinned",
     "play",

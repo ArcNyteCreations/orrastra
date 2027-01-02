@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
+use anyhow::Result;
 use orrastra_scene::{Name, Value};
 
 /// Stands for a result: what is made in the same way from the same has the same key.
@@ -36,6 +37,31 @@ impl Key {
 impl fmt::Debug for Key {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         self.0[..6].iter().try_for_each(|b| write!(f, "{b:02x}"))
+    }
+}
+
+/// What somebody still has, by what it was made of: a setting that changes nothing of it doesn't make it again.
+pub(crate) struct Known<T>(Mutex<Vec<(Key, Weak<T>)>>);
+
+impl<T> Known<T> {
+    pub const fn new() -> Known<T> {
+        Known(Mutex::new(vec![]))
+    }
+
+    pub fn once(&self, key: Key, make: impl FnOnce() -> Result<T>) -> Result<Arc<T>> {
+        let known = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = known()
+            .iter()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, one)| one.upgrade());
+        if let Some(one) = found {
+            return Ok(one);
+        }
+        let made = Arc::new(make()?);
+        let mut all = known();
+        all.retain(|(_, one)| one.strong_count() > 0);
+        all.push((key, Arc::downgrade(&made)));
+        Ok(made)
     }
 }
 

@@ -11,6 +11,7 @@ mod hair;
 mod lamps;
 mod lens;
 mod moving;
+mod smoke;
 mod strands;
 
 use std::sync::{Arc, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
