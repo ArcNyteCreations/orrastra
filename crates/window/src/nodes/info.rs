@@ -295,6 +295,10 @@ fn told(data: &Data, had: Option<&Facts>, rows: Option<&Geometry>, around: Optio
             smoke.bricks.bricks().map(|n| (n * CELLS).to_string()).join(" x "),
             bytes(smoke.bricks.bytes() as u64)
         )),
+        Data::Fog(fog) => brief(match fog.sees() {
+            Some(far) => format!("Fog that one sees {} through", crate::overlays::length(far)),
+            None => "No fog".into(),
+        }),
         Data::Facts(facts) => {
             let much = made_of(facts);
             let size = facts.bounds.map(|b| lengths_of(b.map(|p| p.map(f64::from)), &unit));
