@@ -13,7 +13,7 @@ macro_rules! scripts {
         const ALL: &[(&str, fn())] = &[$((stringify!($name), $name::main)),*];
     };
 }
-scripts!(field gpu render ui view);
+scripts!(field gpu render ui view window);
 
 fn main() {
     if let Some(name) = std::env::args().nth(1) {
