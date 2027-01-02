@@ -1348,3 +1348,84 @@ fn hardware_is_as_large_in_any_object() {
         assert!(!is(-0.1, 0.05, 0.004));
     }
 }
+
+/// What is drawn on a face is picked right away. It is pulled out, in through the surface and out again, is the same face all the way, and
+/// so are its edges. The rest of the face stays.
+#[test]
+fn a_drawn_face_is_pulled_through_the_surface() {
+    let mut bench = Bench::new("field_box", r#"{"size": [1, 0.7, 0.4]}"#, [1.5; 3]);
+    let all = handles(&bench.shape(), 5);
+    let top = all
+        .iter()
+        .find(|r| r.handle.of.len() == 1 && r.handle.of[0].side == "+z");
+    let place = bench.place();
+    let top = anchor_of(&bench, top.unwrap());
+    let turn = place.turn.map(|row| row.map(|x| x / 1.5));
+    let cut = [
+        ("objects", Value::List([Value::Text(bench.object.clone())].into())),
+        ("location", place.point([0.1, -0.1, 0.2]).into()),
+        ("rotation", orrastra_scene::Rotation::of(&turn).into()),
+        ("on", Value::List([top.write()].into())),
+        ("size", [0.3, 0.15].into()),
+        ("turn", 30.0.into()),
+        ("mode", "face".into()),
+    ];
+    go(&mut bench.edit, "draw_cut", cut);
+    let [drawn] = &bench.edit.state.parts[..] else {
+        panic!("one is picked")
+    };
+    let (drawn, twin) = (drawn.clone(), Twin::new(&bench.shape()));
+    let Standing::Here(held) = twin.stands(&drawn.handle, drawn.on, drawn.rest) else {
+        panic!("it is not there")
+    };
+    for k in 0..3 {
+        let axes = drawn.axes.unwrap();
+        let off = minus(axes[k], held.axes[k]);
+        assert!(
+            dot(off, off) < 1e-12 && (drawn.at[k] - held.at[k]).abs() < 1e-9,
+            "{axes:?}"
+        );
+    }
+
+    let mut high = 0.2;
+    for far in [0.15, -0.3, 0.15, -0.0015, 0.0045] {
+        let held = now(&Twin::new(&bench.shape()), &held).unwrap();
+        bench.pull(&[&held], ("distance", far.into())).unwrap();
+        high += far / 1.5;
+        let p = [0.1, -0.1, high];
+        let found = Twin::new(&bench.shape()).face_at(p, 1e-6).unwrap();
+        assert_eq!(found.handle, drawn.handle, "{far}");
+        assert!(dot(minus(found.at, p), minus(found.at, p)) < 1e-18);
+        let beside = Twin::new(&bench.shape()).face_at([-0.3, -0.1, 0.2], 1e-6).unwrap();
+        assert_eq!(beside.handle, top.handle);
+    }
+
+    // flat again, its outline goes with the hand too
+    let held = now(&Twin::new(&bench.shape()), &held).unwrap();
+    bench.pull(&[&held], ("distance", (1.5 * (0.2 - high)).into())).unwrap();
+    assert_eq!(bench.setting("height").number(), Some(0.0));
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let side = handles(&bench.shape(), 8);
+    let side = side.iter().find(|r| {
+        let names: Vec<_> = r.handle.of.iter().map(|f| f.side.as_str()).collect();
+        names == ["+x", "+z"] && r.handle.of.iter().all(|f| f.by == drawn.handle.of[0].by)
+    });
+    let out = place.way([0.15 * cos / 1.5, 0.15 * sin / 1.5, 0.0]);
+    bench
+        .pull(&[side.expect("its edge is there")], ("by", out.into()))
+        .unwrap();
+    let [wide, tall] = bench.setting("size").numbers::<2>().unwrap();
+    assert!((wide - 0.3).abs() < 1e-9 && (tall - 0.1).abs() < 1e-9, "{wide} {tall}");
+}
+
+fn anchor_of(bench: &Bench, r: &Reached) -> Anchor {
+    Anchor {
+        object: Some(bench.object.clone()),
+        handle: r.handle.clone(),
+        on: r.on,
+        rest: r.rest,
+        at: r.at,
+        axes: Some(r.axes),
+        out: (r.out.len() == 1).then(|| r.out[0]),
+    }
+}

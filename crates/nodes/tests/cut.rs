@@ -3,7 +3,7 @@
 
 mod works;
 
-use orrastra_field::{Change, Gauge, Shape, ShapeKind, unit};
+use orrastra_field::{Change, Gauge, Shape, ShapeKind, Twin, unit};
 use orrastra_nodes::Data;
 use orrastra_scene::{Map, Node, Scene, Value};
 use std::sync::Arc;
@@ -1002,4 +1002,147 @@ fn a_flat_end_leaves_the_lines_beside_it() {
             is_deep(&made, &[corner]);
         }
     }
+}
+
+/// Which face is at a place, and which way it faces.
+fn face_at(shape: &Arc<Shape>, p: P3) -> (String, P3) {
+    let found = Twin::new(shape).face_at(p, 1e-5).expect("there is a face");
+    let face = &found.handle.of[0];
+    (format!("{} {} {}", face.by, face.solid, face.side), found.out[0])
+}
+
+#[test]
+fn a_drawn_face_is_flat_until_it_is_pulled_and_keeps_its_name() {
+    let drawn = |high: f64| {
+        cut(
+            &[],
+            &format!(r#"{{"mode": "face", "shape": "circle", "height": {high}}}"#),
+        )
+    };
+    let plate = cut(&[], r#"{"size": [0, 0]}"#);
+    let (a, b) = (Gauge::new(&plate), Gauge::new(&drawn(0.0)));
+    for i in 0..200 {
+        let p = [0.61803, 0.75488, 0.56984].map(|step: f64| 0.5 * ((f64::from(i) * step).fract() - 0.5));
+        assert_eq!(a.probe().value(p), b.probe().value(p));
+    }
+    for high in [0.03, 1e-6, 0.0, -1e-6, -0.03] {
+        let shape = drawn(high);
+        let (name, out) = face_at(&shape, [0.105, 0.0, 0.04 + high]);
+        assert_eq!((name.as_str(), out[2] > 0.999_999), ("cut 0 +z", true), "{high}");
+        assert_eq!(face_at(&shape, [0.13, 0.0, 0.04]).0, "plate 0 +z");
+        if high.abs() > 1e-3 {
+            assert_eq!(face_at(&shape, [0.12, 0.0, 0.04 + 0.5 * high]).0, "cut 0 wall");
+        }
+    }
+}
+
+#[test]
+fn a_drawn_face_ends_where_the_one_below_it_does() {
+    // over the rim of the plate, and with a hole in it
+    let hole = (
+        "hole",
+        "cut",
+        with(r#"{"center": [0.17, 0, 0.04], "shape": "circle", "size": [0.02, 0.02], "until": "through"}"#),
+    );
+    let drawn = |high: f64| {
+        let set = format!(r#"{{"mode": "face", "center": [0.2, 0, 0.04], "size": [0.1, 0.06], "height": {high}}}"#);
+        cut(std::slice::from_ref(&hole), &set)
+    };
+    let out = drawn(0.02);
+    holds(
+        &out,
+        &[
+            ([0.19, 0.0, 0.055], true),
+            ([0.201, 0.0, 0.055], false),
+            ([0.201, 0.0, 0.039], false),
+            ([0.17, 0.0, 0.055], false),
+            ([0.17, 0.0, 0.03], false),
+            ([0.155, 0.0, 0.055], true),
+        ],
+    );
+    assert_eq!(face_at(&out, [0.19, 0.0, 0.06]).0, "cut 0 +z");
+    let into = drawn(-0.02);
+    holds(
+        &into,
+        &[
+            ([0.1999, 0.0, 0.025], false),
+            ([0.1999, 0.0, 0.015], true),
+            ([0.155, 0.0, 0.025], false),
+            ([0.1499, 0.0, 0.025], true),
+        ],
+    );
+    assert_eq!(face_at(&into, [0.19, 0.0, 0.02]).0, "cut 0 +z");
+}
+
+#[test]
+fn a_face_drawn_on_a_round_wall_goes_round_with_it() {
+    let pole = ("plate", "field_cylinder", with(r#"{"radius": 0.1, "height": 0.4}"#));
+    let wall = r#""on": [{"kind": "face", "of": [{"shape": "plate", "face": "wall"}], "rest": [0.1, 0, 0], "at": [0.1, 0, 0],
+        "axes": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}], "center": [0.1, 0, 0], "rotation": [90, 0, 90], "wrap": true"#;
+    for high in [0.0, 0.02, -0.02] {
+        let shape = cut(
+            std::slice::from_ref(&pole),
+            &format!(r#"{{{wall}, "mode": "face", "shape": "box", "size": [0.1, 0.1], "height": {high}}}"#),
+        );
+        // half a meter around the pole, at the middle and near its end
+        for turn in [0.0f64, 0.4, -0.45] {
+            let at = |r: f64| [r * turn.cos(), r * turn.sin(), 0.03];
+            let (name, out) = face_at(&shape, at(0.1 + high));
+            assert_eq!(name, "cut 0 +z", "{high} {turn}");
+            assert!(
+                unit(at(1.0)).iter().zip(out).take(2).all(|(a, b)| (a - b).abs() < 0.05),
+                "{out:?}"
+            );
+        }
+        assert_eq!(
+            face_at(&shape, [0.1 * 0.6f64.cos(), 0.1 * 0.6f64.sin(), 0.03]).0,
+            "plate 0 wall"
+        );
+        // the line around it lies on the wall as well. Pulled, its edges show without
+        let long = |[a, b]: [[f64; 3]; 2]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt();
+        let around: f64 = shape.partings().into_iter().map(|(ends, _)| long(ends)).sum();
+        let told = if high == 0.0 { 0.4 } else { 0.0 };
+        assert!((around - told).abs() < 1e-3, "{around}");
+    }
+}
+
+#[test]
+fn steps_go_on_from_a_drawn_face_and_from_the_one_around_it() {
+    let on = |step: &str| {
+        let at = if step == "first" {
+            "[0.1, 0, 0]"
+        } else {
+            "[-0.1, 0, 0.04]"
+        };
+        format!(
+            r#"[{{"kind": "face", "of": [{{"shape": "{step}", "face": "+z"}}], "rest": {at}, "at": {at}, "axes": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}}]"#
+        )
+    };
+    let ring = |high: f64| {
+        let top = on("plate");
+        let set = format!(
+            r#"{{"on": {top}, "mode": "face", "shape": "circle", "size": [0.06, 0.06], "center": [0.1, 0, 0.04], "height": {high}}}"#
+        );
+        ("first", "cut", with(&set))
+    };
+    // a hole that hangs on it goes along
+    for high in [0.0, 0.03] {
+        let middle = on("first").replace("[0.1, 0, 0]", "[0, 0, 0]");
+        let set = format!(r#"{{"on": {middle}, "center": [0, 0, 0], "size": [0.02, 0.02], "depth": 0.01}}"#);
+        let holed = cut(&[ring(high)], &set);
+        let p = |z: f64| [0.1, 0.0, 0.04 + high + z];
+        holds(&holed, &[(p(-0.009), false), (p(-0.011), true)]);
+    }
+    // each is pulled out, or given a rim, without the other
+    let faces = |step: &str, more: &str| {
+        let on = on(step).replace("[0.1, 0, 0]", "[0, 0, 0]");
+        let out = ("pull", "extrude_faces", with(&format!(r#"{{"faces": {on}, {more}}}"#)));
+        cut(&[ring(0.0), out], r#"{"size": [0, 0]}"#)
+    };
+    let (inside, rim, around) = ([0.1, 0.0, 0.05], [0.128, 0.0, 0.05], [0.14, 0.0, 0.05]);
+    let out = r#""distance": 0.02"#;
+    holds(&faces("first", out), &[(inside, true), (rim, true), (around, false)]);
+    holds(&faces("plate", out), &[(inside, false), (rim, false), (around, true)]);
+    let inset = r#""distance": 0.02, "inset": 0.005"#;
+    holds(&faces("first", inset), &[(inside, true), (rim, false), (around, false)]);
 }
