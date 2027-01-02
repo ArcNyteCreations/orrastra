@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use orrastra_core::Look;
 use orrastra_field::Gauge;
 use orrastra_scene::{Node, V3, Value};
-use orrastra_ui::{Button, Event, Rect, rect};
+use orrastra_ui::{Button, Cursor, Event, Rect, rect};
 use stage::{Camera, Stage};
 
 fn view(s: &Stage) -> Rect {
@@ -505,6 +505,57 @@ fn what_is_masked_by_hand_is_darker_and_holds_still() {
     s.key("Alt+M");
     rest(&mut s, &[4]);
     until_dark(&mut s, &mut camera, &places, &was, &[false, false]);
+}
+
+/// What the mask leaves free goes with the arrows and with G, as an object does, and the cube itself stays.
+#[test]
+fn what_is_not_masked_is_moved_by_hand() {
+    let mut s = cube();
+    let mut camera = Camera::new(&s);
+    let [left, right] = [[-0.2, 0.0, 1.0], [0.2, 0.0, 1.0]].map(|p| at(&mut s, p));
+    s.window.look().sculpts.take("Mask");
+    s.drag(left, right);
+    rest(&mut s, &[1]);
+    s.key("Ctrl+I");
+    rest(&mut s, &[2]);
+    s.window.look().sculpts.take("Transform");
+    // the arrows come when the middle of what is free is known: along that of Z, in points as long on any screen
+    let (began, top) = (Instant::now(), [0.0, 0.0, 1.0]);
+    let long = 120.0 / f64::from(view(&s).h) * s.window.look().view().camera.half_at(top);
+    let arrow = at(&mut s, [0.0, 0.0, 1.0 + long]);
+    s.go(arrow);
+    while s.window.ui_of(s.at).asks.cursor != Cursor::Grab {
+        s.step(vec![]);
+        assert!(began.elapsed() < Duration::from_secs(60), "no arrow comes");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    photo(&mut s, &mut camera, "a-part-with-its-arrows");
+    s.press();
+    let zero = at(&mut s, top);
+    s.go([arrow[0], arrow[1] - 9.0]);
+    s.go([arrow[0], 2.0 * arrow[1] - zero[1]]);
+    s.release();
+    rest(&mut s, &[3]);
+    let [up, still] = far(&mut s, &[top, [0.0, -0.4, 1.0]])[..] else {
+        panic!()
+    };
+    assert!(up < -0.02 && still.abs() < 1e-3, "{up} {still}");
+    s.key("Ctrl+Z");
+    rest(&mut s, &[2]);
+
+    for key in ["G", "Z"] {
+        s.key(key);
+    }
+    s.write("0.1");
+    s.key("Return");
+    s.step(vec![]);
+    rest(&mut s, &[3]);
+    let now = far(&mut s, &[[0.0, 0.0, 1.1], [0.0, -0.4, 1.0]]);
+    assert!(now.iter().all(|d| d.abs() < 3e-3), "{now:?}");
+    photo(&mut s, &mut camera, "a-part-moved");
+    // what is kept is the fine one
+    let last = sculpts(&s)[0].setting("strokes").unwrap().write_short();
+    assert!(last.contains("transform") && !last.contains("rough"), "{last}");
 }
 
 /// What has no mesh stays in sight when something comes that the engine doesn't draw, and comes back soon after the card was lost.

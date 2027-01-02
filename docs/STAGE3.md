@@ -579,7 +579,8 @@ Ranks and the list of what a path is inside; shadows through glass; the bright p
 
 It comes in steps. **Built: smoke.** *Add > Smoke* puts a cloud in the scene: a ball, a box or a plume, with its density, color, *Anisotropy* and how ragged it is, and its billows can rise and change ([DESIGN.md](DESIGN.md), *The picture engine*). It is lit by all lights and the sky, throws shadows, and lies in other smoke, in glass and around things.
 What is left behind a block matches the formula within 0.4 % of the light, for one and for three that overlap, and so does its shadow. White smoke before a white sky can't be told from it within 2 %, however thick. Light that thin smoke scatters is as the formula says within 3 %, by both ways it comes. 100 km from the middle it looks the same. Solid and the first look of a rendered view show the box it is in, or nothing.
-**To come:** fire; fog with one dial. Simulated smoke and files of it belong to stage 5. Nothing was timed on a real card yet.
+**Built: fire.** *Add > Fire* puts a flame in the scene that lights what is around it, with its temperature and strength. Plaster and rough metal beside one get the light of 1,728 small lamps that fill its place, and a fire nobody can look through that of a sheet where its side is, all within 2 %.
+**To come:** fog with one dial. Simulated smoke and files of it belong to stage 5. Nothing was timed on a real card yet.
 
 ### 15. Hair and curves
 

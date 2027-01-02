@@ -433,6 +433,14 @@ impl Inside {
         if self.turns_brush(ui, view) {
             return true;
         }
+        if self.carries_part() {
+            // the arrows and rings have the mouse, see `gizmo`
+            if ui.key("Escape") {
+                self.look.tool = None;
+                ui.again(0.0);
+            }
+            return true;
+        }
         let Some(mouse) = ui.mouse() else { return true };
         let gives_up = ui.key("Escape") || ui.pressed(Button::Right);
         let drawing = self.brushing.press.is_some() || self.brushing.stroke.is_some();
@@ -1060,7 +1068,7 @@ impl Inside {
 
     /// The settings of the brush in the hand.
     pub(crate) fn brush_strip(&self) -> Option<Strip> {
-        if !self.brushes() {
+        if !self.brushes() || self.carries_part() {
             return None;
         }
         let brushes = self.look.brushes();
@@ -1137,6 +1145,13 @@ impl Inside {
             return None;
         }
         let name = self.look.brushes().name().to_string();
+        if self.carries_part() {
+            let keys = match self.masked() {
+                Some(_) => "Arrows, rings or G, R, S: move, turn, size what is not masked   Escape: put it away",
+                None => "Mask with the Mask brush what is to stay. The rest can then be moved, turned and sized",
+            };
+            return Some([name, keys.into()]);
+        }
         Some(if self.brushing.turns.is_some() {
             [
                 name,

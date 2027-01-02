@@ -210,7 +210,7 @@ shape_sort 1 022fa4609665c677
 sim_begin 1 d90e2c47d24ac6f3
 sim_end 1 25261abdc4d0e69c
 sky 1 ea8c10ad6b93fb7e
-smoke 1 ba52a7439eb34844
+smoke 2 81ae3143891634f1
 sphere_mesh 1 9db9a0fd8a5f70db
 tex_blend 1 512b33cfe68effbb
 tex_bump 1 1ce72b4fd6500e72
