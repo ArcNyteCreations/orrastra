@@ -223,10 +223,10 @@ impl SubjectThere {
         let crowds = crowds.ready(card, turns, &subject.crowds, plain, there, most, &is_solid)?;
         let pages_there = PagesThere::new(card, turns, standing, most, &is_solid, &|m| ranks[m as usize] > 0)?;
         let all = subject.objects.iter().copied().chain([Object::default()]);
+        // crowds are not in `reach`: a ray that asks for one goes through everything
+        let crowded: HashSet<u32> = subject.crowds.iter().map(|c| c.object).collect();
         let object = |(number, o): (u32, Object)| {
-            // a crowd is not in our count: a ray that asks for it goes through everything
-            let in_crowd = subject.crowds.iter().any(|c| c.object == number);
-            let reach = if in_crowd {
+            let reach = if crowded.contains(&number) {
                 Some([0, NONE])
             } else {
                 pages_there.reach.get(&number).copied()
