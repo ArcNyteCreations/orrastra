@@ -16,6 +16,7 @@ pub(crate) mod hanging;
 mod hardware;
 mod hull;
 mod interior;
+mod kit;
 mod meshes;
 pub(crate) mod move_faces;
 pub(crate) mod outline;
@@ -96,6 +97,7 @@ pub(crate) const CODES: &[NodeCode] = &[
         version: 4,
         ..quick("hardware", hardware::hardware)
     },
+    quick("kit_piece", kit::piece),
     NodeCode {
         version: 5,
         ..quick("extrude_faces", extrude::extrude)
