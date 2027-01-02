@@ -52,7 +52,7 @@ field_box 2 aa923a43ead6baff
 field_capsule 2 c05acb6737bb7c15
 field_cone 2 6b2701782abb9c69
 field_copy_to_points 2 59a0f0a2795c3e64
-field_curve 2 d0281f1d2d840309
+field_curve 3 9fe1f6b1fed236ae
 field_curve_deform 2 cfcc075657ba796f
 field_cylinder 2 b74543911d517725
 field_displace 2 2d10e6996f3eb11f
@@ -78,7 +78,7 @@ field_shell 3 125305ffa36f1f16
 field_shrinkwrap 3 d2ca498cbcadc4c1
 field_simple_deform 2 0b944dd7a7a4b019
 field_sphere 2 07b723aa76bba0c1
-field_spline 2 f2f12a0b7f799507
+field_spline 3 7baa09b440fff2fc
 field_stretch 2 0eac8aec7e17983f
 field_texture_displace 2 e154f9b71fecff78
 field_to_mesh 9 3e0bbfb551caf2f7
