@@ -132,7 +132,9 @@ impl Smokes {
         if all.is_empty() && fires.is_empty() && fogs.is_empty() {
             return Ok((0, fires));
         }
-        let tree = Tree::new(&boxes, usize::MAX);
+        let middle = |[a, b]: &[V3; 2]| std::array::from_fn(|k| a[k] + b[k]);
+        let middles: Vec<V3> = boxes.iter().map(middle).collect();
+        let tree = Tree::new(&boxes, &middles, usize::MAX);
         let all: Vec<_> = tree.order.iter().map(|&i| all[i as usize]).collect();
         let mut nodes = tree.nodes;
         let nodes_many = nodes.len() as u32;

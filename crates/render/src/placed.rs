@@ -23,6 +23,7 @@ use crate::paths::{
 use crate::plain::{Plains, Wires};
 use crate::programs::{Asks, Has};
 use crate::recipes::Recipes;
+use crate::recount::Recount;
 use crate::smoke::Smokes;
 use crate::subject::{Form, Kind, Object, Rows, Subject, Thing};
 use crate::tables::tables;
@@ -49,22 +50,37 @@ pub(crate) struct SubjectThere {
     /// The state of [`Details`] it was made of. None without large geometries.
     details: Option<u64>,
     kept: Arc<Kept>,
+    laid: Arc<Laid>,
     _pages_at: Buffer,
     _larges: Vec<Option<Arc<CrowdThere>>>,
 }
 
-/// What of it stays when large geometries get finer.
+/// What of it stays when it is counted from elsewhere.
 struct Kept {
+    /// What is clear among triangles and balls, with its rank, and may be around the eye.
+    clear: Vec<(Thing, Arc<Form>, u32)>,
+    /// But for its objects.
+    materials: MaterialsOnCard,
+    /// As far as it hangs on materials and shapes.
+    has: Has,
+    /// The boxes of what throws bright patterns. They don't go along.
+    thrown: Vec<[V3; 2]>,
+    /// Where the numbers of the materials of crowds are, and after them those of large geometries.
+    made_of: u64,
+    pages: PagesThere,
+    crowds: Vec<Arc<CrowdThere>>,
+    held: Vec<Buffer>,
+    forms: FormsThere,
+    /// A subject that is put there later may have no use for them.
+    _pictures: Vec<Arc<Buffer>>,
+}
+
+/// What of it stays when large geometries get finer.
+struct Laid {
     /// All pages but theirs, and where the numbers of their materials are.
     pages: Vec<Page>,
     made_of: u64,
-    /// What is clear among triangles and balls, with its rank, and may be around the eye.
-    clear: Vec<(Thing, Arc<Form>, u32)>,
     _held: Vec<Buffer>,
-    _forms: FormsThere,
-    _pages: PagesThere,
-    _crowds: Vec<Arc<CrowdThere>>,
-    /// A subject that is put there later may have no use for them.
     _pictures: Vec<Arc<Buffer>>,
 }
 
@@ -106,13 +122,14 @@ impl SubjectThere {
         subject: &Subject,
     ) -> Result<SubjectThere> {
         let (larges, number) = details.there(&subject.larges)?;
-        let (pages_at, pages_many) = self.kept.pages_at(card, turns, subject, &larges, self.middle)?;
+        let (pages_at, pages_many) = self.laid.pages_at(card, turns, subject, &larges, self.middle)?;
         let mut told = self.told;
         (told.shapes.pages, told.shapes.pages_many) = (pages_at.address(), pages_many);
         Ok(SubjectThere {
             told,
             details: Some(number),
             kept: self.kept.clone(),
+            laid: self.laid.clone(),
             _pages_at: pages_at,
             _larges: larges,
             ..*self
@@ -129,6 +146,7 @@ impl SubjectThere {
         pictures: &mut Pictures,
         crowds: &mut Crowds,
         details: Option<&Details>,
+        recount: Option<&Recount>,
         subject: &Subject,
         middle: [f64; 3],
         most: usize,
@@ -229,15 +247,119 @@ impl SubjectThere {
             many <= subject.objects.len().max(1),
             "a thing of an object that isn't there"
         );
+        let on_card = MaterialsOnCard {
+            all: send(turns, bytemuck::cast_slice(&materials))?,
+            tables: send(turns, bytemuck::cast_slice(tables().numbers()))?,
+            objects: 0,
+            clear: send(turns, bytemuck::cast_slice(&clear))?,
+            straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0).into(),
+        };
+        let thrown = standing.thrown();
+
+        // as `is_solid` in shaders/records.slang
+        let open = flags::OPEN_SHADOWS | flags::HIDDEN_BACK_SHADOWS | flags::STRAIGHT_SHADOWS;
+        let is_solid = |material: u32| materials[material as usize].flags & open == 0;
+        let (plain, there) = (&crowds_plain, &crowds_recipes);
+        let crowds = crowds.ready(card, turns, &subject.crowds, plain, there, most, &is_solid)?;
+        let is_clear = |m: u32| ranks[m as usize] > 0;
+        let pages = PagesThere::new(card, turns, standing, most, &is_solid, &is_clear, recount)?;
+        let of_crowds = subject.crowds.iter().flat_map(|c| &c.materials);
+        let made_of: Vec<u32> = of_crowds
+            .chain(subject.larges.iter().map(|l| &l.material))
+            .copied()
+            .collect();
+        let made_of = send(turns, bytemuck::cast_slice(&made_of))?;
+        let deep = subject.materials.iter().any(Material::goes_under);
+        let kept = Kept {
+            clear: {
+                let all = subject.things.iter().map(|t| {
+                    let form = &subject.forms[t.form as usize];
+                    (*t, form.clone(), ranks[t.material as usize])
+                });
+                all.filter(|(_, form, rank)| {
+                    *rank > 0 && form.kind.is_closed() && !matches!(form.kind, Kind::Recipe(_))
+                })
+                .collect()
+            },
+            materials: on_card,
+            has: Has {
+                asks: packed.iter().map(asks).max().unwrap_or_default(),
+                pieces: subject.has_pieces(),
+                hair: subject.has_strands(),
+                glass: clear.len() > 1 || deep,
+                deep,
+                straight: on_card.straight != 0,
+                moves: !subject.moves.is_empty(),
+                turned: !(subject.crowds.is_empty() && subject.larges.is_empty()),
+                smoke: false,
+            },
+            thrown,
+            made_of,
+            pages,
+            crowds,
+            held,
+            forms,
+            // of this subject alone: what is held here stays on the card
+            _pictures: packed
+                .iter()
+                .chain(packed.iter().flat_map(|m| &m.parts))
+                .flat_map(|m| &m.beside)
+                .map(|one| &pictures.known[&one.key()].dots)
+                .cloned()
+                .collect(),
+        };
+        SubjectThere::laid(card, turns, pictures, details, subject, middle, &ways, kept, wires)
+    }
+
+    /// The same counted from `middle`, without sending all things anew. None: it has to be made anew.
+    #[allow(clippy::too_many_arguments)]
+    pub fn goes_on(
+        self,
+        card: &Arc<Card>,
+        turns: &mut Turns,
+        recount: &Recount,
+        pictures: &mut Pictures,
+        details: Option<&Details>,
+        subject: &Subject,
+        middle: [f64; 3],
+        wires: Wires,
+    ) -> Result<Option<SubjectThere>> {
+        let Some(mut kept) = Arc::into_inner(self.kept) else {
+            return Ok(None);
+        };
+        if !kept.pages.go(card, turns, recount, [self.middle, middle])? {
+            return Ok(None);
+        }
+        let ways = Ways::of(subject, middle);
+        SubjectThere::laid(card, turns, pictures, details, subject, middle, &ways, kept, wires).map(Some)
+    }
+
+    /// What is left to do once the things are there, and hangs on where all is counted from.
+    #[allow(clippy::too_many_arguments)]
+    fn laid(
+        card: &Arc<Card>,
+        turns: &mut Turns,
+        pictures: &mut Pictures,
+        details: Option<&Details>,
+        subject: &Subject,
+        middle: [f64; 3],
+        ways: &Ways,
+        kept: Kept,
+        wires: Wires,
+    ) -> Result<SubjectThere> {
+        let mut held = vec![];
+        let mut send = |turns: &mut Turns, what: &[u8]| -> Result<u64> {
+            let to = sent(card, turns, what)?;
+            let at = to.address();
+            held.push(to);
+            Ok(at)
+        };
         let all = subject.objects.iter().copied().chain([Object::default()]);
         let object = |(number, o): (u32, Object)| object_on_card(&o, middle, ways.object(number));
         let objects: Vec<_> = (0..).zip(all).map(object).collect();
         let all = MaterialsOnCard {
-            all: send(turns, bytemuck::cast_slice(&materials))?,
-            tables: send(turns, bytemuck::cast_slice(tables().numbers()))?,
             objects: send(turns, bytemuck::cast_slice(&objects))?,
-            clear: send(turns, bytemuck::cast_slice(&clear))?,
-            straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0).into(),
+            ..kept.materials
         };
         let materials_at = send(turns, bytemuck::bytes_of(&all))?;
         // Lists that a program goes through to their end have one more that counts for nothing: Mesa's driver for no card reads the next
@@ -252,7 +374,7 @@ impl SubjectThere {
         if !lamps.fronts.is_empty() {
             lamps.hang(send(turns, bytemuck::cast_slice(&lamps.fronts))?);
         }
-        let mut aims = aims(&lamps.all, standing.thrown());
+        let mut aims = aims(&lamps.all, kept.thrown.clone());
         let aims_many = aims.len() as u32;
         aims.push(Zeroable::zeroed());
         let aims_at = send(turns, bytemuck::cast_slice(&aims))?;
@@ -275,13 +397,7 @@ impl SubjectThere {
         };
         let lights_at = send(turns, bytemuck::bytes_of(&lights))?;
 
-        // as `is_solid` in shaders/records.slang
-        let open = flags::OPEN_SHADOWS | flags::HIDDEN_BACK_SHADOWS | flags::STRAIGHT_SHADOWS;
-        let is_solid = |material: u32| materials[material as usize].flags & open == 0;
-        let (plain, there) = (&crowds_plain, &crowds_recipes);
-        let crowds = crowds.ready(card, turns, &subject.crowds, plain, there, most, &is_solid)?;
-        let pages_there = PagesThere::new(card, turns, standing, most, &is_solid, &|m| ranks[m as usize] > 0)?;
-        let clear_many = pages_there.clear.len() as u32;
+        let clear_many = kept.pages.clear.len() as u32;
         // with nothing to see there is still a box, which nothing meets
         let nothing = Node {
             low: [f32::MAX; 3],
@@ -289,53 +405,25 @@ impl SubjectThere {
             high: [f32::MAX; 3],
             thing: NONE,
         };
-        let clear_nodes: Vec<Node> = pages_there.clear.iter().copied().chain([nothing]).collect();
+        let clear_nodes: Vec<Node> = kept.pages.clear.iter().copied().chain([nothing]).collect();
         let clear_nodes_at = send(turns, bytemuck::cast_slice(&clear_nodes))?;
-        let of_crowds = subject.crowds.iter().flat_map(|c| &c.materials);
-        let made_of: Vec<u32> = of_crowds
-            .chain(subject.larges.iter().map(|l| &l.material))
-            .copied()
-            .collect();
-        let mut made_of_at = send(turns, bytemuck::cast_slice(&made_of))?;
-        let mut pages = pages_there.all.clone();
-        for (of, there) in subject.crowds.iter().zip(&crowds) {
-            pages.extend(there.in_place(&of.place, [of.id, of.object], middle, made_of_at));
-            made_of_at += 4 * of.materials.len() as u64;
+        let (mut pages, mut made_of) = (kept.pages.all.clone(), kept.made_of);
+        for (of, there) in subject.crowds.iter().zip(&kept.crowds) {
+            pages.extend(there.in_place(&of.place, [of.id, of.object], middle, made_of));
+            made_of += 4 * of.materials.len() as u64;
         }
         let ways_at = send(turns, bytemuck::cast_slice(&ways.all))?;
-        let bytes = held.iter().map(Buffer::bytes).sum::<u64>() + forms.bytes() + pages_there.bytes();
-        let kept = Kept {
+        let bytes =
+            held.iter().chain(&kept.held).map(Buffer::bytes).sum::<u64>() + kept.forms.bytes() + kept.pages.bytes();
+        let skies_held = subject
+            .light_pictures
+            .iter()
+            .flat_map(|sky| &pictures.skies[&place_of(sky)].all);
+        let laid = Laid {
             pages,
-            made_of: made_of_at,
-            clear: {
-                let all = subject.things.iter().map(|t| {
-                    let form = &subject.forms[t.form as usize];
-                    (*t, form.clone(), ranks[t.material as usize])
-                });
-                all.filter(|(_, form, rank)| {
-                    *rank > 0 && form.kind.is_closed() && !matches!(form.kind, Kind::Recipe(_))
-                })
-                .collect()
-            },
+            made_of,
+            _pictures: skies_held.cloned().chain(smokes_held).collect(),
             _held: held,
-            _forms: forms,
-            _pages: pages_there,
-            _crowds: crowds,
-            // of this subject alone: what is held here stays on the card
-            _pictures: packed
-                .iter()
-                .chain(packed.iter().flat_map(|m| &m.parts))
-                .flat_map(|m| &m.beside)
-                .map(|one| &pictures.known[&one.key()].dots)
-                .chain(
-                    subject
-                        .light_pictures
-                        .iter()
-                        .flat_map(|sky| &pictures.skies[&place_of(sky)].all),
-                )
-                .cloned()
-                .chain(smokes_held)
-                .collect(),
         };
         let (larges, number) = match details {
             Some(details) if !subject.larges.is_empty() => {
@@ -344,8 +432,7 @@ impl SubjectThere {
             }
             _ => (vec![], None),
         };
-        let (pages_at, pages_many) = kept.pages_at(card, turns, subject, &larges, middle)?;
-        let deep = subject.materials.iter().any(Material::goes_under);
+        let (pages_at, pages_many) = laid.pages_at(card, turns, subject, &larges, middle)?;
         Ok(SubjectThere {
             told: SubjectOnCard {
                 shapes: ShapesOnCard {
@@ -366,20 +453,15 @@ impl SubjectThere {
             lamps: !lamps.are_plain() || aims_many > 0,
             aims: (aims_at, aims_many),
             has: Has {
-                asks: packed.iter().map(asks).max().unwrap_or_default(),
-                pieces: subject.has_pieces(),
-                hair: subject.has_strands(),
-                glass: clear.len() > 1 || aims_many > 0 || deep,
-                deep,
-                straight: packed.iter().any(|m| m.flags & flags::STRAIGHT_SHADOWS != 0),
-                moves: !subject.moves.is_empty(),
-                turned: !(subject.crowds.is_empty() && subject.larges.is_empty()),
+                glass: kept.has.glass || aims_many > 0,
                 smoke: air != 0,
+                ..kept.has
             },
             bytes,
             wires: subject.forms.iter().any(|f| f.kind.is_thickened()).then_some(wires),
             details: number,
             kept: Arc::new(kept),
+            laid: Arc::new(laid),
             _pages_at: pages_at,
             _larges: larges,
         })
@@ -418,7 +500,7 @@ fn ranks(all: &[Material], by_list: &HashSet<u32>) -> (Vec<u32>, Vec<ClearOnCard
     (ranks, known)
 }
 
-impl Kept {
+impl Laid {
     /// All pages on the card, and how many there are, with those of large geometries, counted from `middle`.
     fn pages_at(
         &self,

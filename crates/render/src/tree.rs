@@ -51,8 +51,9 @@ impl Tree {
         .collect()
     }
 
-    /// Pages hold `most` things at the most. They change nothing about the order.
-    pub fn new(boxes: &[[V3; 2]], most: usize) -> Tree {
+    /// Pages hold `most` things at the most. They change nothing about the order. `middles` of the boxes say what lies together: counted from
+    /// one place for all pictures, or what comes first would hang on where the eye is.
+    pub fn new(boxes: &[[V3; 2]], middles: &[V3], most: usize) -> Tree {
         let mut tree = Tree {
             nodes: Vec::with_capacity(2 * boxes.len()),
             order: (0..boxes.len() as u32).collect(),
@@ -60,13 +61,21 @@ impl Tree {
         };
         let mut order = std::mem::take(&mut tree.order);
         if !order.is_empty() {
-            tree.add(boxes, &mut order, 0, most.max(1), None);
+            tree.add(boxes, middles, &mut order, 0, most.max(1), None);
         }
         tree.order = order;
         tree
     }
 
-    fn add(&mut self, boxes: &[[V3; 2]], order: &mut [u32], first: usize, most: usize, page: Option<[usize; 2]>) {
+    fn add(
+        &mut self,
+        boxes: &[[V3; 2]],
+        middles: &[V3],
+        order: &mut [u32],
+        first: usize,
+        most: usize,
+        page: Option<[usize; 2]>,
+    ) {
         let around = order.iter().fold([[f32::MAX; 3], [f32::MIN; 3]], |[low, high], &i| {
             let [a, b] = boxes[i as usize];
             [
@@ -93,7 +102,7 @@ impl Tree {
         let many = order.len();
         if order.len() > 1 {
             // in two halves along the side its middles are spread out most
-            let middle = |i: u32, k: usize| boxes[i as usize][0][k] + boxes[i as usize][1][k];
+            let middle = |i: u32, k: usize| middles[i as usize][k];
             let spread = |k: usize| {
                 let ends = order.iter().fold((f32::MAX, f32::MIN), |(l, h), &i| {
                     (l.min(middle(i, k)), h.max(middle(i, k)))
@@ -104,8 +113,8 @@ impl Tree {
             let half = order.len() / 2;
             order.select_nth_unstable_by(half, |&a, &b| middle(a, k).total_cmp(&middle(b, k)).then(a.cmp(&b)));
             let (a, b) = order.split_at_mut(half);
-            self.add(boxes, a, first, most, page);
-            self.add(boxes, b, first + half, most, page);
+            self.add(boxes, middles, a, first, most, page);
+            self.add(boxes, middles, b, first + half, most, page);
         }
         if let Some([_, first_node]) = page {
             self.nodes[me].past = (self.nodes.len() - first_node) as u32;

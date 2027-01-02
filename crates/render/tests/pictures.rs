@@ -425,6 +425,44 @@ fn at_rest_it_is_the_same_whichever_way_the_eye_came() {
     assert_eq!(stage.card.mistakes(), 0);
 }
 
+/// So many things that the card counts them from elsewhere by itself: shapes, and triangles all around them.
+#[test]
+fn many_things_are_the_same_after_a_long_flight() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let ((mut subject, mut view), size) = (heap(), [90, 57]);
+    let away = [1000.3, -70.1, 0.0];
+    (0..3).for_each(|k| view.at[k] += away[k]);
+    for t in &mut subject.things {
+        (0..3).for_each(|k| t.place[k][3] += away[k]);
+    }
+    let blade = [[0.0; 3], [0.02, 0.0, 0.0], [0.01, 0.03, 0.15]].map(|at| (at, None));
+    subject
+        .forms
+        .push(Arc::new(trials::plain(Kind::Triangles, &blade, &[[0, 1, 2]]).unwrap()));
+    let (form, first) = (subject.forms.len() as u32 - 1, subject.things[0]);
+    subject.things.extend((0..6400).map(|i| {
+        let at = [f64::from(i % 80) * 0.11 - 4.4, f64::from(i / 80) * 0.11 - 4.4, 0.0];
+        Thing {
+            form,
+            place: upright(std::array::from_fn(|k| at[k] + away[k]), 1.0 + f64::from(i % 7) / 7.0),
+            ..first
+        }
+    }));
+    let whole = sums(&mut stage.began(SMALL, &(subject.clone(), view), size, 4));
+    let mut tracer = stage.tracer(SMALL);
+    tracer.moves(true);
+    let hops = [[-900.0, 400.0, 30.0], [-130.0, 0.0, 0.0], [90.0, 66.0, -70.0], [0.0; 3]];
+    for (i, hop) in hops.into_iter().enumerate() {
+        let mut from = view;
+        (0..3).for_each(|k| from.at[k] += hop[k]);
+        tracer.moves(i + 1 < hops.len());
+        tracer.begin(&subject, i > 0, &from, size, quality(4), None).unwrap();
+    }
+    assert!(sums(&mut tracer) == whole);
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
 /// Large meshes and pictures that are changed again and again beside what stays leave nothing of the old ones on the card.
 #[test]
 fn old_meshes_and_pictures_leave_the_card() {
