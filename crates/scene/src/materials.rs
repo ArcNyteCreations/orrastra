@@ -15,6 +15,9 @@ pub const MODELS: [&str; 2] = ["principled", "openpbr"];
 const NODES: &str = "nodes";
 /// What a whole shader feeds: all of the look.
 pub const SURFACE: &str = "surface";
+/// What a material says of the file it came from, where that says more than is shown: `file`, its `name` there, `lost` in words and
+/// `kept` as the file has it.
+pub const FROM_FILE: &str = "from_file";
 /// What a way feeds by which the surface is moved.
 pub const DISPLACEMENT: &str = "displacement";
 
@@ -203,6 +206,12 @@ impl Material {
         let mut plain = self.clone();
         plain.look_like(stuff);
         plain == *self
+    }
+
+    /// What the file it came from says of it and nobody gets to see, in words.
+    pub fn not_shown(&self) -> impl Iterator<Item = &str> {
+        let lost = self.all.map(FROM_FILE).and_then(|of| of.get("lost")?.list());
+        lost.unwrap_or_default().iter().filter_map(Value::text)
     }
 
     /// The materials its layers are of.

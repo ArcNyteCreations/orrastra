@@ -72,6 +72,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
         File::Bring => ("Bring In from Scene", &["orrastra", "orrun"]),
         File::Link => ("Link Scene", &["orrastra", "orrun"]),
         File::Model => ("Import Model", &orrastra_exchange::ENDINGS),
+        File::Material => ("Import Material", &orrastra_exchange::ENDINGS),
         File::Sky => (
             "Sky Picture",
             &["hdr", "exr", "png", "jpg", "jpeg", "tif", "tiff", "webp"],
@@ -100,7 +101,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
             "txt" => "Text",
             "zip" => "Add-on",
             "svg" => "Drawing",
-            _ if file == File::Model => "Model",
+            _ if matches!(file, File::Model | File::Material) => "Model",
             _ if file == File::Sky => "Picture",
             _ => "Scene",
         };
@@ -123,6 +124,7 @@ pub fn ask_file(file: File, now: &State, window: &Window, to: EventLoopProxy<Wha
             | File::Bring
             | File::Link
             | File::Model
+            | File::Material
             | File::Sky
             | File::Older
             | File::Other

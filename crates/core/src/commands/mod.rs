@@ -64,6 +64,7 @@ mod settings;
 pub(crate) mod simulations;
 mod step_list;
 mod steps;
+mod their_materials;
 mod tied;
 mod tools;
 mod towards;
@@ -676,6 +677,7 @@ static OWN: LazyLock<Vec<Command>> = LazyLock::new(|| {
     [
         files::list(),
         models::list(),
+        their_materials::list(),
         model_parts::list(),
         bevels::list(),
         bring::list(),
