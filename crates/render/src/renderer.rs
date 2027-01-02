@@ -17,7 +17,7 @@ use orrastra_gpu::{Card, Code, Compute, Format, Image};
 
 use crate::calm::Calm;
 use crate::camera::View;
-use crate::lights::Lamps;
+use crate::lights::{LampKind, Lamps};
 use crate::programs::Rest;
 use crate::screen::ToScreen;
 use crate::solid::{self, Looks, Pane};
@@ -833,7 +833,9 @@ impl<'s> Making<'_, 's, '_> {
         if is_known || !self.card.keeps_programs() {
             return;
         }
-        let lamps = !Lamps::new(&subject.lamps, &[], Default::default()).are_plain();
+        // no sky is for the lone sun, and its picture is not on the card yet
+        let has_sky = subject.lamps.iter().any(|l| matches!(l.kind, LampKind::Sky { .. }));
+        let lamps = has_sky || !Lamps::new(&subject.lamps, &[], Default::default(), &[]).are_plain();
         let what = (subject.has_pieces(), lamps);
         self.ahead.of = Some(subject);
         if self.ahead.made.contains(&what) {
@@ -910,7 +912,10 @@ impl<'s> Making<'_, 's, '_> {
         asleep: bool,
     ) -> Result<Drawn> {
         let Wanted { plainly, size, .. } = wanted;
-        if asleep && there.is_old() && there.drawn[0] < number {
+        // Only for another view. Where just a shape changed, as by a stroke, they would hold up the whole picture: all work goes through one
+        // queue, so the window can't show them any sooner.
+        let same_view = there.before.as_ref().is_some_and(|b| b.view == plainly.view);
+        if asleep && !same_view && there.is_old() && there.drawn[0] < number {
             let size = few(*size);
             let image = there.image(card, size)?;
             tracer.plain(there.pane(card, size, true)?, plainly, None, &image)?;

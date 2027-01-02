@@ -825,7 +825,9 @@ impl Inside {
 
     /// Looks through the camera that was put where a view is, once it is there. Sooner, the view would jump to where it was.
     fn lands(&mut self, time: Time) {
-        let Some((view, camera)) = self.hand.lands.clone().filter(|_| !self.desk.behind()) else {
+        // the scene can arrive while this picture is made, which still has the one before
+        let arrived = !self.desk.behind() && Arc::ptr_eq(&self.desk.now(), &self.now);
+        let Some((view, camera)) = self.hand.lands.clone().filter(|_| arrived) else {
             return;
         };
         let results = self.desk.engine().results(crate::cameras::WHO);

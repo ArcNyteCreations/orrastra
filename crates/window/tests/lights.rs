@@ -135,3 +135,34 @@ fn a_light_is_added_picked_turned_and_changed() {
     }
     camera.save(&mut s, "light-candela");
 }
+
+/// A picture of a sky that falls on the window lights the scene, and the panel shows only what acts.
+#[test]
+fn a_sky_is_added_and_a_picture_dropped_for_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("day.hdr");
+    let bytes = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n\x80\x80\x80\x81\x80\x80\x80\x80";
+    std::fs::write(&file, bytes).unwrap();
+    let mut s = Stage::new();
+    s.size = [1440.0, 1250.0];
+    let mut camera = Camera::new(&s);
+    s.window.desk().run("add_cube", []);
+    s.until(|n| n.picked.len() == 1);
+    s.click_on("Add");
+    s.click_on("Sky");
+    s.until(|n| n.scene.objects().len() == 2);
+    (0..30).for_each(|_| drop(s.step(vec![])));
+    assert!(s.find("Sun Elevation").is_some() && s.find("Latitude").is_none() && s.find("Background Color").is_none());
+    camera.save(&mut s, "sky");
+    s.window.dropped(&file);
+    let kind = |n: &orrastra_core::State| {
+        let node = n.scene.nodes_typed("sky").next().and_then(|n2| n.scene.nodes().get(n2));
+        node.and_then(|n| n.setting("kind")).cloned()
+    };
+    s.until(|n| kind(n) == Some("picture".into()));
+    s.step(vec![]);
+    assert!(s.now().scene.objects().len() == 2, "a scene has one sky");
+    assert!(s.find("Sun Elevation").is_none() && s.find("Picture").is_some());
+    s.window.desk().run("undo", []);
+    s.until(|n| kind(n) == Some("sky".into()));
+}
