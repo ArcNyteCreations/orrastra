@@ -170,6 +170,29 @@ shared!(LampOnCard {
     moves: u32,
     /// [`LightPictureOnCard`], of a sky.
     picture: u64,
+    /// [`FrontOnCard`], where something stands in front of it.
+    front: u64,
+});
+
+shared!(FrontOnCard {
+    at: V3,
+    has: u32,
+    x: V3,
+    before: f32,
+    y: V3,
+    strength: f32,
+    z: V3,
+    much: f32,
+    on_slide: [f32; 4],
+    shift: [f32; 2],
+    half: [f32; 2],
+    aside: [f32; 4],
+    ahead: [f32; 4],
+    long: f32,
+    spare: u32,
+    /// Two [`LightPictureOnCard`]; 0: none.
+    slide: u64,
+    profile: u64,
 });
 
 shared!(LightPictureOnCard {

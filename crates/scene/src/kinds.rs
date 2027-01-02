@@ -292,7 +292,23 @@ impl Scene {
             };
         }
         let of = |which: &[&str]| is("kind", "point", which);
+        let on = |id: &str| driven.contains(&id) || node.setting(id) == Some(&Value::Bool(true));
+        let no_sun = of(&["point", "spot", "area"]);
+        let has = |id: &str| {
+            node.setting(id)
+                .and_then(Value::text)
+                .is_some_and(|t| !t.trim().is_empty())
+        };
+        let pattern = driven.contains(&"pattern") || !is("pattern", "none", &["none"]);
         match setting {
+            "gel_color" => is("gel", "none", &["color"]),
+            "gel_strength" => driven.contains(&"gel") || !is("gel", "none", &["none"]),
+            "pattern_image" => is("pattern", "none", &["picture"]),
+            "pattern_distance" => pattern && no_sun,
+            "ies_file" | "barn_doors" => no_sun,
+            "ies_strength" => no_sun && (driven.contains(&"ies_file") || has("ies_file")),
+            _ if setting.starts_with("pattern_") => pattern,
+            _ if setting.starts_with("door_") => no_sun && on("barn_doors"),
             "temperature" => {
                 driven.contains(&"use_temperature") || node.setting("use_temperature") == Some(&Value::Bool(true))
             }

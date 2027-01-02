@@ -15,12 +15,12 @@ fn dot(a: V, b: V) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn cross(a: V, b: V) -> V {
+pub(super) fn cross(a: V, b: V) -> V {
     let k = |i: usize, j: usize| a[i] * b[j] - a[j] * b[i];
     [k(1, 2), k(2, 0), k(0, 1)]
 }
 
-fn unit(v: V) -> V {
+pub(super) fn unit(v: V) -> V {
     v.map(|x| x / dot(v, v).sqrt())
 }
 
@@ -466,7 +466,7 @@ fn a_sky_shines_as_its_picture_says() {
         let (view, size) = (down(), [16, 16]);
         let mut shown = |lamps: &[Lamp], material: Option<Material>, view: &View, samples| {
             let mut subject = floor(lamps.to_vec());
-            subject.skies = vec![picture.clone()];
+            subject.light_pictures = vec![picture.clone()];
             match material {
                 Some(material) => subject.materials = vec![material],
                 None => subject.things.clear(),
@@ -544,5 +544,224 @@ fn a_sky_shines_as_its_picture_says() {
         assert!(none.iter().all(|p| *p == [0.0; 3]));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(stage.card.mistakes(), 0);
+}
+
+/// What of a lamp's light gets from a place on it to one on the floor, worked out as pieces of card that stand in space.
+fn passes(front: &Front, half: [f64; 2], pictures: &[Arc<LightPicture>], from: V, to: V) -> V {
+    let add = |a: V, b: V, by: f64| -> V { std::array::from_fn(|k| a[k] + b[k] * by) };
+    let (way, [x, y, z]) = (add(to, from, -1.0), front.axes);
+    let bulb = add(to, front.at, -1.0);
+    let mut light = front.profile.map_or([1.0; 3], |p| {
+        let way = unit([x, y, z].map(|axis| dot(axis, bulb)));
+        pictures[p as usize].at(way).map(f64::from)
+    });
+    if let Some(slide) = front.slide {
+        let middle = add(
+            add(add(front.at, z, -slide.before), x, slide.middle[0]),
+            y,
+            slide.middle[1],
+        );
+        let (sin, cos) = slide.turn.to_radians().sin_cos();
+        let (right, up) = (add(x.map(|a| a * cos), y, sin), add(x.map(|a| a * -sin), y, cos));
+        let meets = add(from, way, dot(add(middle, from, -1.0), z) / dot(way, z));
+        let off = add(meets, middle, -1.0);
+        let [mut u, mut v] = [
+            dot(off, right) / slide.size[0] + 0.5,
+            dot(off, up) / slide.size[1] + 0.5,
+        ];
+        let inside = (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v);
+        (u, v) = (u.rem_euclid(1.0), v.rem_euclid(1.0));
+        // the picture of the test has hard edges, and dots so small that what is mixed between them is nothing
+        let bright = [
+            ((v * 3.0) as usize).is_multiple_of(2),
+            u > 0.5,
+            ((v * 3.0) as usize).is_multiple_of(2),
+        ];
+        for (light, bright) in light.iter_mut().zip(bright) {
+            let of = f64::from(u8::from(bright != slide.inverted && (inside || slide.repeats)));
+            *light *= 1.0 + (of - 1.0) * slide.strength;
+        }
+    }
+    for (i, side) in [(0, -1.0), (0, 1.0), (1, -1.0), (1, 1.0)].into_iter().enumerate() {
+        let (Some(doors), (k, side)) = (front.doors, side) else {
+            continue;
+        };
+        let (across, along) = ([x, y][k], [x, y][1 - k]);
+        let (sin, cos) = doors.open[i].to_radians().sin_cos();
+        let hinge = add(front.at, across, side * half[k]);
+        let out = add(across.map(|a| a * side * sin), z, -cos);
+        let faces = cross(out, along);
+        let t = dot(add(hinge, from, -1.0), faces) / dot(way, faces);
+        let on = add(add(from, way, t), hinge, -1.0);
+        let is_there = (0.0..=doors.long).contains(&dot(on, out)) && dot(on, along).abs() <= half[1 - k];
+        if (0.0..1.0).contains(&t) && is_there {
+            return [0.0; 3];
+        }
+    }
+    light
+}
+
+/// A slide, a profile and barn doors let through what they would as real things: sharp or soft by how large the lamp is.
+#[test]
+fn what_stands_in_front_of_a_lamp_shapes_its_light() {
+    let mut turn = turn();
+    let stage = stage(&mut turn);
+    let mut tracer = stage.tracer(SMALL);
+    let (wide, high) = (600, 600);
+    let dot_at = |i: usize| {
+        let (u, v) = (i % wide * 2 / wide, i / wide * 3 / high);
+        let on = |is: bool| f32::from(u8::from(is));
+        [on(v != 1), on(u == 1), on(v != 1), 1.0]
+    };
+    let panes = Picture::new(wide, Dots::Reals((0..wide * high).map(dot_at).collect()));
+    let pictures = [Arc::new(LightPicture::new(&panes, false, 1.0)), sky(false)];
+    let at = [0.3, 0.1, 2.0];
+    let z = unit([0.1, 0.05, 1.0]);
+    let x = unit(cross([0.0, 1.0, 0.1], z));
+    let axes = [x, cross(z, x), z];
+    let bare = Front {
+        at,
+        axes,
+        slide: None,
+        profile: None,
+        doors: None,
+    };
+    let slide = Slide {
+        picture: 0,
+        before: 0.5,
+        size: [0.5, 0.4],
+        middle: [0.05, -0.02],
+        turn: 20.0,
+        strength: 1.0,
+        repeats: false,
+        inverted: false,
+    };
+    let doors = Doors {
+        long: 0.4,
+        open: [0.0, 40.0, 70.0, -10.0],
+    };
+    let point = LampKind::Point { at, radius: 0.0 };
+    let sheet = LampKind::Area {
+        at,
+        axes: [axes[0], axes[1]],
+        size: [0.3, 0.2],
+        round: false,
+        spread: 180.0,
+    };
+    let sun = LampKind::Sun { to: z, wide: 0.01 };
+    let slid = |slide| Front {
+        slide: Some(slide),
+        ..bare
+    };
+    let all = [
+        ("a point behind a slide", point, slid(slide)),
+        ("a sheet behind a slide", sheet, slid(slide)),
+        (
+            "half of a slide that repeats, inverted",
+            sheet,
+            slid(Slide {
+                strength: 0.6,
+                repeats: true,
+                inverted: true,
+                size: [0.2, 0.2],
+                ..slide
+            }),
+        ),
+        (
+            "a sun behind a slide",
+            sun,
+            slid(Slide {
+                before: 0.0,
+                size: [1.0, 1.0],
+                ..slide
+            }),
+        ),
+        (
+            "a point with a profile",
+            point,
+            Front {
+                profile: Some(1),
+                ..bare
+            },
+        ),
+        (
+            "a sheet with doors",
+            sheet,
+            Front {
+                doors: Some(doors),
+                ..bare
+            },
+        ),
+        (
+            "all of it",
+            sheet,
+            Front {
+                doors: Some(Doors {
+                    open: [30.0; 4],
+                    ..doors
+                }),
+                profile: Some(1),
+                ..slid(slide)
+            },
+        ),
+    ];
+    let (view, size) = (down(), [16, 16]);
+    let mut wrong = vec![];
+    for (name, kind, front) in all {
+        let lamp = Lamp {
+            seen: false,
+            front: Some(front),
+            ..Lamp::new([30.0, 20.0, 10.0], kind)
+        };
+        // the mean of many places in each pixel: the edges are as sharp as they get
+        let fine = if matches!(kind, LampKind::Area { .. }) { 12 } else { 1 };
+        let wants: Vec<V> = (0..256u32)
+            .map(|i| {
+                let (many, mut sum) = (if fine == 1 { 24 } else { 5 }, [0.0; 3]);
+                for j in 0..many * many {
+                    let place = [
+                        f64::from(i % 16) + (f64::from(j % many) + 0.5) / f64::from(many),
+                        f64::from(i / 16) + (f64::from(j / many) + 0.5) / f64::from(many),
+                    ];
+                    let ray = view.ray(size, place).unwrap();
+                    let far = (FLOOR - ray.from[2]) / ray.way[2];
+                    let to: V = std::array::from_fn(|k| ray.from[k] + ray.way[k] * far);
+                    for piece in 0..fine * fine {
+                        let on = [piece % fine, piece / fine].map(|p| (f64::from(p) + 0.5) / f64::from(fine) - 0.5);
+                        let (from, falls) = match kind {
+                            LampKind::Sun { .. } => (std::array::from_fn(|k| to[k] + z[k] * 50.0), z[2]),
+                            _ => {
+                                let from: V =
+                                    std::array::from_fn(|k| at[k] + x[k] * on[0] * 0.3 + axes[1][k] * on[1] * 0.2);
+                                let from = if fine == 1 { at } else { from };
+                                let way: V = std::array::from_fn(|k| from[k] - to[k]);
+                                let (d2, up) = (dot(way, way), dot(way, [0.0, 0.0, 1.0]));
+                                let lamp = if fine == 1 {
+                                    1.0 / (4.0 * PI)
+                                } else {
+                                    dot(unit(way), z).max(0.0) / PI
+                                };
+                                (from, lamp * up / (d2 * d2.sqrt()))
+                            }
+                        };
+                        let light = passes(&front, [0.15, 0.1], &pictures, from, to);
+                        let by = falls * f64::from(COLOR) / PI / f64::from(many * many * fine * fine);
+                        (0..3).for_each(|k| sum[k] += light[k] * by * f64::from(lamp.light[k]));
+                    }
+                }
+                sum
+            })
+            .collect();
+        let mut subject = floor(vec![lamp]);
+        subject.light_pictures = pictures.to_vec();
+        tracer.begin(&subject, false, &view, size, quality(1024), None).unwrap();
+        let [all, each] = off(&light(&mut tracer), &wants);
+        println!("{name}: {all:.4} {each:.4}");
+        if all.is_nan() || all > 0.015 || each > 0.06 {
+            wrong.push(name);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
     assert_eq!(stage.card.mistakes(), 0);
 }
